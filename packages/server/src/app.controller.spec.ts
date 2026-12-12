@@ -62,31 +62,49 @@ describe('AppController', () => {
       );
     });
 
-    it('falls back to the website logo when the site icon is empty', async () => {
+    it('falls back in order favicon -> authorLogo -> siteLogo -> /logo.svg and avoids redirect loops', async () => {
       metaProvider.getSiteInfo.mockResolvedValue({
         favicon: '',
+        authorLogo: '/static/img/author-avatar.webp',
+        siteLogo: '/static/img/site-logo.webp',
       });
-      const res = {
-        redirect: jest.fn(),
-      } as any;
+      const resAuthor = { redirect: jest.fn() } as any;
+      await appController.getFavicon(resAuthor);
+      expect(resAuthor.redirect).toHaveBeenCalledWith('/static/img/author-avatar.webp');
 
-      await appController.getFavicon(res);
+      metaProvider.getSiteInfo.mockResolvedValue({
+        favicon: '',
+        authorLogo: '',
+        siteLogo: '/static/img/site-logo.webp',
+      });
+      const resSite = { redirect: jest.fn() } as any;
+      await appController.getFavicon(resSite);
+      expect(resSite.redirect).toHaveBeenCalledWith('/static/img/site-logo.webp');
 
-      expect(res.redirect).toHaveBeenCalledWith('/logo.svg');
-    });
+      metaProvider.getSiteInfo.mockResolvedValue({
+        favicon: '',
+        authorLogo: '',
+        siteLogo: '',
+      });
+      const resDefault = { redirect: jest.fn() } as any;
+      await appController.getFavicon(resDefault);
+      expect(resDefault.redirect).toHaveBeenCalledWith('/logo.svg');
 
-    it('falls back to /logo.svg instead of looping when favicon points to /favicon.ico or /static/img/favicon.ico', async () => {
       for (const selfTarget of ['/favicon.ico', '/static/img/favicon.ico']) {
         metaProvider.getSiteInfo.mockResolvedValue({
           favicon: selfTarget,
+          authorLogo: '/static/img/author-avatar.webp',
         });
-        const res = {
-          redirect: jest.fn(),
-        } as any;
+        const resLoopWithAuthor = { redirect: jest.fn() } as any;
+        await appController.getFavicon(resLoopWithAuthor);
+        expect(resLoopWithAuthor.redirect).toHaveBeenCalledWith('/static/img/author-avatar.webp');
 
-        await appController.getFavicon(res);
-
-        expect(res.redirect).toHaveBeenCalledWith('/logo.svg');
+        metaProvider.getSiteInfo.mockResolvedValue({
+          favicon: selfTarget,
+        });
+        const resLoopDefault = { redirect: jest.fn() } as any;
+        await appController.getFavicon(resLoopDefault);
+        expect(resLoopDefault.redirect).toHaveBeenCalledWith('/logo.svg');
       }
     });
   });

@@ -3,6 +3,7 @@ import dayjs from "dayjs";
 import { AuthorCardProps } from "../components/AuthorCard";
 import { checkLogin } from "./auth";
 import { resolveMarkdownThemeConfig } from "./markdownTheme";
+import { resolvePublicFavicon } from "./seoMetadata";
 import { normalizeThemePreference, ThemePreference } from "./themeBoot";
 
 export type ArticleWidthMode = "standard" | "wide" | "ultraWide" | "full";
@@ -194,7 +195,7 @@ export function getLayoutProps(data: PublicMetaProp): LayoutProps {
     gaBeianUrl: siteInfo?.gaBeianUrl || "",
     since: siteInfo?.since || dayjs().toISOString(),
     logo: siteInfo?.siteLogo || "",
-    favicon: siteInfo.favicon,
+    favicon: resolvePublicFavicon(siteInfo),
     siteName: siteInfo.siteName,
     siteDesc: siteInfo.siteDesc,
     baiduAnalysisID: siteInfo?.baiduAnalysisId || "",

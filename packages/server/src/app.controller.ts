@@ -27,22 +27,37 @@ export class AppController {
     return this.redirectToFavicon(res);
   }
 
-  private async redirectToFavicon(res: Response) {
-    const siteInfo = await this.metaProvider.getSiteInfo();
-    let favicon = String(siteInfo?.favicon || '').trim();
-    if (favicon && this.publicMaskProvider) {
-      // The redirect target is public; fall back to the default icon if it would
+  private isLoopFaviconTarget(value: string) {
+    return value === '/favicon.ico' || value === '/static/img/favicon.ico';
+  }
+
+  private async resolveCandidateFavicon(value?: string) {
+    const trimmed = String(value || '').trim();
+    if (!trimmed || this.isLoopFaviconTarget(trimmed)) {
+      return '';
+    }
+    if (this.publicMaskProvider) {
+      // The redirect target is public; fall back to the next icon candidate if it would
       // reveal a masked term.
       const masker = await this.publicMaskProvider.getMasker();
-      if (masker.hasHit(favicon)) {
-        favicon = '';
+      if (masker.hasHit(trimmed)) {
+        return '';
       }
     }
-    if (favicon === '/favicon.ico' || favicon === '/static/img/favicon.ico') {
-      // Caddy rewrites /favicon* back to this handler, so avoid self-redirect loops.
-      favicon = '';
+    return trimmed;
+  }
+
+  private async redirectToFavicon(res: Response) {
+    const siteInfo = await this.metaProvider.getSiteInfo();
+    const candidates = [siteInfo?.favicon, siteInfo?.authorLogo, siteInfo?.siteLogo];
+    let resolved = '';
+    for (const candidate of candidates) {
+      resolved = await this.resolveCandidateFavicon(candidate);
+      if (resolved) {
+        break;
+      }
     }
 
-    res.redirect(favicon || '/logo.svg');
+    res.redirect(resolved || '/logo.svg');
   }
 }

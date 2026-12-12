@@ -143,6 +143,25 @@ export const extractFirstPublicImage = (markdown: string): string | undefined =>
   return candidates[0]?.url;
 };
 
+export const resolvePublicFavicon = (siteInfo?: {
+  favicon?: string;
+  authorLogo?: string;
+  siteLogo?: string;
+}): string => {
+  const candidates = [siteInfo?.favicon, siteInfo?.authorLogo, siteInfo?.siteLogo];
+  for (const candidate of candidates) {
+    const trimmed = String(candidate || "").trim();
+    if (
+      trimmed &&
+      trimmed !== "/favicon.ico" &&
+      trimmed !== "/static/img/favicon.ico"
+    ) {
+      return trimmed;
+    }
+  }
+  return "/logo.svg";
+};
+
 export const buildSiteMetadata = (
   publicMeta: PublicMetaProp,
   overrides: SeoMetadataOverrides = {},
@@ -154,7 +173,7 @@ export const buildSiteMetadata = (
   const description =
     String(overrides.description ?? siteInfo?.siteDesc ?? siteName).trim() ||
     siteName;
-  const faviconHref = String(siteInfo?.favicon || "").trim() || "/logo.svg";
+  const faviconHref = resolvePublicFavicon(siteInfo);
   const defaultLogo =
     String(siteInfo?.siteLogo || siteInfo?.authorLogo || "").trim() ||
     "/logo.svg";

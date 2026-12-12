@@ -190,4 +190,46 @@ describe("getLayoutProps", () => {
       }).showRSS,
     ).toBe("true");
   });
+
+  it("falls back layoutProps.favicon to authorLogo then siteLogo then /logo.svg when unset or self-looping", () => {
+    const withAuthorLogo = getLayoutProps({
+      version: "1.2.0",
+      tags: [],
+      totalArticles: 0,
+      totalWordCount: 0,
+      menus: [],
+      meta: {
+        categories: [],
+        socials: [],
+        siteInfo: {
+          favicon: "",
+          authorLogo: "/static/img/my-avatar.webp",
+          siteLogo: "/static/img/my-site.webp",
+          siteName: "VanBlog",
+          siteDesc: "Cache-first blog",
+        },
+      },
+    } as any);
+    expect(withAuthorLogo.favicon).toBe("/static/img/my-avatar.webp");
+
+    const withLoopFavicon = getLayoutProps({
+      version: "1.2.0",
+      tags: [],
+      totalArticles: 0,
+      totalWordCount: 0,
+      menus: [],
+      meta: {
+        categories: [],
+        socials: [],
+        siteInfo: {
+          favicon: "/favicon.ico",
+          authorLogo: "",
+          siteLogo: "/static/img/my-site.webp",
+          siteName: "VanBlog",
+          siteDesc: "Cache-first blog",
+        },
+      },
+    } as any);
+    expect(withLoopFavicon.favicon).toBe("/static/img/my-site.webp");
+  });
 });

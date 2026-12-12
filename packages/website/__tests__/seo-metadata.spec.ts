@@ -8,6 +8,7 @@ import {
   buildSiteMetadata,
   buildWebsiteJsonLd,
   extractFirstPublicImage,
+  resolvePublicFavicon,
   safeDecodeRouteParam,
   serializeJsonLd,
   stripMarkdownToPlainText,
@@ -204,5 +205,30 @@ describe("seoMetadata helpers", () => {
     expect(metadata.alternates?.canonical).toBe(
       "https://blog.example.com/category/%E7%B3%BB%E7%BB%9F",
     );
+  });
+
+  it("falls back public favicon in order favicon -> authorLogo -> siteLogo -> /logo.svg", () => {
+    expect(
+      resolvePublicFavicon({
+        favicon: "",
+        authorLogo: "/static/img/avatar.webp",
+        siteLogo: "/static/img/site.webp",
+      }),
+    ).toBe("/static/img/avatar.webp");
+    expect(
+      resolvePublicFavicon({
+        favicon: "/favicon.ico",
+        authorLogo: "/static/img/avatar.webp",
+        siteLogo: "/static/img/site.webp",
+      }),
+    ).toBe("/static/img/avatar.webp");
+    expect(
+      resolvePublicFavicon({
+        favicon: "",
+        authorLogo: "",
+        siteLogo: "/static/img/site.webp",
+      }),
+    ).toBe("/static/img/site.webp");
+    expect(resolvePublicFavicon({})).toBe("/logo.svg");
   });
 });
