@@ -374,6 +374,7 @@ const NavCategory = () => {
             setPagination({ current, pageSize });
           },
         }}
+        scroll={{ x: 'max-content' }}
       />
 
       <Modal

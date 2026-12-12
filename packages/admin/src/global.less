@@ -458,10 +458,13 @@ body.admin-sider-measuring .ant-pro-layout > .ant-layout > div[style*='width'] {
   color: var(--admin-sider-text) !important;
 }
 
-.ant-pro-sider .ant-pro-sider-menu {
+.ant-pro-sider .ant-pro-sider-menu,
+.ant-pro-sider .ant-menu-light.ant-pro-sider-menu {
   position: relative;
+  z-index: 1;
   border-inline-end: 0 !important;
   padding-inline: 8px !important;
+  background: transparent !important;
 }
 
 .admin-sider-sliding-indicator {
@@ -630,56 +633,6 @@ html[data-theme='dark'] .ant-menu-submenu-popup > .ant-menu {
     color: var(--admin-sider-selected-text) !important;
     font-weight: 600;
   }
-}
-
-.admin-command-trigger {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: calc(100% - 20px);
-  height: 34px;
-  margin: 4px 10px 8px;
-  padding: 0 10px;
-  border: 1px solid var(--admin-surface-border);
-  border-radius: 10px;
-  background: var(--admin-surface-bg-subtle);
-  color: var(--admin-sider-secondary-text);
-  font-size: 13px;
-  cursor: pointer;
-  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
-
-  &:hover {
-    border-color: var(--admin-primary-soft-border);
-    background: var(--admin-sider-hover-bg);
-    color: var(--admin-sider-strong-text);
-  }
-
-  &.is-collapsed {
-    justify-content: center;
-    width: 40px;
-    padding: 0;
-    margin-inline: auto;
-  }
-}
-
-.admin-command-trigger-label {
-  flex: 1;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.admin-command-trigger-kbd {
-  padding: 1px 6px;
-  border: 1px solid var(--admin-surface-border);
-  border-radius: 6px;
-  background: var(--admin-surface-bg);
-  color: var(--admin-sider-secondary-text);
-  font-family: inherit;
-  font-size: 11px;
-  line-height: 1.4;
 }
 
 .admin-command-palette-modal {

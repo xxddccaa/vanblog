@@ -26,7 +26,6 @@ import {
   ContainerOutlined,
   ApartmentOutlined,
   PictureOutlined,
-  SearchOutlined,
   ToolOutlined,
   FolderOutlined,
 } from '@ant-design/icons';
@@ -619,20 +618,12 @@ const handleSizeChange = () => {
   }
 };
 
-const ADMIN_COMMAND_PALETTE_EVENT = 'vanblog:command-palette-toggle';
-
 const AdminCommandHost = ({ initialState, setInitialState, sessionUser }) => {
   const [open, setOpen] = useState(false);
   const theme = initialState?.theme || 'light';
   const isSuperAdmin = sessionUser?.id == 0;
   const isAdmin =
     isSuperAdmin || Boolean(sessionUser?.permissions && sessionUser.permissions.includes('all'));
-
-  useEffect(() => {
-    const onToggle = () => setOpen((prev) => !prev);
-    window.addEventListener(ADMIN_COMMAND_PALETTE_EVENT, onToggle);
-    return () => window.removeEventListener(ADMIN_COMMAND_PALETTE_EVENT, onToggle);
-  }, []);
 
   const handleToggleTheme = useCallback(() => {
     const nextTheme = theme === 'light' ? 'dark' : 'light';
@@ -717,23 +708,6 @@ export const layout = ({ initialState, setInitialState }) => {
   return {
     menuDataRender,
     menuItemRender: renderAdminMenuItem,
-    menuExtraRender: (props) => (
-      <button
-        type="button"
-        data-testid="admin-command-trigger"
-        title="快捷跳转 (Ctrl/Cmd + K)"
-        onClick={() => window.dispatchEvent(new CustomEvent(ADMIN_COMMAND_PALETTE_EVENT))}
-        className={`admin-command-trigger ${props?.collapsed ? 'is-collapsed' : ''}`}
-      >
-        <SearchOutlined />
-        {!props?.collapsed ? (
-          <>
-            <span className="admin-command-trigger-label">快速跳转</span>
-            <kbd className="admin-command-trigger-kbd">Ctrl K</kbd>
-          </>
-        ) : null}
-      </button>
-    ),
     menuHeaderRender: (_, __, props) => (
       <Link
         to="/"

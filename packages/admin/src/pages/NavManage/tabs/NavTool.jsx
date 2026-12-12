@@ -307,7 +307,7 @@ const NavTool = () => {
     {
       title: '排序',
       key: 'sort',
-      width: 120,
+      width: 88,
       render: (_, record, index) => {
         const globalIndex = getGlobalIndex(index, pagination.current, pagination.pageSize);
         return (
@@ -337,7 +337,7 @@ const NavTool = () => {
       title: '图标',
       dataIndex: 'logo',
       key: 'logo',
-      width: 60,
+      width: 64,
       render: (logo, record) => {
         const iconSrc = record.useCustomIcon ? record.customIcon : logo;
         return iconSrc ? (
@@ -364,14 +364,14 @@ const NavTool = () => {
       title: '名称',
       dataIndex: 'name',
       key: 'name',
-      width: 150,
+      width: 120,
       ellipsis: false,
     },
     {
       title: '网址',
       dataIndex: 'url',
       key: 'url',
-      width: 300,
+      width: 160,
       ellipsis: false,
       render: (url) => (
         <a 
@@ -396,14 +396,14 @@ const NavTool = () => {
       title: '分类',
       dataIndex: 'categoryName',
       key: 'categoryName',
-      width: 120,
+      width: 104,
       ellipsis: false,
     },
     {
       title: '描述',
       dataIndex: 'description',
       key: 'description',
-      width: 200,
+      width: 158,
       ellipsis: false,
       render: (text) => (
         <div
@@ -425,24 +425,26 @@ const NavTool = () => {
       title: '隐藏',
       dataIndex: 'hide',
       key: 'hide',
-      width: 80,
+      width: 56,
       render: (hide) => (hide ? '是' : '否'),
     },
     {
       title: '创建时间',
       dataIndex: 'createdAt',
       key: 'createdAt',
-      width: 160,
+      width: 136,
       render: (date) => new Date(date).toLocaleString(),
     },
     {
       title: '操作',
       key: 'action',
-      width: 150,
+      width: 138,
       render: (_, record) => (
-        <Space>
+        <Space size={0}>
           <Button
             type="link"
+            size="small"
+            style={{ paddingInline: 4 }}
             icon={<EditOutlined />}
             onClick={() => handleOpenModal(record)}
           >
@@ -454,7 +456,13 @@ const NavTool = () => {
             okText="确定"
             cancelText="取消"
           >
-            <Button type="link" danger icon={<DeleteOutlined />}>
+            <Button
+              type="link"
+              size="small"
+              danger
+              style={{ paddingInline: 4 }}
+              icon={<DeleteOutlined />}
+            >
               删除
             </Button>
           </Popconfirm>
@@ -529,6 +537,7 @@ const NavTool = () => {
             setPagination({ current, pageSize });
           },
         }}
+        scroll={{ x: 1080 }}
         tableLayout="fixed"
       />
 
