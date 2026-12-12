@@ -11,7 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { CreateDraftDto, PublishDraftDto, UpdateDraftDto } from 'src/types/draft.dto';
+import { CreateDraftDto, PublishDraftDto, ScheduleDraftDto, UpdateDraftDto } from 'src/types/draft.dto';
 import { SortOrder } from 'src/types/sort';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { DraftProvider } from 'src/provider/draft/draft.provider';
@@ -36,6 +36,33 @@ export class DraftController {
     private readonly documentProvider: DocumentProvider,
     private readonly searchIndexProvider: SearchIndexProvider,
   ) {}
+
+  private sanitizeDraftPayload(payload: any): any {
+    if (!payload) {
+      return payload;
+    }
+    if (Array.isArray(payload?.drafts)) {
+      return {
+        ...payload,
+        drafts: payload.drafts.map((item: any) => this.sanitizeDraftPayload(item)),
+      };
+    }
+    if (
+      payload?.scheduledOptions &&
+      typeof payload.scheduledOptions === 'object' &&
+      'password' in payload.scheduledOptions
+    ) {
+      const { password, ...restOptions } = payload.scheduledOptions;
+      return {
+        ...payload,
+        scheduledOptions: {
+          ...restOptions,
+          ...(password ? { hasPassword: true } : {}),
+        },
+      };
+    }
+    return payload;
+  }
 
   private normalizePositiveInt(value: string | number | undefined, fallback: number, max: number) {
     const parsed = parseInt(String(value ?? ''), 10);
@@ -71,7 +98,7 @@ export class DraftController {
     const data = await this.draftProvider.getByOption(option);
     return {
       statusCode: 200,
-      data,
+      data: this.sanitizeDraftPayload(data),
     };
   }
 
@@ -106,7 +133,7 @@ export class DraftController {
     const data = await this.draftProvider.findById(draftId);
     return {
       statusCode: 200,
-      data,
+      data: this.sanitizeDraftPayload(data),
     };
   }
 
@@ -156,7 +183,7 @@ export class DraftController {
     this.searchIndexProvider.generateSearchIndex('创建草稿触发搜索索引同步', 500);
     return {
       statusCode: 200,
-      data,
+      data: this.sanitizeDraftPayload(data),
     };
   }
   @Post('/publish')
@@ -218,6 +245,31 @@ export class DraftController {
       data,
     };
   }
+
+  @Post('/:id/schedule')
+  async schedulePublish(@Param('id') id: number, @Body() scheduleDto: ScheduleDraftDto) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止定时发布草稿！',
+      };
+    }
+
+    const draftId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    if (!draftId) {
+      return {
+        statusCode: 400,
+        message: '草稿 ID 无效',
+      };
+    }
+
+    const data = await this.draftProvider.schedulePublish(draftId, scheduleDto);
+    return {
+      statusCode: 200,
+      data: this.sanitizeDraftPayload(data),
+    };
+  }
+
   @Delete('/:id')
   async delete(@Param('id') id: number) {
     const draftId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);

@@ -1,8 +1,17 @@
-import { publishDraft } from '@/services/van-blog/api';
-import { ModalForm, ProFormSelect, ProFormText } from '@ant-design/pro-components';
+import { publishDraft, scheduleDraft } from '@/services/van-blog/api';
+import {
+  ModalForm,
+  ProFormDateTimePicker,
+  ProFormDependency,
+  ProFormSelect,
+  ProFormText,
+} from '@ant-design/pro-components';
 import { message, Modal } from 'antd';
+import moment from 'moment';
+
 export default function (props) {
-  const { title, id, trigger, action, onFinish } = props;
+  const { title, id, trigger, action, onFinish, draft } = props;
+  const scheduledOptions = draft?.scheduledOptions || {};
   const ensureSuccess = (result, fallbackMessage) => {
     if (result?.statusCode !== 200) {
       throw new Error(result?.message || fallbackMessage || '发布草稿失败');
@@ -13,11 +22,23 @@ export default function (props) {
     <>
       <ModalForm
         title={`发布草稿: ${title}`}
-        key="publishModal"
+        key={`publishModal-${id}`}
         trigger={trigger}
-        width={450}
+        width={460}
         autoFocusFirstInput
+        modalProps={{ destroyOnClose: true }}
         submitTimeout={3000}
+        initialValues={{
+          publishMode: draft?.scheduledAt ? 'schedule' : 'now',
+          scheduledAt: draft?.scheduledAt
+            ? moment(draft.scheduledAt).format('YYYY-MM-DD HH:mm:ss')
+            : undefined,
+          private: scheduledOptions.private ?? false,
+          Ctop: scheduledOptions.top,
+          pathname: scheduledOptions.pathname,
+          hidden: scheduledOptions.hidden ?? false,
+          copyright: scheduledOptions.copyright,
+        }}
         onFinish={async (values) => {
           if (location.hostname == 'blog-demo.mereith.com') {
             Modal.info({
@@ -26,31 +47,84 @@ export default function (props) {
             });
             return;
           }
+          const isScheduleMode = values.publishMode === 'schedule';
           try {
-            ensureSuccess(
-              await publishDraft(id, {
-                ...values,
-                password: values.pc,
-                top: values.Ctop,
-              }),
-              '发布草稿失败！',
-            );
-            message.success('发布成功！');
+            const payload = {
+              hidden: values.hidden,
+              pathname: values.pathname,
+              private: values.private,
+              password: values.pc,
+              top: values.Ctop,
+              copyright: values.copyright,
+            };
+            if (isScheduleMode) {
+              if (!values.scheduledAt) {
+                message.error('请选择定时发布时间');
+                return false;
+              }
+              const parsedSchedule = moment(values.scheduledAt);
+              if (!parsedSchedule.isValid()) {
+                message.error('定时发布时间格式无效');
+                return false;
+              }
+              ensureSuccess(
+                await scheduleDraft(id, {
+                  ...payload,
+                  scheduledAt: parsedSchedule.toISOString(),
+                }),
+                '设置定时发布失败！',
+              );
+              message.success('已设置定时发布！');
+            } else {
+              ensureSuccess(await publishDraft(id, payload), '发布草稿失败！');
+              message.success('发布成功！');
+            }
             if (action && action.reload) {
               action.reload();
             }
-            if (props.onFinish) {
-              props.onFinish();
+            if (onFinish) {
+              onFinish({ mode: isScheduleMode ? 'schedule' : 'now' });
             }
             return true;
           } catch (error) {
-            message.error(error?.message || '发布草稿失败！');
+            message.error(
+              error?.message || (isScheduleMode ? '设置定时发布失败！' : '发布草稿失败！'),
+            );
             return false;
           }
         }}
         layout="horizontal"
         labelCol={{ span: 6 }}
       >
+        <ProFormSelect
+          width="md"
+          name="publishMode"
+          id="publishMode"
+          label="发布方式"
+          allowClear={false}
+          options={[
+            { label: '立即发布', value: 'now' },
+            { label: '定时发布', value: 'schedule' },
+          ]}
+        />
+        <ProFormDependency name={['publishMode']}>
+          {({ publishMode }) =>
+            publishMode === 'schedule' ? (
+              <ProFormDateTimePicker
+                width="md"
+                name="scheduledAt"
+                id="scheduledAt"
+                label="定时发布时间"
+                placeholder="请选择发布时间"
+                rules={[{ required: true, message: '请选择定时发布时间' }]}
+                fieldProps={{
+                  showTime: true,
+                  format: 'YYYY-MM-DD HH:mm:ss',
+                }}
+              />
+            ) : null
+          }
+        </ProFormDependency>
         <ProFormSelect
           width="md"
           name="private"
@@ -109,7 +183,9 @@ export default function (props) {
           autocomplete="new-password"
           id="password"
           name="pc"
-          placeholder="请输入密码"
+          placeholder={
+            scheduledOptions?.hasPassword ? '已设置密码，留空则沿用原密码' : '请输入密码'
+          }
           dependencies={['private']}
           fieldProps={{
             autocomplete: 'new-password',

@@ -421,6 +421,12 @@ export async function publishDraft(id, body) {
     data: body,
   });
 }
+export async function scheduleDraft(id, body) {
+  return request(`/api/admin/draft/${id}/schedule`, {
+    method: 'POST',
+    data: body,
+  });
+}
 export async function createDonate(body) {
   return request(`/api/admin/meta/reward`, {
     method: 'POST',

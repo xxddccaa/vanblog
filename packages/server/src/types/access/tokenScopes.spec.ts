@@ -72,5 +72,11 @@ describe('tokenScopes', () => {
         ['content:write'],
       ),
     ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/draft/:id/schedule', ['content:write']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/draft/:id/schedule', ['content:read']),
+    ).toBe(false);
   });
 });

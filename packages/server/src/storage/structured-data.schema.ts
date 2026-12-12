@@ -209,6 +209,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         author TEXT,
         category TEXT,
         deleted BOOLEAN NOT NULL DEFAULT FALSE,
+        scheduled_at TIMESTAMPTZ,
+        scheduled_options JSONB,
+        schedule_error TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         source_record_id TEXT UNIQUE
@@ -391,6 +394,15 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
     `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS scopes JSONB`,
   );
   await store.query(
+    `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ`,
+  );
+  await store.query(
+    `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS scheduled_options JSONB`,
+  );
+  await store.query(
+    `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS schedule_error TEXT`,
+  );
+  await store.query(
     `UPDATE vanblog_articles SET categories = ARRAY[category]::text[] WHERE category IS NOT NULL AND category <> '' AND cardinality(categories) = 0`,
   );
   await store.query(`
@@ -470,6 +482,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_tags ON vanblog_drafts USING GIN (tags)',
+  );
+  await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_scheduled_due ON vanblog_drafts (scheduled_at ASC) WHERE deleted = FALSE AND scheduled_at IS NOT NULL',
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_custom_pages_name_lower ON vanblog_custom_pages (LOWER(name))',

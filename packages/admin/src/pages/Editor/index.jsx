@@ -434,9 +434,14 @@ export default function () {
                   title={currObj?.title}
                   key="publishModal1"
                   id={currObj?.id}
+                  draft={currObj}
                   trigger={<a key={'publishBtn' + currObj?.id}>发布草稿</a>}
-                  onFinish={() => {
-                    history.push(`/article`);
+                  onFinish={(result) => {
+                    if (result?.mode === 'schedule') {
+                      fetchData(true);
+                    } else {
+                      history.push(`/article`);
+                    }
                   }}
                 />
               ),
@@ -622,6 +627,11 @@ export default function () {
                   </Tag>
                 ))}
                 <Tags tags={currObj?.tags} />
+                {type == 'draft' && currObj?.scheduledAt ? (
+                  <Tag color={currObj?.scheduleError ? 'red' : 'purple'}>
+                    定时发布: {moment(currObj.scheduledAt).format('YYYY-MM-DD HH:mm')}
+                  </Tag>
+                ) : null}
               </>
             )}
             {type == 'document' && (

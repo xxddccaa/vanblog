@@ -1,10 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from 'src/storage/mongoose-compat';
 import { Model } from 'src/storage/mongoose-compat';
 import { CreateArticleDto } from 'src/types/article.dto';
 import {
   CreateDraftDto,
   PublishDraftDto,
+  ScheduleDraftDto,
   SearchDraftOption,
   UpdateDraftDto,
 } from 'src/types/draft.dto';
@@ -12,6 +13,7 @@ import { Draft, DraftDocument } from 'src/scheme/draft.schema';
 import { ArticleProvider } from '../article/article.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { escapeRegExp } from 'src/utils/escapeRegExp';
+import { hashPasswordCredential, isArgonPasswordHash } from 'src/utils/crypto';
 
 export type DraftView = 'admin' | 'public' | 'list';
 
@@ -29,6 +31,9 @@ export class DraftProvider {
     category: 1,
     updatedAt: 1,
     createdAt: 1,
+    scheduledAt: 1,
+    scheduledOptions: 1,
+    scheduleError: 1,
     author: 1,
     id: 1,
     _id: 0,
@@ -41,6 +46,9 @@ export class DraftProvider {
     category: 1,
     updatedAt: 1,
     createdAt: 1,
+    scheduledAt: 1,
+    scheduledOptions: 1,
+    scheduleError: 1,
     author: 1,
     id: 1,
     _id: 0,
@@ -52,6 +60,9 @@ export class DraftProvider {
     category: 1,
     updatedAt: 1,
     createdAt: 1,
+    scheduledAt: 1,
+    scheduledOptions: 1,
+    scheduleError: 1,
     author: 1,
     id: 1,
     _id: 0,
@@ -83,8 +94,98 @@ export class DraftProvider {
     return payload;
   }
 
+  private parseScheduledAtValue(value: string | Date | null | undefined): Date | null | undefined {
+    if (value === undefined) {
+      return undefined;
+    }
+    if (value === null || value === '') {
+      return null;
+    }
+    const parsed = value instanceof Date ? new Date(value.getTime()) : new Date(String(value).trim());
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException('Invalid scheduledAt timestamp');
+    }
+    return parsed;
+  }
+
+  private async normalizeScheduledOptions(
+    options: PublishDraftDto | Record<string, any> | null | undefined,
+    existingOptions?: Record<string, any> | null,
+  ): Promise<Record<string, any> | null | undefined> {
+    if (options === undefined) {
+      return undefined;
+    }
+    if (options === null) {
+      return null;
+    }
+
+    const next: Record<string, any> = {};
+    if (options.hidden !== undefined) {
+      next.hidden = Boolean(options.hidden);
+    }
+    if (options.private !== undefined) {
+      next.private = Boolean(options.private);
+    }
+    if (options.copyright !== undefined && String(options.copyright).trim()) {
+      next.copyright = String(options.copyright).trim();
+    }
+    if (options.top !== undefined && options.top !== null && String(options.top).trim() !== '') {
+      const topNum = Number(options.top);
+      if (Number.isFinite(topNum)) {
+        next.top = topNum;
+      }
+    }
+    if (options.pathname !== undefined) {
+      const trimmedPathname = String(options.pathname || '').trim();
+      if (trimmedPathname) {
+        if (/^\d+$/.test(trimmedPathname)) {
+          throw new BadRequestException(
+            'Custom pathname cannot be digits-only to avoid colliding with article IDs',
+          );
+        }
+        next.pathname = trimmedPathname;
+      }
+    }
+
+    const rawPassword = typeof options.password === 'string' ? options.password : '';
+    if (rawPassword) {
+      next.password = isArgonPasswordHash(rawPassword)
+        ? rawPassword
+        : await hashPasswordCredential(rawPassword);
+    } else if (next.private && existingOptions?.password) {
+      next.password = existingOptions.password;
+    }
+
+    return next;
+  }
+
+  private async normalizeDraftScheduleMutation(payload: Record<string, any>, existingDraft?: any) {
+    const nextPayload: Record<string, any> = { ...payload };
+    if (payload.scheduledAt !== undefined) {
+      const parsedScheduledAt = this.parseScheduledAtValue(payload.scheduledAt);
+      nextPayload.scheduledAt = parsedScheduledAt;
+      if (parsedScheduledAt === null) {
+        nextPayload.scheduledOptions = null;
+        nextPayload.scheduleError = null;
+      } else if (parsedScheduledAt instanceof Date) {
+        nextPayload.scheduleError = null;
+      }
+    }
+    if (payload.scheduledOptions !== undefined && nextPayload.scheduledAt !== null) {
+      nextPayload.scheduledOptions = await this.normalizeScheduledOptions(
+        payload.scheduledOptions,
+        existingDraft?.scheduledOptions,
+      );
+    }
+    return nextPayload;
+  }
+
   async create(createDraftDto: CreateDraftDto): Promise<Draft> {
-    const createdData = new this.draftModel(createDraftDto);
+    const normalizedPayload =
+      createDraftDto.scheduledAt !== undefined || createDraftDto.scheduledOptions !== undefined
+        ? await this.normalizeDraftScheduleMutation(createDraftDto as any)
+        : createDraftDto;
+    const createdData = new this.draftModel(normalizedPayload);
     const newId = await this.getNewId();
     createdData.id = newId;
     const saved = await createdData.save();
@@ -288,7 +389,13 @@ export class DraftProvider {
   async deleteById(id: number) {
     const result = await this.draftModel.updateOne(
       { id },
-      { deleted: true, updatedAt: new Date() },
+      {
+        deleted: true,
+        scheduledAt: null,
+        scheduledOptions: null,
+        scheduleError: null,
+        updatedAt: new Date(),
+      },
     );
     const latest = await this.draftModel.findOne({ id }).lean().exec();
     if (latest) {
@@ -298,15 +405,103 @@ export class DraftProvider {
   }
 
   async updateById(id: number, updateDraftDto: UpdateDraftDto) {
+    const needsExistingForSchedule =
+      updateDraftDto.scheduledAt !== undefined || updateDraftDto.scheduledOptions !== undefined;
+    const existingDraft = needsExistingForSchedule ? await this.findById(id) : null;
+    const normalizedDto = needsExistingForSchedule
+      ? await this.normalizeDraftScheduleMutation(updateDraftDto as any, existingDraft)
+      : updateDraftDto;
+
     const result = await this.draftModel.updateOne(
       { id },
-      { ...updateDraftDto, updatedAt: new Date() },
+      { ...normalizedDto, updatedAt: new Date() },
     );
     const latest = await this.draftModel.findOne({ id }).lean().exec();
     if (latest) {
       await this.structuredDataService.upsertDraft(latest);
     }
     return result;
+  }
+
+  async schedulePublish(id: number, dto: ScheduleDraftDto) {
+    const draft = await this.getById(id);
+    if (!draft) {
+      throw new NotFoundException(`Draft ${id} not found`);
+    }
+
+    const parsedScheduledAt = this.parseScheduledAtValue(dto?.scheduledAt ?? null);
+    if (parsedScheduledAt === null) {
+      await this.updateById(id, {
+        scheduledAt: null,
+        scheduledOptions: null,
+        scheduleError: null,
+      });
+      return await this.findById(id);
+    }
+    if (!parsedScheduledAt) {
+      throw new BadRequestException('scheduledAt is required');
+    }
+    if (!String(draft.category || '').trim()) {
+      throw new BadRequestException('Draft category is required before scheduling publish');
+    }
+
+    const { scheduledAt: _ignored, ...optionFields } = dto || ({} as ScheduleDraftDto);
+    const normalizedOptions = await this.normalizeScheduledOptions(
+      optionFields,
+      (draft as any).scheduledOptions,
+    );
+    if (normalizedOptions?.pathname) {
+      const existingArticle = await this.articleProvider?.getByPathName?.(
+        normalizedOptions.pathname,
+        'admin',
+      );
+      if (existingArticle) {
+        throw new BadRequestException(
+          `Custom pathname "${normalizedOptions.pathname}" is already used by another article`,
+        );
+      }
+    }
+
+    await this.updateById(id, {
+      scheduledAt: parsedScheduledAt,
+      scheduledOptions: normalizedOptions ?? null,
+      scheduleError: null,
+    });
+    return await this.findById(id);
+  }
+
+  async listDueScheduledDrafts(now: Date = new Date(), limit = 20): Promise<Draft[]> {
+    if (typeof this.structuredDataService?.listDueScheduledDrafts === 'function') {
+      const due = await this.structuredDataService.listDueScheduledDrafts(now, limit);
+      if (due.length || this.structuredDataService.isInitialized?.()) {
+        return due as any;
+      }
+    }
+    const drafts = await this.draftModel.find({ deleted: false }).exec();
+    const cutoff = now.getTime();
+    return drafts
+      .filter((draft: any) => {
+        if (!draft?.scheduledAt || draft?.scheduleError) {
+          return false;
+        }
+        const ts = new Date(draft.scheduledAt).getTime();
+        return Number.isFinite(ts) && ts <= cutoff;
+      })
+      .sort(
+        (a: any, b: any) =>
+          new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime() ||
+          Number(a.id) - Number(b.id),
+      )
+      .slice(0, limit);
+  }
+
+  async markScheduleError(id: number, errorMessage: string) {
+    const trimmed = String(errorMessage || 'Scheduled publish failed')
+      .trim()
+      .slice(0, 500);
+    return await this.updateById(id, {
+      scheduleError: trimmed || 'Scheduled publish failed',
+    });
   }
 
   async getNewId() {

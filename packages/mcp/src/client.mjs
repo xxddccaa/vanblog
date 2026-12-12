@@ -207,6 +207,16 @@ export class VanBlogClient {
     });
   }
 
+  scheduleDraft(id, payload = {}) {
+    return this.request(
+      'POST',
+      `/api/admin/draft/${encodeURIComponent(String(id))}/schedule`,
+      {
+        body: payload,
+      },
+    );
+  }
+
   listMoments(params = {}) {
     return this.request('GET', '/api/admin/moment', {
       query: {

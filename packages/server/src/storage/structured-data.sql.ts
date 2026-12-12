@@ -78,6 +78,9 @@ export function getDraftSelectSql() {
         author,
         category,
         deleted,
+        scheduled_at,
+        scheduled_options,
+        schedule_error,
         created_at,
         updated_at,
         source_record_id
@@ -95,6 +98,9 @@ export function getDraftSummarySelectSql() {
         author,
         category,
         deleted,
+        scheduled_at,
+        scheduled_options,
+        schedule_error,
         created_at,
         updated_at,
         source_record_id

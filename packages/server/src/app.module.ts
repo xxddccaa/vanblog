@@ -68,6 +68,7 @@ import { AccessGuard } from './provider/access/access.guard';
 import { CollaboratorController } from './controller/admin/collaborator/collaborator.controller';
 import { ISRController } from './controller/admin/isr/isr.controller';
 import { ISRTask } from './schedule/isr.task';
+import { ScheduledPublishTask } from './schedule/scheduled-publish.task';
 import { CustomPage, CustomPageSchema } from './scheme/customPage.schema';
 import { CustomPageProvider } from './provider/customPage/customPage.provider';
 import { CustomPageController } from './controller/admin/customPage/customPage.controller';
@@ -267,6 +268,7 @@ import {
     LoginGuard,
     AccessGuard,
     ISRTask,
+    ScheduledPublishTask,
     CustomPageProvider,
     RssProvider,
     MarkdownProvider,

@@ -74,6 +74,7 @@ test('MCP tools/list exposes curated safe blog tools and excludes destructive sy
   assert.ok(names.includes('get_article_revision'));
   assert.ok(names.includes('restore_article_revision'));
   assert.ok(names.includes('publish_draft'));
+  assert.ok(names.includes('schedule_draft'));
   assert.ok(names.includes('upload_image'));
   assert.ok(names.includes('moderate_comment'));
 
@@ -179,6 +180,17 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       return;
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/admin/draft/7/schedule') {
+      const body = JSON.parse(rawBody.toString('utf8'));
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { id: 7, scheduledAt: body.scheduledAt, scheduledOptions: { pathname: body.pathname } },
+        }),
+      );
+      return;
+    }
+
     res.statusCode = 403;
     res.end(JSON.stringify({ statusCode: 403, message: 'Forbidden resource' }));
   });
@@ -265,6 +277,15 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       method: 'tools/call',
       params: { name: 'restore_article_revision', arguments: { id: 42, revisionId: 7 } },
     });
+    send({
+      jsonrpc: '2.0',
+      id: 13,
+      method: 'tools/call',
+      params: {
+        name: 'schedule_draft',
+        arguments: { id: 7, scheduledAt: '2026-12-20T08:00:00.000Z', pathname: 'scheduled-mcp' },
+      },
+    });
 
     input.end();
     await server.waitForIdle();
@@ -276,7 +297,7 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       .split('\n')
       .map((line) => JSON.parse(line));
 
-    assert.equal(parsed.length, 12);
+    assert.equal(parsed.length, 13);
     assert.deepEqual(JSON.parse(parsed[0].result.content[0].text), {
       valid: true,
       name: 'mcp',
@@ -323,6 +344,11 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
     assert.deepEqual(JSON.parse(parsed[11].result.content[0].text), {
       article: { id: 42, content: 'old body' },
       restoredFromRevisionId: 7,
+    });
+    assert.deepEqual(JSON.parse(parsed[12].result.content[0].text), {
+      id: 7,
+      scheduledAt: '2026-12-20T08:00:00.000Z',
+      scheduledOptions: { pathname: 'scheduled-mcp' },
     });
   } finally {
     await mock.close();

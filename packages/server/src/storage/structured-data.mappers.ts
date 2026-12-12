@@ -178,6 +178,9 @@ export function mapDraftRow(row: any) {
     author: row.author || undefined,
     category: row.category || undefined,
     deleted: Boolean(row.deleted),
+    scheduledAt: row.scheduled_at || null,
+    scheduledOptions: row.scheduled_options || undefined,
+    scheduleError: row.schedule_error || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

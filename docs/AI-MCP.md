@@ -58,7 +58,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 
 ---
 
-## 4. 可用工具清单（18 个安全工具）
+## 4. 可用工具清单（22 个安全工具）
 
 | 分组 | 工具名 | 说明 | 所需 Token Scope |
 | --- | --- | --- | --- |
@@ -67,12 +67,16 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 | 文章管理 | `get_article` | 按数字 ID 或 `pathname` 获取单篇文章正文 | `content:read` |
 | 文章管理 | `create_article` | 一步创建并发布（或设为隐藏/加密）文章 | `content:write` |
 | 文章管理 | `update_article` | 按 ID 更新文章标题、分类、标签、正文或属性 | `content:write` |
+| 文章管理 | `list_article_revisions` | 按文章 ID 查看保存的历史版本快照列表 | `content:read` |
+| 文章管理 | `get_article_revision` | 获取指定历史版本的完整正文与属性 | `content:read` |
+| 文章管理 | `restore_article_revision` | 将文章回滚至指定历史版本（回滚前会自动保留当前快照） | `content:write` |
 | 文章管理 | `delete_article` | 按 ID 软删除指定文章 | `content:write` |
 | 草稿管理 | `list_drafts` | 分页检索未发布草稿列表 | `content:read` |
 | 草稿管理 | `get_draft` | 按 ID 获取单个草稿正文 | `content:read` |
-| 草稿管理 | `create_draft` | 保存新草稿（不触发前台公开发布） | `content:write` |
-| 草稿管理 | `update_draft` | 按 ID 更新草稿正文或元信息 | `content:write` |
+| 草稿管理 | `create_draft` | 保存新草稿（可选直接设定 `scheduledAt` 定时发布） | `content:write` |
+| 草稿管理 | `update_draft` | 按 ID 更新草稿正文、元信息或定时计划 | `content:write` |
 | 草稿管理 | `publish_draft` | 将已有草稿发布为正式文章 | `content:write` |
+| 草稿管理 | `schedule_draft` | 设置或取消（`scheduledAt: null`）草稿的定时自动发布计划 | `content:write` |
 | 动态管理 | `list_moments` | 分页获取动态列表 | `content:read` |
 | 动态管理 | `create_moment` | 发布一条短动态 | `content:write` |
 | 图床上传 | `upload_image` | 读取本地图片文件（支持 `.png/.jpg/.jpeg/.webp/.gif/.svg/.avif`）上传至图床 | `media:upload` |

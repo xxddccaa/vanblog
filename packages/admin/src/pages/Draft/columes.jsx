@@ -3,11 +3,12 @@ import ColumnsToolBar from '@/components/ColumnsToolBar';
 import PublishDraftModal from '@/components/PublishDraftModal';
 import UpdateModal from '@/components/UpdateModal';
 import { genActiveObj } from '@/services/van-blog/activeColTools';
-import { deleteDraft, getDraftById, getTags } from '@/services/van-blog/api';
+import { deleteDraft, getDraftById, getTags, scheduleDraft } from '@/services/van-blog/api';
 import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
-import { message, Modal, Tag } from 'antd';
+import { message, Modal, Space, Tag } from 'antd';
 import { SwapOutlined } from '@ant-design/icons';
 import { history } from '@umijs/max';
+import moment from 'moment';
 
 export const getColumns = (handleConvertToDocument) => [
   {
@@ -120,6 +121,33 @@ export const getColumns = (handleConvertToDocument) => [
     },
   },
   {
+    title: '定时发布',
+    dataIndex: 'scheduledAt',
+    key: 'scheduledAt',
+    hideInSearch: true,
+    width: 190,
+    render: (_, record) => {
+      if (record?.scheduleError) {
+        return (
+          <Space direction="vertical" size={2}>
+            {record?.scheduledAt ? (
+              <Tag color="warning">{moment(record.scheduledAt).format('YYYY-MM-DD HH:mm')}</Tag>
+            ) : null}
+            <Tag color="error" title={record.scheduleError}>
+              定时失败
+            </Tag>
+          </Space>
+        );
+      }
+      if (record?.scheduledAt) {
+        return (
+          <Tag color="processing">{moment(record.scheduledAt).format('YYYY-MM-DD HH:mm')}</Tag>
+        );
+      }
+      return '-';
+    },
+  },
+  {
     title: '操作',
     valueType: 'option',
     key: 'option',
@@ -141,6 +169,7 @@ export const getColumns = (handleConvertToDocument) => [
               key="publishRecord1213"
               title={record.title}
               id={record.id}
+              draft={record}
               action={action}
               trigger={<a key="publishRecord123">发布</a>}
             />,
@@ -155,6 +184,29 @@ export const getColumns = (handleConvertToDocument) => [
                 action?.reload();
               }}
             />,
+            ...(record?.scheduledAt
+              ? [
+                  <a
+                    key={'cancelSchedule' + record.id}
+                    onClick={() => {
+                      Modal.confirm({
+                        title: `确定取消 "${record.title}" 的定时发布吗？`,
+                        onOk: async () => {
+                          const res = await scheduleDraft(record.id, { scheduledAt: null });
+                          if (res?.statusCode !== 200) {
+                            message.error(res?.message || '取消定时发布失败！');
+                            return;
+                          }
+                          message.success('已取消定时发布！');
+                          action?.reload();
+                        },
+                      });
+                    }}
+                  >
+                    取消定时
+                  </a>,
+                ]
+              : []),
             <a
               key={'convertToDocument' + record.id}
               onClick={() => {
@@ -205,7 +257,15 @@ export const columns = getColumns(() => {
   console.warn('handleConvertToDocument function not provided');
 });
 
-export const draftKeys = ['category', 'id', 'option', 'showTime', 'tags', 'title'];
+export const draftKeys = [
+  'category',
+  'id',
+  'option',
+  'scheduledAt',
+  'showTime',
+  'tags',
+  'title',
+];
 export const draftKeysSmall = ['category', 'id', 'option', 'title'];
 
 export const draftKeysObj = genActiveObj(draftKeys, draftKeys);

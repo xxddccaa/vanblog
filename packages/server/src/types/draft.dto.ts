@@ -1,5 +1,16 @@
 import { SortOrder } from './sort';
 
+export class PublishDraftDto {
+  hidden?: boolean;
+  pathname?: string;
+  private?: boolean;
+  password?: string;
+  copyright?: string;
+  top?: number;
+}
+export class ScheduleDraftDto extends PublishDraftDto {
+  scheduledAt: string | Date | null;
+}
 export class CreateDraftDto {
   title: string;
   content?: string;
@@ -7,6 +18,8 @@ export class CreateDraftDto {
   category: string;
   author?: string;
   draft?: string;
+  scheduledAt?: string | Date | null;
+  scheduledOptions?: PublishDraftDto | null;
 }
 export class UpdateDraftDto {
   title?: string;
@@ -16,13 +29,9 @@ export class UpdateDraftDto {
   deleted?: boolean;
   author?: string;
   draft?: string;
-}
-export class PublishDraftDto {
-  hidden?: boolean;
-  pathname?: string;
-  private?: boolean;
-  password?: string;
-  copyright?: string;
+  scheduledAt?: string | Date | null;
+  scheduledOptions?: PublishDraftDto | null;
+  scheduleError?: string | null;
 }
 export class SearchDraftOption {
   page: number;

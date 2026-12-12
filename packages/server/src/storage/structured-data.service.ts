@@ -1368,12 +1368,17 @@ export class StructuredDataService implements OnModuleInit {
       return;
     }
     await this.ensureSequenceAtLeast('vanblog_drafts_id_seq', draft.id);
+    const scheduledAtValue = draft.scheduledAt ? asDate(draft.scheduledAt) : null;
+    const scheduledOptionsValue = draft.scheduledOptions
+      ? JSON.stringify(draft.scheduledOptions)
+      : null;
     await this.store.query(
       `
         INSERT INTO vanblog_drafts (
           id, title, content, tags, author, category, deleted,
+          scheduled_at, scheduled_options, schedule_error,
           created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9,$10)
+        ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           content = EXCLUDED.content,
@@ -1381,6 +1386,9 @@ export class StructuredDataService implements OnModuleInit {
           author = EXCLUDED.author,
           category = EXCLUDED.category,
           deleted = EXCLUDED.deleted,
+          scheduled_at = EXCLUDED.scheduled_at,
+          scheduled_options = EXCLUDED.scheduled_options,
+          schedule_error = EXCLUDED.schedule_error,
           created_at = EXCLUDED.created_at,
           updated_at = EXCLUDED.updated_at,
           source_record_id = EXCLUDED.source_record_id
@@ -1393,6 +1401,9 @@ export class StructuredDataService implements OnModuleInit {
         draft.author || null,
         draft.category || null,
         Boolean(draft.deleted),
+        scheduledAtValue,
+        scheduledOptionsValue,
+        draft.scheduleError || null,
         asDate(draft.createdAt),
         asDate(draft.updatedAt),
         draft._id || null,
@@ -3376,6 +3387,24 @@ export class StructuredDataService implements OnModuleInit {
         ${includeDeleted ? '' : 'WHERE deleted = FALSE'}
         ORDER BY created_at DESC, id DESC
       `,
+    );
+    return result.rows.map((row) => mapDraftRow(row)).filter(Boolean);
+  }
+
+  async listDueScheduledDrafts(now: Date = new Date(), limit = 20) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 20)));
+    const result = await this.store.query(
+      `
+        SELECT *
+        FROM vanblog_drafts
+        WHERE deleted = FALSE
+          AND scheduled_at IS NOT NULL
+          AND scheduled_at <= $1
+          AND (schedule_error IS NULL OR schedule_error = '')
+        ORDER BY scheduled_at ASC, id ASC
+        LIMIT $2
+      `,
+      [asDate(now), safeLimit],
     );
     return result.rows.map((row) => mapDraftRow(row)).filter(Boolean);
   }

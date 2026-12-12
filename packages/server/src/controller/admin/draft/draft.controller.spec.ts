@@ -133,4 +133,49 @@ describe('DraftController', () => {
       expect.objectContaining({ id: 81 }),
     );
   });
+
+  it('schedules a draft and strips hashed password from response payload', async () => {
+    const { controller, draftProvider } = createController({
+      draftProvider: {
+        schedulePublish: jest.fn().mockResolvedValue({
+          id: 80,
+          title: 'draft title',
+          scheduledAt: '2026-12-20T08:00:00.000Z',
+          scheduledOptions: {
+            pathname: 'future-post',
+            private: true,
+            password: 'hashed-password-value',
+          },
+        }),
+      },
+    });
+
+    const result = await controller.schedulePublish(
+      '80' as any,
+      {
+        scheduledAt: '2026-12-20T08:00:00.000Z',
+        pathname: 'future-post',
+        private: true,
+        password: 'plain',
+      } as any,
+    );
+
+    expect(draftProvider.schedulePublish).toHaveBeenCalledWith(
+      80,
+      expect.objectContaining({ pathname: 'future-post' }),
+    );
+    expect(result).toEqual({
+      statusCode: 200,
+      data: {
+        id: 80,
+        title: 'draft title',
+        scheduledAt: '2026-12-20T08:00:00.000Z',
+        scheduledOptions: {
+          pathname: 'future-post',
+          private: true,
+          hasPassword: true,
+        },
+      },
+    });
+  });
 });

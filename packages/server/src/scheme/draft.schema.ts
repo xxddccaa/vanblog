@@ -26,6 +26,15 @@ export class Draft extends Document {
   @Prop({ default: false, index: true })
   deleted: boolean;
 
+  @Prop({ index: true })
+  scheduledAt?: Date | null;
+
+  @Prop({ type: Object })
+  scheduledOptions?: Record<string, any> | null;
+
+  @Prop()
+  scheduleError?: string | null;
+
   @Prop({
     index: true,
     default: () => {

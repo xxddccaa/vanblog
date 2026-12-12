@@ -178,7 +178,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'create_draft',
-    description: 'Save a new draft without publishing it to the public site.',
+    description: 'Save a new draft without publishing it to the public site (optionally schedule publish).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -186,6 +186,22 @@ export const TOOL_DEFINITIONS = [
         category: { type: 'string' },
         content: { type: 'string', default: '' },
         tags: { type: 'array', items: { type: 'string' } },
+        scheduledAt: {
+          type: ['string', 'null'],
+          description: 'Optional ISO-8601 timestamp to schedule automatic publication',
+        },
+        scheduledOptions: {
+          type: ['object', 'null'],
+          properties: {
+            pathname: { type: 'string' },
+            hidden: { type: 'boolean' },
+            private: { type: 'boolean' },
+            password: { type: 'string' },
+            copyright: { type: 'string' },
+            top: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
       },
       required: ['title', 'category'],
       additionalProperties: false,
@@ -202,6 +218,22 @@ export const TOOL_DEFINITIONS = [
         category: { type: 'string' },
         content: { type: 'string' },
         tags: { type: 'array', items: { type: 'string' } },
+        scheduledAt: {
+          type: ['string', 'null'],
+          description: 'Optional ISO-8601 timestamp to set or clear (null) scheduled publish',
+        },
+        scheduledOptions: {
+          type: ['object', 'null'],
+          properties: {
+            pathname: { type: 'string' },
+            hidden: { type: 'boolean' },
+            private: { type: 'boolean' },
+            password: { type: 'string' },
+            copyright: { type: 'string' },
+            top: { type: 'number' },
+          },
+          additionalProperties: false,
+        },
       },
       required: ['id'],
       additionalProperties: false,
@@ -219,8 +251,31 @@ export const TOOL_DEFINITIONS = [
         private: { type: 'boolean', default: false },
         password: { type: 'string' },
         copyright: { type: 'string' },
+        top: { type: 'number' },
       },
       required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'schedule_draft',
+    description: 'Schedule a draft for automatic future publishing (pass scheduledAt: null to cancel).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+        scheduledAt: {
+          type: ['string', 'null'],
+          description: 'ISO-8601 publish timestamp, or null to cancel scheduling',
+        },
+        pathname: { type: 'string' },
+        hidden: { type: 'boolean' },
+        private: { type: 'boolean' },
+        password: { type: 'string' },
+        copyright: { type: 'string' },
+        top: { type: 'number' },
+      },
+      required: ['id', 'scheduledAt'],
       additionalProperties: false,
     },
   },
@@ -376,6 +431,11 @@ export async function executeTool(client, name, args = {}) {
       const id = requirePositiveInt(args.id, 'id');
       const { id: _ignored, ...payload } = args;
       return client.publishDraft(id, payload);
+    }
+    case 'schedule_draft': {
+      const id = requirePositiveInt(args.id, 'id');
+      const { id: _ignored, ...payload } = args;
+      return client.scheduleDraft(id, payload);
     }
     case 'list_moments':
       return client.listMoments(args);

@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { DraftProvider } from './draft.provider';
 
 describe('DraftProvider', () => {
@@ -80,5 +81,70 @@ describe('DraftProvider', () => {
     );
     expect(provider.deleteById).toHaveBeenCalledWith(21);
     expect(result).toEqual({ id: 22, title: 'Published draft' });
+  });
+
+  it('schedules a draft publish with hashed password, validates pathname/date, and cancels cleanly', async () => {
+    const updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
+    const latestDraft = {
+      id: 35,
+      title: 'Draft To Schedule',
+      category: 'Engineering',
+      scheduledAt: new Date('2026-12-20T08:00:00.000Z'),
+      scheduledOptions: { pathname: 'future-post', private: true, password: 'hashed-pw' },
+      scheduleError: null,
+    };
+    const draftModel = {
+      updateOne,
+      findOne: jest.fn().mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(latestDraft),
+        }),
+      }),
+    };
+    const articleProvider = {
+      getByPathName: jest.fn().mockResolvedValue(null),
+    };
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getDraftById: jest.fn().mockResolvedValue({
+        id: 35,
+        title: 'Draft To Schedule',
+        category: 'Engineering',
+      }),
+      upsertDraft: jest.fn().mockResolvedValue(undefined),
+    };
+
+    const provider = new DraftProvider(
+      draftModel as any,
+      articleProvider as any,
+      structuredDataService as any,
+    );
+
+    await expect(
+      provider.schedulePublish(35, { scheduledAt: 'not-a-date' } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    await provider.schedulePublish(35, {
+      scheduledAt: '2026-12-20T08:00:00.000Z',
+      pathname: 'future-post',
+      private: true,
+      password: 'plain-secret-password',
+      hidden: false,
+      top: 5,
+    });
+
+    const updateArgs = updateOne.mock.calls[0][1];
+    expect(updateArgs.scheduledAt).toEqual(new Date('2026-12-20T08:00:00.000Z'));
+    expect(updateArgs.scheduledOptions.pathname).toBe('future-post');
+    expect(updateArgs.scheduledOptions.top).toBe(5);
+    expect(updateArgs.scheduledOptions.password).toBeDefined();
+    expect(updateArgs.scheduledOptions.password).not.toBe('plain-secret-password');
+    expect(updateArgs.scheduleError).toBeNull();
+
+    await provider.schedulePublish(35, { scheduledAt: null });
+    const cancelArgs = updateOne.mock.calls[1][1];
+    expect(cancelArgs.scheduledAt).toBeNull();
+    expect(cancelArgs.scheduledOptions).toBeNull();
+    expect(cancelArgs.scheduleError).toBeNull();
   });
 });

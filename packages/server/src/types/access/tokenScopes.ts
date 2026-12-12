@@ -166,6 +166,7 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'put-/api/admin/draft/:id',
     'delete-/api/admin/draft/:id',
     'post-/api/admin/draft/publish',
+    'post-/api/admin/draft/:id/schedule',
     'post-/api/admin/draft/:id/convert-to-document',
     'post-/api/admin/moment',
     'put-/api/admin/moment/:id',
