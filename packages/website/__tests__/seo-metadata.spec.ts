@@ -1,0 +1,208 @@
+import { describe, expect, it } from "vitest";
+import type { PublicMetaProp } from "../api/getAllData";
+import type { Article } from "../types/article";
+import {
+  buildArticleJsonLd,
+  buildNamedPageMetadata,
+  buildPostMetadata,
+  buildSiteMetadata,
+  buildWebsiteJsonLd,
+  extractFirstPublicImage,
+  safeDecodeRouteParam,
+  serializeJsonLd,
+  stripMarkdownToPlainText,
+} from "../utils/seoMetadata";
+
+const createPublicMeta = (
+  overrides: Partial<PublicMetaProp["meta"]["siteInfo"]> = {},
+): PublicMetaProp => ({
+  version: "2.1.2",
+  rssEnabled: false,
+  tags: ["typescript", "nextjs"],
+  totalArticles: 12,
+  totalWordCount: 8400,
+  menus: [],
+  meta: {
+    links: [],
+    socials: [],
+    rewards: [],
+    categories: ["Engineering"],
+    about: { updatedAt: "2026-01-01T00:00:00.000Z", content: "About" },
+    siteInfo: {
+      author: "Alice",
+      authorDesc: "Systems writer",
+      authorLogo: "/logo.svg",
+      siteLogo: "/logo.svg",
+      favicon: "",
+      siteName: "Acme Notes",
+      siteDesc: "Engineering notes on distributed systems",
+      copyrightAggreement: "BY-NC-SA",
+      beianNumber: "",
+      beianUrl: "",
+      gaBeianNumber: "",
+      gaBeianUrl: "",
+      gaBeianLogoUrl: "",
+      payAliPay: "",
+      payWechat: "",
+      since: "2024-01-01T00:00:00.000Z",
+      baseUrl: "https://blog.example.com/",
+      enableComment: "true",
+      showDonateInfo: "true",
+      showFriends: "true",
+      showAdminButton: "true",
+      defaultTheme: "dark",
+      enableCustomizing: "true",
+      showCopyRight: "true",
+      showDonateButton: "true",
+      showRSS: "false",
+      openArticleLinksInNewWindow: "false",
+      showExpirationReminder: "true",
+      showEditButton: "true",
+      privateSite: "false",
+      ...overrides,
+    },
+  },
+});
+
+const createArticle = (overrides: Partial<Article> = {}): Article => ({
+  id: 42,
+  pathname: "ssr-metadata-guide",
+  title: "SSR Metadata Guide",
+  category: "Engineering",
+  categories: ["Engineering"],
+  tags: ["nextjs", "seo"],
+  createdAt: "2026-05-01T10:00:00.000Z",
+  updatedAt: "2026-05-02T12:00:00.000Z",
+  private: false,
+  author: "Alice",
+  content: [
+    "# Heading One",
+    "",
+    "Here is `inlineCode()` and a [link text](https://example.org).",
+    "",
+    "![Cover](https://cdn.example.com/cover.png)",
+    "",
+    "```ts",
+    "const secretInCode = 'ignore';",
+    "```",
+  ].join("\n"),
+  ...overrides,
+});
+
+describe("seoMetadata helpers", () => {
+  it("builds default site metadata with favicon fallback, canonical URL, OpenGraph, Twitter, and WebSite JSON-LD", () => {
+    const publicMeta = createPublicMeta();
+    const metadata = buildSiteMetadata(publicMeta, { pathname: "/" });
+
+    expect(metadata.metadataBase?.toString()).toBe("https://blog.example.com/");
+    expect(metadata.title).toBe("Acme Notes");
+    expect(metadata.description).toBe("Engineering notes on distributed systems");
+    expect(metadata.icons).toEqual({
+      icon: "/favicon.ico",
+      shortcut: "/favicon.ico",
+    });
+    expect(metadata.alternates?.canonical).toBe("https://blog.example.com/");
+    expect(metadata.robots).toEqual({ index: true, follow: true });
+    expect(metadata.openGraph).toMatchObject({
+      type: "website",
+      siteName: "Acme Notes",
+      title: "Acme Notes",
+      url: "https://blog.example.com/",
+      images: [{ url: "https://blog.example.com/logo.svg" }],
+    });
+    expect(metadata.twitter).toMatchObject({
+      card: "summary_large_image",
+      title: "Acme Notes",
+      images: ["https://blog.example.com/logo.svg"],
+    });
+
+    const jsonLd = buildWebsiteJsonLd(publicMeta);
+    expect(jsonLd).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: "Acme Notes",
+      url: "https://blog.example.com",
+    });
+  });
+
+  it("extracts excerpt, first public image, article OG tags, and escapes JSON-LD safely", () => {
+    const publicMeta = createPublicMeta();
+    const article = createArticle({ title: "Using </script> safely" });
+
+    expect(extractFirstPublicImage("![data](data:image/png;base64,aaa) ![ok](/static/a.webp)")).toBe(
+      "/static/a.webp",
+    );
+    expect(stripMarkdownToPlainText("## Intro\n\nHello **world** `code` [docs](https://a.test)")).toBe(
+      "Intro Hello world code docs",
+    );
+
+    const metadata = buildPostMetadata(publicMeta, article);
+    expect(metadata.title).toBe("Using </script> safely - Acme Notes");
+    expect(metadata.description).toContain("Heading One Here is inlineCode() and a link text.");
+    expect(metadata.description).not.toContain("secretInCode");
+    expect(metadata.alternates?.canonical).toBe(
+      "https://blog.example.com/post/ssr-metadata-guide",
+    );
+    expect(metadata.openGraph).toMatchObject({
+      type: "article",
+      url: "https://blog.example.com/post/ssr-metadata-guide",
+      publishedTime: "2026-05-01T10:00:00.000Z",
+      modifiedTime: "2026-05-02T12:00:00.000Z",
+      authors: ["Alice"],
+      tags: ["nextjs", "seo"],
+      images: [{ url: "https://cdn.example.com/cover.png" }],
+    });
+
+    const articleJsonLd = buildArticleJsonLd(publicMeta, article);
+    expect(articleJsonLd).toMatchObject({
+      "@type": "BlogPosting",
+      headline: "Using </script> safely",
+      image: ["https://cdn.example.com/cover.png"],
+    });
+    expect(serializeJsonLd(articleJsonLd!)).not.toContain("</script>");
+    expect(serializeJsonLd(articleJsonLd!)).toContain("\\u003c/script>");
+  });
+
+  it("does not leak private article body text, inline images, or JSON-LD", () => {
+    const publicMeta = createPublicMeta();
+    const privateArticle = createArticle({
+      private: true,
+      content: "TOP SECRET CONTENT ![leak](https://evil.example.com/secret.png)",
+    });
+
+    const metadata = buildPostMetadata(publicMeta, privateArticle);
+    expect(metadata.description).toBe("Engineering notes on distributed systems");
+    expect(metadata.openGraph?.images).toEqual([{ url: "https://blog.example.com/logo.svg" }]);
+    expect(metadata.robots).toEqual({ index: true, follow: true });
+    expect(buildArticleJsonLd(publicMeta, privateArticle)).toBeNull();
+  });
+
+  it("disables indexing and JSON-LD in privateSite mode", () => {
+    const privateMeta = createPublicMeta({ privateSite: "true" });
+    const article = createArticle({
+      content: "Private site body ![img](https://cdn.example.com/x.png)",
+    });
+
+    const siteMetadata = buildSiteMetadata(privateMeta, { pathname: "/" });
+    expect(siteMetadata.robots).toEqual({ index: false, follow: false });
+
+    const postMetadata = buildPostMetadata(privateMeta, article);
+    expect(postMetadata.robots).toEqual({ index: false, follow: false });
+    expect(postMetadata.description).toBe("Engineering notes on distributed systems");
+    expect(postMetadata.openGraph?.images).toEqual([{ url: "https://blog.example.com/logo.svg" }]);
+    expect(buildWebsiteJsonLd(privateMeta)).toBeNull();
+    expect(buildArticleJsonLd(privateMeta, article)).toBeNull();
+  });
+
+  it("builds named route metadata and safely decodes malformed route params", () => {
+    const publicMeta = createPublicMeta();
+    expect(safeDecodeRouteParam("%E7%B3%BB%E7%BB%9F")).toBe("系统");
+    expect(safeDecodeRouteParam("%zz")).toBe("%zz");
+
+    const metadata = buildNamedPageMetadata(publicMeta, "系统 - 分类", "/category/%E7%B3%BB%E7%BB%9F");
+    expect(metadata.title).toBe("系统 - 分类 - Acme Notes");
+    expect(metadata.alternates?.canonical).toBe(
+      "https://blog.example.com/category/%E7%B3%BB%E7%BB%9F",
+    );
+  });
+});

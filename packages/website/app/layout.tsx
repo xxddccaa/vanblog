@@ -17,9 +17,12 @@ import {
   normalizeThemePreference,
 } from '../utils/themeBoot';
 import MarkdownThemeResources from '../components/Layout/MarkdownThemeResources';
+import { buildSiteMetadata } from '../utils/seoMetadata';
 
-export const metadata: Metadata = {
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const publicMeta = await getPublicMeta();
+  return buildSiteMetadata(publicMeta);
+}
 
 export const dynamic = 'force-dynamic';
 

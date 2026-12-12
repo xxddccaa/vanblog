@@ -1,11 +1,28 @@
+import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { cache } from 'react';
+import { notFound } from 'next/navigation';
 import PostPage from '../../../../page-components/post/[id]';
+import { getPublicMeta } from '../../../../api/getAllData';
 import { getArticlesByOption } from '../../../../api/getArticles';
 import { getArticlePath } from '../../../../utils/getArticlePath';
 import { getPostPagesProps } from '../../../../utils/getPageProps';
 import { renderMarkdownToHtml } from '../../../../utils/renderMarkdown';
-import { notFound } from 'next/navigation';
+import {
+  buildArticleJsonLd,
+  buildPostMetadata,
+  serializeJsonLd,
+} from '../../../../utils/seoMetadata';
 
 export const dynamicParams = true;
+
+const loadPostRouteData = cache(async (id: string) => {
+  const [publicMeta, props] = await Promise.all([
+    getPublicMeta(),
+    getPostPagesProps(id),
+  ]);
+  return { publicMeta, props };
+});
 
 export async function generateStaticParams() {
   const data = await getArticlesByOption({
@@ -17,19 +34,44 @@ export async function generateStaticParams() {
   return data.articles.map((article) => ({ id: String(getArticlePath(article)) }));
 }
 
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const resolvedParams = await params;
+  const { publicMeta, props } = await loadPostRouteData(resolvedParams.id);
+  return buildPostMetadata(publicMeta, props.article);
+}
+
 export default async function PostRoute({ params }: { params: Promise<{ id: string }> }) {
   const resolvedParams = await params;
-  const props = await getPostPagesProps(resolvedParams.id);
+  const [{ publicMeta, props }, requestHeaders] = await Promise.all([
+    loadPostRouteData(resolvedParams.id),
+    headers(),
+  ]);
   if (!props.article) {
     notFound();
   }
+  const jsonLd = buildArticleJsonLd(publicMeta, props.article);
+  const nonce = requestHeaders.get('x-nonce') || '';
   return (
-    <PostPage
-      {...props}
-      initialRenderedHtml={renderMarkdownToHtml(
-        props.article.content.replace('<!-- more -->', ''),
-        props.layoutProps.codeMaxLines,
-      )}
-    />
+    <>
+      {jsonLd ? (
+        <script
+          type="application/ld+json"
+          nonce={nonce || undefined}
+          suppressHydrationWarning
+          dangerouslySetInnerHTML={{ __html: serializeJsonLd(jsonLd) }}
+        />
+      ) : null}
+      <PostPage
+        {...props}
+        initialRenderedHtml={renderMarkdownToHtml(
+          props.article.content.replace('<!-- more -->', ''),
+          props.layoutProps.codeMaxLines,
+        )}
+      />
+    </>
   );
 }
