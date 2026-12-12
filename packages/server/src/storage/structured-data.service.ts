@@ -379,12 +379,17 @@ export class StructuredDataService implements OnModuleInit {
       if (draftId === null) {
         continue;
       }
+      const scheduledAtValue = draft.scheduledAt ? asDate(draft.scheduledAt) : null;
+      const scheduledOptionsValue = draft.scheduledOptions
+        ? JSON.stringify(draft.scheduledOptions)
+        : null;
       await this.store.query(
         `
           INSERT INTO vanblog_drafts (
             id, title, content, tags, author, category, deleted,
+            scheduled_at, scheduled_options, schedule_error,
             created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9,$10)
+          ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
         `,
         [
           draftId,
@@ -394,6 +399,9 @@ export class StructuredDataService implements OnModuleInit {
           draft.author || null,
           draft.category || null,
           Boolean(draft.deleted),
+          scheduledAtValue,
+          scheduledOptionsValue,
+          draft.scheduleError || null,
           asDate(draft.createdAt),
           asDate(draft.updatedAt),
           draft._id || null,

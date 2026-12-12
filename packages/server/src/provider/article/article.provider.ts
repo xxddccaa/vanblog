@@ -1952,6 +1952,20 @@ export class ArticleProvider {
     }
 
     const categories = this.normalizeCategoryList(revision);
+    if (Boolean(revision.private) && !String(currentArticle.password || '').trim()) {
+      const categoryDocs =
+        (await this.structuredDataService?.getCategoriesByNames?.(categories)) || [];
+      const hasCategoryPassword = categoryDocs.some(
+        (category: any) =>
+          Boolean(category?.private) && Boolean(String(category?.password || '').trim()),
+      );
+      if (!hasCategoryPassword) {
+        throw new BadRequestException(
+          'Cannot restore a private revision because no active article or category password is set; configure a password first',
+        );
+      }
+    }
+
     const restoredPayload: UpdateArticleDto = {
       title: revision.title,
       content: revision.content || '',

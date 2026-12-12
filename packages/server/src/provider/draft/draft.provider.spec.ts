@@ -147,4 +147,63 @@ describe('DraftProvider', () => {
     expect(cancelArgs.scheduledOptions).toBeNull();
     expect(cancelArgs.scheduleError).toBeNull();
   });
+
+  it('merges existing scheduledOptions on time-only reschedule and clears explicit empty overrides', async () => {
+    const updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
+    const existingScheduledDraft = {
+      id: 36,
+      title: 'Existing Scheduled Draft',
+      category: 'Engineering',
+      scheduledAt: new Date('2026-12-20T08:00:00.000Z'),
+      scheduledOptions: {
+        pathname: 'kept-slug',
+        private: true,
+        password: '$argon2id$v=19$m=65536,t=3,p=1$fakeSaltValueHere$fakeDigestValueHere',
+        hidden: true,
+        copyright: 'CC-BY',
+        top: 9,
+        hasPassword: true,
+      },
+    };
+    const draftModel = {
+      updateOne,
+      findOne: jest.fn().mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(existingScheduledDraft),
+        }),
+      }),
+    };
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getDraftById: jest.fn().mockResolvedValue(existingScheduledDraft),
+      upsertDraft: jest.fn().mockResolvedValue(undefined),
+    };
+    const provider = new DraftProvider(
+      draftModel as any,
+      { getByPathName: jest.fn().mockResolvedValue(null) } as any,
+      structuredDataService as any,
+    );
+
+    await provider.schedulePublish(36, { scheduledAt: '2026-12-21T09:00:00.000Z' });
+    const timeOnlyOptions = updateOne.mock.calls[0][1].scheduledOptions;
+    expect(timeOnlyOptions).toEqual({
+      pathname: 'kept-slug',
+      private: true,
+      password: '$argon2id$v=19$m=65536,t=3,p=1$fakeSaltValueHere$fakeDigestValueHere',
+      hidden: true,
+      copyright: 'CC-BY',
+      top: 9,
+    });
+    expect(timeOnlyOptions).not.toHaveProperty('hasPassword');
+
+    await provider.schedulePublish(36, {
+      scheduledAt: '2026-12-22T09:00:00.000Z',
+      private: false,
+      pathname: '',
+    });
+    const clearedOptions = updateOne.mock.calls[1][1].scheduledOptions;
+    expect(clearedOptions.private).toBe(false);
+    expect(clearedOptions).not.toHaveProperty('password');
+    expect(clearedOptions).not.toHaveProperty('pathname');
+  });
 });

@@ -551,4 +551,60 @@ describe('StructuredDataService', () => {
     expect(countSql).not.toContain('a.created_at >=');
     expect(countParams).toEqual([2024, 2]);
   });
+
+  it('keeps vanblog_article_revisions detached from cascading article truncates and drops legacy FK', async () => {
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await service.ensureSchema();
+
+    const queries = store.query.mock.calls.map(([sql]) => String(sql));
+    const createRevisionsSql = queries.find((sql) =>
+      sql.includes('CREATE TABLE IF NOT EXISTS vanblog_article_revisions'),
+    );
+    expect(createRevisionsSql).toBeDefined();
+    expect(createRevisionsSql).not.toMatch(/REFERENCES\s+vanblog_articles/i);
+    expect(queries.join('\n')).toContain(
+      'ALTER TABLE vanblog_article_revisions DROP CONSTRAINT IF EXISTS vanblog_article_revisions_article_id_fkey',
+    );
+  });
+
+  it('preserves scheduled_at, scheduled_options, and schedule_error when rebuilding drafts', async () => {
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await (service as any).replaceDrafts([
+      {
+        id: 14,
+        title: 'Scheduled rebuild draft',
+        content: 'Body',
+        tags: ['sched'],
+        category: 'Engineering',
+        deleted: false,
+        scheduledAt: '2026-12-25T10:00:00.000Z',
+        scheduledOptions: { pathname: 'christmas-post', hidden: true, private: false },
+        scheduleError: 'previous collision',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z',
+      },
+    ]);
+
+    const insertCall = store.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO vanblog_drafts'),
+    );
+    expect(insertCall).toBeDefined();
+    expect(String(insertCall![0])).toContain('scheduled_at, scheduled_options, schedule_error');
+    expect(insertCall![1]).toEqual(
+      expect.arrayContaining([
+        14,
+        '2026-12-25T10:00:00.000Z',
+        JSON.stringify({ pathname: 'christmas-post', hidden: true, private: false }),
+        'previous collision',
+      ]),
+    );
+  });
 });

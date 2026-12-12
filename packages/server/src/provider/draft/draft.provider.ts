@@ -120,19 +120,59 @@ export class DraftProvider {
     }
 
     const next: Record<string, any> = {};
+    if (existingOptions && typeof existingOptions === 'object') {
+      if (existingOptions.hidden !== undefined) {
+        next.hidden = Boolean(existingOptions.hidden);
+      }
+      if (existingOptions.private !== undefined) {
+        next.private = Boolean(existingOptions.private);
+      }
+      if (existingOptions.copyright !== undefined && String(existingOptions.copyright).trim()) {
+        next.copyright = String(existingOptions.copyright).trim();
+      }
+      if (
+        existingOptions.top !== undefined &&
+        existingOptions.top !== null &&
+        String(existingOptions.top).trim() !== ''
+      ) {
+        const existingTop = Number(existingOptions.top);
+        if (Number.isFinite(existingTop)) {
+          next.top = existingTop;
+        }
+      }
+      if (existingOptions.pathname !== undefined && String(existingOptions.pathname).trim()) {
+        next.pathname = String(existingOptions.pathname).trim();
+      }
+      if (typeof existingOptions.password === 'string' && existingOptions.password) {
+        next.password = existingOptions.password;
+      }
+    }
+
     if (options.hidden !== undefined) {
       next.hidden = Boolean(options.hidden);
     }
     if (options.private !== undefined) {
       next.private = Boolean(options.private);
+      if (!next.private) {
+        delete next.password;
+      }
     }
-    if (options.copyright !== undefined && String(options.copyright).trim()) {
-      next.copyright = String(options.copyright).trim();
+    if (options.copyright !== undefined) {
+      const trimmedCopyright = String(options.copyright || '').trim();
+      if (trimmedCopyright) {
+        next.copyright = trimmedCopyright;
+      } else {
+        delete next.copyright;
+      }
     }
-    if (options.top !== undefined && options.top !== null && String(options.top).trim() !== '') {
-      const topNum = Number(options.top);
-      if (Number.isFinite(topNum)) {
-        next.top = topNum;
+    if (options.top !== undefined) {
+      if (options.top === null || String(options.top).trim() === '') {
+        delete next.top;
+      } else {
+        const topNum = Number(options.top);
+        if (Number.isFinite(topNum)) {
+          next.top = topNum;
+        }
       }
     }
     if (options.pathname !== undefined) {
@@ -144,6 +184,8 @@ export class DraftProvider {
           );
         }
         next.pathname = trimmedPathname;
+      } else {
+        delete next.pathname;
       }
     }
 
@@ -152,8 +194,8 @@ export class DraftProvider {
       next.password = isArgonPasswordHash(rawPassword)
         ? rawPassword
         : await hashPasswordCredential(rawPassword);
-    } else if (next.private && existingOptions?.password) {
-      next.password = existingOptions.password;
+    } else if (!next.private) {
+      delete next.password;
     }
 
     return next;
@@ -404,6 +446,18 @@ export class DraftProvider {
     return result;
   }
 
+  private async persistDraftUpdate(id: number, updateFields: Record<string, any>) {
+    const result = await this.draftModel.updateOne(
+      { id },
+      { ...updateFields, updatedAt: new Date() },
+    );
+    const latest = await this.draftModel.findOne({ id }).lean().exec();
+    if (latest) {
+      await this.structuredDataService.upsertDraft(latest);
+    }
+    return result;
+  }
+
   async updateById(id: number, updateDraftDto: UpdateDraftDto) {
     const needsExistingForSchedule =
       updateDraftDto.scheduledAt !== undefined || updateDraftDto.scheduledOptions !== undefined;
@@ -412,15 +466,7 @@ export class DraftProvider {
       ? await this.normalizeDraftScheduleMutation(updateDraftDto as any, existingDraft)
       : updateDraftDto;
 
-    const result = await this.draftModel.updateOne(
-      { id },
-      { ...normalizedDto, updatedAt: new Date() },
-    );
-    const latest = await this.draftModel.findOne({ id }).lean().exec();
-    if (latest) {
-      await this.structuredDataService.upsertDraft(latest);
-    }
-    return result;
+    return await this.persistDraftUpdate(id, normalizedDto as Record<string, any>);
   }
 
   async schedulePublish(id: number, dto: ScheduleDraftDto) {
@@ -431,7 +477,7 @@ export class DraftProvider {
 
     const parsedScheduledAt = this.parseScheduledAtValue(dto?.scheduledAt ?? null);
     if (parsedScheduledAt === null) {
-      await this.updateById(id, {
+      await this.persistDraftUpdate(id, {
         scheduledAt: null,
         scheduledOptions: null,
         scheduleError: null,
@@ -462,7 +508,7 @@ export class DraftProvider {
       }
     }
 
-    await this.updateById(id, {
+    await this.persistDraftUpdate(id, {
       scheduledAt: parsedScheduledAt,
       scheduledOptions: normalizedOptions ?? null,
       scheduleError: null,

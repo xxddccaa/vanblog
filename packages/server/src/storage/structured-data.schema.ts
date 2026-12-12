@@ -173,7 +173,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await store.query(`
       CREATE TABLE IF NOT EXISTS vanblog_article_revisions (
         id BIGINT PRIMARY KEY,
-        article_id BIGINT NOT NULL REFERENCES vanblog_articles(id) ON DELETE CASCADE,
+        article_id BIGINT NOT NULL,
         title TEXT NOT NULL,
         content TEXT NOT NULL DEFAULT '',
         category TEXT,
@@ -190,6 +190,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+  await store.query(
+    'ALTER TABLE vanblog_article_revisions DROP CONSTRAINT IF EXISTS vanblog_article_revisions_article_id_fkey',
+  );
 
   await store.query(`
       CREATE TABLE IF NOT EXISTS vanblog_tags (

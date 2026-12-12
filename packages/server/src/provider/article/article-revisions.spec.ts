@@ -213,6 +213,73 @@ describe('Article revisions', () => {
     await expect(provider.restoreRevision(12, 89)).rejects.toThrow(BadRequestException);
   });
 
+  it('rejects restoring a private revision when neither article nor category has an active password, and allows it when password exists', async () => {
+    const { provider: noPasswordProvider } = createProvider({
+      structuredDataService: {
+        getArticleById: jest.fn().mockResolvedValue({
+          id: 12,
+          title: 'Public Now',
+          content: 'Public body',
+          category: 'Engineering',
+          categories: ['Engineering'],
+          tags: [],
+          pathname: 'public-now',
+          private: false,
+          password: '',
+        }),
+        getCategoriesByNames: jest.fn().mockResolvedValue([]),
+        getArticleRevision: jest.fn().mockResolvedValue({
+          id: 90,
+          articleId: 12,
+          title: 'Old Private Title',
+          content: 'Secret body',
+          category: 'Engineering',
+          categories: ['Engineering'],
+          tags: [],
+          pathname: 'public-now',
+          private: true,
+        }),
+      },
+    });
+
+    await expect(noPasswordProvider.restoreRevision(12, 90)).rejects.toThrow(BadRequestException);
+
+    const { provider: withPasswordProvider, structuredDataService: withPasswordSd } =
+      createProvider({
+        structuredDataService: {
+          getArticleById: jest.fn().mockResolvedValue({
+            id: 12,
+            title: 'Still Protected',
+            content: 'Current secret',
+            category: 'Engineering',
+            categories: ['Engineering'],
+            tags: [],
+            pathname: 'still-protected',
+            private: true,
+            password: 'argon-password-hash',
+          }),
+          getArticleRevision: jest.fn().mockResolvedValue({
+            id: 91,
+            articleId: 12,
+            title: 'Prev Private',
+            content: 'Old secret',
+            category: 'Engineering',
+            categories: ['Engineering'],
+            tags: [],
+            pathname: 'still-protected',
+            private: true,
+          }),
+        },
+      });
+
+    await expect(withPasswordProvider.restoreRevision(12, 91)).resolves.toMatchObject({
+      restoredFromRevisionId: 91,
+    });
+    expect(withPasswordSd.upsertArticle).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 12, private: true }),
+    );
+  });
+
   it('throws NotFoundException when article or revision is missing', async () => {
     const { provider } = createProvider();
     await expect(provider.getRevision(12, 999)).rejects.toThrow(NotFoundException);
