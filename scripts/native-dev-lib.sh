@@ -298,7 +298,7 @@ native_dev_pg_init() {
   printf '%s' "${NATIVE_DEV_PG_PASSWORD}" > "${pwfile}"
   native_dev_as_postgres "${NATIVE_DEV_PG_BIN}/initdb" -D "${NATIVE_DEV_PG_DATA}" -U "${NATIVE_DEV_PG_USER}" \
     --pwfile="${pwfile}" --auth-local=trust --auth-host=scram-sha-256 \
-    -E UTF8 "${locale_args[@]}" > "${NATIVE_DEV_LOG_DIR}/postgres-initdb.log" 2>&1 \
+    -E UTF8 ${locale_args[@]+"${locale_args[@]}"} > "${NATIVE_DEV_LOG_DIR}/postgres-initdb.log" 2>&1 \
     || {
       rm -f "${pwfile}"
       native_dev_die "initdb failed; see ${NATIVE_DEV_LOG_DIR}/postgres-initdb.log"

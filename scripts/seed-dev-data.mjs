@@ -819,7 +819,7 @@ const main = async () => {
         `[seed-dev] unexpected seeded comment author on ${spec.target}: expected ${spec.root.nick}, got ${rootComment?.nick}`,
       );
     }
-    if (rootComment?.status && rootComment.status !== 'approved') {
+    if (createdRoot?.status && createdRoot.status !== 'approved') {
       ensureOk(
         `approve comment #${rootId}`,
         await requestJson(`/api/admin/comment/${rootId}`, {

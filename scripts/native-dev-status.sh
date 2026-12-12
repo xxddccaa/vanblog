@@ -5,9 +5,9 @@ set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=native-dev-env.sh
-source "${SCRIPT_DIR}/native-dev-env.sh"
+source "${SCRIPT_DIR}/native-dev-env.sh" || exit 1
 # shellcheck source=native-dev-lib.sh
-source "${SCRIPT_DIR}/native-dev-lib.sh"
+source "${SCRIPT_DIR}/native-dev-lib.sh" || exit 1
 
 all_up=1
 

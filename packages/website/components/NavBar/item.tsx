@@ -113,7 +113,7 @@ function LinkItemWithChildren(props: {
       <LinkItemAtom
         item={item}
         active={parentActive}
-        ariaHaspopup="menu"
+        ariaHaspopup="true"
         ariaExpanded={open}
       />
 
