@@ -98,8 +98,8 @@ describe("seoMetadata helpers", () => {
     expect(metadata.title).toBe("Acme Notes");
     expect(metadata.description).toBe("Engineering notes on distributed systems");
     expect(metadata.icons).toEqual({
-      icon: "/favicon.ico",
-      shortcut: "/favicon.ico",
+      icon: "/logo.svg",
+      shortcut: "/logo.svg",
     });
     expect(metadata.alternates?.canonical).toBe("https://blog.example.com/");
     expect(metadata.robots).toEqual({ index: true, follow: true });

@@ -154,7 +154,7 @@ export const buildSiteMetadata = (
   const description =
     String(overrides.description ?? siteInfo?.siteDesc ?? siteName).trim() ||
     siteName;
-  const faviconHref = String(siteInfo?.favicon || "").trim() || "/favicon.ico";
+  const faviconHref = String(siteInfo?.favicon || "").trim() || "/logo.svg";
   const defaultLogo =
     String(siteInfo?.siteLogo || siteInfo?.authorLogo || "").trim() ||
     "/logo.svg";

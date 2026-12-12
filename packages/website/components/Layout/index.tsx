@@ -143,7 +143,7 @@ export default function (props: {
     upsertHeadLink(
       MANAGED_ICON_LINK,
       "icon",
-      props.option.favicon || "/favicon.ico",
+      props.option.favicon || "/logo.svg",
     );
     upsertHeadMeta(
       MANAGED_DESCRIPTION_META,

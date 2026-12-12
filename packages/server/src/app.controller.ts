@@ -38,7 +38,11 @@ export class AppController {
         favicon = '';
       }
     }
+    if (favicon === '/favicon.ico' || favicon === '/static/img/favicon.ico') {
+      // Caddy rewrites /favicon* back to this handler, so avoid self-redirect loops.
+      favicon = '';
+    }
 
-    res.redirect(favicon || '/admin/logo.svg');
+    res.redirect(favicon || '/logo.svg');
   }
 }

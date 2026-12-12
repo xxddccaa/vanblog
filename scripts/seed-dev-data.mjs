@@ -85,7 +85,7 @@ const ensureInitializedAndGetToken = async () => {
           authorLogoDark: '',
           siteLogo: '/logo.svg',
           siteLogoDark: '',
-          favicon: '/favicon.ico',
+          favicon: '/logo.svg',
           siteName: 'VanBlog Dev',
           siteDesc: 'A local development blog populated with sample data',
           baseUrl,

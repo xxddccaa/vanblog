@@ -62,7 +62,7 @@ describe('AppController', () => {
       );
     });
 
-    it('falls back to the admin logo when the site icon is empty', async () => {
+    it('falls back to the website logo when the site icon is empty', async () => {
       metaProvider.getSiteInfo.mockResolvedValue({
         favicon: '',
       });
@@ -72,7 +72,22 @@ describe('AppController', () => {
 
       await appController.getFavicon(res);
 
-      expect(res.redirect).toHaveBeenCalledWith('/admin/logo.svg');
+      expect(res.redirect).toHaveBeenCalledWith('/logo.svg');
+    });
+
+    it('falls back to /logo.svg instead of looping when favicon points to /favicon.ico or /static/img/favicon.ico', async () => {
+      for (const selfTarget of ['/favicon.ico', '/static/img/favicon.ico']) {
+        metaProvider.getSiteInfo.mockResolvedValue({
+          favicon: selfTarget,
+        });
+        const res = {
+          redirect: jest.fn(),
+        } as any;
+
+        await appController.getFavicon(res);
+
+        expect(res.redirect).toHaveBeenCalledWith('/logo.svg');
+      }
     });
   });
 });
