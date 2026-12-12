@@ -1,0 +1,278 @@
+{
+  "categories": ["工程架构", "前端开发", "后端实践", "技术随笔"],
+  "articles": [
+    {
+      "title": "🚀 Observatory 中文排版与全元素渲染指南",
+      "pathname": "zh-observatory-theme-showcase",
+      "category": "前端开发",
+      "tags": ["VanBlog", "Markdown", "主题设计", "KaTeX", "Mermaid"],
+      "top": 2,
+      "createdAt": "2026-12-08T10:15:00.000Z",
+      "content": [
+        "# 🌟 一级总览：舒适高对比度的阅读体验",
+        "",
+        "这是一篇用于验证 **中文正文排版、多级标题层级（H1~H4）、图标符号、代码高亮、表格、数学公式与 Mermaid 图表** 的示例文章，同时用于确认首页预览卡片中的一级标题尺寸克制、不会压过文章主标题。",
+        "",
+        "<!-- more -->",
+        "",
+        "## ✨ 二级章节：排版层次与语义配色",
+        "",
+        "在暗色与亮色双主题下，正文通过语义化的强调色、引用边框与表头层次来区分信息权重，同时避免大块高饱和背景刺眼。",
+        "",
+        "> 💡 **设计要点**：标题颜色只做清晰区分，不堆砌夸张色块；行内代码使用轻量化边框与弱对比底色，长文档阅读更省眼。",
+        "",
+        "### 🧩 三级小节：代码高亮与多语言示例",
+        "",
+        "```typescript",
+        "export interface ArticleThemeMetrics {",
+        "  readonly route: string;",
+        "  readonly firstPaintMatched: boolean;",
+        "  readonly contrastRatio: number;",
+        "}",
+        "",
+        "export function evaluateReadability(metrics: ArticleThemeMetrics): string {",
+        "  if (!metrics.firstPaintMatched) {",
+        "    return '⚠️ 检测到首屏样式切换闪烁';",
+        "  }",
+        "  return metrics.contrastRatio >= 4.5 ? '✅ 达到阅读对比度标准' : '🔍 建议提高对比度';",
+        "}",
+        "```",
+        "",
+        "#### 📌 四级细项：元素支持矩阵",
+        "",
+        "| 渲染能力 | 状态图标 | 说明 | 适配模式 |",
+        "| --- | --- | --- | --- |",
+        "| 多级标题 (`H1`~`H4`) | ✅ 已适配 | 逐级递减字号与层次间距 | 🌗 亮/暗双模 |",
+        "| 代码块与行内 `code` | ⚡ 高可读 | 语法着色与行号清晰对齐 | 🌗 亮/暗双模 |",
+        "| Mermaid 流程与时序图 | 📊 矢量 | 浏览器端直接渲染并居中 | 🌗 亮/暗双模 |",
+        "| KaTeX 数学公式 | 🧮 精准 | 支持行内 $E = mc^2$ 与块级公式 | 🌗 亮/暗双模 |",
+        "| 任务列表与提示容器 | 🏷️ 规范 | 对齐缩进，状态标签直观 | 🌗 亮/暗双模 |",
+        "",
+        "### 🧪 KaTeX 数学公式示例",
+        "",
+        "当系统在窗口期 $T$ 内保持样式表挂载稳定时，首屏闪烁率为 $0$，综合可用度满足：",
+        "",
+        "$$",
+        "Availability = \\frac{MTBF}{MTBF + MTTR} = 1 - \\lim_{N \\to \\infty} \\frac{1}{N}\\sum_{i=1}^{N} \\mathbb{I}(\\text{FOUC}_i)",
+        "$$",
+        "",
+        "### 📊 Mermaid 渲染链路",
+        "",
+        "```mermaid",
+        "flowchart LR",
+        "  A[🏠 首页预览卡片] -->|点击跳转| B[⚡ RootLayout 持久样式表]",
+        "  B --> C[🎨 首帧即命中 Observatory 主题]",
+        "  C --> D[📐 Markdown 与 Mermaid 完成绘制]",
+        "```",
+        "",
+        "### ✅ 回归自检清单",
+        "",
+        "- [x] 顶部导航二级分类栏无多余列表圆点",
+        "- [x] 首页预览卡片内的一级标题小于文章主标题",
+        "- [x] 从首页点击进入文章详情零闪烁",
+        "- [ ] 持续扩充更多真实技术文章与图表"
+      ]
+    },
+    {
+      "title": "🏗️ 全栈网关路由、缓存一致性与可观测实践",
+      "pathname": "zh-gateway-and-cache-architecture",
+      "category": "工程架构",
+      "tags": ["Caddy", "PostgreSQL", "Redis", "架构"],
+      "createdAt": "2026-12-06T09:00:00.000Z",
+      "content": [
+        "# 🧭 网关与静态资源分层",
+        "",
+        "通过单一入口网关将后端 API、静态资源、前端 SSR 与管理后台路由清晰隔离，可以把网络边界和缓存失效逻辑控制在极小范围内。",
+        "",
+        "<!-- more -->",
+        "",
+        "## 🔀 核心转发拓扑",
+        "",
+        "| 请求路径前缀 | 目标服务 | 端口 | 职责边界 |",
+        "| --- | --- | --- | --- |",
+        "| `/api/*`, `/static/*` | 🔌 `server` (NestJS) | `3000` | 接口鉴权、评论、全文搜索与数据持久化 |",
+        "| `/admin*` | 🛠️ `admin` (Umi) | `3002` | 子路径 `/admin/` 静态管理后台 |",
+        "| `/` 及所有前台页面 | 🌐 `website` (Next.js) | `3001` | SSR/App Router 页面、RSS 与站点渲染 |",
+        "",
+        "### ⚡ Redis 与主动刷新时序",
+        "",
+        "```mermaid",
+        "sequenceDiagram",
+        "  participant Author as ✍️ 作者后台",
+        "  participant Server as ⚙️ NestJS Server",
+        "  participant DB as 🗄️ PostgreSQL",
+        "  participant Cache as 🧠 Redis / Web",
+        "  Author->>Server: 📤 发布或更新文章",
+        "  Server->>DB: 💾 事务写入最新内容",
+        "  Server->>Cache: 🔔 清理缓存并通知增量重建",
+        "  Cache-->>Author: ✅ 前台立即可见最新版本",
+        "```",
+        "",
+        "#### 🛠️ 运维与健康检查命令",
+        "",
+        "```bash",
+        "# 检查网关、API 与前端页面存活状态",
+        "curl -fsS http://127.0.0.1:18080/api/public/meta >/dev/null && echo '✅ API OK'",
+        "curl -fsS -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:18080/admin/",
+        "```"
+      ]
+    },
+    {
+      "title": "📊 首屏渲染零闪烁（Zero-FOUC）与前端性能优化手记",
+      "pathname": "zh-fullstack-performance-notes",
+      "category": "后端实践",
+      "tags": ["Next.js", "性能优化", "CSS"],
+      "createdAt": "2026-12-04T15:40:00.000Z",
+      "content": [
+        "# 🎯 优化目标与问题定位",
+        "",
+        "当用户在首页点击任意文章卡片跳转到详情页时，**第一帧渲染必须直接命中最终 Markdown 主题配色**，不能先闪一下默认灰白色标题再跳变成目标主题。",
+        "",
+        "<!-- more -->",
+        "",
+        "## 🔍 样式表闪烁的真实成因",
+        "",
+        "1. 🔌 路由切换期间旧页面卸载触发了 `link.disabled = true`，新页面挂载又切回 `false`。",
+        "2. ⏳ 浏览器在 `disabled` 状态切换后会异步重建 CSSOM（`link.sheet === null` 持续约 90ms）。",
+        "3. 🎨 基础样式先于外链主题生效，造成人眼可见的颜色与字号跳变。",
+        "",
+        "### 💡 治理策略",
+        "",
+        "- 🔒 由根布局 `RootLayout` 持久持有主题样式所有权（引用计数防抖），路由切换不断链。",
+        "- 📦 在根样式之后紧跟外链主题与 Hotfix，保证层叠覆盖顺序在冷启动与客户端跳转下完全一致。",
+        "",
+        "#### 📋 回归验收指标",
+        "",
+        "- ⚡ `disabled` 属性变更次数：`0`",
+        "- 🎯 跳转首帧 `h2` 计算色值与稳定态完全一致"
+      ]
+    },
+    {
+      "title": "💡 独立开发笔记：简洁工具链与长期可维护性",
+      "pathname": "zh-engineering-journal-2026",
+      "category": "技术随笔",
+      "tags": ["随笔", "工程效率", "笔记"],
+      "createdAt": "2026-12-02T12:00:00.000Z",
+      "content": [
+        "# 📝 写在前面",
+        "",
+        "维护一个长期使用的个人博客系统，核心竞争力不是功能堆叠得多复杂，而是**架构简单、本地启动快、每次改动都有自动化验证兜底**。",
+        "",
+        "<!-- more -->",
+        "",
+        "## 🌱 三个日常工程原则",
+        "",
+        "### 🔧 1. 本地调试与生产配置解耦",
+        "",
+        "把本地多进程热更新编排、测试数据灌库脚本封装在独立命令中，不污染默认构建产物与线上编排契约。",
+        "",
+        "### 🧪 2. 用小粒度回归测试锁住细节",
+        "",
+        "无论是导航栏是否多出列表圆点，还是首屏切换是否发生 FOUC，一旦定位到根因，就在单元测试和浏览器端到端检查里同时补上一条断言。",
+        "",
+        "#### ✅ 推荐阅读路径",
+        "",
+        "- 📖 先看 [🚀 Observatory 中文排版与全元素渲染指南](/post/zh-observatory-theme-showcase)",
+        "- 🏛️ 再看 [🏗️ 全栈网关路由、缓存一致性与可观测实践](/post/zh-gateway-and-cache-architecture)"
+      ]
+    }
+  ],
+  "drafts": [
+    {
+      "title": "📝 [草稿] 评论区表情包与通知模板规划",
+      "category": "前端开发",
+      "tags": ["草稿", "评论"],
+      "content": [
+        "# 💬 待办事项",
+        "",
+        "- 🔔 完善邮件与 Webhook 通知摘要格式",
+        "- 🎨 优化移动端评论输入框高度自适应"
+      ]
+    },
+    {
+      "title": "🗒️ [草稿] 数据库备份与定期巡检脚本整理",
+      "category": "后端实践",
+      "tags": ["草稿", "PostgreSQL"],
+      "content": [
+        "# 🗄️ 巡检重点",
+        "",
+        "1. 📦 校验 `pg_dump` 增量归档完整性",
+        "2. 📈 记录慢查询索引命中率"
+      ]
+    }
+  ],
+  "moments": [
+    {
+      "content": "🎉 完成了 Observatory Markdown 主题适配：中文多级标题（H1~H4）、表格、代码高亮与 Mermaid 图表现在读起来舒服多了。"
+    },
+    {
+      "content": "🛠️ 清理了顶部导航二级分类栏多余圆点，并消除了首页跳转文章详情时的首屏样式闪烁。"
+    },
+    {
+      "content": "📚 补充了中文测试文章、草稿、友链与动态数据集，方便后续本地直接预览完整中文阅读效果。"
+    }
+  ],
+  "links": [
+    {
+      "name": "🌊 前端观察日志",
+      "desc": "聚焦 Next.js 渲染架构、CSS 排版细节与前端性能优化实践。",
+      "url": "https://frontend-notes.example.com",
+      "logo": "/logo.svg"
+    },
+    {
+      "name": "🧭 系统设计小站",
+      "desc": "分享反向代理、数据库建模与容器化日常运维笔记。",
+      "url": "https://sysdesign.example.com",
+      "logo": "/logo.svg"
+    }
+  ],
+  "navCategories": [
+    {
+      "name": "🔧 常用工程工具",
+      "description": "常用博客入口与中文示例导航",
+      "sort": 20,
+      "hide": false
+    }
+  ],
+  "navTools": [
+    {
+      "categoryName": "🔧 常用工程工具",
+      "name": "🏠 博客首页",
+      "url": "/",
+      "logo": "/logo.svg",
+      "description": "回到博客文章列表首页。",
+      "sort": 1,
+      "hide": false
+    },
+    {
+      "categoryName": "🔧 常用工程工具",
+      "name": "🗂️ 文章归档",
+      "url": "/timeline",
+      "logo": "/logo.svg",
+      "description": "按时间线浏览全部中文与英文示例文章。",
+      "sort": 2,
+      "hide": false
+    }
+  ],
+  "commentsByPathname": {
+    "zh-observatory-theme-showcase": {
+      "root": {
+        "nick": "林深",
+        "mail": "linshen@example.com",
+        "content": "👏 这套配色在暗色模式下太耐看了！四级标题和表格里的图标对齐也很自然。"
+      },
+      "reply": {
+        "nick": "Admin",
+        "mail": "dev@example.com",
+        "content": "感谢反馈！首页预览卡片里的标题字号也同步做了收敛，避免压过文章主标题。"
+      }
+    },
+    "zh-gateway-and-cache-architecture": {
+      "root": {
+        "nick": "陈默",
+        "mail": "chenmo@example.com",
+        "content": "🧭 Caddy 单入口配合时序图说明一目了然，收藏备用。"
+      }
+    }
+  }
+}

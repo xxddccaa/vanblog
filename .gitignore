@@ -165,6 +165,7 @@ caddy/config/
 aliyunpan/config/
 tests/.tmp/
 tests/host-dev/runtime/
+tests/native-dev/runtime/
 tests/manual-v*/runtime/
 .pnpm-store/
 .codex

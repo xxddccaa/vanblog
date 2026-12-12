@@ -1,0 +1,81 @@
+{
+  admin off
+  auto_https off
+  log {
+    output file {$NATIVE_DEV_LOG_DIR}/caddy.log
+  }
+}
+
+(van) {
+  encode zstd gzip
+  log {
+    output file {$NATIVE_DEV_LOG_DIR}/vanblog-access.log
+    format json
+  }
+
+  handle /favicon* {
+    uri replace /favicon /static/img/favicon
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /static/* {
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /c/* {
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /custom/* {
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /feed.json {
+    uri replace /feed.json /rss/feed.json
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /feed.xml {
+    uri replace /feed.xml /rss/feed.xml
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /sitemap.xml {
+    uri replace /sitemap.xml /sitemap/sitemap.xml
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /atom.xml {
+    uri replace /atom.xml /rss/atom.xml
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /rss/* {
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /swagger* {
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  handle /api/* {
+    reverse_proxy 127.0.0.1:{$SERVER_PORT}
+  }
+  @adminDevPing path /__umi_ping
+  handle @adminDevPing {
+    reverse_proxy 127.0.0.1:{$ADMIN_PORT}
+  }
+  @adminDevWs {
+    path /
+    header Connection *Upgrade*
+    header Upgrade websocket
+  }
+  handle @adminDevWs {
+    reverse_proxy 127.0.0.1:{$ADMIN_PORT}
+  }
+  @adminNoSlash path /admin
+  redir @adminNoSlash /admin/ 308
+  @adminAssets path_regexp adminAssets ^/admin/.*\.[^/]+$
+  handle @adminAssets {
+    reverse_proxy 127.0.0.1:{$ADMIN_PORT}
+  }
+  handle /admin* {
+    rewrite * /admin/
+    reverse_proxy 127.0.0.1:{$ADMIN_PORT}
+  }
+  reverse_proxy 127.0.0.1:{$WEBSITE_PORT}
+}
+
+:{$NATIVE_DEV_HTTP_PORT} {
+  import van
+}

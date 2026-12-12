@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Application runtime variables for native-dev-up.sh.
+# Kept separate from native-dev-env.sh so unit tests sourced with env.sh keep
+# their own defaults.
+
+export TZ="${TZ:-Asia/Shanghai}"
+export NODE_ENV="${NODE_ENV:-development}"
+export BROWSER="${BROWSER:-none}"
+export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="${PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD:-1}"
+
+# Strip common agent marker env vars before launching `next dev` so Next.js does
+# not generate agent rule files inside packages/website.
+export NATIVE_DEV_AGENT_ENV_CLEAN="env${AI_AGENT:+ -u AI_AGENT}${CLAUDECODE:+ -u CLAUDECODE}${CLAUDE_CODE:+ -u CLAUDE_CODE}${CLAUDE_CODE_IS_COWORK:+ -u CLAUDE_CODE_IS_COWORK}${CURSOR_TRACE_ID:+ -u CURSOR_TRACE_ID}${CURSOR_AGENT:+ -u CURSOR_AGENT}${CURSOR_EXTENSION_HOST_ROLE:+ -u CURSOR_EXTENSION_HOST_ROLE}${CODEX_SANDBOX:+ -u CODEX_SANDBOX}${CODEX_CI:+ -u CODEX_CI}${CODEX_THREAD_ID:+ -u CODEX_THREAD_ID}${GEMINI_CLI:+ -u GEMINI_CLI}${OPENCODE_CLIENT:+ -u OPENCODE_CLIENT}${REPL_ID:+ -u REPL_ID}${AUGMENT_AGENT:+ -u AUGMENT_AGENT}${ANTIGRAVITY_AGENT:+ -u ANTIGRAVITY_AGENT}"
+
+export VAN_BLOG_DATABASE_URL="${VAN_BLOG_DATABASE_URL:-postgresql://${NATIVE_DEV_PG_USER}:${NATIVE_DEV_PG_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${NATIVE_DEV_PG_DATABASE}}"
+export VAN_BLOG_REDIS_URL="${VAN_BLOG_REDIS_URL:-redis://127.0.0.1:${REDIS_PORT}}"
+export VAN_BLOG_CADDY_MANAGE_HTTPS="${VAN_BLOG_CADDY_MANAGE_HTTPS:-false}"
+export VAN_BLOG_DEBUG_SUPER_TOKEN="${VAN_BLOG_DEBUG_SUPER_TOKEN:-$(native_dev_secret debug-super-token)}"
+export VAN_BLOG_CLOUDFLARE_API_TOKEN="${VAN_BLOG_CLOUDFLARE_API_TOKEN:-}"
+export VAN_BLOG_CLOUDFLARE_ZONE_ID="${VAN_BLOG_CLOUDFLARE_ZONE_ID:-}"
+export VANBLOG_WEBSITE_CONTROL_URL="${VANBLOG_WEBSITE_CONTROL_URL:-http://127.0.0.1:${WEBSITE_CONTROL_PORT}}"
+export VANBLOG_WEBSITE_ISR_BASE="${VANBLOG_WEBSITE_ISR_BASE:-http://127.0.0.1:${WEBSITE_PORT}/api/revalidate?path=}"
+export VAN_BLOG_SERVER_URL="${VAN_BLOG_SERVER_URL:-http://127.0.0.1:${SERVER_PORT}}"
+export VAN_BLOG_ALLOW_DOMAINS="${VAN_BLOG_ALLOW_DOMAINS:-pic.mereith.com,localhost,127.0.0.1}"
+# WALINE_JWT_TOKEN is the pre-rename fallback name of the shared secret.
+export VANBLOG_SHARED_SECRET="${VANBLOG_SHARED_SECRET:-${WALINE_JWT_TOKEN:-$(native_dev_secret shared-secret)}}"
+export VAN_BLOG_STATIC_PATH="${VAN_BLOG_STATIC_PATH:-${NATIVE_DEV_RUNTIME_DIR}/data/static}"
+export VAN_BLOG_LOG="${VAN_BLOG_LOG:-${NATIVE_DEV_LOG_DIR}}"
+export VAN_BLOG_CODE_RUNNER_PATH="${VAN_BLOG_CODE_RUNNER_PATH:-${NATIVE_DEV_RUNTIME_DIR}/codeRunner}"
+export VAN_BLOG_PLUGIN_RUNNER_PATH="${VAN_BLOG_PLUGIN_RUNNER_PATH:-${NATIVE_DEV_RUNTIME_DIR}/pluginRunner}"
+
+case ":${PATH}:" in
+  *":${NATIVE_DEV_BIN_DIR}:"*) ;;
+  *) export PATH="${NATIVE_DEV_BIN_DIR}:${PATH}" ;;
+esac
