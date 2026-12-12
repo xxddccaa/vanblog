@@ -1,0 +1,31 @@
+{
+  "name": "@vanblog/style-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared design token, palette, surface, and layout compiler for VanBlog",
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js",
+      "default": "./dist/esm/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "test": "node ./scripts/build.mjs && node --test ./test/style-engine.test.mjs",
+    "tsc": "node ./scripts/build.mjs --check"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

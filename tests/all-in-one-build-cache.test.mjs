@@ -80,6 +80,7 @@ test(
         'pnpm-workspace.yaml',
         'tsconfig.json',
         'patches',
+        'packages/style-engine/package.json',
         'packages/server/package.json',
         'packages/website/package.json',
         'packages/admin/package.json',

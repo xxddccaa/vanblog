@@ -22,14 +22,17 @@ RUN if [ -n "$ALPINE_MIRROR_HOST" ]; then sed -i "s/dl-cdn.alpinelinux.org/${ALP
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY patches ./patches
+COPY packages/style-engine/package.json ./packages/style-engine/
 COPY packages/server/package.json ./packages/server/
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --filter @vanblog/server... --frozen-lockfile
 
 FROM base AS builder
+COPY packages/style-engine ./packages/style-engine
 COPY packages/server ./packages/server
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm --filter @vanblog/server build \
+    pnpm --filter @vanblog/style-engine build \
+    && pnpm --filter @vanblog/server build \
     && node -e "const fs = require('node:fs'); const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8')); delete manifest.pnpm?.patchedDependencies; fs.writeFileSync('package.json', JSON.stringify(manifest, null, 2) + '\n')" \
     && pnpm deploy --legacy --filter @vanblog/server --prod /prod/server
 

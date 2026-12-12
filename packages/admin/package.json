@@ -65,6 +65,7 @@
     "@milkdown/kit": "^7.20.0",
     "@milkdown/react": "^7.20.0",
     "@umijs/max": "^4.6.42",
+    "@vanblog/style-engine": "workspace:*",
     "ansi-to-html": "^0.7.2",
     "antd": "^5.29.3",
     "antd-img-crop": "^4.17.0",

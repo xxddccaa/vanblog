@@ -293,6 +293,7 @@ test('all-in-one image keeps dependency installation ahead of source copies', ()
   for (const manifest of [
     'package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json',
     'patches ./patches',
+    'packages/style-engine/package.json ./packages/style-engine/',
     'packages/server/package.json ./packages/server/',
     'packages/website/package.json ./packages/website/',
     'packages/admin/package.json ./packages/admin/',

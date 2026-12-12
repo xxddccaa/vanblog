@@ -9,6 +9,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "@vanblog/style-engine": "workspace:*",
     "@bytemd/plugin-gfm": "^1.22.0",
     "@bytemd/plugin-highlight-ssr": "^1.22.0",
     "@bytemd/plugin-math-ssr": "^1.22.0",

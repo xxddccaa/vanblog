@@ -11,5 +11,7 @@
 !docker/server/
 !docker/server/entrypoint.sh
 !packages/
+!packages/style-engine/
+!packages/style-engine/**
 !packages/server/
 !packages/server/**

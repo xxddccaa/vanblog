@@ -22,6 +22,7 @@ RUN if [ -n "$ALPINE_MIRROR_HOST" ]; then sed -i "s/dl-cdn.alpinelinux.org/${ALP
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY patches ./patches
+COPY packages/style-engine/package.json ./packages/style-engine/
 COPY packages/server/package.json ./packages/server/
 COPY packages/website/package.json ./packages/website/
 COPY packages/admin/package.json ./packages/admin/
@@ -39,7 +40,8 @@ FROM source AS builder
 # default localhost:3000 may reach an unrelated service on the build host.
 # Server-side env is read at runtime, so this value is not baked into the image.
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
-    pnpm --filter @vanblog/server build \
+    pnpm --filter @vanblog/style-engine build \
+    && pnpm --filter @vanblog/server build \
     && VAN_BLOG_SERVER_URL=http://127.0.0.1:1 pnpm build:website \
     && pnpm build:admin \
     && pnpm deploy --legacy --filter @vanblog/server --prod /prod/server
