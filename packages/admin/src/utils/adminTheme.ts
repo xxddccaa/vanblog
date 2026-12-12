@@ -214,15 +214,21 @@ const createCssVariableMap = (theme: string, value?: Partial<AdminThemeConfig> |
   const backgroundColor = getAdminBackgroundColor(themeMode, config);
   const isDark = themeMode === 'dark';
 
-  const surfaceBg = isDark ? backgroundColor : mixHexColors(backgroundColor, '#ffffff', 0.72);
+  const surfaceBg = isDark
+    ? mixHexColors(backgroundColor, '#ffffff', 0.032)
+    : mixHexColors(backgroundColor, '#ffffff', 0.78);
   const surfaceBgSubtle = isDark
-    ? backgroundColor
+    ? mixHexColors(backgroundColor, '#ffffff', 0.05)
     : mixHexColors(backgroundColor, primaryColor, 0.05);
-  const surfaceBgElevated = isDark ? backgroundColor : '#ffffff';
-  const siderBg = isDark ? backgroundColor : mixHexColors(backgroundColor, '#ffffff', 0.82);
+  const surfaceBgElevated = isDark
+    ? mixHexColors(backgroundColor, '#ffffff', 0.068)
+    : '#ffffff';
+  const siderBg = isDark
+    ? mixHexColors(backgroundColor, '#ffffff', 0.022)
+    : mixHexColors(backgroundColor, '#ffffff', 0.86);
   const tableHeaderBg = isDark
-    ? backgroundColor
-    : mixHexColors(backgroundColor, primaryColor, 0.08);
+    ? mixHexColors(backgroundColor, '#ffffff', 0.045)
+    : mixHexColors(backgroundColor, primaryColor, 0.07);
   const appBackground = isDark ? backgroundColor : mixHexColors(backgroundColor, '#ffffff', 0.35);
   const documentBase = isDark
     ? mixHexColors(backgroundColor, '#ffffff', 0.025)
@@ -290,30 +296,30 @@ const createCssVariableMap = (theme: string, value?: Partial<AdminThemeConfig> |
 
   return {
     '--admin-primary': primaryColor,
-    '--admin-primary-soft-bg': isDark ? 'transparent' : toRgba(primaryColor, 0.1),
-    '--admin-primary-soft-hover': isDark ? 'transparent' : toRgba(primaryColor, 0.16),
-    '--admin-primary-soft-active': isDark ? 'transparent' : toRgba(primaryColor, 0.22),
-    '--admin-primary-soft-border': isDark ? 'transparent' : toRgba(primaryColor, 0.2),
-    '--admin-primary-strong-shadow': isDark ? 'transparent' : toRgba(primaryColor, 0.22),
+    '--admin-primary-soft-bg': toRgba(primaryColor, isDark ? 0.14 : 0.1),
+    '--admin-primary-soft-hover': toRgba(primaryColor, isDark ? 0.2 : 0.16),
+    '--admin-primary-soft-active': toRgba(primaryColor, isDark ? 0.26 : 0.22),
+    '--admin-primary-soft-border': toRgba(primaryColor, isDark ? 0.28 : 0.2),
+    '--admin-primary-strong-shadow': toRgba(primaryColor, isDark ? 0.28 : 0.22),
     '--admin-primary-text': primaryColor,
     '--admin-primary-link': primaryColor,
     '--admin-app-background': appBackground,
     '--admin-auth-background': authBackground,
-    '--admin-auth-panel-bg': isDark ? backgroundColor : 'rgba(255, 255, 255, 0.88)',
-    '--admin-auth-panel-border': isDark ? 'transparent' : toRgba(primaryColor, 0.16),
+    '--admin-auth-panel-bg': isDark ? surfaceBg : 'rgba(255, 255, 255, 0.88)',
+    '--admin-auth-panel-border': isDark ? toRgba('#ffffff', 0.08) : toRgba(primaryColor, 0.16),
     '--admin-auth-panel-shadow': isDark
-      ? 'none'
+      ? '0 24px 64px rgba(0, 0, 0, 0.45)'
       : `0 24px 72px ${toRgba(primaryColor, 0.16)}, 0 0 0 1px rgba(255, 255, 255, 0.55)`,
     '--admin-auth-text': isDark ? '#eceff4' : '#0f172a',
     '--admin-auth-text-secondary': isDark ? '#a5adb7' : '#52637a',
-    '--admin-auth-input-bg': isDark ? backgroundColor : 'rgba(255, 255, 255, 0.92)',
-    '--admin-auth-input-border': isDark ? 'transparent' : toRgba(primaryColor, 0.16),
+    '--admin-auth-input-bg': isDark ? surfaceBgSubtle : 'rgba(255, 255, 255, 0.92)',
+    '--admin-auth-input-border': isDark ? toRgba('#ffffff', 0.1) : toRgba(primaryColor, 0.16),
     '--admin-auth-link': primaryColor,
     '--admin-loading-color': primaryColor,
     '--admin-surface-bg': surfaceBg,
     '--admin-surface-bg-subtle': surfaceBgSubtle,
     '--admin-surface-bg-elevated': surfaceBgElevated,
-    '--admin-surface-border': isDark ? 'transparent' : 'rgba(5, 5, 5, 0.06)',
+    '--admin-surface-border': isDark ? toRgba('#ffffff', 0.075) : 'rgba(15, 23, 42, 0.07)',
     '--admin-document-tree-bg': documentTreeBg,
     '--admin-document-editor-bg': documentEditorBg,
     '--admin-document-preview-bg-soft': documentPreviewBgSoft,
@@ -344,9 +350,9 @@ const createCssVariableMap = (theme: string, value?: Partial<AdminThemeConfig> |
     '--admin-editor-mermaid-bg': editorMermaidBg,
     '--admin-editor-mermaid-border': editorMermaidBorder,
     '--admin-editor-mermaid-text': editorMermaidText,
-    '--admin-modal-bg': surfaceBg,
+    '--admin-modal-bg': surfaceBgElevated,
     '--admin-modal-bg-subtle': surfaceBgSubtle,
-    '--admin-modal-border': isDark ? 'transparent' : 'rgba(5, 5, 5, 0.08)',
+    '--admin-modal-border': isDark ? toRgba('#ffffff', 0.085) : 'rgba(15, 23, 42, 0.08)',
     '--admin-modal-text': isDark ? '#eceff4' : '#0f172a',
     '--admin-modal-text-secondary': isDark ? '#a5adb7' : '#52637a',
     '--admin-modal-warning-bg': isDark ? backgroundColor : 'rgba(245, 158, 11, 0.14)',
@@ -356,10 +362,10 @@ const createCssVariableMap = (theme: string, value?: Partial<AdminThemeConfig> |
     '--admin-sider-text': isDark ? '#bcc4cd' : 'rgba(0, 0, 0, 0.65)',
     '--admin-sider-secondary-text': isDark ? '#98a1ab' : 'rgba(0, 0, 0, 0.45)',
     '--admin-sider-strong-text': isDark ? '#f2f4f7' : 'rgba(0, 0, 0, 0.88)',
-    '--admin-sider-hover-bg': isDark ? 'transparent' : toRgba(primaryColor, 0.08),
-    '--admin-sider-selected-bg': isDark ? 'transparent' : toRgba(primaryColor, 0.12),
-    '--admin-sider-selected-text': isDark ? primaryColor : primaryColor,
-    '--admin-sider-border': isDark ? 'transparent' : 'rgba(5, 5, 5, 0.06)',
+    '--admin-sider-hover-bg': isDark ? toRgba('#ffffff', 0.055) : toRgba(primaryColor, 0.07),
+    '--admin-sider-selected-bg': toRgba(primaryColor, isDark ? 0.14 : 0.11),
+    '--admin-sider-selected-text': primaryColor,
+    '--admin-sider-border': isDark ? toRgba('#ffffff', 0.065) : 'rgba(15, 23, 42, 0.06)',
     '--admin-table-header-bg': tableHeaderBg,
   };
 };
@@ -372,7 +378,9 @@ export const getAdminLayoutToken = (
   const primaryColor = getAdminPrimaryColor(themeMode, value);
   const backgroundColor = getAdminBackgroundColor(themeMode, value);
   const isDark = themeMode === 'dark';
-  const siderBg = isDark ? backgroundColor : mixHexColors(backgroundColor, '#ffffff', 0.82);
+  const siderBg = isDark
+    ? mixHexColors(backgroundColor, '#ffffff', 0.022)
+    : mixHexColors(backgroundColor, '#ffffff', 0.86);
 
   return {
     layout: {
@@ -381,15 +389,15 @@ export const getAdminLayoutToken = (
         colorBgCollapsedButton: siderBg,
         colorTextCollapsedButton: isDark ? '#bcc4cd' : 'rgba(0, 0, 0, 0.65)',
         colorTextCollapsedButtonHover: isDark ? primaryColor : 'rgba(0, 0, 0, 0.88)',
-        colorMenuItemDivider: isDark ? 'transparent' : 'rgba(5, 5, 5, 0.06)',
+        colorMenuItemDivider: isDark ? toRgba('#ffffff', 0.065) : 'rgba(15, 23, 42, 0.06)',
         colorTextMenu: isDark ? '#bcc4cd' : 'rgba(0, 0, 0, 0.65)',
         colorTextMenuSecondary: isDark ? '#98a1ab' : 'rgba(0, 0, 0, 0.45)',
         colorTextMenuTitle: isDark ? '#f2f4f7' : 'rgba(0, 0, 0, 0.88)',
-        colorTextMenuItemHover: isDark ? primaryColor : 'rgba(0, 0, 0, 0.88)',
+        colorTextMenuItemHover: isDark ? '#f2f4f7' : 'rgba(0, 0, 0, 0.88)',
         colorTextMenuActive: isDark ? primaryColor : 'rgba(0, 0, 0, 0.88)',
-        colorTextMenuSelected: isDark ? primaryColor : primaryColor,
-        colorBgMenuItemHover: isDark ? 'transparent' : toRgba(primaryColor, 0.08),
-        colorBgMenuItemSelected: isDark ? 'transparent' : toRgba(primaryColor, 0.12),
+        colorTextMenuSelected: primaryColor,
+        colorBgMenuItemHover: isDark ? toRgba('#ffffff', 0.055) : toRgba(primaryColor, 0.07),
+        colorBgMenuItemSelected: toRgba(primaryColor, isDark ? 0.14 : 0.11),
       },
     },
   };

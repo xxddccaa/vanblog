@@ -1,4 +1,6 @@
 import Footer from '@/components/Footer';
+import AdminCommandPalette from '@/components/AdminCommandPalette';
+import AdminSiderEnhancer from '@/components/AdminSiderEnhancer';
 import { CommentPendingSync, renderAdminMenuItem } from '@/components/CommentMenuBadge';
 import FontSync from '@/components/FontSync';
 import AdminSiderWidthSync from '@/components/AdminSiderWidthSync';
@@ -24,13 +26,14 @@ import {
   ContainerOutlined,
   ApartmentOutlined,
   PictureOutlined,
+  SearchOutlined,
   ToolOutlined,
   FolderOutlined,
 } from '@ant-design/icons';
 import { Menu, message, Modal, notification } from 'antd';
 import dayjs from 'dayjs';
 import { history, Link } from '@umijs/max';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import defaultSettings from '../config/defaultSettings';
 import {
   fetchAllMeta,
@@ -616,6 +619,47 @@ const handleSizeChange = () => {
   }
 };
 
+const ADMIN_COMMAND_PALETTE_EVENT = 'vanblog:command-palette-toggle';
+
+const AdminCommandHost = ({ initialState, setInitialState, sessionUser }) => {
+  const [open, setOpen] = useState(false);
+  const theme = initialState?.theme || 'light';
+  const isSuperAdmin = sessionUser?.id == 0;
+  const isAdmin =
+    isSuperAdmin || Boolean(sessionUser?.permissions && sessionUser.permissions.includes('all'));
+
+  useEffect(() => {
+    const onToggle = () => setOpen((prev) => !prev);
+    window.addEventListener(ADMIN_COMMAND_PALETTE_EVENT, onToggle);
+    return () => window.removeEventListener(ADMIN_COMMAND_PALETTE_EVENT, onToggle);
+  }, []);
+
+  const handleToggleTheme = useCallback(() => {
+    const nextTheme = theme === 'light' ? 'dark' : 'light';
+    setInitialState((state) => ({
+      ...state,
+      theme: nextTheme,
+      settings: {
+        ...state?.settings,
+        navTheme: beforeSwitchTheme(nextTheme),
+        primaryColor: getAdminPrimaryColor(nextTheme, state?.adminThemeConfig),
+      },
+    }));
+  }, [setInitialState, theme]);
+
+  return (
+    <AdminCommandPalette
+      open={open}
+      onClose={() => setOpen(false)}
+      onToggleOpen={() => setOpen((prev) => !prev)}
+      onToggleTheme={handleToggleTheme}
+      isAdmin={isAdmin}
+      isSuperAdmin={isSuperAdmin}
+      theme={theme === 'dark' ? 'dark' : 'light'}
+    />
+  );
+};
+
 export const layout = ({ initialState, setInitialState }) => {
   const sessionUser = initialState?.user || getStoredUser();
   const themeMode = getResolvedThemeMode(initialState);
@@ -673,6 +717,23 @@ export const layout = ({ initialState, setInitialState }) => {
   return {
     menuDataRender,
     menuItemRender: renderAdminMenuItem,
+    menuExtraRender: (props) => (
+      <button
+        type="button"
+        data-testid="admin-command-trigger"
+        title="快捷跳转 (Ctrl/Cmd + K)"
+        onClick={() => window.dispatchEvent(new CustomEvent(ADMIN_COMMAND_PALETTE_EVENT))}
+        className={`admin-command-trigger ${props?.collapsed ? 'is-collapsed' : ''}`}
+      >
+        <SearchOutlined />
+        {!props?.collapsed ? (
+          <>
+            <span className="admin-command-trigger-label">快速跳转</span>
+            <kbd className="admin-command-trigger-kbd">Ctrl K</kbd>
+          </>
+        ) : null}
+      </button>
+    ),
     menuHeaderRender: (_, __, props) => (
       <Link
         to="/"
@@ -734,6 +795,12 @@ export const layout = ({ initialState, setInitialState }) => {
           <AdminBrandSync siteInfo={initialState} />
           <SiderCollapseSync />
           <AdminSiderWidthSync currentWidth={siderWidth} onChange={handleSiderWidthChange} />
+          <AdminSiderEnhancer />
+          <AdminCommandHost
+            initialState={initialState}
+            setInitialState={setInitialState}
+            sessionUser={sessionUser}
+          />
           <AdminViewportSync />
           <CommentPendingSync enabled={sessionUser?.id == 0} />
           <FontSync />
