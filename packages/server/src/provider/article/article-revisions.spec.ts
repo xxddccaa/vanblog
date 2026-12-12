@@ -451,4 +451,120 @@ describe('Article revisions', () => {
     ]);
     expect(revisions.filter((r) => r.articleId === 2).map((r) => r.title)).toEqual(['Old B']);
   });
+
+  it('serializes listRevisions and getRevision behind reorderArticleIds maintenance lock', async () => {
+    const records = [
+      {
+        _id: 'doc-a',
+        id: 2,
+        title: 'Article A',
+        content: 'Body A',
+        category: 'Notes',
+        categories: ['Notes'],
+        tags: [],
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      {
+        _id: 'doc-b',
+        id: 1,
+        title: 'Article B',
+        content: 'Body B',
+        category: 'Notes',
+        categories: ['Notes'],
+        tags: [],
+        createdAt: new Date('2026-02-01T00:00:00.000Z'),
+      },
+    ];
+    let revisions: Array<{ id: number; articleId: number; title: string; content: string }> = [
+      { id: 10, articleId: 2, title: 'Old A', content: 'A body rev' },
+      { id: 12, articleId: 1, title: 'Old B', content: 'B body rev' },
+    ];
+
+    let releaseRefresh!: () => void;
+    const refreshPaused = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let enterRefresh!: () => void;
+    const refreshEntered = new Promise<void>((resolve) => {
+      enterRefresh = resolve;
+    });
+
+    const articleModel = {
+      find: jest.fn((query: any) => {
+        const list =
+          query?.id?.$lte !== undefined
+            ? records.filter((item) => item.id <= query.id.$lte && !query._id.$nin.includes(item._id))
+            : [...records];
+        return {
+          sort: jest.fn(() => ({
+            exec: jest.fn(async () =>
+              [...list].sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime()),
+            ),
+          })),
+          exec: jest.fn(async () => list),
+        };
+      }),
+      updateOne: jest.fn(async (filter: any, update: any) => {
+        const row = records.find((item) => item.id === filter.id);
+        if (row) {
+          Object.assign(row, update);
+        }
+        return { acknowledged: true };
+      }),
+      findOne: jest.fn(() => ({
+        lean: jest.fn(() => ({ exec: jest.fn(async () => null) })),
+      })),
+    };
+
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getArticleById: jest.fn(async (id: number) => records.find((r) => r.id === id) || null),
+      refreshArticlesFromRecordStore: jest.fn(async () => {
+        enterRefresh();
+        await refreshPaused;
+      }),
+      remapArticleRevisionIds: jest.fn(async (idMapping: Map<number, number>) => {
+        revisions = revisions.map((rev) => ({
+          ...rev,
+          articleId: idMapping.get(rev.articleId) ?? rev.articleId,
+        }));
+      }),
+      listArticleRevisions: jest.fn(async (articleId: number) =>
+        revisions.filter((r) => r.articleId === articleId),
+      ),
+      getArticleRevision: jest.fn(async (articleId: number, revisionId: number) =>
+        revisions.find((r) => r.articleId === articleId && r.id === revisionId) || null,
+      ),
+    };
+
+    const provider = new ArticleProvider(
+      articleModel as any,
+      {} as any,
+      { updateTotalWords: jest.fn() } as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    const reorderPromise = provider.reorderArticleIds();
+    await refreshEntered;
+
+    // Concurrent reads for new ID 1 (Article A) while reorder has not remapped revisions yet.
+    const listPromise = provider.listRevisions(1);
+    const getOldBOnNewAPromise = provider.getRevision(1, 12);
+    const getRemappedAPromise = provider.getRevision(1, 10);
+    await Promise.resolve();
+    expect(structuredDataService.listArticleRevisions).not.toHaveBeenCalled();
+    expect(structuredDataService.getArticleRevision).not.toHaveBeenCalled();
+
+    releaseRefresh();
+    await reorderPromise;
+
+    await expect(listPromise).resolves.toEqual([
+      expect.objectContaining({ id: 10, articleId: 1, title: 'Old A' }),
+    ]);
+    await expect(getRemappedAPromise).resolves.toEqual(
+      expect.objectContaining({ id: 10, articleId: 1, title: 'Old A', content: 'A body rev' }),
+    );
+    await expect(getOldBOnNewAPromise).rejects.toThrow(NotFoundException);
+  });
 });

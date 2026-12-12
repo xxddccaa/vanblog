@@ -19,12 +19,63 @@ const onClickHeading = (e: Event) => {
   }
 }
 
+const hasElementClass = (node: any, targetClass: string): boolean => {
+  const raw = node?.properties?.className ?? node?.properties?.class;
+  if (Array.isArray(raw)) {
+    return raw.includes(targetClass);
+  }
+  if (typeof raw === 'string') {
+    return raw.split(/\s+/).includes(targetClass);
+  }
+  return false;
+};
+
+const findKatexTexAnnotation = (node: any): string | null => {
+  if (!node || node.type !== 'element') {
+    return null;
+  }
+  if (
+    node.tagName === 'annotation' &&
+    node.properties?.encoding === 'application/x-tex' &&
+    Array.isArray(node.children)
+  ) {
+    return node.children
+      .map((child: any) => (child?.type === 'text' ? String(child.value || '') : ''))
+      .join('');
+  }
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) {
+      const tex = findKatexTexAnnotation(child);
+      if (tex !== null) {
+        return tex;
+      }
+    }
+  }
+  return null;
+};
+
 export const extractHeadingText = (node: any): string => {
   if (!node) {
     return '';
   }
   if (node.type === 'text') {
     return String(node.value || '');
+  }
+  if (node.type === 'element') {
+    // Prefer the canonical TeX annotation so headings keep concise formula text instead of duplicated MathML + visual HTML glyphs.
+    if (hasElementClass(node, 'katex')) {
+      const tex = findKatexTexAnnotation(node);
+      if (tex !== null) {
+        return tex;
+      }
+    }
+    if (
+      hasElementClass(node, 'katex-html') ||
+      node.properties?.ariaHidden === 'true' ||
+      node.properties?.['aria-hidden'] === 'true'
+    ) {
+      return '';
+    }
   }
   if (Array.isArray(node.children) && node.children.length > 0) {
     return node.children.map(extractHeadingText).join('');

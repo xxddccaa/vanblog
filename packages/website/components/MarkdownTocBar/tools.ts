@@ -1,6 +1,8 @@
 import gfm from "@bytemd/plugin-gfm";
+import math from "@bytemd/plugin-math-ssr";
 import { getProcessor } from "bytemd";
 import { visit } from "unist-util-visit";
+import { bracketMathPlugin } from "../Markdown/bracketMath";
 import { customContainer } from "../Markdown/customContainer";
 import { extendedSyntaxPlugin } from "../Markdown/extendedSyntax";
 import { Heading, extractHeadingText, normalizeHeadingTitle } from "../Markdown/heading";
@@ -16,7 +18,19 @@ export interface NavItem {
 const HEADING_TAG_SET = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
 const tocProcessor = getProcessor({
-  plugins: [gfm(), customContainer(), extendedSyntaxPlugin(), Heading()],
+  plugins: [
+    gfm(),
+    math({
+      katexOptions: {
+        strict: false,
+        throwOnError: false,
+      },
+    }),
+    bracketMathPlugin(),
+    customContainer(),
+    extendedSyntaxPlugin(),
+    Heading(),
+  ],
   remarkRehype: { allowDangerousHtml: true },
   sanitize: configureMarkdownSanitizeSchema,
 });

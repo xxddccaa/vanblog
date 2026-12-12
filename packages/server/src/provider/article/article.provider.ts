@@ -1957,29 +1957,33 @@ export class ArticleProvider {
   }
 
   async listRevisions(articleId: number, limit = 30) {
-    const article = await this.getById(articleId, 'admin');
-    if (!article) {
-      throw new NotFoundException(`Article ${articleId} not found`);
-    }
-    if (typeof this.structuredDataService?.listArticleRevisions !== 'function') {
-      return [];
-    }
-    return await this.structuredDataService.listArticleRevisions(articleId, limit);
+    return await this.withIdLock(async () => {
+      const article = await this.getById(articleId, 'admin');
+      if (!article) {
+        throw new NotFoundException(`Article ${articleId} not found`);
+      }
+      if (typeof this.structuredDataService?.listArticleRevisions !== 'function') {
+        return [];
+      }
+      return await this.structuredDataService.listArticleRevisions(articleId, limit);
+    });
   }
 
   async getRevision(articleId: number, revisionId: number) {
-    const article = await this.getById(articleId, 'admin');
-    if (!article) {
-      throw new NotFoundException(`Article ${articleId} not found`);
-    }
-    if (typeof this.structuredDataService?.getArticleRevision !== 'function') {
-      throw new NotFoundException(`Revision ${revisionId} not found`);
-    }
-    const revision = await this.structuredDataService.getArticleRevision(articleId, revisionId);
-    if (!revision) {
-      throw new NotFoundException(`Revision ${revisionId} not found`);
-    }
-    return revision;
+    return await this.withIdLock(async () => {
+      const article = await this.getById(articleId, 'admin');
+      if (!article) {
+        throw new NotFoundException(`Article ${articleId} not found`);
+      }
+      if (typeof this.structuredDataService?.getArticleRevision !== 'function') {
+        throw new NotFoundException(`Revision ${revisionId} not found`);
+      }
+      const revision = await this.structuredDataService.getArticleRevision(articleId, revisionId);
+      if (!revision) {
+        throw new NotFoundException(`Revision ${revisionId} not found`);
+      }
+      return revision;
+    });
   }
 
   async restoreRevision(articleId: number, revisionId: number) {

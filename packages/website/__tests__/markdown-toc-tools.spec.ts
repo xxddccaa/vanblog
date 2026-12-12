@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
-import gfm from "@bytemd/plugin-gfm";
-import { getProcessor } from "bytemd";
 import { describe, expect, it } from "vitest";
 
-import { customContainer } from "../components/Markdown/customContainer";
-import { extendedSyntaxPlugin } from "../components/Markdown/extendedSyntax";
-import { Heading } from "../components/Markdown/heading";
-import { configureMarkdownSanitizeSchema } from "../components/Markdown/sanitize";
 import { getEl, parseNavStructure, type NavItem } from "../components/MarkdownTocBar/tools";
+import { renderMarkdownToHtml } from "../utils/renderMarkdown";
 
 describe("markdown toc tools", () => {
   it("parses headings from the provided markdown instead of stale DOM headings", () => {
@@ -103,7 +98,7 @@ describe("markdown toc tools", () => {
     expect(multiSnake.map((item) => item.text)).toEqual(["Use snake_case_a and snake_case_b"]);
   });
 
-  it("matches rendered Markdown headings for closing hashes, HTML entities, single-char headings, and Unicode scripts", () => {
+  it("matches renderMarkdownToHtml headings for closing hashes, entities, single-char, Unicode, and math expressions", () => {
     const markdown = [
       "# Hello ###",
       "",
@@ -114,14 +109,15 @@ describe("markdown toc tools", () => {
       "#### Привет мир",
       "",
       "##### `snake_case_a` and `snake_case_b`",
+      "",
+      "## Formula $x$",
+      "",
+      "### Power $x^2$",
+      "",
+      "#### Bracket \\(a+b\\)",
     ].join("\n");
 
-    const processor = getProcessor({
-      plugins: [gfm(), customContainer(), extendedSyntaxPlugin(), Heading()],
-      remarkRehype: { allowDangerousHtml: true },
-      sanitize: configureMarkdownSanitizeSchema,
-    });
-    const html = String(processor.processSync({ value: markdown } as any));
+    const html = renderMarkdownToHtml(markdown);
     document.body.innerHTML = `<div class="markdown-body">${html}</div>`;
 
     const items = parseNavStructure(markdown);
@@ -131,6 +127,9 @@ describe("markdown toc tools", () => {
       { level: 3, text: "A" },
       { level: 4, text: "Привет мир" },
       { level: 5, text: "snake_case_a and snake_case_b" },
+      { level: 2, text: "Formula x" },
+      { level: 3, text: "Power x^2" },
+      { level: 4, text: "Bracket a+b" },
     ]);
 
     for (const item of items) {

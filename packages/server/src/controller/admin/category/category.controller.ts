@@ -18,11 +18,30 @@ export class CategoryController {
     private readonly isrProvider: ISRProvider,
   ) {}
 
+  private isSuperAdminSession(req?: Request): boolean {
+    const user = (req as any)?.user;
+    return user?.id === 0 && user?.tokenType !== 'api';
+  }
+
+  private sanitizeArticlesForRequester(req: Request | undefined, articles: any) {
+    if (this.isSuperAdminSession(req) || !Array.isArray(articles)) {
+      return articles;
+    }
+    return articles.map((article: any) => {
+      const base =
+        typeof article?.toObject === 'function' ? article.toObject() : article?._doc || article;
+      if (!base || typeof base !== 'object') {
+        return base;
+      }
+      const { password: _password, ...rest } = base;
+      return rest;
+    });
+  }
+
   @Get('/all')
   async getAllCategory(@Req() req: Request, @Query('detail') detail: string) {
-    const user = (req as any)?.user;
     // Scoped API tokens share sub=0 with super admins, so exclude tokenType=api from credentialed category details.
-    const allowDetail = detail == 'true' && user?.id === 0 && user?.tokenType !== 'api';
+    const allowDetail = detail == 'true' && this.isSuperAdminSession(req);
     const data = await this.categoryProvider.getAllCategories(allowDetail);
     return {
       statusCode: 200,
@@ -31,11 +50,11 @@ export class CategoryController {
   }
 
   @Get('/:name')
-  async getCategoryByName(@Param('name') name: string) {
+  async getCategoryByName(@Param('name') name: string, @Req() req?: Request) {
     const data = await this.categoryProvider.getArticlesByCategory(name, false);
     return {
       statusCode: 200,
-      data,
+      data: this.sanitizeArticlesForRequester(req, data),
     };
   }
 

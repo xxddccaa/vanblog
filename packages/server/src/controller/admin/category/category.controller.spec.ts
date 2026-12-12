@@ -50,4 +50,30 @@ describe('CategoryController', () => {
       data: ['Private'],
     });
   });
+
+  it('strips article password hashes from GET /api/admin/category/:name for API tokens and collaborators', async () => {
+    const categoryProvider = {
+      getArticlesByCategory: jest.fn().mockResolvedValue([
+        { id: 9, title: 'Secret in Category', private: true, password: 'hashed-password' },
+      ]),
+    };
+    const controller = new CategoryController(categoryProvider as any, {} as any);
+
+    const apiRes = await controller.getCategoryByName('Engineering', {
+      user: { id: 0, tokenType: 'api', scopes: ['content:read'] },
+    } as any);
+    expect(apiRes.data).toEqual([{ id: 9, title: 'Secret in Category', private: true }]);
+
+    const collaboratorRes = await controller.getCategoryByName('Engineering', {
+      user: { id: 2, permissions: ['article:update'] },
+    } as any);
+    expect(collaboratorRes.data).toEqual([{ id: 9, title: 'Secret in Category', private: true }]);
+
+    const adminRes = await controller.getCategoryByName('Engineering', {
+      user: { id: 0, type: 'admin' },
+    } as any);
+    expect(adminRes.data).toEqual([
+      { id: 9, title: 'Secret in Category', private: true, password: 'hashed-password' },
+    ]);
+  });
 });
