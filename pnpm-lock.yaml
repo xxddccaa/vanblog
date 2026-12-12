@@ -320,6 +320,8 @@ importers:
         specifier: ^8.20.0
         version: 8.20.0
 
+  packages/mcp: {}
+
   packages/server:
     dependencies:
       '@nestjs/common':

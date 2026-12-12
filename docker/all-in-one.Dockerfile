@@ -26,6 +26,7 @@ COPY packages/server/package.json ./packages/server/
 COPY packages/website/package.json ./packages/website/
 COPY packages/admin/package.json ./packages/admin/
 COPY packages/cli/package.json ./packages/cli/
+COPY packages/mcp/package.json ./packages/mcp/
 RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     pnpm install --frozen-lockfile
 

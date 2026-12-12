@@ -1,0 +1,16 @@
+{
+  "name": "@vanblog/mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Zero-dependency stdio MCP server for scoped VanBlog content and comment management",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "bin": {
+    "vanblog-mcp": "./bin/vanblog-mcp.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

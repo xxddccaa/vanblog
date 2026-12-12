@@ -66,6 +66,7 @@
     "test:current-stack:api": "node --test tests/current-stack.api.test.mjs",
     "test:current-stack:admin": "pnpm --filter @vanblog/admin test:current-stack",
     "test:deploy": "node --test tests/deployment-config.test.mjs",
+    "test:mcp": "pnpm --filter @vanblog/mcp test",
     "audit:public-mask": "node scripts/public-mask-audit.mjs",
     "test:mindmap-build": "node --test tests/mindmap-build-assets.test.mjs",
     "test:all-in-one-build-cache": "node --test tests/all-in-one-build-cache.test.mjs",
