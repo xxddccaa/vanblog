@@ -89,6 +89,10 @@
   font-size: 1.125em !important;
 }
 
+#write.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--vb-color-ink-secondary);
+}
+
 .markdown-body a,
 #write a {
   color: var(--vb-color-accent);

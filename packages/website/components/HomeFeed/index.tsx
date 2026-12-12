@@ -33,7 +33,7 @@ export default function HomeFeed(props: HomeFeedProps) {
     homeLayout === 'magazine-grid'
       ? 'grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5'
       : homeLayout === 'minimal-list'
-        ? 'mx-auto max-w-3xl space-y-3'
+        ? 'space-y-3'
         : 'space-y-3 md:space-y-5';
 
   return (
@@ -49,7 +49,8 @@ export default function HomeFeed(props: HomeFeedProps) {
           content={getArticlesKeyWord(props.articles).join(',')}
         ></meta>
       </Head>
-      <div className={listClassName} data-vb-home-feed={homeLayout}>
+      <div className={homeLayout === 'minimal-list' ? 'mx-auto max-w-3xl' : undefined}>
+        <div className={listClassName} data-vb-home-feed={homeLayout}>
         {props.articles.map((article, index) => {
           const cardVariant =
             homeLayout === 'minimal-list'
@@ -93,20 +94,21 @@ export default function HomeFeed(props: HomeFeedProps) {
           }
           return card;
         })}
-      </div>
-      <div className="mt-6 rounded-vb-md border border-dashed border-vb-border bg-vb-surface-muted/60 px-5 py-4 text-center">
-        <div className="text-sm text-vb-ink-muted">
-          首页只保留最新文章，历史内容已迁移到稳定归档页。
         </div>
-        <Link
-          href="/archive"
-          target={getTarget(
-            props.layoutProps.openArticleLinksInNewWindow == 'true',
-          )}
-          className="mt-3 inline-flex items-center rounded-vb-sm bg-vb-accent px-4 py-2 text-sm font-medium text-vb-accent-ink transition hover:bg-vb-accent-hover"
-        >
-          查看全部归档
-        </Link>
+        <div className="mt-6 rounded-vb-md border border-dashed border-vb-border bg-vb-surface-muted/60 px-5 py-4 text-center">
+          <div className="text-sm text-vb-ink-muted">
+            首页只保留最新文章，历史内容已迁移到稳定归档页。
+          </div>
+          <Link
+            href="/archive"
+            target={getTarget(
+              props.layoutProps.openArticleLinksInNewWindow == 'true',
+            )}
+            className="mt-3 inline-flex items-center rounded-vb-sm bg-vb-accent px-4 py-2 text-sm font-medium text-vb-accent-ink transition hover:bg-vb-accent-hover"
+          >
+            查看全部归档
+          </Link>
+        </div>
       </div>
     </Layout>
   );

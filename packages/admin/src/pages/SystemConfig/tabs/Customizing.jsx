@@ -169,7 +169,7 @@ export default function () {
         onTabChange={setTab}
         activeTabKey={tab}
         defaultActiveTabKey={'mdTheme'}
-        className="card-body-full"
+        className={isCodeTab ? 'card-body-full' : undefined}
         actions={[
           <Button type="link" key="save" onClick={handleSave}>
             保存

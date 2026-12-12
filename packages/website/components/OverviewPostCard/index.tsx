@@ -44,9 +44,13 @@ export default function OverviewPostCard(props: {
           style={{ position: 'relative' }}
           className="overflow-hidden post-card vb-surface-card card-shadow px-4 py-4 md:px-6 md:py-5 transition-colors hover:border-vb-border-strong"
         >
-          {props.top !== 0 ? <TopPinIcon /> : null}
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
-            <h2 className="post-card-title min-w-0 flex-1 text-left">
+            <h2 className="post-card-title min-w-0 flex-1 text-left flex items-baseline gap-2">
+              {props.top !== 0 ? (
+                <span className="inline-flex shrink-0 items-center rounded-vb-pill bg-vb-accent-soft px-2 py-0.5 text-[11px] font-medium text-vb-accent">
+                  置顶
+                </span>
+              ) : null}
               <Link
                 href={`/post/${props.id}`}
                 target={getTarget(props.openArticleLinksInNewWindow)}
@@ -74,7 +78,7 @@ export default function OverviewPostCard(props: {
           <div className="mt-2.5 text-sm text-vb-ink-secondary">
             {props.private ? (
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
-                该文章已加密，点击 `阅读全文` 并输入密码后方可查看。
+                该文章已加密，点击「阅读全文」并输入密码后方可查看。
               </p>
             ) : summary ? (
               <RenderedMarkdown
@@ -111,7 +115,7 @@ export default function OverviewPostCard(props: {
           isFeatured ? 'border-vb-border-strong' : ''
         }`}
       >
-        {props.top !== 0 ? <TopPinIcon /> : null}
+        {!isFeatured && props.top !== 0 ? <TopPinIcon /> : null}
         <div>
           {isFeatured ? (
             <div className="mb-2 flex justify-center">
@@ -129,7 +133,9 @@ export default function OverviewPostCard(props: {
               title={props.title}
             >
               <div
-                className={`ua ua-link mt-2 mb-2 block cursor-pointer px-5 text-center font-vb-heading font-semibold leading-snug tracking-tight whitespace-normal break-words text-vb-ink ${
+                className={`ua ua-link mt-2 mb-2 block cursor-pointer text-center font-vb-heading font-semibold leading-snug tracking-tight whitespace-normal break-words text-vb-ink ${
+                  !isFeatured && props.top !== 0 ? 'px-8 sm:px-10' : 'px-5'
+                } ${
                   isFeatured ? 'text-2xl md:text-[26px]' : 'text-xl md:text-[22px]'
                 }`}
               >
@@ -163,7 +169,7 @@ export default function OverviewPostCard(props: {
           <div className="mx-2 mt-4 text-sm text-vb-ink-secondary md:text-base">
             {props.private ? (
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
-                该文章已加密，点击 `阅读全文` 并输入密码后方可查看。
+                该文章已加密，点击「阅读全文」并输入密码后方可查看。
               </p>
             ) : summary ? (
               <RenderedMarkdown

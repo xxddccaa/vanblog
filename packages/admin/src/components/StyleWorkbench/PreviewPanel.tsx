@@ -58,7 +58,7 @@ export default function PreviewPanel(props: {
         : 'var(--vb-color-header-bg)';
 
   return (
-    <div style={{ position: 'sticky', top: 16 }}>
+    <div style={{ position: 'sticky', top: 16, paddingTop: 6 }}>
       <div
         style={{
           display: 'flex',
