@@ -15,6 +15,7 @@ import RssButton from "../RssButton";
 import Item from "./item";
 import { encodeQuerystring } from "../../utils/encode";
 import { usePathname } from "next/navigation";
+import { useEffectiveStyleConfig } from "../../utils/styleContext";
 import { isCategoryActive, normalizeDisplayMenus } from "./navState";
 
 const SearchCard = dynamic(() => import("../SearchCard"), {
@@ -44,6 +45,7 @@ export default function (props: {
   const navRef = useRef<HTMLDivElement>(null);
   const { theme } = useContext(ThemeContext);
   const pathname = usePathname();
+  const effectiveStyle = useEffectiveStyleConfig(props.styleConfig);
 
   const displayMenus = useMemo(
     () => normalizeDisplayMenus(props.menus, pathname),
@@ -93,8 +95,9 @@ export default function (props: {
     };
   }, []);
 
-  const navbarStyle = props.styleConfig?.layout?.navbar || "sticky-blur";
-  const visitorSwitch = props.styleConfig?.visitorSwitch || "light-dark";
+  const navbarStyle = effectiveStyle.layout.navbar;
+  const visitorSwitch =
+    props.styleConfig?.visitorSwitch || effectiveStyle.visitorSwitch || "light-dark";
 
   return (
     <>

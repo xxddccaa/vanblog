@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
+import { getContrastRatio, LIGHT_PALETTES } from '@vanblog/style-engine';
 import postcss from 'postcss';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderMarkdownToHtml } from '../utils/renderMarkdown';
@@ -94,5 +95,74 @@ describe('shared markdown code styles', () => {
       expect(hidden.matches(selector)).toBe(true);
       expect(visible.matches(selector)).toBe(false);
     });
+  });
+
+  it('overrides every dark-on-light code-light hljs rule and meets WCAG AA across all light codeBg tokens', () => {
+    const tokenCss = postcss.parse(read('../styles/markdown-tokens.css'));
+    const codeLightCss = postcss.parse(read('../styles/code-light.css'));
+
+    const tokenVars = new Map<string, string>();
+    const mergedLightSelectorColors = new Map<string, string>();
+
+    const normalizeSelectors = (selectorText: string) =>
+      selectorText
+        .split(',')
+        .map((part) => part.trim().replace(/\s+/g, ' '))
+        .filter((part) => part.startsWith('.light .hljs') || part.startsWith('html:not(.dark) .hljs'));
+
+    codeLightCss.walkRules((rule) => {
+      let colorValue: string | undefined;
+      rule.walkDecls('color', (decl) => {
+        colorValue = decl.value;
+      });
+      if (!colorValue) return;
+      for (const selector of normalizeSelectors(rule.selector)) {
+        mergedLightSelectorColors.set(selector, colorValue);
+      }
+    });
+
+    tokenCss.walkRules((rule) => {
+      rule.walkDecls((decl) => {
+        if (decl.prop.startsWith('--vb-md-code-')) {
+          tokenVars.set(decl.prop, decl.value);
+        }
+      });
+      let colorValue: string | undefined;
+      rule.walkDecls('color', (decl) => {
+        colorValue = decl.value;
+      });
+      if (!colorValue) return;
+      for (const selector of normalizeSelectors(rule.selector)) {
+        mergedLightSelectorColors.set(selector, colorValue);
+      }
+    });
+
+    const resolveHex = (value: string): string => {
+      const hexMatch = /#([0-9a-f]{6}|[0-9a-f]{3})\b/i.exec(value);
+      if (hexMatch) return `#${hexMatch[1]}`;
+      const varMatch = /var\((--vb-md-code-[a-z-]+)(?:,\s*([^)]+))?\)/.exec(value);
+      if (varMatch) {
+        const mapped = tokenVars.get(varMatch[1]);
+        expect(mapped, `Missing ${varMatch[1]} in markdown-tokens.css`).toBeDefined();
+        return resolveHex(mapped!);
+      }
+      throw new Error(`Expected resolvable hex color for light code rule, got: ${value}`);
+    };
+
+    const resolvedColors = new Set<string>();
+    for (const [selector, value] of Array.from(mergedLightSelectorColors.entries())) {
+      if (selector.includes('pre code') || selector.endsWith('.hljs')) continue;
+      resolvedColors.add(resolveHex(value));
+    }
+
+    expect(resolvedColors.size).toBeGreaterThan(0);
+    for (const palette of LIGHT_PALETTES) {
+      for (const fg of Array.from(resolvedColors)) {
+        expect(
+          getContrastRatio(fg, palette.tokens.codeBg),
+          `Contrast ${fg} on ${palette.id} codeBg (${palette.tokens.codeBg}) must meet WCAG AA`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   });
 });

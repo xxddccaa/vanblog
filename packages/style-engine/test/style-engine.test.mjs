@@ -241,3 +241,21 @@ test('compileStyleConfig and getScopedPreviewStyleVars emit complete CSS vars, d
   assert.equal(varsFromPalette['--vb-color-bg-rgb'], '6 8 7');
   assert.equal(normalizeHexColor('#ABC'), '#aabbcc');
 });
+
+test('auditPaletteContrast enforces exact WCAG AA thresholds without rounding borderline failures into passes', () => {
+  const baseLight = BUILT_IN_PALETTES.find((palette) => palette.id === 'observatory-light');
+  assert.ok(baseLight, 'Expected built-in observatory-light palette');
+
+  const borderlineTokens = {
+    ...baseLight.tokens,
+    surface: '#ffffff',
+    inkSecondary: '#737874',
+  };
+
+  const audit = auditPaletteContrast(borderlineTokens, 'light');
+  const surfaceCheck = audit.checks.find((item) => item.id === 'secondary-on-surface');
+  assert.ok(surfaceCheck);
+  assert.equal(surfaceCheck.ratio, 4.49);
+  assert.equal(surfaceCheck.pass, false);
+  assert.equal(audit.pass, false);
+});

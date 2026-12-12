@@ -2,17 +2,21 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
+import { DEFAULT_STYLE_CONFIG, type StyleConfigV1 } from '@vanblog/style-engine';
 import { GlobalContext, GlobalState } from '../utils/globalContext';
 import { getPageview, recordPageview } from '../api/pageview';
 import { createReloadViewer } from '../utils/pageviewLifecycle';
 import { CspNonceContext } from '../utils/cspNonceContext';
+import { StyleConfigProvider } from '../utils/styleContext';
 
 export default function Providers({
   children,
   nonce,
+  siteStyleConfig = DEFAULT_STYLE_CONFIG,
 }: {
   children: React.ReactNode;
   nonce: string;
+  siteStyleConfig?: StyleConfigV1;
 }) {
   const pathname = usePathname();
   const { current } = useRef({ hasInit: false });
@@ -38,9 +42,11 @@ export default function Providers({
 
   return (
     <CspNonceContext.Provider value={nonce}>
-      <GlobalContext.Provider value={{ state: globalState, setState: setGlobalState }}>
-        {children}
-      </GlobalContext.Provider>
+      <StyleConfigProvider siteStyleConfig={siteStyleConfig}>
+        <GlobalContext.Provider value={{ state: globalState, setState: setGlobalState }}>
+          {children}
+        </GlobalContext.Provider>
+      </StyleConfigProvider>
     </CspNonceContext.Provider>
   );
 }

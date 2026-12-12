@@ -16,6 +16,7 @@ import {
   getThemeSnapshot,
   normalizeThemePreference,
 } from '../utils/themeBoot';
+import { buildPresetBootBundles } from '../utils/presetBootBundles';
 import { buildSiteMetadata } from '../utils/seoMetadata';
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -72,6 +73,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               lightBackground: compiledStyle.lightTokens.bg,
               darkBackground: compiledStyle.darkTokens.bg,
               visitorSwitch: compiledStyle.config.visitorSwitch,
+              presetBootBundles:
+                compiledStyle.config.visitorSwitch === 'presets'
+                  ? buildPresetBootBundles()
+                  : undefined,
             }),
           }}
         />
@@ -81,7 +86,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         className={initialTheme.bodyClassName}
         data-theme={initialTheme.bodyDataTheme}
       >
-        <Providers nonce={nonce}>{children}</Providers>
+        <Providers nonce={nonce} siteStyleConfig={compiledStyle.config}>
+          {children}
+        </Providers>
       </body>
     </html>
   );

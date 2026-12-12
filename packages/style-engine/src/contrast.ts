@@ -70,12 +70,16 @@ export function getRelativeLuminance(hex: string): number {
 /**
  * Computes WCAG 2.1 contrast ratio in the range [1, 21].
  */
-export function getContrastRatio(foregroundHex: string, backgroundHex: string): number {
+export function getRawContrastRatio(foregroundHex: string, backgroundHex: string): number {
   const l1 = getRelativeLuminance(foregroundHex);
   const l2 = getRelativeLuminance(backgroundHex);
   const lighter = Math.max(l1, l2);
   const darker = Math.min(l1, l2);
-  return Math.round(((lighter + 0.05) / (darker + 0.05)) * 100) / 100;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function getContrastRatio(foregroundHex: string, backgroundHex: string): number {
+  return Math.round(getRawContrastRatio(foregroundHex, backgroundHex) * 100) / 100;
 }
 
 const CONTRAST_AUDIT_PAIRS: ReadonlyArray<{
@@ -165,7 +169,8 @@ export function auditPaletteContrast(tokens: PaletteTokens, mode: StyleMode): Co
   const checks: ContrastCheckItem[] = CONTRAST_AUDIT_PAIRS.map((pair) => {
     const foreground = normalizeHexColor(tokens[pair.fgKey]) ?? '#000000';
     const background = normalizeHexColor(tokens[pair.bgKey]) ?? '#ffffff';
-    const ratio = getContrastRatio(foreground, background);
+    const rawRatio = getRawContrastRatio(foreground, background);
+    const ratio = Math.floor(rawRatio * 100) / 100;
     return {
       id: pair.id,
       label: pair.label,
@@ -173,7 +178,7 @@ export function auditPaletteContrast(tokens: PaletteTokens, mode: StyleMode): Co
       background,
       ratio,
       minRatio: pair.minRatio,
-      pass: ratio >= pair.minRatio,
+      pass: rawRatio >= pair.minRatio,
     };
   });
 

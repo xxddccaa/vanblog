@@ -113,14 +113,19 @@ export default function StyleWorkbench(props: {
   useEffect(() => {
     setJsonDraft(serializeStyleConfigJson(config));
     setJsonErrors([]);
-    setTokenDrafts({});
   }, [config]);
 
   const emitConfig = (next: StyleConfigV1) => {
     props.onChange(normalizeStyleConfig(next));
   };
 
+  const handlePreviewModeChange = (nextMode: StyleMode) => {
+    setTokenDrafts({});
+    setPreviewMode(nextMode);
+  };
+
   const handleSelectPreset = (presetConfig: StyleConfigV1) => {
+    setTokenDrafts({});
     setPreviewMode(presetConfig.defaultMode);
     emitConfig({
       ...presetConfig,
@@ -129,6 +134,7 @@ export default function StyleWorkbench(props: {
   };
 
   const handleSelectPalette = (palette: PaletteDefinition) => {
+    setTokenDrafts({});
     const nextOverrides = { ...(config.customTokens || {}) };
     if (palette.mode === 'light') {
       delete nextOverrides.light;
@@ -146,12 +152,7 @@ export default function StyleWorkbench(props: {
     });
   };
 
-  const handleTokenOverride = (key: PaletteTokenKey, rawHex: string) => {
-    setTokenDrafts((prev) => ({ ...prev, [key]: rawHex }));
-    const cleanHex = normalizeHexColor(rawHex);
-    if (!cleanHex) {
-      return;
-    }
+  const emitTokenOverride = (key: PaletteTokenKey, cleanHex: string) => {
     const prevCustom = config.customTokens || {};
     const modeMap = { ...(prevCustom[previewMode] || {}), [key]: cleanHex };
     emitConfig({
@@ -162,6 +163,50 @@ export default function StyleWorkbench(props: {
         [previewMode]: modeMap,
       },
     });
+  };
+
+  const clearTokenDraft = (key: PaletteTokenKey) => {
+    setTokenDrafts((prev) => {
+      if (!(key in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const handleColorPickerChange = (key: PaletteTokenKey, rawHex: string) => {
+    const cleanHex = normalizeHexColor(rawHex);
+    if (!cleanHex) {
+      return;
+    }
+    clearTokenDraft(key);
+    emitTokenOverride(key, cleanHex);
+  };
+
+  const handleTokenTextChange = (key: PaletteTokenKey, rawHex: string) => {
+    setTokenDrafts((prev) => ({ ...prev, [key]: rawHex }));
+    // Only live-commit full 6-digit hex codes while typing so shorthand like #123 is never expanded mid-keystroke.
+    const trimmed = rawHex.trim();
+    if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+      emitTokenOverride(key, trimmed.toLowerCase());
+    }
+  };
+
+  const handleTokenTextCommit = (key: PaletteTokenKey) => {
+    const draft = tokenDrafts[key];
+    if (draft === undefined) {
+      return;
+    }
+    const cleanHex = normalizeHexColor(draft);
+    if (!cleanHex) {
+      return;
+    }
+    clearTokenDraft(key);
+    if (cleanHex !== activeTokens[key]) {
+      emitTokenOverride(key, cleanHex);
+    }
   };
 
   const handleClearModeOverrides = () => {
@@ -233,6 +278,7 @@ export default function StyleWorkbench(props: {
       return;
     }
     setJsonErrors([]);
+    setTokenDrafts({});
     setPreviewMode(parsed.config.defaultMode);
     props.onChange(parsed.config);
     message.success('风格 JSON 校验通过并已应用到预览区（请点击保存生效到前台）');
@@ -393,7 +439,7 @@ export default function StyleWorkbench(props: {
                         type="color"
                         aria-label={`${field.label} picker`}
                         value={normalizeHexColor(currentHex) || '#000000'}
-                        onChange={(e) => handleTokenOverride(field.key, e.target.value)}
+                        onChange={(e) => handleColorPickerChange(field.key, e.target.value)}
                         style={{
                           width: 34,
                           height: 32,
@@ -405,10 +451,13 @@ export default function StyleWorkbench(props: {
                         }}
                       />
                       <Input
+                        aria-label={`${field.label} hex`}
                         value={draftVal}
                         status={isInvalidDraft ? 'error' : undefined}
                         placeholder="#RRGGBB"
-                        onChange={(e) => handleTokenOverride(field.key, e.target.value)}
+                        onChange={(e) => handleTokenTextChange(field.key, e.target.value)}
+                        onBlur={() => handleTokenTextCommit(field.key)}
+                        onPressEnter={() => handleTokenTextCommit(field.key)}
                       />
                     </Space.Compact>
                   </Col>
@@ -620,6 +669,7 @@ export default function StyleWorkbench(props: {
             <Button
               danger
               onClick={() => {
+                setTokenDrafts({});
                 setPreviewMode(DEFAULT_STYLE_CONFIG.defaultMode);
                 props.onChange(DEFAULT_STYLE_CONFIG);
                 message.success('已重置为默认 Observatory 风格（请点击保存生效）');
@@ -668,7 +718,7 @@ export default function StyleWorkbench(props: {
         <PreviewPanel
           compiled={compiled}
           previewMode={previewMode}
-          onPreviewModeChange={setPreviewMode}
+          onPreviewModeChange={handlePreviewModeChange}
           siteName={props.siteName}
         />
       </Col>

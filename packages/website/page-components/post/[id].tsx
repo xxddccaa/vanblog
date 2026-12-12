@@ -11,6 +11,7 @@ import { getArticlePath } from '../../utils/getArticlePath';
 import { LayoutProps } from '../../utils/getLayoutProps';
 import { hasToc } from '../../utils/hasToc';
 import { getArticlesKeyWord } from '../../utils/keywords';
+import { useEffectiveStyleConfig } from '../../utils/styleContext';
 import Custom404 from '../../page-modules/404';
 
 export interface PostPagesProps {
@@ -24,13 +25,14 @@ export interface PostPagesProps {
 }
 
 export default function PostPages(props: PostPagesProps) {
+  const effectiveStyle = useEffectiveStyleConfig(props.layoutProps.styleConfig);
   if (!props.article) {
     return <Custom404 name="文章" />;
   }
 
   const content = props.article.content || '';
   const articlePath = getArticlePath(props.article);
-  const postLayout = props.layoutProps.styleConfig?.layout?.post || 'with-toc';
+  const postLayout = effectiveStyle.layout.post;
 
   return (
     <Layout

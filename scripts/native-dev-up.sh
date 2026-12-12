@@ -85,6 +85,11 @@ else
 fi
 native_dev_wait_tcp redis "${REDIS_PORT}" 30 redis
 
+# --- Style Engine ---------------------------------------------------------
+native_dev_log "building @vanblog/style-engine"
+(cd "${ROOT_DIR}" && pnpm --filter @vanblog/style-engine build) \
+  || native_dev_die "failed to build @vanblog/style-engine"
+
 # --- Website --------------------------------------------------------------
 node "${SCRIPT_DIR}/native-dev-guard.mjs" --snapshot "${ROOT_DIR}" \
   || native_dev_die "cannot snapshot workspace guard state"

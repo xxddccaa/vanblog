@@ -37,6 +37,10 @@
   --vb-md-code-fade: var(--vb-color-code-bg);
   --vb-md-code-selection-bg: var(--vb-color-selection-bg);
   --vb-md-code-selection-text: var(--vb-color-selection-ink);
+  --vb-md-code-added-shadow: rgb(134 239 172 / 0.32);
+  --vb-md-code-added-text: #86efac;
+  --vb-md-code-deleted-shadow: rgb(253 164 175 / 0.32);
+  --vb-md-code-deleted-text: #fda4af;
 }
 
 .markdown-body p,
@@ -173,14 +177,30 @@ html:not(.dark) .hljs-variable {
   color: #fda4af;
 }
 
+.light .hljs.language-markdown .hljs-code,
+.light .hljs.language-md .hljs-code,
+html:not(.dark) .hljs.language-markdown .hljs-code,
+html:not(.dark) .hljs.language-md .hljs-code {
+  color: #fde68a;
+}
+
+.light .hljs-doctag,
+html:not(.dark) .hljs-doctag {
+  color: #cbd5e1;
+}
+
 .light .hljs-bullet,
 .light .hljs-link,
 .light .hljs-symbol,
 .light .hljs-meta,
+.light .hljs-selector-attr,
+.light .hljs-selector-pseudo,
 html:not(.dark) .hljs-bullet,
 html:not(.dark) .hljs-link,
 html:not(.dark) .hljs-symbol,
-html:not(.dark) .hljs-meta {
+html:not(.dark) .hljs-meta,
+html:not(.dark) .hljs-selector-attr,
+html:not(.dark) .hljs-selector-pseudo {
   color: #5eead4;
 }
 

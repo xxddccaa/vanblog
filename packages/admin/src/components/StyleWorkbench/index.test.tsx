@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_STYLE_CONFIG, STYLE_PRESETS } from '@vanblog/style-engine';
+import { DEFAULT_STYLE_CONFIG, STYLE_PRESETS, type StyleConfigV1 } from '@vanblog/style-engine';
 import StyleWorkbench from './index';
 
 beforeAll(() => {
@@ -90,5 +91,53 @@ describe('StyleWorkbench', () => {
 
     expect(screen.getByTestId('contrast-audit-warning')).toBeTruthy();
     expect(screen.queryByTestId('contrast-audit-pass')).toBeNull();
+  });
+
+  it('preserves intermediate hex drafts under controlled parent updates and expands shorthand on blur', () => {
+    const onChangeSpy = vi.fn();
+
+    function ControlledHarness() {
+      const [config, setConfig] = useState<StyleConfigV1>(DEFAULT_STYLE_CONFIG);
+      return (
+        <StyleWorkbench
+          value={config}
+          onChange={(next) => {
+            onChangeSpy(next);
+            setConfig(next);
+          }}
+        />
+      );
+    }
+
+    render(<ControlledHarness />);
+    fireEvent.click(screen.getByRole('tab', { name: '配色与微调' }));
+
+    const accentInput = screen.getByLabelText('品牌主色 (accent) hex') as HTMLInputElement;
+    const typingSteps = ['#', '#1', '#12', '#123', '#1234', '#12345'];
+    for (const draft of typingSteps) {
+      fireEvent.change(accentInput, { target: { value: draft } });
+      expect(accentInput.value).toBe(draft);
+      expect(onChangeSpy).not.toHaveBeenCalled();
+    }
+
+    fireEvent.change(accentInput, { target: { value: '#123456' } });
+    expect(accentInput.value).toBe('#123456');
+    expect(onChangeSpy).toHaveBeenCalledTimes(1);
+    expect(onChangeSpy.mock.calls[0][0].customTokens?.light?.accent).toBe('#123456');
+
+    fireEvent.change(accentInput, { target: { value: '#abc' } });
+    expect(accentInput.value).toBe('#abc');
+    expect(onChangeSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.blur(accentInput);
+    expect(onChangeSpy).toHaveBeenCalledTimes(2);
+    expect(onChangeSpy.mock.calls[1][0].customTokens?.light?.accent).toBe('#aabbcc');
+    expect(accentInput.value).toBe('#aabbcc');
+
+    const colorPicker = screen.getByLabelText('品牌主色 (accent) picker') as HTMLInputElement;
+    fireEvent.change(colorPicker, { target: { value: '#0f766e' } });
+    expect(onChangeSpy).toHaveBeenCalledTimes(3);
+    expect(onChangeSpy.mock.calls[2][0].customTokens?.light?.accent).toBe('#0f766e');
+    expect(accentInput.value).toBe('#0f766e');
   });
 });

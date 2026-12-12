@@ -9,41 +9,32 @@ import {
   type StyleConfigV1,
   type StyleMode,
 } from "@vanblog/style-engine";
-import { applyTheme, getTheme } from "../../utils/theme";
+import {
+  applyCompiledStyleToDocument,
+  useStyleConfig,
+  VISITOR_PRESET_STORAGE_KEY,
+} from "../../utils/styleContext";
+import { getTheme } from "../../utils/theme";
 import type { ThemePreference } from "../../utils/themeBoot";
 import { ThemeContext } from "../../utils/themeContext";
 
-export const VISITOR_PRESET_STORAGE_KEY = "vb_visitor_preset";
-
-function applyCompiledStyleToDocument(config: StyleConfigV1, targetMode: StyleMode) {
-  if (typeof document === "undefined") {
-    return;
-  }
-  const compiled = compileStyleConfig(config);
-  let styleEl = document.getElementById("vanblog-style-tokens") as HTMLStyleElement | null;
-  if (!styleEl) {
-    styleEl = document.createElement("style");
-    styleEl.id = "vanblog-style-tokens";
-    document.head.appendChild(styleEl);
-  }
-  if (styleEl.textContent !== compiled.cssText) {
-    styleEl.textContent = compiled.cssText;
-  }
-  const root = document.documentElement;
-  for (const [attr, value] of Object.entries(compiled.rootDataAttributes)) {
-    root.setAttribute(attr, value);
-  }
-  applyTheme(targetMode, "preset-switch", true);
-}
+export { VISITOR_PRESET_STORAGE_KEY };
 
 export default function StylePresetSwitcher(props: {
   siteStyleConfig?: StyleConfigV1;
   defaultTheme: ThemePreference;
 }) {
-  const visitorSwitch = props.siteStyleConfig?.visitorSwitch;
-  const sitePresetId = props.siteStyleConfig?.presetId || "observatory";
+  const styleContext = useStyleConfig();
+  const effectiveSiteConfig = styleContext
+    ? styleContext.siteStyleConfig
+    : props.siteStyleConfig;
+  const visitorSwitch = effectiveSiteConfig?.visitorSwitch;
+  const sitePresetId = effectiveSiteConfig?.presetId || "observatory";
   const [open, setOpen] = useState(false);
-  const [activePresetId, setActivePresetId] = useState<string>(sitePresetId);
+  const [standalonePresetId, setStandalonePresetId] = useState<string>(sitePresetId);
+  const activePresetId = styleContext
+    ? (styleContext.activeVisitorPresetId || styleContext.siteStyleConfig.presetId)
+    : standalonePresetId;
   const { setTheme } = useContext(ThemeContext);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -52,9 +43,21 @@ export default function StylePresetSwitcher(props: {
       return;
     }
     try {
+      if (styleContext) {
+        if (!styleContext.activeVisitorPresetId) {
+          return;
+        }
+        const storedTheme = window.localStorage.getItem("theme");
+        const mode: StyleMode =
+          storedTheme === "light" || storedTheme === "dark"
+            ? storedTheme
+            : styleContext.effectiveStyleConfig.defaultMode;
+        setTheme(getTheme(mode));
+        return;
+      }
       const savedPresetId = window.localStorage.getItem(VISITOR_PRESET_STORAGE_KEY);
       if (!savedPresetId) {
-        setActivePresetId(sitePresetId);
+        setStandalonePresetId(sitePresetId);
         return;
       }
       const preset = getStylePresetById(savedPresetId);
@@ -66,13 +69,13 @@ export default function StylePresetSwitcher(props: {
         storedTheme === "light" || storedTheme === "dark"
           ? storedTheme
           : preset.config.defaultMode;
-      setActivePresetId(preset.id);
+      setStandalonePresetId(preset.id);
       applyCompiledStyleToDocument(preset.config, mode);
       setTheme(getTheme(mode));
     } catch {
       // Ignore storage access failures in restricted environments.
     }
-  }, [sitePresetId, setTheme, visitorSwitch]);
+  }, [setTheme, sitePresetId, styleContext, visitorSwitch]);
 
   useEffect(() => {
     if (!open) {
@@ -101,6 +104,12 @@ export default function StylePresetSwitcher(props: {
   }
 
   const handleSelectPreset = (presetId: string) => {
+    if (styleContext) {
+      const nextMode = styleContext.selectVisitorPreset(presetId);
+      setTheme(getTheme(nextMode));
+      setOpen(false);
+      return;
+    }
     const preset = getStylePresetById(presetId);
     if (!preset) {
       return;
@@ -115,11 +124,17 @@ export default function StylePresetSwitcher(props: {
     }
     applyCompiledStyleToDocument(preset.config, nextMode);
     setTheme(getTheme(nextMode));
-    setActivePresetId(preset.id);
+    setStandalonePresetId(preset.id);
     setOpen(false);
   };
 
   const handleReset = () => {
+    if (styleContext) {
+      const nextMode = styleContext.resetVisitorPreset();
+      setTheme(getTheme(nextMode));
+      setOpen(false);
+      return;
+    }
     const fallbackConfig = props.siteStyleConfig || compileStyleConfig().config;
     const nextMode = fallbackConfig.defaultMode || props.defaultTheme;
     try {
@@ -131,7 +146,7 @@ export default function StylePresetSwitcher(props: {
     }
     applyCompiledStyleToDocument(fallbackConfig, nextMode);
     setTheme(getTheme(nextMode));
-    setActivePresetId(fallbackConfig.presetId);
+    setStandalonePresetId(fallbackConfig.presetId);
     setOpen(false);
   };
 

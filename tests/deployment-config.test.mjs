@@ -1321,3 +1321,31 @@ test('deploy/ compose files resolve project root paths and HTTPS overlays consis
     );
   }
 });
+
+test('dev and script entrypoints build @vanblog/style-engine before starting consumer packages', () => {
+  for (const scriptName of ['dev', 'dev:server', 'dev:website', 'dev:admin']) {
+    const command = packageJson.scripts[scriptName] || '';
+    const buildIdx = command.indexOf('pnpm --filter @vanblog/style-engine build');
+    assert.notEqual(
+      buildIdx,
+      -1,
+      `package.json scripts.${scriptName} must build @vanblog/style-engine before running dev consumers`,
+    );
+    const consumerIdx = command.indexOf('dev', buildIdx + 'pnpm --filter @vanblog/style-engine build'.length);
+    assert.ok(
+      consumerIdx > buildIdx,
+      `package.json scripts.${scriptName} should build @vanblog/style-engine prior to consumer dev startup`,
+    );
+  }
+
+  for (const scriptPath of ['scripts/host-dev-up.sh', 'scripts/native-dev-up.sh']) {
+    const content = read(scriptPath);
+    const buildMatch = /pnpm --filter @vanblog\/style-engine build/.exec(content);
+    assert.ok(buildMatch, `${scriptPath} must build @vanblog/style-engine before starting services`);
+    const websiteIdx = content.indexOf('host-website-runner.cjs');
+    assert.ok(
+      websiteIdx > buildMatch.index,
+      `${scriptPath} must build @vanblog/style-engine before launching consumer processes`,
+    );
+  }
+});

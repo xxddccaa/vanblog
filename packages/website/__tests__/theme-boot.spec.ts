@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { compileStyleConfig, DEFAULT_STYLE_CONFIG } from "@vanblog/style-engine";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildPresetBootBundles } from "../utils/presetBootBundles";
 import {
   getThemePreferenceFromCookie,
   getThemeBootstrapScript,
@@ -8,6 +11,19 @@ import {
 } from "../utils/themeBoot";
 
 describe("theme boot", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    document.cookie = "theme=; path=/; max-age=0";
+    document.head.innerHTML = "";
+    document.body.innerHTML = "";
+    document.documentElement.className = "";
+    document.documentElement.removeAttribute("style");
+    for (const attr of Array.from(document.documentElement.attributes)) {
+      if (attr.name.startsWith("data-")) {
+        document.documentElement.removeAttribute(attr.name);
+      }
+    }
+  });
   it("prefers the persisted theme over the site default", () => {
     expect(
       resolveDocumentTheme({
@@ -71,5 +87,59 @@ describe("theme boot", () => {
     expect(lockedScript).toContain('var VISITOR_SWITCH="locked"');
     expect(unlockedScript).toContain('var VISITOR_SWITCH="light-dark"');
     expect(lockedScript).toContain('VISITOR_SWITCH==="locked"?(normalizeTheme(DEFAULT_THEME)||"dark")');
+  });
+
+  it("applies stored visitor preset tokens, data attributes, and background before first paint in presets mode", () => {
+    const compiledDefault = compileStyleConfig(DEFAULT_STYLE_CONFIG);
+    const styleEl = document.createElement("style");
+    styleEl.id = "vanblog-style-tokens";
+    styleEl.textContent = compiledDefault.cssText;
+    document.head.appendChild(styleEl);
+
+    window.localStorage.setItem("vb_visitor_preset", "geek-terminal");
+
+    const script = getThemeBootstrapScript("light", {
+      lightBackground: compiledDefault.lightTokens.bg,
+      darkBackground: compiledDefault.darkTokens.bg,
+      visitorSwitch: "presets",
+      presetBootBundles: buildPresetBootBundles(),
+    });
+
+    new Function(script)();
+
+    expect(styleEl.textContent).toContain("--vb-color-bg: #060807;");
+    expect(document.documentElement.dataset.vbPreset).toBe("geek-terminal");
+    expect(document.documentElement.dataset.vbNavbarStyle).toBe("solid");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.style.backgroundColor).toBe("rgb(6, 8, 7)");
+  });
+
+  it("ignores vb_visitor_preset when visitorSwitch is locked or light-dark", () => {
+    const compiledDefault = compileStyleConfig(DEFAULT_STYLE_CONFIG);
+    for (const mode of ["locked", "light-dark"] as const) {
+      window.localStorage.clear();
+      document.cookie = "theme=; path=/; max-age=0";
+      document.head.innerHTML = "";
+      const styleEl = document.createElement("style");
+      styleEl.id = "vanblog-style-tokens";
+      styleEl.textContent = compiledDefault.cssText;
+      document.head.appendChild(styleEl);
+      document.documentElement.setAttribute("data-vb-preset", "observatory");
+
+      window.localStorage.setItem("vb_visitor_preset", "geek-terminal");
+
+      const script = getThemeBootstrapScript("light", {
+        lightBackground: compiledDefault.lightTokens.bg,
+        darkBackground: compiledDefault.darkTokens.bg,
+        visitorSwitch: mode,
+        presetBootBundles: buildPresetBootBundles(),
+      });
+
+      new Function(script)();
+
+      expect(styleEl.textContent).toBe(compiledDefault.cssText);
+      expect(document.documentElement.dataset.vbPreset).toBe("observatory");
+      expect(document.documentElement.classList.contains("light")).toBe(true);
+    }
   });
 });
