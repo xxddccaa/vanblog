@@ -24,10 +24,4 @@ describe('code block spacing', () => {
       'packages/website/styles/code-dark.css',
     ].forEach(expectTightCodeBlockSpacing);
   });
-
-  it('keeps the markdown theme hotfix aligned with the shared spacing', () => {
-    expectTightCodeBlockSpacing(
-      'packages/website/public/markdown-themes/vanblog-theme-hotfix.css',
-    );
-  });
 });

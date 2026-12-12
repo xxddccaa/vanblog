@@ -1,3 +1,5 @@
+import { BadRequestException } from '@nestjs/common';
+import { DEFAULT_STYLE_CONFIG } from '@vanblog/style-engine';
 import { MetaProvider } from './meta.provider';
 
 describe('MetaProvider', () => {
@@ -94,5 +96,150 @@ describe('MetaProvider', () => {
     );
 
     jest.useRealTimers();
+  });
+
+  it('validates and persists styleConfig while syncing defaultTheme', async () => {
+    const existingMeta = {
+      siteInfo: {
+        siteName: 'VanBlog',
+        defaultTheme: 'light',
+      },
+    };
+    const metaModel = {
+      findOne: jest.fn(),
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+      create: jest.fn(),
+    };
+    const structuredDataService = {
+      getMeta: jest.fn().mockResolvedValue(existingMeta),
+      upsertMeta: jest.fn().mockResolvedValue(undefined),
+    };
+    const provider = new MetaProvider(
+      metaModel as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await provider.updateSiteInfo({
+      styleConfig: {
+        ...DEFAULT_STYLE_CONFIG,
+        presetId: 'geek-terminal',
+        defaultMode: 'dark',
+        lightPaletteId: 'warm-ink',
+        darkPaletteId: 'obsidian-emerald',
+      },
+    });
+
+    expect(metaModel.updateOne).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        siteInfo: expect.objectContaining({
+          defaultTheme: 'dark',
+          styleConfig: expect.objectContaining({
+            presetId: 'geek-terminal',
+            defaultMode: 'dark',
+            lightPaletteId: 'warm-ink',
+            darkPaletteId: 'obsidian-emerald',
+          }),
+        }),
+      }),
+    );
+  });
+
+  it('rejects invalid styleConfig payloads before writing to storage', async () => {
+    const metaModel = {
+      findOne: jest.fn(),
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+      create: jest.fn(),
+    };
+    const structuredDataService = {
+      getMeta: jest.fn().mockResolvedValue({ siteInfo: { siteName: 'VanBlog' } }),
+      upsertMeta: jest.fn(),
+    };
+    const provider = new MetaProvider(
+      metaModel as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await expect(
+      provider.updateSiteInfo({
+        styleConfig: {
+          ...DEFAULT_STYLE_CONFIG,
+          customTokens: {
+            light: {
+              bg: '#fff; body { display: none; }',
+            },
+          },
+        } as any,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await expect(
+      provider.updateSiteInfo({
+        styleConfig: {
+          ...DEFAULT_STYLE_CONFIG,
+          lightPaletteId: 'obsidian-emerald',
+        },
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(metaModel.updateOne).not.toHaveBeenCalled();
+    expect(structuredDataService.upsertMeta).not.toHaveBeenCalled();
+  });
+
+  it('keeps stored styleConfig.defaultMode synchronized when updating defaultTheme alone', async () => {
+    const existingMeta = {
+      siteInfo: {
+        siteName: 'VanBlog',
+        defaultTheme: 'light',
+        styleConfig: {
+          ...DEFAULT_STYLE_CONFIG,
+          defaultMode: 'light',
+        },
+      },
+    };
+    const metaModel = {
+      findOne: jest.fn(),
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+      create: jest.fn(),
+    };
+    const structuredDataService = {
+      getMeta: jest.fn().mockResolvedValue(existingMeta),
+      upsertMeta: jest.fn().mockResolvedValue(undefined),
+    };
+    const provider = new MetaProvider(
+      metaModel as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await provider.updateSiteInfo({
+      defaultTheme: 'dark',
+    });
+
+    expect(metaModel.updateOne).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        siteInfo: expect.objectContaining({
+          defaultTheme: 'dark',
+          styleConfig: expect.objectContaining({
+            defaultMode: 'dark',
+          }),
+        }),
+      }),
+    );
   });
 });

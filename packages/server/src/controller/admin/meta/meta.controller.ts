@@ -28,6 +28,7 @@ export class MetaController {
       allowDomains: process.env.VAN_BLOG_ALLOW_DOMAINS || '',
       adminLogo: siteInfo.adminLogo || '',
       adminFavicon: siteInfo.adminFavicon || '',
+      styleConfig: siteInfo.styleConfig || null,
     };
     return {
       statusCode: 200,

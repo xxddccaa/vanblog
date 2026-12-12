@@ -35,24 +35,6 @@ export const applyTheme = (
   const fallbackSnapshot = getThemeSnapshot({
     defaultTheme: theme,
   });
-  const rootInlineStyles =
-    typeof window !== "undefined" ? document.documentElement.style : null;
-  const rootStyles =
-    typeof window !== "undefined" ? getComputedStyle(document.documentElement) : null;
-  const themedVarName = isLight ? "--vb-front-page-bg-light" : "--vb-front-page-bg-dark";
-  const themedBackground =
-    rootInlineStyles?.getPropertyValue(themedVarName)?.trim() ||
-    rootStyles?.getPropertyValue(themedVarName)?.trim() ||
-    fallbackSnapshot.backgroundColor;
-  const themedImageVarName = isLight ? "--bg-image" : "--bg-image-dark";
-  const themedBackgroundImage =
-    rootInlineStyles?.getPropertyValue(themedImageVarName)?.trim() ||
-    rootStyles?.getPropertyValue(themedImageVarName)?.trim() ||
-    "none";
-  const hasThemedBackgroundImage =
-    themedBackgroundImage !== "" &&
-    themedBackgroundImage !== "none" &&
-    themedBackgroundImage !== 'url("")';
 
   if (isLight) {
     document.documentElement.classList.add("light");
@@ -67,6 +49,27 @@ export const applyTheme = (
       // console.log(`[Apply Theme][${source}] ${theme}`);
     }
   }
+
+  const rootInlineStyles =
+    typeof window !== "undefined" ? document.documentElement.style : null;
+  const rootStyles =
+    typeof window !== "undefined" ? getComputedStyle(document.documentElement) : null;
+  const legacyVarName = isLight ? "--vb-front-page-bg-light" : "--vb-front-page-bg-dark";
+  const themedBackground =
+    rootInlineStyles?.getPropertyValue("--vb-color-bg")?.trim() ||
+    rootInlineStyles?.getPropertyValue(legacyVarName)?.trim() ||
+    rootStyles?.getPropertyValue("--vb-color-bg")?.trim() ||
+    rootStyles?.getPropertyValue(legacyVarName)?.trim() ||
+    fallbackSnapshot.backgroundColor;
+  const themedImageVarName = isLight ? "--bg-image" : "--bg-image-dark";
+  const themedBackgroundImage =
+    rootInlineStyles?.getPropertyValue(themedImageVarName)?.trim() ||
+    rootStyles?.getPropertyValue(themedImageVarName)?.trim() ||
+    "none";
+  const hasThemedBackgroundImage =
+    themedBackgroundImage !== "" &&
+    themedBackgroundImage !== "none" &&
+    themedBackgroundImage !== 'url("")';
 
   document.documentElement.dataset.theme = documentTheme;
   document.documentElement.style.backgroundColor = themedBackground;

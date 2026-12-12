@@ -12,7 +12,7 @@ describe('shared markdown code styles', () => {
     document.body.innerHTML = '';
   });
 
-  it('ships base and code styles with both markdown renderers', () => {
+  it('ships base, runtime, and token styles with markdown renderers', () => {
     for (const component of ['Markdown', 'RenderedMarkdown']) {
       expect(read(`../components/${component}/index.tsx`)).toContain(
         "import '../../styles/markdown-content.css'",
@@ -31,10 +31,11 @@ describe('shared markdown code styles', () => {
       "'./code-dark.css'",
       "'./zoom.css'",
       "'./markdown-runtime.css'",
+      "'./markdown-tokens.css'",
     ]);
   });
 
-  it('limits the plain dark code chip to inline code, including raw HTML', () => {
+  it('limits the tokenized inline code chip to inline code, including raw HTML', () => {
     document.documentElement.className = 'dark';
     document.body.innerHTML = `<div class="markdown-body">${renderMarkdownToHtml(
       [
@@ -55,11 +56,9 @@ describe('shared markdown code styles', () => {
     )}</div>`;
 
     const chipSelectors: string[] = [];
-    postcss
-      .parse(read('../public/markdown-themes/vanblog-plain-dark-only.css'))
-      .walkRules((rule) => {
-        if (rule.selector.includes('code')) chipSelectors.push(rule.selector);
-      });
+    postcss.parse(read('../styles/markdown-tokens.css')).walkRules((rule) => {
+      if (rule.selector.includes(':is(code, tt)')) chipSelectors.push(rule.selector);
+    });
     expect(chipSelectors).toHaveLength(1);
     const selector = chipSelectors[0];
     expect(document.querySelector('p code')?.matches(selector)).toBe(true);
@@ -68,7 +67,6 @@ describe('shared markdown code styles', () => {
     expect(blockCodes).toHaveLength(3);
     blockCodes.forEach((code) => expect(code.matches(selector)).toBe(false));
 
-    // Also cover editor-style wrappers that are not nested under pre.
     for (const wrapper of ['code-block-wrapper', 'code-content-wrapper']) {
       document
         .querySelector('.markdown-body')!
@@ -78,25 +76,23 @@ describe('shared markdown code styles', () => {
     }
   });
 
-  it('excludes hidden controls from the hotfix display override in both themes', () => {
-    const displaySelectors: string[] = [];
-    postcss.parse(read('../public/markdown-themes/vanblog-theme-hotfix.css')).walkRules((rule) => {
-      if (!rule.selector.includes('.code-toggle-btn')) return;
+  it('keeps hidden toggle controls hidden via markdown-runtime.css', () => {
+    const hiddenSelectors: string[] = [];
+    postcss.parse(read('../styles/markdown-runtime.css')).walkRules((rule) => {
+      if (!rule.selector.includes('.code-toggle-btn[hidden]')) return;
       rule.walkDecls('display', (declaration) => {
-        if (declaration.important && declaration.value !== 'none')
-          displaySelectors.push(rule.selector);
+        if (declaration.value === 'none' && declaration.important) {
+          hiddenSelectors.push(rule.selector);
+        }
       });
     });
-    expect(displaySelectors.length).toBeGreaterThan(0);
-    for (const theme of ['dark', 'light']) {
-      document.documentElement.className = theme;
-      document.body.innerHTML = `<main data-vb-markdown-${theme}-theme-id="graphite"><div class="markdown-body"><div class="code-block-wrapper"><div class="header-right"><div class="code-toggle-btn" hidden></div><div class="code-toggle-btn"></div></div></div></div></main>`;
-      const hidden = document.querySelector('.code-toggle-btn[hidden]')!;
-      const visible = document.querySelector('.code-toggle-btn:not([hidden])')!;
-      displaySelectors.forEach((selector) => {
-        expect(hidden.matches(selector)).toBe(false);
-        expect(visible.matches(selector)).toBe(true);
-      });
-    }
+    expect(hiddenSelectors.length).toBeGreaterThan(0);
+    document.body.innerHTML = `<div class="markdown-body"><div class="code-block-wrapper"><div class="header-right"><div class="code-toggle-btn" hidden></div><div class="code-toggle-btn"></div></div></div></div>`;
+    const hidden = document.querySelector('.code-toggle-btn[hidden]')!;
+    const visible = document.querySelector('.code-toggle-btn:not([hidden])')!;
+    hiddenSelectors.forEach((selector) => {
+      expect(hidden.matches(selector)).toBe(true);
+      expect(visible.matches(selector)).toBe(false);
+    });
   });
 });

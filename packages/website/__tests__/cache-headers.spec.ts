@@ -62,7 +62,6 @@ describe("website cache headers", () => {
         rule.source ===
         "/:path(background.svg|favicon.ico|logo.svg|markdown.css|more.png|robot.txt|robots.txt|yly_tools_logo.png)",
     );
-    const markdownThemeRule = rules.find((rule: any) => rule.source === "/markdown-themes/:path*");
 
     expectStableHeaders(postRule.headers);
     expectThemeVary(postRule.headers);
@@ -131,7 +130,6 @@ describe("website cache headers", () => {
         },
       ]),
     );
-    expect(markdownThemeRule.headers).toEqual(fixedAssetRule.headers);
     expect(fixedAssetRule.headers.map((header: any) => header.key)).not.toContain("Cache-Tag");
     expect(fixedAssetRule.headers.map((header: any) => header.key)).not.toContain("Vary");
   });

@@ -50,7 +50,6 @@ const AboutPage = (props: AboutPageProps) => {
       title="关于我"
       option={props.layoutProps}
       contentWidthMode={props.layoutProps.articleWidthMode}
-      includeMarkdownThemeHead={true}
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
       <RichPostCard

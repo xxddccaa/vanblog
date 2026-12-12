@@ -232,4 +232,68 @@ describe("getLayoutProps", () => {
     } as any);
     expect(withLoopFavicon.favicon).toBe("/static/img/my-site.webp");
   });
+
+  it("normalizes explicit styleConfig and falls back to Observatory defaults when omitted", () => {
+    const defaultProps = getLayoutProps({
+      version: "1.2.0",
+      tags: [],
+      totalArticles: 0,
+      totalWordCount: 0,
+      menus: [],
+      meta: {
+        categories: [],
+        socials: [],
+        siteInfo: {
+          favicon: "/favicon.ico",
+          siteName: "VanBlog",
+          siteDesc: "Blog",
+        },
+      },
+    } as any);
+
+    expect(defaultProps.styleConfig.presetId).toBe("observatory");
+    expect(defaultProps.styleConfig.lightPaletteId).toBe("observatory-light");
+    expect(defaultProps.styleConfig.darkPaletteId).toBe("observatory-dark");
+
+    const customProps = getLayoutProps({
+      version: "1.2.0",
+      tags: [],
+      totalArticles: 0,
+      totalWordCount: 0,
+      menus: [],
+      meta: {
+        categories: [],
+        socials: [],
+        siteInfo: {
+          favicon: "/favicon.ico",
+          siteName: "VanBlog",
+          siteDesc: "Blog",
+          styleConfig: {
+            version: 1,
+            presetId: "geek-terminal",
+            defaultMode: "dark",
+            visitorSwitch: "locked",
+            lightPaletteId: "warm-ink",
+            darkPaletteId: "obsidian-emerald",
+            surfaceId: "crisp",
+            surface: {
+              radius: "sm",
+              elevation: "subtle",
+              typography: "sans-editorial",
+              density: "comfortable",
+            },
+            layout: {
+              home: "classic-sidebar",
+              post: "with-toc",
+              navbar: "solid",
+            },
+          },
+        },
+      },
+    } as any);
+
+    expect(customProps.defaultTheme).toBe("dark");
+    expect(customProps.styleConfig.visitorSwitch).toBe("locked");
+    expect(customProps.styleConfig.darkPaletteId).toBe("obsidian-emerald");
+  });
 });

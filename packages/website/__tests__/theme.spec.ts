@@ -21,4 +21,14 @@ describe("theme utils", () => {
     expect(document.documentElement.style.backgroundColor).toBe("rgb(18, 40, 62)");
     expect(document.body.style.backgroundColor).toBe("rgb(18, 40, 62)");
   });
+
+  it("prefers compiled style-engine --vb-color-bg when present", () => {
+    document.documentElement.style.setProperty("--vb-color-bg", "#060807");
+
+    applyTheme("dark", "test", true);
+
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.style.backgroundColor).toBe("rgb(6, 8, 7)");
+    expect(document.body.style.backgroundColor).toBe("rgb(6, 8, 7)");
+  });
 });

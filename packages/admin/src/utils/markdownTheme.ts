@@ -1,171 +1,86 @@
 import { useEffect, useMemo } from 'react';
+import { compileStyleConfig, type StyleConfigV1 } from '@vanblog/style-engine';
 
 export const MARKDOWN_THEME_PLAIN_PRESET = '__vanblog_plain__';
-export const MARKDOWN_THEME_HOTFIX_URL = '/markdown-themes/vanblog-theme-hotfix.css';
-export const MARKDOWN_THEME_CACHE_BUST_PARAM = 'vbv';
-export const MARKDOWN_THEME_ASSET_VERSION =
-  process.env.NEXT_PUBLIC_MARKDOWN_THEME_ASSET_VERSION || 'dev';
 
 export const MARKDOWN_THEME_DEFAULTS = {
-  light: '/markdown-themes/vanblog-observatory-light-only.css',
-  dark: '/markdown-themes/vanblog-observatory-dark-only.css',
+  light: 'observatory-light',
+  dark: 'observatory-dark',
 } as const;
 
 type MarkdownThemeMode = 'light' | 'dark';
 
-type MarkdownThemeConfig = {
+export type MarkdownThemeConfig = {
+  styleConfig?: StyleConfigV1 | null;
   markdownLightThemeUrl?: string;
   markdownDarkThemeUrl?: string;
   markdownLightThemePreset?: string;
   markdownDarkThemePreset?: string;
 };
 
-const isManagedMarkdownThemeAsset = (href: string) => {
-  try {
-    const pathname = new URL(href, 'https://vanblog.local').pathname;
-    return pathname.startsWith('/markdown-themes/');
-  } catch (error) {
-    return href.startsWith('/markdown-themes/');
-  }
+const MANAGED_STYLE_ELEMENT_SELECTOR = 'style[data-vanblog-admin-style-tokens="true"]';
+const LEGACY_THEME_LINK_SELECTOR =
+  'link[data-vanblog-admin-markdown-theme-link], link[data-vanblog-admin-markdown-theme-hotfix]';
+
+export const resolveMarkdownThemeUrl = (
+  theme: MarkdownThemeMode,
+  config?: MarkdownThemeConfig,
+) => {
+  const compiled = compileStyleConfig(config?.styleConfig);
+  return theme === 'light' ? compiled.lightPalette.id : compiled.darkPalette.id;
 };
 
-export const withMarkdownThemeAssetVersion = (href?: string) => {
-  if (!href || !isManagedMarkdownThemeAsset(href)) {
-    return href || '';
-  }
-
-  try {
-    const url = new URL(href, 'https://vanblog.local');
-    url.searchParams.set(MARKDOWN_THEME_CACHE_BUST_PARAM, MARKDOWN_THEME_ASSET_VERSION);
-    return href.startsWith('http://') || href.startsWith('https://')
-      ? url.toString()
-      : `${url.pathname}${url.search}${url.hash}`;
-  } catch (error) {
-    return href;
-  }
+export const resolveMarkdownThemeConfig = (config?: MarkdownThemeConfig) => {
+  const compiled = compileStyleConfig(config?.styleConfig);
+  return {
+    markdownLightThemeUrl: compiled.lightPalette.id,
+    markdownDarkThemeUrl: compiled.darkPalette.id,
+  };
 };
 
-const MANAGED_THEME_LINK_SELECTOR = 'link[data-vanblog-admin-markdown-theme-link]';
-const MANAGED_THEME_HOTFIX_SELECTOR = 'link[data-vanblog-admin-markdown-theme-hotfix]';
-
-export const resolveMarkdownThemeUrl = (theme: MarkdownThemeMode, config?: MarkdownThemeConfig) => {
-  const customUrl =
-    theme === 'light' ? config?.markdownLightThemeUrl : config?.markdownDarkThemeUrl;
-  const preset =
-    theme === 'light' ? config?.markdownLightThemePreset : config?.markdownDarkThemePreset;
-
-  if (customUrl) {
-    return customUrl;
-  }
-
-  if (preset === MARKDOWN_THEME_PLAIN_PRESET) {
-    return theme === 'light'
-      ? '/markdown-themes/vanblog-plain-light-only.css'
-      : '/markdown-themes/vanblog-plain-dark-only.css';
-  }
-
-  if (preset) {
-    return preset;
-  }
-
-  return MARKDOWN_THEME_DEFAULTS[theme];
-};
-
-export const resolveMarkdownThemeConfig = (config?: MarkdownThemeConfig) => ({
-  markdownLightThemeUrl: resolveMarkdownThemeUrl('light', config),
-  markdownDarkThemeUrl: resolveMarkdownThemeUrl('dark', config),
-});
-
-export const getMarkdownThemeId = (href?: string) => {
-  if (!href) {
+export const getMarkdownThemeId = (value?: string) => {
+  if (!value) {
     return '';
   }
-
-  try {
-    const pathname = new URL(href, 'https://vanblog.local').pathname;
-    const fileName = pathname.split('/').pop() || '';
-    return fileName.replace(/\.css$/i, '');
-  } catch (error) {
-    const fileName = href.split('/').pop()?.split('?')[0]?.split('#')[0] || '';
-    return fileName.replace(/\.css$/i, '');
-  }
+  const normalized = value.split('?')[0].split('#')[0].split('/').pop() || '';
+  return normalized.replace(/\.css$/i, '');
 };
 
-const syncThemeStylesheet = (theme: MarkdownThemeMode, href: string) => {
+const syncAdminStyleTokens = (cssText: string) => {
   if (typeof document === 'undefined') {
     return;
   }
 
-  const selector = `${MANAGED_THEME_LINK_SELECTOR}[data-theme-for='${theme}']`;
-  const existing = document.head.querySelector(selector) as HTMLLinkElement | null;
+  document.head.querySelectorAll(LEGACY_THEME_LINK_SELECTOR).forEach((el) => el.remove());
 
-  if (!href) {
-    existing?.remove();
-    return;
+  let styleEl = document.head.querySelector(
+    MANAGED_STYLE_ELEMENT_SELECTOR,
+  ) as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.setAttribute('data-vanblog-admin-style-tokens', 'true');
+    document.head.appendChild(styleEl);
   }
-
-  const versionedHref = withMarkdownThemeAssetVersion(href);
-
-  if (existing) {
-    existing.setAttribute('href', versionedHref);
-    return;
+  if (styleEl.textContent !== cssText) {
+    styleEl.textContent = cssText;
   }
-
-  const link = document.createElement('link');
-  link.setAttribute('rel', 'stylesheet');
-  link.setAttribute('href', versionedHref);
-  link.setAttribute('data-theme-for', theme);
-  link.setAttribute('data-vanblog-admin-markdown-theme-link', 'true');
-  document.head.appendChild(link);
-};
-
-const syncThemeHotfixStylesheet = () => {
-  if (typeof document === 'undefined') {
-    return;
-  }
-
-  const existing = document.head.querySelector(
-    MANAGED_THEME_HOTFIX_SELECTOR,
-  ) as HTMLLinkElement | null;
-
-  if (existing) {
-    existing.setAttribute('href', withMarkdownThemeAssetVersion(MARKDOWN_THEME_HOTFIX_URL));
-    return;
-  }
-
-  const link = document.createElement('link');
-  link.setAttribute('rel', 'stylesheet');
-  link.setAttribute('href', withMarkdownThemeAssetVersion(MARKDOWN_THEME_HOTFIX_URL));
-  link.setAttribute('data-vanblog-admin-markdown-theme-hotfix', 'true');
-  document.head.appendChild(link);
 };
 
 export const useAdminMarkdownTheme = (config?: MarkdownThemeConfig) => {
-  const resolvedThemeConfig = useMemo(
-    () => resolveMarkdownThemeConfig(config),
-    [
-      config?.markdownDarkThemePreset,
-      config?.markdownDarkThemeUrl,
-      config?.markdownLightThemePreset,
-      config?.markdownLightThemeUrl,
-    ],
+  const styleSignature = JSON.stringify(config?.styleConfig ?? null);
+  const compiled = useMemo(
+    () => compileStyleConfig(config?.styleConfig),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [styleSignature],
   );
 
   useEffect(() => {
-    syncThemeStylesheet('light', resolvedThemeConfig.markdownLightThemeUrl);
-    syncThemeStylesheet('dark', resolvedThemeConfig.markdownDarkThemeUrl);
-    const usesPlainTheme = [
-      resolvedThemeConfig.markdownLightThemeUrl,
-      resolvedThemeConfig.markdownDarkThemeUrl,
-    ].some((href) => href?.includes('/vanblog-plain-'));
-    if (usesPlainTheme) {
-      document.head.querySelector(MANAGED_THEME_HOTFIX_SELECTOR)?.remove();
-    } else {
-      syncThemeHotfixStylesheet();
-    }
-  }, [resolvedThemeConfig.markdownDarkThemeUrl, resolvedThemeConfig.markdownLightThemeUrl]);
+    syncAdminStyleTokens(compiled.cssText);
+  }, [compiled.cssText]);
 
-  return resolvedThemeConfig;
+  return {
+    markdownLightThemeUrl: compiled.lightPalette.id,
+    markdownDarkThemeUrl: compiled.darkPalette.id,
+    compiled,
+  };
 };
-
-export type { MarkdownThemeConfig };

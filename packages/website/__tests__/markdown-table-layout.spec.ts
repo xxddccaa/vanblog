@@ -29,10 +29,8 @@ describe('Markdown table layout', () => {
     ].forEach(expectCenteredScrollableTable);
   });
 
-  it('enforces the same layout after optional Markdown themes are loaded', () => {
-    expectCenteredScrollableTable(
-      'packages/website/public/markdown-themes/vanblog-theme-hotfix.css',
-    );
+  it('enforces centered scrollable tables in unified markdown-tokens.css', () => {
+    expectCenteredScrollableTable('packages/website/styles/markdown-tokens.css');
   });
 
   it('renders both compact and rich Markdown tables without losing structure', () => {

@@ -62,7 +62,7 @@ const publicCacheMiddleware = read(
 );
 const websiteProviders = read('packages/website/app/providers.tsx');
 const websitePageviewApi = read('packages/website/api/pageview.ts');
-const websiteMarkdownTheme = read('packages/website/utils/markdownTheme.ts');
+const websiteLayoutApp = read('packages/website/app/layout.tsx');
 const adminMarkdownTheme = read('packages/admin/src/utils/markdownTheme.ts');
 
 const nextConfig = require('../packages/website/next.config.js');
@@ -752,8 +752,10 @@ test('Cloudflare worker routes and docs stay aligned with website routing', () =
   assert.match(publicCacheMiddleware, /cacheTag/);
   assert.match(websiteProviders, /getPageview/);
   assert.match(websitePageviewApi, /recordPageview/);
-  assert.match(websiteMarkdownTheme, /withMarkdownThemeAssetVersion/);
-  assert.match(adminMarkdownTheme, /withMarkdownThemeAssetVersion/);
+  assert.equal(exists('packages/website/public/markdown-themes'), false);
+  assert.equal(exists('packages/website/styles/markdown-tokens.css'), true);
+  assert.match(websiteLayoutApp, /compileStyleConfig/);
+  assert.match(adminMarkdownTheme, /compileStyleConfig/);
   assert.equal(typeof createCloudflareWorker, 'function');
 });
 

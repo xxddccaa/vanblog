@@ -1,3 +1,4 @@
+import type { StyleConfigV1 } from '@vanblog/style-engine';
 import { AdminThemeSetting } from './setting.dto';
 
 export class SiteInfo {
@@ -74,6 +75,8 @@ export class SiteInfo {
   // Markdown 主题预设选择
   markdownLightThemePreset?: string;
   markdownDarkThemePreset?: string;
+  // Unified style engine configuration (replaces legacy theme CSS URLs)
+  styleConfig?: StyleConfigV1;
 }
 export interface updateUserDto {
   username: string;

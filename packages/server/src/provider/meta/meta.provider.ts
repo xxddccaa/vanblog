@@ -1,4 +1,5 @@
-import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import { normalizeStyleConfig, validateStyleConfigStrict, type StyleConfigV1 } from '@vanblog/style-engine';
 import { InjectModel } from 'src/storage/mongoose-compat';
 import { Model } from 'src/storage/mongoose-compat';
 import { Meta, MetaDocument } from 'src/scheme/meta.schema';
@@ -398,6 +399,40 @@ export class MetaProvider {
           oldSiteInfo?.frontCardBackgroundColorDark || '#111315',
         )
       : oldSiteInfo?.frontCardBackgroundColorDark;
+
+    let styleConfigPatch:
+      | { styleConfig: StyleConfigV1; defaultTheme: 'light' | 'dark' }
+      | Record<string, never> = {};
+    if (
+      Object.prototype.hasOwnProperty.call(updateDto, 'styleConfig') &&
+      (updateDto as any).styleConfig !== undefined
+    ) {
+      const validation = validateStyleConfigStrict((updateDto as any).styleConfig);
+      if ('errors' in validation) {
+        throw new BadRequestException({
+          statusCode: 400,
+          message: `Invalid styleConfig: ${validation.errors.join('; ')}`,
+          errors: validation.errors,
+        });
+      }
+      styleConfigPatch = {
+        styleConfig: validation.config,
+        defaultTheme: validation.config.defaultMode,
+      };
+    } else if (
+      Object.prototype.hasOwnProperty.call(updateDto, 'defaultTheme') &&
+      oldSiteInfo?.styleConfig
+    ) {
+      const nextDefaultTheme = normalizeDefaultTheme((updateDto as any)?.defaultTheme);
+      styleConfigPatch = {
+        defaultTheme: nextDefaultTheme,
+        styleConfig: {
+          ...normalizeStyleConfig(oldSiteInfo.styleConfig),
+          defaultMode: nextDefaultTheme,
+        },
+      };
+    }
+
     const normalizedUpdateDto = {
       ...updateDto,
       ...(Object.prototype.hasOwnProperty.call(updateDto, 'defaultTheme')
@@ -409,6 +444,7 @@ export class MetaProvider {
       ...(Object.prototype.hasOwnProperty.call(updateDto, 'frontCardBackgroundColorDark')
         ? { frontCardBackgroundColorDark: nextDarkFrontCardColor }
         : {}),
+      ...styleConfigPatch,
     };
     return await this.syncMetaPatch({
       siteInfo: {

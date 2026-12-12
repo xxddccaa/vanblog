@@ -1,0 +1,246 @@
+/* Unified token-driven Markdown typography and surface styles fed by @vanblog/style-engine. */
+
+.markdown-body,
+#write {
+  background: transparent;
+  color: var(--vb-color-ink);
+  font-family: var(--vb-font-body);
+  font-size: 16px;
+  line-height: var(--vb-prose-line-height, 1.78);
+  --color-fg-default: var(--vb-color-ink);
+  --color-fg-muted: var(--vb-color-ink-muted);
+  --color-fg-subtle: var(--vb-color-ink-muted);
+  --color-canvas-default: transparent;
+  --color-canvas-subtle: var(--vb-color-surface-muted);
+  --color-border-default: var(--vb-color-border);
+  --color-border-muted: var(--vb-color-border);
+  --color-neutral-muted: rgb(var(--vb-color-border-rgb) / 0.35);
+  --color-accent-fg: var(--vb-color-accent);
+  --color-accent-emphasis: var(--vb-color-accent-hover);
+
+  --vb-md-code-panel-bg: var(--vb-color-code-bg);
+  --vb-md-code-panel-border: var(--vb-color-code-border);
+  --vb-md-code-panel-shadow: var(--vb-shadow-card, none);
+  --vb-md-code-header-bg: rgb(var(--vb-color-code-ink-rgb) / 0.06);
+  --vb-md-code-header-border: var(--vb-color-code-border);
+  --vb-md-code-header-text: var(--vb-color-code-ink);
+  --vb-md-code-language-bg: rgb(var(--vb-color-code-ink-rgb) / 0.12);
+  --vb-md-code-language-text: var(--vb-color-code-ink);
+  --vb-md-code-btn-bg: rgb(var(--vb-color-code-ink-rgb) / 0.08);
+  --vb-md-code-btn-border: rgb(var(--vb-color-code-ink-rgb) / 0.18);
+  --vb-md-code-btn-text: var(--vb-color-code-ink);
+  --vb-md-code-btn-hover: rgb(var(--vb-color-code-ink-rgb) / 0.16);
+  --vb-md-code-btn-active: var(--vb-color-accent-soft);
+  --vb-md-code-btn-active-text: var(--vb-color-accent);
+  --vb-md-code-body-text: var(--vb-color-code-ink);
+  --vb-md-code-muted-text: rgb(var(--vb-color-code-ink-rgb) / 0.65);
+  --vb-md-code-fade: var(--vb-color-code-bg);
+  --vb-md-code-selection-bg: var(--vb-color-selection-bg);
+  --vb-md-code-selection-text: var(--vb-color-selection-ink);
+}
+
+.markdown-body p,
+.markdown-body li,
+.markdown-body ul,
+.markdown-body ol,
+.markdown-body blockquote {
+  font-size: 16px;
+}
+
+.markdown-body :is(h1, h2, h3, h4, h5, h6),
+#write :is(h1, h2, h3, h4, h5, h6) {
+  font-family: var(--vb-font-heading);
+  color: var(--vb-color-ink);
+}
+
+.markdown-body h1 {
+  font-size: 1.75em;
+}
+
+.markdown-body h2 {
+  font-size: 1.5em;
+}
+
+.markdown-body h3 {
+  font-size: 1.25em;
+}
+
+.markdown-body h4 {
+  font-size: 1.125em;
+}
+
+.markdown-body h5 {
+  font-size: 1em;
+}
+
+.markdown-body h6 {
+  font-size: 1em;
+}
+
+.markdown-body :is(h1, h2) {
+  border-bottom-color: var(--vb-color-border);
+}
+
+#write.vb-embedded-markdown h1 {
+  font-size: 1.125em !important;
+}
+
+.markdown-body a,
+#write a {
+  color: var(--vb-color-accent);
+}
+
+.markdown-body a:hover,
+#write a:hover {
+  color: var(--vb-color-accent-hover);
+}
+
+/* Inline code stays distinct from fenced pre/code blocks and editor wrappers. */
+.markdown-body :is(code, tt):not(pre *, .code-block-wrapper *, .code-content-wrapper *) {
+  background-color: var(--vb-color-inline-code-bg);
+  color: var(--vb-color-inline-code-ink);
+  border: 1px solid var(--vb-color-border);
+  border-radius: var(--vb-radius-sm, 4px);
+  font-family: var(--vb-font-mono);
+  padding: 0.14em 0.38em;
+}
+
+.markdown-body pre,
+.markdown-body .code-block-wrapper {
+  border-radius: var(--vb-radius-md, 8px);
+}
+
+.markdown-body pre .code-block-wrapper {
+  border-radius: var(--vb-radius-md, 8px);
+}
+
+.markdown-body pre,
+.markdown-body pre code,
+.markdown-body .hljs {
+  font-family: var(--vb-font-mono);
+  color: var(--vb-color-code-ink);
+}
+
+/* Light-mode syntax hues adjusted for crisp legibility on dark codeBg surfaces. */
+.light .hljs-comment,
+.light .hljs-quote,
+html:not(.dark) .hljs-comment,
+html:not(.dark) .hljs-quote {
+  color: #86efac;
+  font-style: italic;
+}
+
+.light .hljs-built_in,
+.light .hljs-keyword,
+.light .hljs-name,
+.light .hljs-selector-tag,
+.light .hljs-tag,
+html:not(.dark) .hljs-built_in,
+html:not(.dark) .hljs-keyword,
+html:not(.dark) .hljs-name,
+html:not(.dark) .hljs-selector-tag,
+html:not(.dark) .hljs-tag {
+  color: #7dd3fc;
+}
+
+.light .hljs-addition,
+.light .hljs-attribute,
+.light .hljs-literal,
+.light .hljs-section,
+.light .hljs-string,
+.light .hljs-template-tag,
+.light .hljs-template-variable,
+.light .hljs-title,
+.light .hljs-type,
+html:not(.dark) .hljs-addition,
+html:not(.dark) .hljs-attribute,
+html:not(.dark) .hljs-literal,
+html:not(.dark) .hljs-section,
+html:not(.dark) .hljs-string,
+html:not(.dark) .hljs-template-tag,
+html:not(.dark) .hljs-template-variable,
+html:not(.dark) .hljs-title,
+html:not(.dark) .hljs-type {
+  color: #fde68a;
+}
+
+.light .hljs-attr,
+.light .hljs-deletion,
+.light .hljs-variable,
+html:not(.dark) .hljs-attr,
+html:not(.dark) .hljs-deletion,
+html:not(.dark) .hljs-variable {
+  color: #fda4af;
+}
+
+.light .hljs-bullet,
+.light .hljs-link,
+.light .hljs-symbol,
+.light .hljs-meta,
+html:not(.dark) .hljs-bullet,
+html:not(.dark) .hljs-link,
+html:not(.dark) .hljs-symbol,
+html:not(.dark) .hljs-meta {
+  color: #5eead4;
+}
+
+.markdown-body blockquote {
+  background-color: var(--vb-color-quote-bg);
+  border-left: 3px solid var(--vb-color-quote-border);
+  color: var(--vb-color-quote-ink);
+  border-radius: var(--vb-radius-sm, 4px);
+  padding: 0.75em 1em;
+}
+
+.markdown-body table {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-right: auto;
+  margin-left: auto;
+  overflow-x: auto;
+}
+
+.markdown-body table th,
+.markdown-body table td {
+  border-color: var(--vb-color-border);
+}
+
+.markdown-body table tr {
+  background-color: var(--vb-color-surface);
+  border-top-color: var(--vb-color-border);
+}
+
+.markdown-body table tr:nth-child(2n) {
+  background-color: var(--vb-color-surface-muted);
+}
+
+.markdown-body hr {
+  background-color: var(--vb-color-border);
+}
+
+.markdown-body ::selection,
+#write ::selection {
+  background-color: var(--vb-color-selection-bg);
+  color: var(--vb-color-selection-ink);
+}
+
+.markdown-body .custom-container,
+.dark .markdown-body .custom-container {
+  --info-border-color: var(--vb-color-info);
+  --info-bg-color: rgb(var(--vb-color-info-rgb) / 0.1);
+  --info-title-color: var(--vb-color-ink);
+  --tip-border-color: var(--vb-color-success);
+  --tip-bg-color: rgb(var(--vb-color-success-rgb) / 0.1);
+  --tip-title-color: var(--vb-color-ink);
+  --note-border-color: var(--vb-color-accent);
+  --note-bg-color: var(--vb-color-surface-muted);
+  --note-title-color: var(--vb-color-ink);
+  --warning-border-color: var(--vb-color-warning);
+  --warning-bg-color: rgb(var(--vb-color-warning-rgb) / 0.1);
+  --warning-title-color: var(--vb-color-ink);
+  --danger-border-color: var(--vb-color-danger);
+  --danger-bg-color: rgb(var(--vb-color-danger-rgb) / 0.1);
+  --danger-title-color: var(--vb-color-ink);
+  border-radius: var(--vb-radius-md, 8px);
+}

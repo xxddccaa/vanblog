@@ -1,6 +1,6 @@
+import { DEFAULT_STYLE_CONFIG, type StyleConfigV1 } from "@vanblog/style-engine";
 import { HeadTag } from "../utils/getLayoutProps";
 import { config, getServerFetchOptions } from "../utils/loadConfig";
-import { MARKDOWN_THEME_DEFAULTS } from "../utils/markdownTheme";
 export type SocialType =
   | "bilibili"
   | "email"
@@ -197,6 +197,8 @@ export interface MetaProps {
     // Markdown 主题预设选择
     markdownLightThemePreset?: string;
     markdownDarkThemePreset?: string;
+    // Unified style engine configuration
+    styleConfig?: StyleConfigV1;
   };
 }
 export interface FontFaceSetting {
@@ -285,8 +287,7 @@ const defaultMeta: MetaProps = {
     backgroundImageDark: "",
     frontCardBackgroundColor: "#ffffff",
     frontCardBackgroundColorDark: "#111315",
-    markdownLightThemeUrl: MARKDOWN_THEME_DEFAULTS.light,
-    markdownDarkThemeUrl: MARKDOWN_THEME_DEFAULTS.dark,
+    styleConfig: DEFAULT_STYLE_CONFIG,
   },
 };
 

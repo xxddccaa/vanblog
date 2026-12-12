@@ -35,7 +35,6 @@ export default function PostPages(props: PostPagesProps) {
     <Layout
       option={props.layoutProps}
       title={props.article.title}
-      includeMarkdownThemeHead={true}
       sideBar={
         hasToc(content) ? (
           <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />

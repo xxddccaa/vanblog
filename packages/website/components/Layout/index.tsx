@@ -7,7 +7,6 @@ import BackToTopBtn from "../BackToTop";
 import NavBar from "../NavBar";
 import {
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -24,12 +23,6 @@ import { Toaster } from "react-hot-toast";
 import Footer from "../Footer";
 import LayoutBody from "../LayoutBody";
 import { checkLoginAsync } from "../../utils/auth";
-import {
-  getMarkdownThemeId,
-} from "../../utils/markdownTheme";
-import MarkdownThemeResources, {
-  registerMarkdownThemeResourceState,
-} from "./MarkdownThemeResources";
 
 const NavBarMobile = dynamic(() => import("../NavBarMobile"), {
   ssr: false,
@@ -78,7 +71,6 @@ export default function (props: {
   sideBar: any;
   children: any;
   contentWidthMode?: LayoutProps["articleWidthMode"];
-  includeMarkdownThemeHead?: boolean;
 }) {
   // console.log("css", props.option.customCss);
   // console.log("html", props.option.customHtml);
@@ -86,8 +78,6 @@ export default function (props: {
   const [isOpen, setIsOpen] = useState(false);
   const { current } = useRef({ hasInit: false });
   const [theme, setTheme] = useState<RealThemeType>(getTheme(props.option.defaultTheme));
-  const lightThemeId = getMarkdownThemeId(props.option.markdownLightThemeUrl);
-  const darkThemeId = getMarkdownThemeId(props.option.markdownDarkThemeUrl);
   const themeContextValue = useMemo(
     () => ({
       setTheme,
@@ -173,25 +163,8 @@ export default function (props: {
     props.title,
   ]);
 
-  useLayoutEffect(() => {
-    return registerMarkdownThemeResourceState(document, {
-      enabled: props.includeMarkdownThemeHead,
-      lightThemeUrl: props.option.markdownLightThemeUrl,
-      darkThemeUrl: props.option.markdownDarkThemeUrl,
-    });
-  }, [
-    props.includeMarkdownThemeHead,
-    props.option.markdownDarkThemeUrl,
-    props.option.markdownLightThemeUrl,
-  ]);
-
   return (
     <>
-      <MarkdownThemeResources
-        enabled={props.includeMarkdownThemeHead}
-        lightThemeUrl={props.option.markdownLightThemeUrl}
-        darkThemeUrl={props.option.markdownDarkThemeUrl}
-      />
       <Head>
         <title>{props.title}</title>
         <link rel="icon" href={props.option.favicon}></link>
@@ -254,8 +227,6 @@ export default function (props: {
 
             <div
               className=" mx-auto  lg:px-6  md:py-4 py-2 px-2 md:px-4  text-gray-700 "
-              data-vb-markdown-light-theme-id={lightThemeId || undefined}
-              data-vb-markdown-dark-theme-id={darkThemeId || undefined}
             >
               <LayoutBody
                 children={props.children}

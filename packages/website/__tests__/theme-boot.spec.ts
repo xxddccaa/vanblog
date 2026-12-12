@@ -59,4 +59,17 @@ describe("theme boot", () => {
     expect(script).toContain('var LIGHT_BG="#f5fbff"');
     expect(script).toContain('var DARK_BG="#0f2338"');
   });
+
+  it("forces the site default theme when visitorSwitch is locked", () => {
+    const lockedScript = getThemeBootstrapScript("dark", {
+      visitorSwitch: "locked",
+    });
+    const unlockedScript = getThemeBootstrapScript("dark", {
+      visitorSwitch: "light-dark",
+    });
+
+    expect(lockedScript).toContain('var VISITOR_SWITCH="locked"');
+    expect(unlockedScript).toContain('var VISITOR_SWITCH="light-dark"');
+    expect(lockedScript).toContain('VISITOR_SWITCH==="locked"?(normalizeTheme(DEFAULT_THEME)||"dark")');
+  });
 });

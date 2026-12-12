@@ -1,8 +1,8 @@
+import { normalizeStyleConfig, type StyleConfigV1 } from "@vanblog/style-engine";
 import { defaultMenu, MenuItem, PublicMetaProp, FontSettingProp } from "../api/getAllData";
 import dayjs from "dayjs";
 import { AuthorCardProps } from "../components/AuthorCard";
 import { checkLogin } from "./auth";
-import { resolveMarkdownThemeConfig } from "./markdownTheme";
 import { resolvePublicFavicon } from "./seoMetadata";
 import { normalizeThemePreference, ThemePreference } from "./themeBoot";
 
@@ -62,9 +62,7 @@ export interface LayoutProps {
   backgroundImageDark?: string;
   frontCardBackgroundColor?: string;
   frontCardBackgroundColorDark?: string;
-  // Markdown 主题 CSS（亮色 / 暗色）
-  markdownLightThemeUrl?: string;
-  markdownDarkThemeUrl?: string;
+  styleConfig: StyleConfigV1;
   // 前台字体设置（三模式：off / preset / custom）
   font?: FontSettingProp;
 }
@@ -115,8 +113,10 @@ const normalizePublicMenus = (menus?: MenuItem[]) => {
 
 export function getLayoutProps(data: PublicMetaProp): LayoutProps {
   const siteInfo = data.meta.siteInfo;
-  // 空值现在代表系统默认的彩色主题；只有显式选择 Plain 预设才回退到纯 GitHub 风格。
-  const markdownThemeConfig = resolveMarkdownThemeConfig(siteInfo);
+  const legacyDefaultTheme = normalizeThemePreference(siteInfo?.defaultTheme);
+  const styleConfig = normalizeStyleConfig((siteInfo as any)?.styleConfig, {
+    defaultTheme: legacyDefaultTheme ?? siteInfo?.defaultTheme,
+  });
   const showSubMenu =
     Boolean(data.meta.categories.length) && siteInfo?.showSubMenu == "true";
   let headerLeftContent: "siteLogo" | "siteName" = "siteName";
@@ -207,7 +207,7 @@ export function getLayoutProps(data: PublicMetaProp): LayoutProps {
     categories: data.meta.categories,
     showSubMenu: showSubMenu ? "true" : "false",
     enableComment: siteInfo?.enableComment || "false",
-    defaultTheme: normalizeThemePreference(siteInfo?.defaultTheme) || "dark",
+    defaultTheme: styleConfig.defaultMode,
     openArticleLinksInNewWindow,
     showCopyRight,
     showDonateButton,
@@ -222,8 +222,7 @@ export function getLayoutProps(data: PublicMetaProp): LayoutProps {
     backgroundImageDark: siteInfo?.backgroundImageDark || "",
     frontCardBackgroundColor: siteInfo?.frontCardBackgroundColor || "#ffffff",
     frontCardBackgroundColorDark: siteInfo?.frontCardBackgroundColorDark || "#111315",
-    markdownLightThemeUrl: markdownThemeConfig.markdownLightThemeUrl,
-    markdownDarkThemeUrl: markdownThemeConfig.markdownDarkThemeUrl,
+    styleConfig,
     font: data?.font,
     ...customSetting,
   };

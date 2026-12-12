@@ -3,13 +3,7 @@ const withBundleAnalyzer = require("@next/bundle-analyzer")({
   enabled: process.env.ANALYZE === "true",
 });
 const os = require("os");
-const rootPackage = require("../../package.json");
 const isDev = process.env.NODE_ENV == "development";
-const markdownThemeAssetVersion =
-  process.env.VANBLOG_MARKDOWN_THEME_ASSET_VERSION ||
-  process.env.VAN_BLOG_VERSION ||
-  rootPackage.version ||
-  "dev";
 const rewites =
   process.env.NODE_ENV == "development"
     ? {
@@ -101,9 +95,6 @@ module.exports = withBundleAnalyzer({
   reactStrictMode: true,
   generateEtags: true,
   output: "standalone",
-  env: {
-    NEXT_PUBLIC_MARKDOWN_THEME_ASSET_VERSION: markdownThemeAssetVersion,
-  },
   allowedDevOrigins: isDev ? getAllowedDevOrigins() : undefined,
   experimental: {
     largePageDataBytes: 1024 * 1024 * 10,
@@ -341,23 +332,6 @@ module.exports = withBundleAnalyzer({
           {
             key: "Cache-Control",
             value: "public, max-age=31536000, immutable",
-          },
-        ],
-      },
-      {
-        source: "/markdown-themes/:path*",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, max-age=0, must-revalidate",
-          },
-          {
-            key: "CDN-Cache-Control",
-            value: "public, s-maxage=86400, stale-while-revalidate=86400",
-          },
-          {
-            key: "Cloudflare-CDN-Cache-Control",
-            value: "public, s-maxage=86400, stale-while-revalidate=86400",
           },
         ],
       },
