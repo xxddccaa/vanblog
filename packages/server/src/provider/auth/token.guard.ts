@@ -17,9 +17,17 @@ export class TokenGuard implements CanActivate {
   }
   async validateRequest(request: Request) {
     const token = request.headers['token'];
-    const ok = await this.tokenProvider.checkToken(token);
-    if (!ok) {
+    const context = await this.tokenProvider.getActiveTokenContext(token);
+    if (!context) {
       throw new UnauthorizedException();
+    }
+    const reqWithUser = request as any;
+    if (reqWithUser.user && typeof reqWithUser.user === 'object') {
+      reqWithUser.user.tokenType = context.tokenType;
+      if (context.tokenType === 'api') {
+        reqWithUser.user.scopes = context.scopes;
+        reqWithUser.user.tokenName = context.record?.name || reqWithUser.user.name;
+      }
     }
     return true;
   }

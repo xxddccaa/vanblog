@@ -682,6 +682,13 @@ test('Caddy only exposes blog, admin, and api routes', () => {
     assert.doesNotMatch(file, /\/api\/admin\/ai-qa\/terminal\/auth/);
     assert.doesNotMatch(file, /server:7681/);
     assert.match(file, /handle \/swagger\* \{\s*respond "Not Found" 404/s);
+    assert.match(file, /handle \/feed\.json \{\s*respond "Not Found" 404/s);
+    assert.match(file, /handle \/feed\.xml \{\s*respond "Not Found" 404/s);
+    assert.match(file, /handle \/atom\.xml \{\s*respond "Not Found" 404/s);
+    assert.match(file, /handle \/rss\/\* \{\s*respond "Not Found" 404/s);
+    assert.match(file, /handle \/sitemap\.xml \{\s*uri replace \/sitemap\.xml \/sitemap\/sitemap\.xml/s);
+    assert.match(file, /header_up -X-Vanblog-Internal-Token/);
+    assert.match(file, /header_up -X-Vanblog-Isr-Token/);
     assert.match(file, /X-Content-Type-Options "nosniff"/);
     assert.match(file, /X-Frame-Options "SAMEORIGIN"/);
     assert.match(file, /\?Content-Security-Policy "default-src 'self'; script-src 'self';/);
@@ -843,6 +850,7 @@ test('caddy access logs never record admin credentials', () => {
     assert.match(file, /format filter \{/);
     assert.match(file, /request>headers>Token delete/);
     assert.match(file, /request>headers>X-Debug-Super-Token delete/);
+    assert.match(file, /request>headers>X-Vanblog-Internal-Token delete/);
     assert.match(file, /request>uri query \{\s*delete token\s*\}/);
   }
 });

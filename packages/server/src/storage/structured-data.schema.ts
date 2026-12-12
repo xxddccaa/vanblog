@@ -276,6 +276,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         expires_in BIGINT NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         disabled BOOLEAN NOT NULL DEFAULT FALSE,
+        scopes JSONB,
         source_record_id TEXT UNIQUE
       )
     `);
@@ -363,6 +364,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   );
   await store.query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS search_vector TSVECTOR NOT NULL DEFAULT ''::tsvector`,
+  );
+  await store.query(
+    `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS scopes JSONB`,
   );
   await store.query(
     `UPDATE vanblog_articles SET categories = ARRAY[category]::text[] WHERE category IS NOT NULL AND category <> '' AND cardinality(categories) = 0`,

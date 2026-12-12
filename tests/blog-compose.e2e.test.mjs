@@ -515,7 +515,18 @@ test('split stack supports init, login, draft publish, and frontend browsing', {
     assert.equal(storedDraftResponse.body?.data?.title, articleTitle);
     assert.match(storedDraftResponse.body?.data?.content || '', /split compose stack works/);
 
-    const publicBeforePublish = await fetchJson(`${baseUrl}/api/public/article?page=1&pageSize=10&toListView=true`);
+    const anonymousRawArticleList = await fetchJson(
+      `${baseUrl}/api/public/article?page=1&pageSize=10&toListView=true`,
+    );
+    assert.equal(anonymousRawArticleList.status, 404);
+
+    const anonymousRssFeed = await fetch(`${baseUrl}/feed.xml`);
+    assert.equal(anonymousRssFeed.status, 404);
+
+    const publicBeforePublish = await fetchJson(
+      `${baseUrl}/api/public/article?page=1&pageSize=10&toListView=true`,
+      { headers: authHeaders },
+    );
     assert.equal(publicBeforePublish.status, 200);
     assert.equal(
       publicBeforePublish.body?.data?.articles?.some((article) => article.title === articleTitle),
@@ -533,8 +544,13 @@ test('split stack supports init, login, draft publish, and frontend browsing', {
     const articleId = publishResponse.body?.data?.id;
     assert.ok(Number.isInteger(articleId), 'Publishing should create a numeric article id');
 
+    const anonymousRawArticle = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`);
+    assert.equal(anonymousRawArticle.status, 404);
+
     await waitFor(async () => {
-      const response = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`);
+      const response = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`, {
+        headers: authHeaders,
+      });
       if (response.status !== 200 || response.body?.statusCode !== 200) {
         return false;
       }
@@ -542,10 +558,12 @@ test('split stack supports init, login, draft publish, and frontend browsing', {
     }, {
       timeoutMs: 60 * 1000,
       intervalMs: 2000,
-      label: 'public article API to expose the published article',
+      label: 'internal public article API to return the published article',
     });
 
-    const publicArticle = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`);
+    const publicArticle = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`, {
+      headers: authHeaders,
+    });
     assert.equal(publicArticle.status, 200);
     assert.equal(publicArticle.body?.data?.article?.title, articleTitle);
     assert.equal(publicArticle.body?.data?.article?.pathname, articlePathname);
@@ -562,12 +580,15 @@ test('split stack supports init, login, draft publish, and frontend browsing', {
     await assertWalineRoutesRemoved(baseUrl);
     await assertNativeCommentFlow(baseUrl, waitFor);
 
-    const publicList = await fetchJson(`${baseUrl}/api/public/article?page=1&pageSize=10&toListView=true`);
+    const publicList = await fetchJson(
+      `${baseUrl}/api/public/article?page=1&pageSize=10&toListView=true`,
+      { headers: authHeaders },
+    );
     assert.equal(publicList.status, 200);
     assert.equal(
       publicList.body?.data?.articles?.some((article) => article.pathname === articlePathname),
       true,
-      'Published article should appear in the public article list',
+      'Published article should appear in the authenticated internal article list',
     );
 
     const viewerWithoutReferer = await fetchJson(`${baseUrl}/api/public/viewer`, {

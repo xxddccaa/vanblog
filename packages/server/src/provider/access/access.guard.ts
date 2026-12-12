@@ -7,6 +7,7 @@ import {
   relatedPermissionRouteMap,
   superAdminOnlyRoutePrefixes,
 } from 'src/types/access/access';
+import { isRouteAllowedForApiTokenScopes, normalizeRouteKey } from 'src/types/access/tokenScopes';
 
 @Injectable()
 export class AccessGuard implements CanActivate {
@@ -19,24 +20,27 @@ export class AccessGuard implements CanActivate {
     try {
       const path = request.route.path;
       const method = Object.keys(request.route.methods)[0];
-      const key = `${method}-${path}`;
+      const rawKey = `${method}-${path}`;
+      const normalizedKey = normalizeRouteKey(method, path);
       const user = request.user;
-      // console.log(key, user);
       if (!user) {
-        // 不管了让后面的处理
+        // Defer anonymous requests to upstream auth guards.
         return true;
       }
+      if (user.tokenType === 'api') {
+        return isRouteAllowedForApiTokenScopes(normalizedKey, user.scopes);
+      }
       if (user.id == 0) {
-        // 超管为 0
+        // Session super admin has full route access.
         return true;
       } else {
-        if (superAdminOnlyRoutePrefixes.some((prefix) => key.startsWith(prefix))) {
+        if (superAdminOnlyRoutePrefixes.some((prefix) => rawKey.startsWith(prefix))) {
           return false;
         }
-        if (publicRoutes.includes(key)) {
+        if (publicRoutes.includes(rawKey)) {
           return true;
         }
-        // 其他都为协作者
+        // Collaborators follow role permissions below.
         const { permissions } = user || {};
         if (!Array.isArray(permissions) || permissions.length == 0) {
           return false;
@@ -44,13 +48,12 @@ export class AccessGuard implements CanActivate {
           if (permissions.includes('all')) {
             return true;
           } else {
-            // 看看是不是带权限的路由
-            if (permissionRoutes.includes(key)) {
-              const p = pathPermissionMap[key];
+            if (permissionRoutes.includes(rawKey)) {
+              const p = pathPermissionMap[rawKey];
 
               return permissions.includes(p);
-            } else if (relatedPermissionRouteMap[key]?.length) {
-              return relatedPermissionRouteMap[key].some((permission) =>
+            } else if (relatedPermissionRouteMap[rawKey]?.length) {
+              return relatedPermissionRouteMap[rawKey].some((permission) =>
                 permissions.includes(permission),
               );
             } else {

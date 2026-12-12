@@ -21,6 +21,10 @@ import { createPublicStaticGuard } from './provider/public-mask/public-static.mi
 import { PublicMaskProvider } from './provider/public-mask/public-mask.provider';
 import { PrivateSiteProvider } from './provider/private-site/private-site.provider';
 import { createPrivateSiteMiddleware } from './provider/private-site/private-site.middleware';
+import {
+  createPublicApiGuardMiddleware,
+  createPublicRssGuard,
+} from './provider/public-api-guard/public-api-guard.middleware';
 import fs from 'fs';
 
 const STDIO_TEE_FLAG = Symbol.for('vanblog.stdio-tee-enabled');
@@ -139,7 +143,10 @@ async function bootstrap() {
   app.use(json({ limit: '1mb' }));
 
   // Private site: anonymous visitors only reach an allowlist (login, media, admin APIs).
-  app.use(createPrivateSiteMiddleware(app.get(PrivateSiteProvider)));
+  const privateSiteProvider = app.get(PrivateSiteProvider);
+  app.use(createPrivateSiteMiddleware(privateSiteProvider));
+  // Non-interactive public data APIs stay internal-only unless explicitly allowed.
+  app.use(createPublicApiGuardMiddleware(privateSiteProvider));
 
   // Only allowlisted folders under the static root are public; everything else 404s.
   // With masking on, the same guard masks text files and holds back stale feeds.
@@ -164,6 +171,7 @@ async function bootstrap() {
 
   // rss
   checkOrCreate(path.join(globalConfig.staticPath, 'rss'));
+  app.use('/rss', createPublicRssGuard());
   app.use(
     '/rss',
     createPublicStaticGuard({

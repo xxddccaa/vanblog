@@ -565,14 +565,15 @@ export class StructuredDataService implements OnModuleInit {
       await this.store.query(
         `
           INSERT INTO vanblog_tokens (
-            token, user_id, name, expires_in, created_at, disabled, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+            token, user_id, name, expires_in, created_at, disabled, scopes, source_record_id
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
           ON CONFLICT (token) DO UPDATE SET
             user_id = EXCLUDED.user_id,
             name = EXCLUDED.name,
             expires_in = EXCLUDED.expires_in,
             created_at = EXCLUDED.created_at,
             disabled = EXCLUDED.disabled,
+            scopes = EXCLUDED.scopes,
             source_record_id = EXCLUDED.source_record_id
         `,
         [
@@ -582,6 +583,7 @@ export class StructuredDataService implements OnModuleInit {
           token.expiresIn || 0,
           asDate(token.createdAt),
           Boolean(token.disabled),
+          Array.isArray(token.scopes) ? JSON.stringify(token.scopes) : null,
           token._id || null,
         ],
       );
@@ -1931,14 +1933,15 @@ export class StructuredDataService implements OnModuleInit {
     await this.store.query(
       `
         INSERT INTO vanblog_tokens (
-          token, user_id, name, expires_in, created_at, disabled, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+          token, user_id, name, expires_in, created_at, disabled, scopes, source_record_id
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
         ON CONFLICT (token) DO UPDATE SET
           user_id = EXCLUDED.user_id,
           name = EXCLUDED.name,
           expires_in = EXCLUDED.expires_in,
           created_at = EXCLUDED.created_at,
           disabled = EXCLUDED.disabled,
+          scopes = EXCLUDED.scopes,
           source_record_id = EXCLUDED.source_record_id
       `,
       [
@@ -1948,6 +1951,7 @@ export class StructuredDataService implements OnModuleInit {
         tokenItem.expiresIn || 0,
         asDate(tokenItem.createdAt),
         Boolean(tokenItem.disabled),
+        Array.isArray(tokenItem.scopes) ? JSON.stringify(tokenItem.scopes) : null,
         tokenItem._id || null,
       ],
     );

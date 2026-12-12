@@ -7,8 +7,9 @@ import { JwtService } from '@nestjs/jwt';
 import { SettingProvider } from '../setting/setting.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { createHash } from 'node:crypto';
+import { ApiTokenScope, normalizeApiTokenScopes } from 'src/types/access/tokenScopes';
 
-const API_TOKEN_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 90;
+export const API_TOKEN_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 90;
 
 function getStoredToken(token: string) {
   return `sha256:${createHash('sha256').update(token).digest('hex')}`;
@@ -80,14 +81,17 @@ export class TokenProvider {
     return result;
   }
 
-  async createAPIToken(name: string) {
+  async createAPIToken(name: string, scopes?: ApiTokenScope[]) {
     this.logger.log(`创建 API Token`);
     const expiresIn = API_TOKEN_EXPIRES_IN_SECONDS;
+    const normalizedScopes = normalizeApiTokenScopes(scopes);
     const token = this.jwtService.sign(
       {
         sub: 0,
         username: name,
         role: 'admin',
+        tokenType: 'api',
+        scopes: normalizedScopes,
       },
       {
         expiresIn,
@@ -100,6 +104,7 @@ export class TokenProvider {
       name,
       token: storedToken,
       expiresIn,
+      scopes: normalizedScopes,
     });
     await this.structuredDataService.upsertToken(created.toObject ? created.toObject() : created);
     return token;
@@ -163,38 +168,44 @@ export class TokenProvider {
     return result;
   }
 
-  async getValidTokenPayload(token: string) {
+  async getActiveTokenContext(token: string) {
     if (!token || typeof token !== 'string') {
       return null;
     }
 
-    const storedToken = getStoredToken(token);
-    const pgToken =
-      (await this.structuredDataService.getTokenByToken(storedToken)) ||
-      (await this.structuredDataService.getTokenByToken(token));
-    if (pgToken || this.structuredDataService.isInitialized()) {
-      if (!pgToken || pgToken.disabled) {
-        return null;
-      }
-      try {
-        return await this.jwtService.verifyAsync(token, { secret: global.jwtSecret });
-      } catch {
-        return null;
-      }
-    }
-
-    const result = await this.tokenModel.findOne({
-      token: { $in: [storedToken, token] },
-      disabled: false,
-    });
-    if (!result?.token) {
+    const record = await this.getActiveTokenRecord(token);
+    if (!record?.token) {
       return null;
     }
+
+    let payload: any;
     try {
-      return await this.jwtService.verifyAsync(token, { secret: global.jwtSecret });
+      payload = await this.jwtService.verifyAsync(token, { secret: global.jwtSecret });
     } catch {
       return null;
     }
+
+    const isApiToken = record.userId === 666666 || payload?.tokenType === 'api';
+    // Legacy API tokens predate the scopes column and keep admin:full only when scopes are unset everywhere.
+    const scopes = isApiToken
+      ? Array.isArray(record.scopes)
+        ? record.scopes
+        : Array.isArray(payload?.scopes)
+          ? payload.scopes
+          : ['admin:full']
+      : undefined;
+
+    return {
+      record,
+      payload,
+      tokenType: isApiToken ? ('api' as const) : ('session' as const),
+      scopes,
+    };
+  }
+
+  async getValidTokenPayload(token: string) {
+    const context = await this.getActiveTokenContext(token);
+    return context?.payload || null;
   }
 
   async checkToken(token: string) {

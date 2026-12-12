@@ -32,6 +32,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       const authorName = siteInfo?.author;
       moreDto.nickname = authorName || user?.nickname || payload.nickname || payload.username;
     }
-    return { name: payload.username, id: payload.sub, ...moreDto };
+    return {
+      name: payload.username,
+      id: payload.sub,
+      ...moreDto,
+      tokenType: payload.tokenType,
+      scopes: Array.isArray(payload.scopes) ? payload.scopes : undefined,
+    };
   }
 }

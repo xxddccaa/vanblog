@@ -26,6 +26,9 @@ export class Token extends Document {
 
   @Prop({ default: false, index: true })
   disabled: boolean;
+
+  @Prop({ type: [String], default: undefined })
+  scopes?: string[];
 }
 
 export const TokenSchema = SchemaFactory.createForClass(Token);

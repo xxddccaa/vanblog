@@ -161,4 +161,61 @@ describe('AccessGuard', () => {
       guard.validateRequest({ user: { id: 1, permissions: ['all'] } }),
     ).resolves.toBe(false);
   });
+
+  it('enforces scopes for API tokens even though their subject id is 0', async () => {
+    const guard = new AccessGuard();
+    const createApiReq = (key: string, scopes?: string[]) => {
+      const [method, ...pathParts] = key.split('-');
+      return {
+        route: {
+          path: pathParts.join('-'),
+          methods: {
+            [method]: true,
+          },
+        },
+        user: {
+          id: 0,
+          tokenType: 'api',
+          scopes,
+        },
+      };
+    };
+
+    await expect(
+      guard.validateRequest(
+        createApiReq('post-/api/admin/article', ['content:read', 'content:write']),
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest(createApiReq('get-/api/admin/article/', ['content:read'])),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest(createApiReq('get-/api/admin/token/verify', ['content:read'])),
+    ).resolves.toBe(true);
+
+    // Default content/media/comment tokens cannot access backup, token, auth, or settings APIs.
+    await expect(
+      guard.validateRequest(createApiReq('post-/api/admin/backup/clear-all', ['content:read', 'content:write'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createApiReq('get-/api/admin/token/', ['content:read', 'content:write'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createApiReq('put-/api/admin/auth/', ['content:write', 'meta:write'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createApiReq('put-/api/admin/setting/login', ['meta:write'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createApiReq('post-/api/admin/article', ['content:read'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createApiReq('post-/api/admin/article', [])),
+    ).resolves.toBe(false);
+
+    // Legacy or explicitly granted admin:full tokens keep full admin route access.
+    await expect(
+      guard.validateRequest(createApiReq('post-/api/admin/backup/clear-all', ['admin:full'])),
+    ).resolves.toBe(true);
+  });
 });

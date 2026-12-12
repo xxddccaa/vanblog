@@ -286,6 +286,9 @@ export function mapTokenRow(row: any) {
     expiresIn: Number(row.expires_in || 0),
     createdAt: row.created_at,
     disabled: Boolean(row.disabled),
+    scopes: Array.isArray(row.scopes)
+      ? row.scopes.filter((scope: unknown): scope is string => typeof scope === 'string')
+      : undefined,
   };
 }
 

@@ -30,6 +30,7 @@
         request>headers>X-Debug-Super-Token delete
         request>headers>X-Vanblog-Isr-Token delete
         request>headers>X-Vanblog-Control-Token delete
+        request>headers>X-Vanblog-Internal-Token delete
         request>uri query {
           delete token
         }
@@ -58,29 +59,29 @@
     reverse_proxy server:3000
   }
   handle /feed.json {
-    uri replace /feed.json /rss/feed.json
-    reverse_proxy server:3000
+    respond "Not Found" 404
   }
   handle /feed.xml {
-    uri replace /feed.xml /rss/feed.xml
-    reverse_proxy server:3000
+    respond "Not Found" 404
   }
   handle /sitemap.xml {
     uri replace /sitemap.xml /sitemap/sitemap.xml
     reverse_proxy server:3000
   }
   handle /atom.xml {
-    uri replace /atom.xml /rss/atom.xml
-    reverse_proxy server:3000
+    respond "Not Found" 404
   }
   handle /rss/* {
-    reverse_proxy server:3000
+    respond "Not Found" 404
   }
   handle /swagger* {
     respond "Not Found" 404
   }
   handle /api/* {
-    reverse_proxy server:3000
+    reverse_proxy server:3000 {
+      header_up -X-Vanblog-Internal-Token
+      header_up -X-Vanblog-Isr-Token
+    }
   }
   @adminNoSlash path /admin
   redir @adminNoSlash /admin/ 308

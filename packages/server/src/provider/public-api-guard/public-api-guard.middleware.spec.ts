@@ -1,0 +1,188 @@
+import {
+  PUBLIC_API_INTERNAL_ONLY_ENV,
+  PUBLIC_RSS_ENABLED_ENV,
+  createPublicApiGuardMiddleware,
+  createPublicRssGuard,
+  isPublicApiInteractiveRequest,
+} from './public-api-guard.middleware';
+import { PrivateSiteProvider } from '../private-site/private-site.provider';
+
+const createResponse = () => {
+  const res: any = {
+    statusCode: 200,
+    body: undefined,
+    contentType: undefined,
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    },
+    type(value: string) {
+      this.contentType = value;
+      return this;
+    },
+    json(body: any) {
+      this.body = body;
+      return this;
+    },
+    send(body: any) {
+      this.body = body;
+      return this;
+    },
+  };
+  return res;
+};
+
+const createProvider = ({ validTokens = ['good-admin-token'] }: { validTokens?: string[] } = {}) => {
+  const metaProvider = {
+    getSiteInfo: jest.fn(async () => ({ privateSite: 'false' })),
+  };
+  const tokenProvider = {
+    checkToken: jest.fn(async (token: string) => validTokens.includes(token)),
+  };
+  return new PrivateSiteProvider(metaProvider as any, tokenProvider as any);
+};
+
+const runApiGuard = async (
+  provider: PrivateSiteProvider,
+  method: string,
+  url: string,
+  headers: Record<string, string> = {},
+) => {
+  const req: any = { method, originalUrl: url, url, headers };
+  const res = createResponse();
+  const next = jest.fn();
+  await createPublicApiGuardMiddleware(provider)(req, res, next);
+  return { res, next };
+};
+
+describe('public api guard middleware', () => {
+  const originalInternalSecret = process.env.VANBLOG_ISR_TOKEN;
+  const originalApiFlag = process.env[PUBLIC_API_INTERNAL_ONLY_ENV];
+  const originalRssFlag = process.env[PUBLIC_RSS_ENABLED_ENV];
+
+  beforeEach(() => {
+    process.env.VANBLOG_ISR_TOKEN = 'internal-secret-value';
+    delete process.env[PUBLIC_API_INTERNAL_ONLY_ENV];
+    delete process.env[PUBLIC_RSS_ENABLED_ENV];
+  });
+
+  afterAll(() => {
+    process.env.VANBLOG_ISR_TOKEN = originalInternalSecret;
+    if (originalApiFlag === undefined) delete process.env[PUBLIC_API_INTERNAL_ONLY_ENV];
+    else process.env[PUBLIC_API_INTERNAL_ONLY_ENV] = originalApiFlag;
+    if (originalRssFlag === undefined) delete process.env[PUBLIC_RSS_ENABLED_ENV];
+    else process.env[PUBLIC_RSS_ENABLED_ENV] = originalRssFlag;
+  });
+
+  it.each([
+    ['GET', '/api/public/article'],
+    ['GET', '/api/public/article?page=1&pageSize=10'],
+    ['GET', '/api/public/article/1'],
+    ['GET', '/api/public/article/my-post'],
+    ['GET', '/api/public/meta'],
+    ['GET', '/api/public/timeline'],
+    ['GET', '/api/public/timeline/summary'],
+    ['GET', '/api/public/category'],
+    ['GET', '/api/public/category/summary'],
+    ['GET', '/api/public/archive/summary'],
+    ['GET', '/api/public/tag/tech/archive/summary'],
+    ['GET', '/api/public/tag-articles/tech'],
+    ['GET', '/api/public/tags/all'],
+    ['GET', '/api/public/tags/hot'],
+    ['GET', '/api/public/customPage'],
+    ['GET', '/api/public/customPage/all'],
+    ['GET', '/api/public/nav/admin-data'],
+    ['GET', '/api/public/comment/../article/1'],
+    ['GET', '/api/public/%zz'],
+  ])('blocks external %s %s with 404 by default', async (method, url) => {
+    const provider = createProvider();
+    const { res, next } = await runApiGuard(provider, method, url);
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(404);
+  });
+
+  it.each([
+    ['GET', '/api/public/site-info'],
+    ['HEAD', '/api/public/site-info'],
+    ['GET', '/api/public/site-stats'],
+    ['GET', '/api/public/private-site/access'],
+    ['GET', '/api/public/viewer'],
+    ['POST', '/api/public/viewer'],
+    ['POST', '/api/public/verify-admin-token'],
+    ['GET', '/api/public/search?value=vanblog'],
+    ['GET', '/api/public/tags/paginated?page=1'],
+    ['GET', '/api/public/nav/data'],
+    ['GET', '/api/public/icon'],
+    ['GET', '/api/public/icon/logo'],
+    ['GET', '/api/public/music/setting'],
+    ['GET', '/api/public/music/list'],
+    ['GET', '/api/public/moment?page=1'],
+    ['GET', '/api/public/comment?target=post:1'],
+    ['GET', '/api/public/comment/?target=post:1'],
+    ['GET', '/api/public/comment/count?targets=post:1'],
+    ['GET', '/api/public/comment/identity'],
+    ['GET', '/api/public/comment/liked'],
+    ['POST', '/api/public/comment'],
+    ['POST', '/api/public/comment/image'],
+    ['POST', '/api/public/comment/42/like'],
+    ['GET', '/api/public/article/viewer/12'],
+    ['GET', '/api/public/article/12/engagement'],
+    ['GET', '/api/public/article/12/fragments?limit=4'],
+    ['GET', '/api/public/article/12/nav'],
+    ['POST', '/api/public/article/12'],
+    ['POST', '/api/public/article/12/admin'],
+    ['GET', '/api/public/timeline/2026/articles'],
+    ['GET', '/api/public/category/System%20Design/articles'],
+    ['GET', '/api/admin/article'],
+    ['GET', '/sitemap/sitemap.xml'],
+  ])('keeps interactive or non-public-raw route %s %s open', async (method, url) => {
+    const provider = createProvider();
+    const { next, res } = await runApiGuard(provider, method, url);
+    expect(next).toHaveBeenCalled();
+    expect(res.statusCode).toBe(200);
+  });
+
+  it('allows internal SSR requests and valid admin tokens onto blocked raw endpoints', async () => {
+    const provider = createProvider();
+
+    const ssrRes = await runApiGuard(provider, 'GET', '/api/public/article/1', {
+      'x-vanblog-internal-token': 'internal-secret-value',
+    });
+    expect(ssrRes.next).toHaveBeenCalled();
+
+    const badSsrRes = await runApiGuard(provider, 'GET', '/api/public/article/1', {
+      'x-vanblog-internal-token': 'wrong-secret',
+    });
+    expect(badSsrRes.next).not.toHaveBeenCalled();
+    expect(badSsrRes.res.statusCode).toBe(404);
+
+    const adminRes = await runApiGuard(provider, 'GET', '/api/public/meta', {
+      token: 'good-admin-token',
+    });
+    expect(adminRes.next).toHaveBeenCalled();
+  });
+
+  it('can be disabled explicitly via VANBLOG_PUBLIC_API_INTERNAL_ONLY=false', async () => {
+    process.env[PUBLIC_API_INTERNAL_ONLY_ENV] = 'false';
+    const provider = createProvider();
+    const { next } = await runApiGuard(provider, 'GET', '/api/public/article/1');
+    expect(next).toHaveBeenCalled();
+    expect(isPublicApiInteractiveRequest('GET', '/api/public/article/1')).toBe(false);
+  });
+
+  it('blocks /rss by default and allows it only when VANBLOG_PUBLIC_RSS_ENABLED=true', () => {
+    const middleware = createPublicRssGuard();
+
+    const res1 = createResponse();
+    const next1 = jest.fn();
+    middleware({} as any, res1, next1);
+    expect(next1).not.toHaveBeenCalled();
+    expect(res1.statusCode).toBe(404);
+
+    process.env[PUBLIC_RSS_ENABLED_ENV] = 'true';
+    const res2 = createResponse();
+    const next2 = jest.fn();
+    middleware({} as any, res2, next2);
+    expect(next2).toHaveBeenCalled();
+  });
+});

@@ -391,8 +391,16 @@ test('all-in-one image supports init, login, draft publish, and frontend browsin
     assert.equal(publishResponse.status, 201);
     assert.equal(publishResponse.body?.statusCode, 200);
 
+    const anonymousRawArticle = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`);
+    assert.equal(anonymousRawArticle.status, 404);
+
+    const anonymousRssFeed = await fetch(`${baseUrl}/feed.xml`);
+    assert.equal(anonymousRssFeed.status, 404);
+
     await waitFor(async () => {
-      const response = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`);
+      const response = await fetchJson(`${baseUrl}/api/public/article/${articlePathname}`, {
+        headers: authHeaders,
+      });
       if (response.status !== 200 || response.body?.statusCode !== 200) {
         return false;
       }
@@ -400,7 +408,7 @@ test('all-in-one image supports init, login, draft publish, and frontend browsin
     }, {
       timeoutMs: 60 * 1000,
       intervalMs: 2000,
-      label: 'public article API to expose the published article',
+      label: 'internal public article API to return the published article',
     });
 
     await waitForHtml(baseUrl, '/', articleTitle);

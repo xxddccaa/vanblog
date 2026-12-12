@@ -138,28 +138,34 @@ test(
       articleId = publishBody?.data?.id;
       assert.ok(Number.isInteger(articleId), 'draft publish did not return an article id');
 
+      const anonymousDetail = await fetchJson(`${baseUrl}/api/public/article/${pathname}`);
+      assert.equal(anonymousDetail.response.status, 404);
+
       await waitFor(
         async () => {
-          const { response, body } = await fetchJson(`${baseUrl}/api/public/article/${pathname}`);
+          const { response, body } = await fetchJson(`${baseUrl}/api/public/article/${pathname}`, {
+            headers: { token },
+          });
           if (response.status !== 200 || body?.statusCode !== 200) {
             return false;
           }
           return body?.data?.article?.title === articleTitle;
         },
-        { label: 'published article detail' },
+        { label: 'authenticated article detail' },
       );
 
       await waitFor(
         async () => {
           const { response, body } = await fetchJson(
             `${baseUrl}/api/public/article?page=1&pageSize=20&toListView=true`,
+            { headers: { token } },
           );
           if (response.status !== 200 || body?.statusCode !== 200) {
             return false;
           }
           return body?.data?.articles?.some((article) => article?.title === articleTitle);
         },
-        { label: 'published article in public list' },
+        { label: 'published article in authenticated list' },
       );
     } finally {
       if (articleId !== undefined) {

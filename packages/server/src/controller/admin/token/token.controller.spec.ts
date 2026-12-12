@@ -44,4 +44,44 @@ describe('TokenController', () => {
     });
     expect(tokenProvider.disableAPITokenById).not.toHaveBeenCalled();
   });
+
+  it('returns the granted scopes on token creation and verifies the caller context', async () => {
+    const tokenProvider = {
+      createAPIToken: jest.fn().mockResolvedValue('issued.jwt.token'),
+    };
+    const controller = new TokenController(tokenProvider as any);
+
+    const created = await controller.createApiToken({
+      name: 'mcp-bot',
+      scopes: ['content:read', 'media:upload'],
+    });
+    expect(tokenProvider.createAPIToken).toHaveBeenCalledWith('mcp-bot', [
+      'content:read',
+      'media:upload',
+    ]);
+    expect(created).toEqual({
+      statusCode: 200,
+      data: 'issued.jwt.token',
+      scopes: ['content:read', 'media:upload'],
+      expiresIn: 60 * 60 * 24 * 90,
+    });
+
+    const verified = await controller.verifyCurrentToken({
+      user: {
+        name: 'mcp-bot',
+        tokenName: 'mcp-bot',
+        tokenType: 'api',
+        scopes: ['content:read', 'media:upload'],
+      },
+    } as any);
+    expect(verified).toEqual({
+      statusCode: 200,
+      data: {
+        valid: true,
+        name: 'mcp-bot',
+        tokenType: 'api',
+        scopes: ['content:read', 'media:upload'],
+      },
+    });
+  });
 });

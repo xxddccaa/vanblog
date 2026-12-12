@@ -26,15 +26,82 @@ describe('TokenProvider', () => {
     await expect(provider.createAPIToken('deploy')).resolves.toBe(
       'header.payload.signature',
     );
+    expect(jwtService.sign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sub: 0,
+        username: 'deploy',
+        role: 'admin',
+        tokenType: 'api',
+        scopes: ['content:read', 'content:write', 'media:upload', 'comment:moderate'],
+      }),
+      { expiresIn: 60 * 60 * 24 * 90 },
+    );
     expect(tokenModel.create).toHaveBeenCalledWith(
       expect.objectContaining({
         expiresIn: 60 * 60 * 24 * 90,
         token: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+        scopes: ['content:read', 'content:write', 'media:upload', 'comment:moderate'],
       }),
     );
     expect(tokenModel.create.mock.calls[0][0].token).not.toContain(
       'header.payload.signature',
     );
+  });
+
+  it('persists explicit scopes and treats unset legacy API token scopes as admin:full', async () => {
+    const createdRecord = {
+      toObject: jest.fn(function () {
+        return this;
+      }),
+    } as any;
+    const tokenModel = {
+      create: jest.fn(async (payload) => Object.assign(createdRecord, payload)),
+    };
+    const jwtService = {
+      sign: jest.fn().mockReturnValue('scoped.jwt.token'),
+      verifyAsync: jest
+        .fn()
+        .mockResolvedValueOnce({ sub: 0, username: 'mcp', tokenType: 'api', scopes: ['content:read'] })
+        .mockResolvedValueOnce({ sub: 0, username: 'legacy', role: 'admin' }),
+    };
+    const structuredDataService = {
+      upsertToken: jest.fn(),
+      getTokenByToken: jest
+        .fn()
+        .mockResolvedValueOnce({
+          token: 'sha256:scoped',
+          userId: 666666,
+          name: 'mcp',
+          disabled: false,
+          scopes: ['content:read'],
+        })
+        .mockResolvedValueOnce({
+          token: 'sha256:legacy',
+          userId: 666666,
+          name: 'legacy',
+          disabled: false,
+        }),
+      isInitialized: jest.fn().mockReturnValue(true),
+    };
+    const provider = new TokenProvider(
+      tokenModel as any,
+      jwtService as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await provider.createAPIToken('mcp', ['content:read']);
+    expect(tokenModel.create).toHaveBeenCalledWith(
+      expect.objectContaining({ scopes: ['content:read'] }),
+    );
+
+    const scopedContext = await provider.getActiveTokenContext('scoped-jwt');
+    expect(scopedContext?.tokenType).toBe('api');
+    expect(scopedContext?.scopes).toEqual(['content:read']);
+
+    const legacyContext = await provider.getActiveTokenContext('legacy-jwt');
+    expect(legacyContext?.tokenType).toBe('api');
+    expect(legacyContext?.scopes).toEqual(['admin:full']);
   });
 
   it('keeps token import synchronized with PG incrementally instead of rebuilding all structured tokens', async () => {
