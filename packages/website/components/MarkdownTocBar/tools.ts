@@ -70,7 +70,7 @@ export const washMarkdownContent = (source: string) => {
     .replace(/^\s*:::.*$/gm, "")
     // Mask inline code spans before HTML heading normalization
     .replace(/(`+)(?!`)([^\n]+?)(?<!`)\1(?!`)/g, (_, _ticks, inner) => {
-      const token = `\u0000INLINECODE_${maskedInlineCodes.length}\u0000`;
+      const token = `\u0000INLINECODE${maskedInlineCodes.length}\u0000`;
       maskedInlineCodes.push(inner);
       return token;
     })
@@ -93,7 +93,7 @@ export const washMarkdownContent = (source: string) => {
     // Remove HTML tags but keep content
     .replace(/<[^>]+>/g, "")
     // Restore inline code contents cleanly without backticks
-    .replace(/\u0000INLINECODE_(\d+)\u0000/g, (_, idx) => maskedInlineCodes[Number(idx)] ?? "")
+    .replace(/\u0000INLINECODE(\d+)\u0000/g, (_, idx) => maskedInlineCodes[Number(idx)] ?? "")
     // Collapse consecutive blank lines to a single blank line so thematic breaks stay separated
     .replace(/\r?\n(?:[ \t]*\r?\n)+/g, "\n\n")
     .trim();

@@ -60,8 +60,11 @@ export const isPublicApiInternalOnlyEnabled = (): boolean => {
   if (configured === 'true') {
     return true;
   }
-  // Enforce in production or whenever SSR shares an internal secret; allow standalone local dev without extra setup.
-  return process.env.NODE_ENV === 'production' || Boolean(resolveInternalRequestSecret());
+  // Fail closed when NODE_ENV is unset; only skip automatically in explicit NODE_ENV=development without a shared secret.
+  if (process.env.NODE_ENV === 'development' && !resolveInternalRequestSecret()) {
+    return false;
+  }
+  return true;
 };
 
 export const isPublicRssEnabled = (): boolean =>
@@ -126,7 +129,7 @@ export const createPublicApiGuardMiddleware = (provider: PrivateSiteProvider) =>
         if (!warnedDevBypass && process.env[PUBLIC_API_INTERNAL_ONLY_ENV] !== 'false') {
           warnedDevBypass = true;
           console.warn(
-            '[PublicApiGuard] Disabled in non-production without VANBLOG_SHARED_SECRET/VANBLOG_ISR_TOKEN so standalone local SSR stays reachable.',
+            '[PublicApiGuard] Disabled in NODE_ENV=development without VANBLOG_SHARED_SECRET/VANBLOG_ISR_TOKEN so standalone local SSR stays reachable.',
           );
         }
         return next();

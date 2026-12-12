@@ -6,7 +6,7 @@
 
 | 保护层 | 默认行为 | 控制方式 |
 | --- | --- | --- |
-| 公开原始数据接口 (`/api/public/*`) | 仅限内部 SSR 与已登录管理员调用，外部匿名访问返回 `404` | `VANBLOG_PUBLIC_API_INTERNAL_ONLY`（默认启用，`false` 关闭） |
+| 公开原始数据接口 (`/api/public/*`) | 仅限内部 SSR 与已登录管理员调用，外部匿名访问返回 `404` | `VANBLOG_PUBLIC_API_INTERNAL_ONLY`（未设置时在非 `NODE_ENV=development` 或存在共享密钥时默认启用；设为 `false` 关闭，`true` 强制开启） |
 | RSS / Atom / Feed (`/*`) | 在 Caddy 与 Server 双层默认返回 `404` | `VANBLOG_PUBLIC_RSS_ENABLED`（默认 `false`）+ Caddy 路由 |
 | `/sitemap.xml` 与 `/sitemap/*` | 保持开启，仅暴露站点索引供搜索引擎抓取 | Caddy `/sitemap.xml` + Server `/sitemap/*` |
 | API 文档 (`/swagger*`) | 公网入口固定返回 `404` | Caddy `handle /swagger* { respond "Not Found" 404 }` |
@@ -18,7 +18,7 @@
 
 ## 2. 公开数据接口内网化（Public API Guard）
 
-默认配置下（`VANBLOG_PUBLIC_API_INTERNAL_ONLY !== 'false'`），Server 会在 Express 中间件层拦截外部对原始公开数据接口的抓取，防止批量拖库与原始 Markdown 正文导出：
+在未显式设为 `false` 且满足启用条件时（设置了 `VANBLOG_PUBLIC_API_INTERNAL_ONLY=true`，或 `NODE_ENV !== 'development'`，或已配置共享内部密钥），Server 会在 Express 中间件层拦截外部对原始公开数据接口的抓取，防止批量拖库与原始 Markdown 正文导出：
 
 - **默认返回 `404` 的只读原始接口**：
   - `GET /api/public/article`（文章列表）
@@ -42,7 +42,7 @@
 3. **网关清洗与日志脱敏**：Caddy 在 `handle /api/*` 转发上游前会强制删除外部客户端携带的 `X-Vanblog-Internal-Token` 与 `X-Vanblog-Isr-Token`，并在 JSON 访问日志中删除 `Token`、`X-Debug-Super-Token`、`X-Vanblog-Internal-Token` 等敏感请求头与 `?token=` 查询参数。
 
 > 补充说明：
-> - 多容器或跨主机部署时，务必确保 `server` 与 `website` 共享同一个 `VANBLOG_SHARED_SECRET`（标准 Compose 通过共同挂载 `${VANBLOG_LOG_DIR}:/var/log` 自动同步）；若独立运行无密钥的本地裸进程开发态（非 `production` 且未配置共享密钥），守卫会自动跳过以便局部联调。
+> - 多容器或跨主机部署时，务必确保 `server` 与 `website` 共享同一个 `VANBLOG_SHARED_SECRET`（标准 Compose 通过共同挂载 `${VANBLOG_LOG_DIR}:/var/log` 自动同步）；生产自部署裸进程仍建议显式设置 `NODE_ENV=production`。仅当 `NODE_ENV=development` 且未配置任何共享内部密钥时（如独立运行 `pnpm dev:server` 本地联调且未设 `VANBLOG_PUBLIC_API_INTERNAL_ONLY=true`），守卫才会自动跳过。
 > - 如某些外部脚本确实需要匿名调用原始 `/api/public/*` JSON，可在环境变量显式设置 `VANBLOG_PUBLIC_API_INTERNAL_ONLY=false`，但不建议对公网开启。
 
 ---

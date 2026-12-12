@@ -86,5 +86,11 @@ describe("markdown toc tools", () => {
 
     const items = parseNavStructure("## Using `fetch()` safely");
     expect(items.map((item) => item.text)).toEqual(["Using fetch() safely"]);
+
+    const multiCode = parseNavStructure("## Use `a` and `b`");
+    expect(multiCode.map((item) => item.text)).toEqual(["Use a and b"]);
+
+    const snakeCase = parseNavStructure("## Use `a` and snake_case");
+    expect(snakeCase.map((item) => item.text)).toEqual(["Use a and snake_case"]);
   });
 });

@@ -180,15 +180,21 @@ describe('public api guard middleware', () => {
     expect(isPublicApiInteractiveRequest('GET', '/api/public/article/1')).toBe(false);
   });
 
-  it('bypasses in non-production without a shared secret, while enforcing in production or when secret is present', async () => {
+  it('only bypasses when NODE_ENV=development without a shared secret, and fails closed when NODE_ENV is unset', async () => {
+    const originalNodeEnv = process.env.NODE_ENV;
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       delete process.env.VANBLOG_ISR_TOKEN;
       delete process.env.VANBLOG_SHARED_SECRET;
       delete process.env.WALINE_JWT_TOKEN;
+      delete process.env.NODE_ENV;
+
+      const provider = createProvider();
+      const unsetNoSecret = await runApiGuard(provider, 'GET', '/api/public/article/1');
+      expect(unsetNoSecret.next).not.toHaveBeenCalled();
+      expect(unsetNoSecret.res.statusCode).toBe(404);
 
       process.env.NODE_ENV = 'development';
-      const provider = createProvider();
       const devNoSecret = await runApiGuard(provider, 'GET', '/api/public/article/1');
       expect(devNoSecret.next).toHaveBeenCalled();
       expect(warnSpy).toHaveBeenCalledTimes(1);
@@ -204,6 +210,11 @@ describe('public api guard middleware', () => {
       expect(devWithSecret.next).not.toHaveBeenCalled();
       expect(devWithSecret.res.statusCode).toBe(404);
     } finally {
+      if (originalNodeEnv === undefined) {
+        delete process.env.NODE_ENV;
+      } else {
+        process.env.NODE_ENV = originalNodeEnv;
+      }
       warnSpy.mockRestore();
     }
   });
