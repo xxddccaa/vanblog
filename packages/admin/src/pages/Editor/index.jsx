@@ -1,4 +1,5 @@
 import MarkdownEditor from '@/components/MarkdownEditor';
+import ArticleRevisionsDrawer from '@/components/ArticleRevisionsDrawer';
 import EditorProfileModal from '@/components/EditorProfileModal';
 import PublishDraftModal from '@/components/PublishDraftModal';
 import Tags from '@/components/Tags';
@@ -635,6 +636,25 @@ export default function () {
           <Button key="extraSaveBtn" type="primary" onClick={handleSave}>
             {<SaveTip />}
           </Button>,
+          ...(type == 'article' && currObj?.id
+            ? [
+                <ArticleRevisionsDrawer
+                  key="revisionsBtn"
+                  articleId={currObj.id}
+                  articleTitle={currObj.title}
+                  currentContent={value}
+                  trigger={<Button size="middle">历史版本</Button>}
+                  onRestored={async (result) => {
+                    window.localStorage.removeItem(cacheKey);
+                    if (result?.article) {
+                      setCurrObj(result.article);
+                      setValue(result.article.content || '');
+                    }
+                    await fetchData(true);
+                  }}
+                />,
+              ]
+            : []),
           <Button
             key="backBtn"
             onClick={() => {

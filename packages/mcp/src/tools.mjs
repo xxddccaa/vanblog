@@ -110,6 +110,45 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'list_article_revisions',
+    description: 'List historical revision snapshots saved for an article by numeric ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+        limit: { type: 'integer', minimum: 1, maximum: 100, default: 30 },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_article_revision',
+    description: 'Fetch full content and metadata of a specific article revision snapshot.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+        revisionId: { type: 'integer', minimum: 1 },
+      },
+      required: ['id', 'revisionId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'restore_article_revision',
+    description: 'Restore an article to a previous revision snapshot (automatically saves pre-restore state first).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+        revisionId: { type: 'integer', minimum: 1 },
+      },
+      required: ['id', 'revisionId'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'list_drafts',
     description: 'List unpublished drafts with pagination and optional filters.',
     inputSchema: {
@@ -302,6 +341,21 @@ export async function executeTool(client, name, args = {}) {
     }
     case 'delete_article':
       return client.deleteArticle(requirePositiveInt(args.id, 'id'));
+    case 'list_article_revisions':
+      return client.listArticleRevisions(
+        requirePositiveInt(args.id, 'id'),
+        args.limit ?? 30,
+      );
+    case 'get_article_revision':
+      return client.getArticleRevision(
+        requirePositiveInt(args.id, 'id'),
+        requirePositiveInt(args.revisionId, 'revisionId'),
+      );
+    case 'restore_article_revision':
+      return client.restoreArticleRevision(
+        requirePositiveInt(args.id, 'id'),
+        requirePositiveInt(args.revisionId, 'revisionId'),
+      );
     case 'list_drafts':
       return client.listDrafts(args);
     case 'get_draft':

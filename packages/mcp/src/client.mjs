@@ -153,6 +153,26 @@ export class VanBlogClient {
     return this.request('DELETE', `/api/admin/article/${encodeURIComponent(String(id))}`);
   }
 
+  listArticleRevisions(id, limit = 30) {
+    return this.request('GET', `/api/admin/article/${encodeURIComponent(String(id))}/revisions`, {
+      query: { limit },
+    });
+  }
+
+  getArticleRevision(id, revisionId) {
+    return this.request(
+      'GET',
+      `/api/admin/article/${encodeURIComponent(String(id))}/revisions/${encodeURIComponent(String(revisionId))}`,
+    );
+  }
+
+  restoreArticleRevision(id, revisionId) {
+    return this.request(
+      'POST',
+      `/api/admin/article/${encodeURIComponent(String(id))}/revisions/${encodeURIComponent(String(revisionId))}/restore`,
+    );
+  }
+
   listDrafts(params = {}) {
     return this.request('GET', '/api/admin/draft', {
       query: {

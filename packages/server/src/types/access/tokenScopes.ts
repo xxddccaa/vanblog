@@ -134,6 +134,8 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'get-/api/admin/article',
     'get-/api/admin/article/search',
     'get-/api/admin/article/:id',
+    'get-/api/admin/article/:id/revisions',
+    'get-/api/admin/article/:id/revisions/:revisionId',
     'post-/api/admin/article/searchByLink',
     'get-/api/admin/draft',
     'get-/api/admin/draft/search',
@@ -158,6 +160,7 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
   'content:write': new Set([
     'post-/api/admin/article',
     'put-/api/admin/article/:id',
+    'post-/api/admin/article/:id/revisions/:revisionId/restore',
     'delete-/api/admin/article/:id',
     'post-/api/admin/draft',
     'put-/api/admin/draft/:id',

@@ -70,6 +70,9 @@ test('MCP tools/list exposes curated safe blog tools and excludes destructive sy
   assert.equal(names.length, TOOL_DEFINITIONS.length);
   assert.ok(names.includes('verify_token'));
   assert.ok(names.includes('create_article'));
+  assert.ok(names.includes('list_article_revisions'));
+  assert.ok(names.includes('get_article_revision'));
+  assert.ok(names.includes('restore_article_revision'));
   assert.ok(names.includes('publish_draft'));
   assert.ok(names.includes('upload_image'));
   assert.ok(names.includes('moderate_comment'));
@@ -156,6 +159,26 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       return;
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/admin/article/42/revisions') {
+      res.end(JSON.stringify({ statusCode: 200, data: [{ id: 7, articleId: 42, title: 'v1' }] }));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/article/42/revisions/7') {
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 7, articleId: 42, content: 'old body' } }));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/article/42/revisions/7/restore') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { article: { id: 42, content: 'old body' }, restoredFromRevisionId: 7 },
+        }),
+      );
+      return;
+    }
+
     res.statusCode = 403;
     res.end(JSON.stringify({ statusCode: 403, message: 'Forbidden resource' }));
   });
@@ -224,6 +247,24 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       method: 'tools/call',
       params: { name: 'list_moments', arguments: { page: 1 } },
     });
+    send({
+      jsonrpc: '2.0',
+      id: 10,
+      method: 'tools/call',
+      params: { name: 'list_article_revisions', arguments: { id: 42 } },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 11,
+      method: 'tools/call',
+      params: { name: 'get_article_revision', arguments: { id: 42, revisionId: 7 } },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 12,
+      method: 'tools/call',
+      params: { name: 'restore_article_revision', arguments: { id: 42, revisionId: 7 } },
+    });
 
     input.end();
     await server.waitForIdle();
@@ -235,7 +276,7 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       .split('\n')
       .map((line) => JSON.parse(line));
 
-    assert.equal(parsed.length, 9);
+    assert.equal(parsed.length, 12);
     assert.deepEqual(JSON.parse(parsed[0].result.content[0].text), {
       valid: true,
       name: 'mcp',
@@ -271,6 +312,18 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
     assert.match(parsed[7].result.content[0].text, /At least one of action, status, pinned, or content/);
     assert.equal(parsed[8].result.isError, true);
     assert.match(parsed[8].result.content[0].text, /HTTP 403.*insufficient API token scope/);
+    assert.deepEqual(JSON.parse(parsed[9].result.content[0].text), [
+      { id: 7, articleId: 42, title: 'v1' },
+    ]);
+    assert.deepEqual(JSON.parse(parsed[10].result.content[0].text), {
+      id: 7,
+      articleId: 42,
+      content: 'old body',
+    });
+    assert.deepEqual(JSON.parse(parsed[11].result.content[0].text), {
+      article: { id: 42, content: 'old body' },
+      restoredFromRevisionId: 7,
+    });
   } finally {
     await mock.close();
   }

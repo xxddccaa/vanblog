@@ -10,6 +10,7 @@ export const NUMERIC_ID_SEQUENCES = [
   { name: 'vanblog_documents_id_seq', table: 'vanblog_documents', column: 'id' },
   { name: 'vanblog_moments_id_seq', table: 'vanblog_moments', column: 'id' },
   { name: 'vanblog_comments_id_seq', table: 'vanblog_comments', column: 'id' },
+  { name: 'vanblog_article_revisions_id_seq', table: 'vanblog_article_revisions', column: 'id' },
 ] as const;
 
 async function ensureCommentSchema(store: PostgresStoreService) {
@@ -166,6 +167,27 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         article_id BIGINT NOT NULL REFERENCES vanblog_articles(id) ON DELETE CASCADE,
         tag_name TEXT NOT NULL,
         PRIMARY KEY (article_id, tag_name)
+      )
+    `);
+
+  await store.query(`
+      CREATE TABLE IF NOT EXISTS vanblog_article_revisions (
+        id BIGINT PRIMARY KEY,
+        article_id BIGINT NOT NULL REFERENCES vanblog_articles(id) ON DELETE CASCADE,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        category TEXT,
+        categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
+        tags TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
+        pathname TEXT,
+        author TEXT,
+        copyright TEXT,
+        top_value INTEGER NOT NULL DEFAULT 0,
+        hidden BOOLEAN NOT NULL DEFAULT FALSE,
+        private_flag BOOLEAN NOT NULL DEFAULT FALSE,
+        source TEXT NOT NULL DEFAULT 'update',
+        word_count INTEGER NOT NULL DEFAULT 0,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
 
@@ -427,6 +449,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_article_tags_name ON vanblog_article_tags (tag_name, article_id)',
+  );
+  await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_article_revisions_article_created ON vanblog_article_revisions (article_id, created_at DESC, id DESC)',
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_tags_hot ON vanblog_tags (article_count DESC, updated_at DESC)',

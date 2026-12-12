@@ -1,4 +1,5 @@
 import CategorySearchSelect from '@/components/CategorySearchSelect';
+import ArticleRevisionsDrawer from '@/components/ArticleRevisionsDrawer';
 import ColumnsToolBar from '@/components/ColumnsToolBar';
 import UpdateModal from '@/components/UpdateModal';
 import { deleteArticle, getArticleById, getTags } from '@/services/van-blog/api';
@@ -225,6 +226,15 @@ export const columns = [
                 setLoading={() => {}}
                 type="article"
                 onFinish={() => {
+                  action?.reload();
+                }}
+              />,
+              <ArticleRevisionsDrawer
+                key={'revisions' + record.id}
+                articleId={record.id}
+                articleTitle={record.title}
+                trigger={<a>历史版本</a>}
+                onRestored={() => {
                   action?.reload();
                 }}
               />,

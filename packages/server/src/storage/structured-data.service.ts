@@ -26,6 +26,7 @@ import {
   mapDocumentRow,
   mapMomentRow,
   mapMindMapRow,
+  mapArticleRevisionRow,
   dedupeRecords,
 } from './structured-data.mappers';
 import {
@@ -992,6 +993,10 @@ export class StructuredDataService implements OnModuleInit {
 
   async nextCommentId() {
     return await this.reserveNextId('vanblog_comments_id_seq');
+  }
+
+  async nextArticleRevisionId() {
+    return await this.reserveNextId('vanblog_article_revisions_id_seq');
   }
 
   async upsertUser(user: any) {
@@ -4436,5 +4441,106 @@ export class StructuredDataService implements OnModuleInit {
 
   async getReferencedCommentImages(names: string[]) {
     return await this.commentsRepo.getReferencedCommentImages(names);
+  }
+
+  async createArticleRevision(
+    revision: {
+      articleId: number;
+      title: string;
+      content?: string;
+      category?: string;
+      categories?: string[];
+      tags?: string[];
+      pathname?: string;
+      author?: string;
+      copyright?: string;
+      top?: number;
+      hidden?: boolean;
+      private?: boolean;
+      source?: string;
+      wordCount?: number;
+    },
+    maxPerArticle = 30,
+  ) {
+    const id = await this.nextArticleRevisionId();
+    const categories = normalizeArticleCategories(revision.categories, revision.category);
+    const primaryCategory = revision.category || categories[0] || null;
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(maxPerArticle || 30)));
+    const inserted = await this.store.query(
+      `
+        INSERT INTO vanblog_article_revisions (
+          id, article_id, title, content, category, categories, tags,
+          pathname, author, copyright, top_value, hidden, private_flag,
+          source, word_count, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7::text[],$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        RETURNING *
+      `,
+      [
+        id,
+        revision.articleId,
+        revision.title || '',
+        revision.content || '',
+        primaryCategory,
+        categories,
+        Array.isArray(revision.tags) ? revision.tags.filter(Boolean) : [],
+        revision.pathname || null,
+        revision.author || null,
+        revision.copyright || null,
+        Number(revision.top || 0),
+        Boolean(revision.hidden),
+        Boolean(revision.private),
+        revision.source || 'update',
+        Number(revision.wordCount || 0),
+        new Date().toISOString(),
+      ],
+    );
+
+    await this.store.query(
+      `
+        DELETE FROM vanblog_article_revisions
+        WHERE article_id = $1
+          AND id NOT IN (
+            SELECT id
+            FROM vanblog_article_revisions
+            WHERE article_id = $1
+            ORDER BY created_at DESC, id DESC
+            LIMIT $2
+          )
+      `,
+      [revision.articleId, safeLimit],
+    );
+
+    return mapArticleRevisionRow(inserted.rows[0], true);
+  }
+
+  async listArticleRevisions(articleId: number, limit = 30) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 30)));
+    const result = await this.store.query(
+      `
+        SELECT
+          id, article_id, title, category, categories, tags,
+          pathname, author, copyright, top_value, hidden, private_flag,
+          source, word_count, created_at
+        FROM vanblog_article_revisions
+        WHERE article_id = $1
+        ORDER BY created_at DESC, id DESC
+        LIMIT $2
+      `,
+      [articleId, safeLimit],
+    );
+    return result.rows.map((row) => mapArticleRevisionRow(row, false)).filter(Boolean);
+  }
+
+  async getArticleRevision(articleId: number, revisionId: number) {
+    const result = await this.store.query(
+      `
+        SELECT *
+        FROM vanblog_article_revisions
+        WHERE article_id = $1 AND id = $2
+        LIMIT 1
+      `,
+      [articleId, revisionId],
+    );
+    return mapArticleRevisionRow(result.rows[0], true);
   }
 }

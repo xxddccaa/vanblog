@@ -379,3 +379,30 @@ export function mapMindMapRow(row: any) {
     updatedAt: row.updated_at,
   };
 }
+
+export function mapArticleRevisionRow(row: any, includeContent = true) {
+  if (!row) {
+    return null;
+  }
+  const mapped: any = {
+    id: Number(row.id),
+    articleId: Number(row.article_id),
+    title: row.title,
+    category: row.category || undefined,
+    categories: normalizeArticleCategories(row.categories, row.category || undefined),
+    tags: Array.isArray(row.tags) ? row.tags.filter(Boolean) : [],
+    pathname: row.pathname || undefined,
+    author: row.author || undefined,
+    copyright: row.copyright || undefined,
+    top: Number(row.top_value || 0),
+    hidden: Boolean(row.hidden),
+    private: Boolean(row.private_flag),
+    source: row.source || 'update',
+    wordCount: Number(row.word_count || 0),
+    createdAt: row.created_at,
+  };
+  if (includeContent) {
+    mapped.content = row.content || '';
+  }
+  return mapped;
+}

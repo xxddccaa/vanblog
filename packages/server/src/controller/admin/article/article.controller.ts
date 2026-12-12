@@ -114,6 +114,80 @@ export class ArticleController {
     };
   }
 
+  @Get('/:id/revisions')
+  async getRevisions(@Param('id') id: number, @Query('limit') limit = 30) {
+    const articleId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    if (!articleId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid article id',
+      };
+    }
+    const safeLimit = this.normalizePositiveInt(limit, 30, 100);
+    const data = await this.articleProvider.listRevisions(articleId, safeLimit);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Get('/:id/revisions/:revisionId')
+  async getRevision(@Param('id') id: number, @Param('revisionId') revisionId: number) {
+    const articleId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    const targetRevisionId = this.normalizePositiveInt(revisionId, 0, Number.MAX_SAFE_INTEGER);
+    if (!articleId || !targetRevisionId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid article or revision id',
+      };
+    }
+    const data = await this.articleProvider.getRevision(articleId, targetRevisionId);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Post('/:id/revisions/:revisionId/restore')
+  async restoreRevision(
+    @Req() req: any,
+    @Param('id') id: number,
+    @Param('revisionId') revisionId: number,
+  ) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: 'Demo site prohibits modifying articles',
+      };
+    }
+
+    const articleId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    const targetRevisionId = this.normalizePositiveInt(revisionId, 0, Number.MAX_SAFE_INTEGER);
+    if (!articleId || !targetRevisionId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid article or revision id',
+      };
+    }
+
+    const beforeObj = await this.articleProvider.getById(articleId, 'admin');
+    const data = await this.articleProvider.restoreRevision(articleId, targetRevisionId);
+
+    this.triggerIsrAsync(
+      this.isrProvider.activeArticleById(articleId, 'update', beforeObj),
+      'Article revision restore',
+    );
+    this.refreshTagPagesAsync('Article revision restore');
+
+    return {
+      statusCode: 200,
+      data: {
+        ...data,
+        article: this.sanitizeArticlePayloadForRequester(req, data?.article),
+      },
+    };
+  }
+
   @Get('/:id')
   async getOneByIdOrPathname(@Req() req: any, @Param('id') id: string) {
     const data = await this.articleProvider.getByIdOrPathname(id, 'admin');

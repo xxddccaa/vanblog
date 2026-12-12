@@ -1,4 +1,11 @@
-import { Inject, Injectable, forwardRef, NotFoundException, NotAcceptableException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  forwardRef,
+  NotFoundException,
+  NotAcceptableException,
+} from '@nestjs/common';
 import { InjectModel } from 'src/storage/mongoose-compat';
 import { Model } from 'src/storage/mongoose-compat';
 import { CreateArticleDto, SearchArticleOption, UpdateArticleDto } from 'src/types/article.dto';
@@ -1744,10 +1751,43 @@ export class ArticleProvider {
     return res;
   }
 
-  async updateById(id: number, updateArticleDto: UpdateArticleDto, skipUpdateWordCount?: boolean) {
+  private normalizeRevisionStringList(values?: string[]) {
+    return Array.isArray(values)
+      ? values.map((item) => String(item || '').trim()).filter(Boolean)
+      : [];
+  }
+
+  private hasSubstantiveRevisionChange(before: any, after: any) {
+    const beforeCategories = this.normalizeCategoryList(before);
+    const afterCategories = this.normalizeCategoryList(after);
+    const beforeTags = this.normalizeRevisionStringList(before?.tags);
+    const afterTags = this.normalizeRevisionStringList(after?.tags);
+
+    return (
+      String(before?.title || '') !== String(after?.title || '') ||
+      String(before?.content || '') !== String(after?.content || '') ||
+      String(before?.category || beforeCategories[0] || '') !==
+        String(after?.category || afterCategories[0] || '') ||
+      JSON.stringify(beforeCategories) !== JSON.stringify(afterCategories) ||
+      JSON.stringify([...beforeTags].sort()) !== JSON.stringify([...afterTags].sort()) ||
+      String(before?.pathname || '') !== String(after?.pathname || '') ||
+      String(before?.copyright || '') !== String(after?.copyright || '') ||
+      Number(before?.top || 0) !== Number(after?.top || 0) ||
+      Boolean(before?.hidden) !== Boolean(after?.hidden) ||
+      Boolean(before?.private) !== Boolean(after?.private)
+    );
+  }
+
+  async updateById(
+    id: number,
+    updateArticleDto: UpdateArticleDto,
+    skipUpdateWordCount?: boolean,
+    revisionOptions?: { source?: string; skipRevision?: boolean },
+  ) {
     // 获取原始文章以比较标签变化
     const originalArticle = await this.getById(id, 'admin');
-    
+    const originalSnapshot = originalArticle ? { ...(originalArticle?._doc || originalArticle) } : null;
+
     const normalizedUpdateDto = this.normalizeArticleCategoryPayload(
       updateArticleDto,
       updateArticleDto.categories !== undefined || updateArticleDto.category !== undefined,
@@ -1763,14 +1803,47 @@ export class ArticleProvider {
       ...normalizedUpdateDto,
       updatedAt: new Date(),
     };
+    const mergedAfter = originalSnapshot
+      ? {
+          ...originalSnapshot,
+          ...updateData,
+        }
+      : null;
+
+    if (
+      originalSnapshot &&
+      mergedAfter &&
+      !revisionOptions?.skipRevision &&
+      this.hasSubstantiveRevisionChange(originalSnapshot, mergedAfter) &&
+      typeof this.structuredDataService?.createArticleRevision === 'function'
+    ) {
+      // Never persist password credentials inside revision snapshots.
+      await this.structuredDataService.createArticleRevision({
+        articleId: id,
+        title: String(originalSnapshot.title || ''),
+        content: String(originalSnapshot.content || ''),
+        category: originalSnapshot.category,
+        categories: this.normalizeCategoryList(originalSnapshot),
+        tags: this.normalizeRevisionStringList(originalSnapshot.tags),
+        pathname: originalSnapshot.pathname,
+        author: originalSnapshot.author,
+        copyright: originalSnapshot.copyright,
+        top: Number(originalSnapshot.top || 0),
+        hidden: Boolean(originalSnapshot.hidden),
+        private: Boolean(originalSnapshot.private),
+        source: revisionOptions?.source || 'update',
+        wordCount: wordCount(originalSnapshot.content || ''),
+      });
+    }
+
     if (!skipUpdateWordCount) {
       this.metaProvider.updateTotalWords('修改文章');
     }
-    
+
     const result = await this.articleModel.updateOne({ id }, updateData);
-    if (originalArticle) {
+    if (originalSnapshot) {
       await this.structuredDataService.upsertArticle({
-        ...(originalArticle?._doc || originalArticle),
+        ...originalSnapshot,
         ...updateData,
       });
     }
@@ -1834,5 +1907,70 @@ export class ArticleProvider {
     return await cleanupDuplicatePathnamesHelper(this.articleModel, (reason) =>
       this.refreshStructuredArticles(reason),
     );
+  }
+
+  async listRevisions(articleId: number, limit = 30) {
+    const article = await this.getById(articleId, 'admin');
+    if (!article) {
+      throw new NotFoundException(`Article ${articleId} not found`);
+    }
+    if (typeof this.structuredDataService?.listArticleRevisions !== 'function') {
+      return [];
+    }
+    return await this.structuredDataService.listArticleRevisions(articleId, limit);
+  }
+
+  async getRevision(articleId: number, revisionId: number) {
+    const article = await this.getById(articleId, 'admin');
+    if (!article) {
+      throw new NotFoundException(`Article ${articleId} not found`);
+    }
+    if (typeof this.structuredDataService?.getArticleRevision !== 'function') {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    const revision = await this.structuredDataService.getArticleRevision(articleId, revisionId);
+    if (!revision) {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    return revision;
+  }
+
+  async restoreRevision(articleId: number, revisionId: number) {
+    const currentArticle = await this.getById(articleId, 'admin');
+    if (!currentArticle) {
+      throw new NotFoundException(`Article ${articleId} not found`);
+    }
+    const revision = await this.getRevision(articleId, revisionId);
+    const nextPathname = String(revision.pathname || '').trim();
+    if (nextPathname && nextPathname !== String(currentArticle.pathname || '').trim()) {
+      const existing = await this.getByPathName(nextPathname, 'admin');
+      if (existing && existing.id !== articleId) {
+        throw new BadRequestException(
+          `Custom pathname "${nextPathname}" is already used by another article`,
+        );
+      }
+    }
+
+    const categories = this.normalizeCategoryList(revision);
+    const restoredPayload: UpdateArticleDto = {
+      title: revision.title,
+      content: revision.content || '',
+      category: revision.category || categories[0] || '',
+      categories,
+      tags: Array.isArray(revision.tags) ? revision.tags : [],
+      pathname: nextPathname || '',
+      copyright: revision.copyright || '',
+      top: Number(revision.top || 0),
+      hidden: Boolean(revision.hidden),
+      private: Boolean(revision.private),
+      ...(revision.author ? { author: revision.author } : {}),
+    };
+
+    await this.updateById(articleId, restoredPayload, false, { source: 'restore' });
+    const updatedArticle = await this.getById(articleId, 'admin');
+    return {
+      article: updatedArticle,
+      restoredFromRevisionId: revisionId,
+    };
   }
 }

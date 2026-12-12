@@ -52,5 +52,25 @@ describe('tokenScopes', () => {
     expect(
       isRouteAllowedForApiTokenScopes('patch-/api/admin/comment/:id', ['comment:moderate']),
     ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/article/:id/revisions', ['content:read']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/article/:id/revisions/:revisionId', [
+        'content:read',
+      ]),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes(
+        'post-/api/admin/article/:id/revisions/:revisionId/restore',
+        ['content:read'],
+      ),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes(
+        'post-/api/admin/article/:id/revisions/:revisionId/restore',
+        ['content:write'],
+      ),
+    ).toBe(true);
   });
 });

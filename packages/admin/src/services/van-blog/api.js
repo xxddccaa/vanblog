@@ -559,6 +559,21 @@ export async function getArticleById(id) {
     method: 'GET',
   });
 }
+export async function getArticleRevisions(id, limit = 30) {
+  return request(`/api/admin/article/${id}/revisions?limit=${limit}`, {
+    method: 'GET',
+  });
+}
+export async function getArticleRevisionById(id, revisionId) {
+  return request(`/api/admin/article/${id}/revisions/${revisionId}`, {
+    method: 'GET',
+  });
+}
+export async function restoreArticleRevision(id, revisionId) {
+  return request(`/api/admin/article/${id}/revisions/${revisionId}/restore`, {
+    method: 'POST',
+  });
+}
 export async function getDraftById(id) {
   return request(`/api/admin/draft/${id}`, {
     method: 'GET',
