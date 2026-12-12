@@ -23,6 +23,11 @@ export default function (props: {
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const [tooltipReady, setTooltipReady] = useState(false);
 
+  useEffect(() => {
+    currIndexRef.current = -1;
+    setCurrIndex(-1);
+  }, [items]);
+
   const updateHash = (hash: string) => {
     if (hash) {
       window.history.replaceState(null, "", `#${hash}`);

@@ -8,20 +8,6 @@ export interface NavItem {
 const escapeAttributeSelectorValue = (value: string) =>
   value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
-const queryHeadingByAttr = (tagName: string, attr: string, value: string) => {
-  try {
-    return document.querySelectorAll(
-      `${tagName}[${attr}="${escapeAttributeSelectorValue(value)}"]`
-    );
-  } catch (error) {
-    console.warn(
-      `Could not query selector for heading: ${tagName}[${attr}]="${value}"`,
-      error
-    );
-    return [];
-  }
-};
-
 // Enhanced code block removal with better detection
 export const washMarkdownContent = (source: string) => {
   if (!source) return "";
@@ -140,17 +126,9 @@ export const parseNavStructureFromHTML = (): NavItem[] => {
   return generateListNumbers(navData);
 };
 
-// Main parsing function with improved fallback
+// Always derive the TOC from the article's markdown source rather than global DOM scraping,
+// which can read stale `.markdown-body` headings from an unmounting route during transitions.
 export const parseNavStructure = (source: string): NavItem[] => {
-  // First try DOM-based approach if available
-  if (typeof document !== 'undefined') {
-    const domResult = parseNavStructureFromHTML();
-    if (domResult.length > 0) {
-      return domResult;
-    }
-  }
-
-  // Enhanced regex-based approach
   const contentWithoutCode = washMarkdownContent(source);
   const lines = contentWithoutCode.split('\n');
   const matchResult = [];
@@ -279,44 +257,63 @@ const trimArrZero = (arr: any) => {
   return arr.slice(start, end + 1);
 };
 
+const queryScopedHeadings = (tagName: string, attr?: string, value?: string) => {
+  const suffix = attr && value !== undefined ? `[${attr}="${escapeAttributeSelectorValue(value)}"]` : "";
+  try {
+    const scoped = document.querySelectorAll(
+      `#write ${tagName}${suffix}, .markdown-body ${tagName}${suffix}`,
+    );
+    if (scoped.length > 0) {
+      return scoped;
+    }
+    return document.querySelectorAll(`${tagName}${suffix}`);
+  } catch (error) {
+    console.warn(
+      `Could not query selector for heading: ${tagName}${suffix}`,
+      error,
+    );
+    return [];
+  }
+};
+
 export const getEl = (item: NavItem, all: NavItem[]) => {
   const tagName = `h${item.level}`;
-  
-  let els = queryHeadingByAttr(tagName, "data-id", item.text);
-  
+
+  let els = queryScopedHeadings(tagName, "data-id", item.text);
+
   if (els.length === 0) {
-    els = queryHeadingByAttr(tagName, "id", item.text);
+    els = queryScopedHeadings(tagName, "id", item.text);
   }
-  
+
   if (els.length === 0) {
-    const allHeadings = document.querySelectorAll(tagName);
+    const allHeadings = queryScopedHeadings(tagName);
     for (let i = 0; i < allHeadings.length; i++) {
       const heading = allHeadings[i];
       const headingText = heading.textContent?.trim() || "";
-      
+
       if (headingText === item.text) {
         return heading;
       }
-      
+
       const normalizedHeadingText = headingText.replace(/\s+/g, " ").trim();
       const normalizedItemText = item.text.replace(/\s+/g, " ").trim();
-      
+
       if (normalizedHeadingText === normalizedItemText) {
         return heading;
       }
     }
-    
+
     console.warn(`Could not find element for heading: ${tagName} with text "${item.text}"`);
     return null;
   }
-  
+
   if (els.length > 1) {
-    const sameTextItems = all.filter((j) => 
+    const sameTextItems = all.filter((j) =>
       j.level === item.level && j.text === item.text
     );
     const itemIndex = sameTextItems.findIndex((val) => val.index === item.index);
     return els[Math.min(itemIndex, els.length - 1)];
   }
-  
+
   return els[0];
 };

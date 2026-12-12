@@ -1,9 +1,33 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 
-import { getEl, type NavItem } from "../components/MarkdownTocBar/tools";
+import { getEl, parseNavStructure, type NavItem } from "../components/MarkdownTocBar/tools";
 
 describe("markdown toc tools", () => {
+  it("parses headings from the provided markdown instead of stale DOM headings", () => {
+    document.body.innerHTML = `
+      <div class="markdown-body">
+        <h1>Home Preview Card Heading</h1>
+        <h2>Another Card Heading</h2>
+      </div>
+    `;
+
+    const items = parseNavStructure([
+      "# 🌟 一级总览：舒适高对比度的阅读体验",
+      "",
+      "## ✨ 二级章节：排版层次与语义配色",
+      "",
+      "```bash",
+      "# comment inside fenced code must be ignored",
+      "```",
+    ].join("\n"));
+
+    expect(items.map((item) => item.text)).toEqual([
+      "🌟 一级总览：舒适高对比度的阅读体验",
+      "✨ 二级章节：排版层次与语义配色",
+    ]);
+  });
+
   it("finds headings whose data-id contains quotes without throwing", () => {
     document.body.innerHTML = `
       <div class="markdown-body">

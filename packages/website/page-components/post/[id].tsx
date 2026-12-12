@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import Head from 'next/head';
 import Layout from '../../components/Layout';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
@@ -24,22 +24,23 @@ export interface PostPagesProps {
 }
 
 export default function PostPages(props: PostPagesProps) {
-  const [content, setContent] = useState(props?.article?.content || '');
-
-  useEffect(() => {
-    setContent(props?.article?.content || '');
-  }, [props.article]);
-
   if (!props.article) {
     return <Custom404 name="文章" />;
   }
+
+  const content = props.article.content || '';
+  const articlePath = getArticlePath(props.article);
 
   return (
     <Layout
       option={props.layoutProps}
       title={props.article.title}
       includeMarkdownThemeHead={true}
-      sideBar={hasToc(content) ? <Toc content={content} showSubMenu={props.showSubMenu} /> : null}
+      sideBar={
+        hasToc(content) ? (
+          <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />
+        ) : null
+      }
       contentWidthMode={props.layoutProps.articleWidthMode}
     >
       <Head>
