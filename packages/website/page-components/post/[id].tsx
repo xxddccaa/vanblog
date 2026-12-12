@@ -30,13 +30,14 @@ export default function PostPages(props: PostPagesProps) {
 
   const content = props.article.content || '';
   const articlePath = getArticlePath(props.article);
+  const postLayout = props.layoutProps.styleConfig?.layout?.post || 'with-toc';
 
   return (
     <Layout
       option={props.layoutProps}
       title={props.article.title}
       sideBar={
-        hasToc(content) ? (
+        postLayout !== 'focus' && hasToc(content) ? (
           <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />
         ) : null
       }

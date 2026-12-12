@@ -204,6 +204,7 @@ export default function (props: {
               }
               showRSS={props.option.showRSS}
               defaultTheme={props.option.defaultTheme}
+              styleConfig={props.option.styleConfig}
               showSubMenu={props.option.showSubMenu}
               headerLeftContent={props.option.headerLeftContent}
               subMenuOffset={props.option.subMenuOffset}
@@ -226,7 +227,7 @@ export default function (props: {
             />
 
             <div
-              className=" mx-auto  lg:px-6  md:py-4 py-2 px-2 md:px-4  text-gray-700 "
+              className="mx-auto lg:px-6 md:py-4 py-2 px-2 md:px-4 text-vb-ink"
             >
               <LayoutBody
                 children={props.children}

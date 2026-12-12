@@ -25,14 +25,14 @@ export default function ({
   showRunningTime?: 'true' | 'false';
 }) {
   return (
-    <footer className="text-center text-sm space-y-1 mt-8 md:mt-12 dark:text-dark footer-icp-number">
+    <footer className="text-center text-sm space-y-1 mt-8 md:mt-12 text-vb-ink-muted footer-icp-number">
       {Boolean(ipcNumber) && (
         <p className="">
           ICP 编号:&nbsp;
           <a
             href={ipcHref}
             target="_blank"
-            className="hover:text-gray-900 hover:underline-offset-2 hover:underline dark:hover:text-dark-hover transition"
+            className="hover:text-vb-accent hover:underline-offset-2 hover:underline transition"
           >
             {ipcNumber}
           </a>
@@ -53,7 +53,7 @@ export default function ({
           <a
             href={gaBeianUrl}
             target="_blank"
-            className="hover:text-gray-900 hover:underline-offset-2 hover:underline dark:hover:text-dark-hover transition"
+            className="hover:text-vb-accent hover:underline-offset-2 hover:underline transition"
           >
             {gaBeianNumber}
           </a>

@@ -92,50 +92,50 @@ export default function (props: { option: AuthorCardProps }) {
 
   return (
     <div ref={cardRef} id="author-card" className="sticky ">
-      <div className="w-52 flex flex-col justify-center items-center vb-surface-card pt-6  pb-4 card-shadow ml-2 dark:card-shadow-dark">
+      <div className="w-52 flex flex-col justify-center items-center vb-surface-card pt-6 pb-4 card-shadow ml-2 dark:card-shadow-dark">
         <div className="px-10 flex flex-col justify-center items-center">
           <ImageBox
             alt="author logo"
-            className="rounded-full  dark:filter-dark"
+            className="rounded-full dark:filter-dark"
             src={logoUrl}
             width={120}
             height={120}
             lazyLoad={false}
           />
 
-          <div className="mt-2 font-semibold text-gray-600 mb-2 dark:text-dark">
+          <div className="mt-2 font-semibold font-vb-heading text-vb-ink mb-2">
             {props.option.author}
           </div>
-          <div className="text-sm text-gray-500 mb-2 dark:text-dark-light">
+          <div className="text-sm text-vb-ink-muted mb-2 text-center">
             {props.option.desc}
           </div>
           <div className="flex">
             <Link href="/timeline">
-              <div className="group flex flex-col justify-center items-center text-gray-600 text-sm px-1 dark:text-dark ">
-                <div className="group-hover:text-gray-900 font-bold group-hover:font-black dark:group-hover:text-dark-hover">
+              <div className="group flex flex-col justify-center items-center text-vb-ink-secondary text-sm px-2">
+                <div className="group-hover:text-vb-accent font-bold">
                   {postNum}
                 </div>
-                <div className="group-hover:text-gray-900 group-hover:font-normal text-gray-500 dark:text-dark-light dark:group-hover:text-dark-hover">
+                <div className="text-vb-ink-muted group-hover:text-vb-ink">
                   日志
                 </div>
               </div>
             </Link>
             <Link href="/category">
-              <div className="group flex flex-col justify-center items-center text-gray-600 text-sm px-1 dark:text-dark">
-                <div className="group-hover:text-gray-900 font-bold group-hover:font-black dark:group-hover:text-dark-hover">
+              <div className="group flex flex-col justify-center items-center text-vb-ink-secondary text-sm px-2">
+                <div className="group-hover:text-vb-accent font-bold">
                   {categoryNum}
                 </div>
-                <div className="group-hover:text-gray-900 group-hover:font-normal text-gray-500 dark:text-dark-light dark:group-hover:text-dark-hover">
+                <div className="text-vb-ink-muted group-hover:text-vb-ink">
                   分类
                 </div>
               </div>
             </Link>
             <Link href="/tag">
-              <div className="group flex flex-col justify-center items-center text-gray-600 text-sm px-1 dark:text-dark">
-                <div className="group-hover:text-gray-900 font-bold group-hover:font-black dark:group-hover:text-dark-hover">
+              <div className="group flex flex-col justify-center items-center text-vb-ink-secondary text-sm px-2">
+                <div className="group-hover:text-vb-accent font-bold">
                   {tagNum}
                 </div>
-                <div className=" group-hover:text-gray-900 group-hover:font-normal text-gray-500 dark:text-dark-light dark:group-hover:text-dark-hover">
+                <div className="text-vb-ink-muted group-hover:text-vb-ink">
                   标签
                 </div>
               </div>
@@ -146,19 +146,6 @@ export default function (props: { option: AuthorCardProps }) {
         <div className="mt-4 w-full">
           <SocialCard socials={props.option.socials}></SocialCard>
         </div>
-        {/* {props.option.showRSS == "true" && (
-          <div className="mt-3 w-full flex justify-center">
-            <a
-              href={`/feed.xml`}
-              rel="noreferrer"
-              target="_blank"
-              className="flex text-gray-500 px-2 py-1 dark:text-dark select-none cursor-pointer hover:bg-gray-200 dark:hover:bg-dark-light dark:hover:text-dark-r rounded-sm transition-all text-xs"
-            >
-              <RssLogo size={18} />
-              <span className="ml-1 text-sm">RSS</span>
-            </a>
-          </div>
-        )} */}
       </div>
     </div>
   );

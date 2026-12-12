@@ -48,17 +48,17 @@ export function Title(props: {
     <div className="flex justify-center post-card-title ">
       {props.type === "about" ? (
         <div
-          className={`text-2xl md:text-3xl text-gray-700 text-center dark:text-dark font-bold mb-4 ${
+          className={`text-2xl md:text-3xl font-vb-heading text-vb-ink text-center font-bold mb-4 ${
             showEditButton ? "ml-12 mr-4" : ""
           }`}
         >
           {props.title}
         </div>
       ) : props.type === "article" ? (
-        // 文章详情页：标题不应该是链接，直接显示为可选择文本
+        // Article detail page: non-link selectable title
         <div style={{width:"90%"}} className="flex justify-center">
           <div
-            className={`text-lg block font-medium whitespace-normal break-words select-text cursor-text px-5 text-center mb-2 mt-2 dark:text-dark text-gray-700 ${
+            className={`text-lg block font-vb-heading font-medium whitespace-normal break-words select-text cursor-text px-5 text-center mb-2 mt-2 text-vb-ink ${
               showEditButton ? "ml-8" : ""
             } md:text-2xl`}
           >
@@ -66,10 +66,10 @@ export function Title(props: {
           </div>
         </div>
       ) : (
-        // 文章列表页：保持链接功能
+        // Article list page: link title
         <Link href={`/post/${props.id}`} target={getTarget(newTab)} style={{width:"90%"}} title={props.title}>
           <div
-            className={`text-lg block font-medium whitespace-normal break-words cursor-pointer px-5 text-center mb-2 mt-2 dark:text-dark text-gray-700 ${
+            className={`text-lg block font-vb-heading font-medium whitespace-normal break-words cursor-pointer px-5 text-center mb-2 mt-2 text-vb-ink ${
               showEditButton ? "ml-8" : ""
             } md:text-xl ua ua-link`}
             onClick={handleTitleClick}
@@ -94,7 +94,7 @@ export function Title(props: {
           }
           target="_blank"
         >
-          <div className=" text-dark dark:text-gray-700">
+          <div className="text-vb-accent hover:text-vb-accent-hover">
             <div>编辑</div>
           </div>
         </a>
@@ -115,7 +115,7 @@ export function SubTitle(props: {
 }) {
   const iconSize = "16";
   const iconClass =
-    "mr-1 fill-gray-400 dark:text-dark dark:group-hover:text-dark-hover group-hover:text-gray-900 ";
+    "mr-1 fill-current text-vb-ink-muted group-hover:text-vb-ink";
   const showDynamicFragments = props.type === "article";
   const wordStats = useMemo(
     () =>
@@ -131,7 +131,7 @@ export function SubTitle(props: {
         ? [props.catelog]
         : [];
   return (
-    <div className="text-center text-xs md:text-sm divide-x divide-gray-400 text-gray-400 dark:text-dark post-card-sub-title">
+    <div className="text-center text-xs md:text-sm divide-x divide-vb-border text-vb-ink-muted post-card-sub-title">
       <span className="inline-flex px-2 items-center">
         <span className={iconClass}>
           <svg
@@ -182,7 +182,7 @@ export function SubTitle(props: {
                 href={`/category/${encodeQuerystring(category)}`}
                 target={getTarget(props.openArticleLinksInNewWindow)}
               >
-                <span className="cursor-pointer text-blue-500 transition hover:text-blue-600 hover:font-medium dark:text-blue-400 dark:hover:text-blue-300">
+                <span className="cursor-pointer text-vb-accent transition hover:text-vb-accent-hover hover:font-medium">
                   {category}
                 </span>
               </Link>

@@ -7,6 +7,8 @@ import TopPinIcon from '../TopPinIcon';
 import RenderedMarkdown from '../RenderedMarkdown';
 import { renderMarkdownToHtml } from '../../utils/renderMarkdown';
 
+export type OverviewPostCardVariant = 'default' | 'compact' | 'featured';
+
 export default function OverviewPostCard(props: {
   id: number | string;
   title: string;
@@ -22,12 +24,11 @@ export default function OverviewPostCard(props: {
   showEditButton: boolean;
   showExpirationReminder: boolean;
   codeMaxLines?: number;
+  variant?: OverviewPostCardVariant;
 }) {
-  // 服务端已把正文截断成“保留 Markdown 的预览片段”，这里直接按 Markdown 渲染。
+  const variant: OverviewPostCardVariant = props.variant || 'default';
   const summary = props.private ? '' : (props.content || '').trim();
-  const renderedSummary = summary
-    ? renderMarkdownToHtml(summary, props.codeMaxLines)
-    : '';
+  const renderedSummary = summary ? renderMarkdownToHtml(summary, props.codeMaxLines) : '';
   const categories =
     Array.isArray(props.categories) && props.categories.length
       ? props.categories
@@ -35,73 +36,154 @@ export default function OverviewPostCard(props: {
         ? [props.catelog]
         : [];
 
+  if (variant === 'compact') {
+    return (
+      <article className="post-card-wrapper">
+        <div
+          id="post-card"
+          style={{ position: 'relative' }}
+          className="overflow-hidden post-card vb-surface-card card-shadow px-4 py-4 md:px-6 md:py-5 transition-colors hover:border-vb-border-strong"
+        >
+          {props.top !== 0 ? <TopPinIcon /> : null}
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
+            <h2 className="post-card-title min-w-0 flex-1 text-left">
+              <Link
+                href={`/post/${props.id}`}
+                target={getTarget(props.openArticleLinksInNewWindow)}
+                title={props.title}
+                className="font-vb-heading text-lg font-semibold leading-snug text-vb-ink transition-colors hover:text-vb-accent break-words"
+              >
+                {props.title}
+              </Link>
+            </h2>
+            <div className="post-card-sub-title flex shrink-0 flex-wrap items-center gap-x-2 text-xs text-vb-ink-muted">
+              <span>{dayjs(props.createdAt).format('YYYY-MM-DD')}</span>
+              {categories.map((category) => (
+                <Link
+                  key={`category-${category}`}
+                  href={`/category/${encodeQuerystring(category)}`}
+                  target={getTarget(props.openArticleLinksInNewWindow)}
+                  className="text-vb-accent transition-colors hover:text-vb-accent-hover"
+                >
+                  #{category}
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-2.5 text-sm text-vb-ink-secondary">
+            {props.private ? (
+              <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
+                该文章已加密，点击 `阅读全文` 并输入密码后方可查看。
+              </p>
+            ) : summary ? (
+              <RenderedMarkdown
+                html={renderedSummary}
+                content={summary}
+                codeMaxLines={props.codeMaxLines}
+                embedded
+              />
+            ) : null}
+          </div>
+
+          <div className="mt-3 flex justify-end">
+            <Link
+              href={`/post/${props.id}`}
+              target={getTarget(props.openArticleLinksInNewWindow)}
+              className="inline-flex items-center text-xs font-medium text-vb-accent transition-colors hover:text-vb-accent-hover"
+            >
+              阅读全文 →
+            </Link>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  const isFeatured = variant === 'featured';
+
   return (
-    <div className="post-card-wrapper">
+    <article className="post-card-wrapper h-full">
       <div
         style={{ position: 'relative' }}
         id="post-card"
-        className="overflow-hidden post-card vb-surface-card card-shadow py-4 px-1 sm:px-3 md:py-6 md:px-5 dark:nav-shadow-dark"
+        className={`overflow-hidden post-card vb-surface-card card-shadow h-full flex flex-col justify-between py-4 px-2 sm:px-4 md:py-6 md:px-6 ${
+          isFeatured ? 'border-vb-border-strong' : ''
+        }`}
       >
         {props.top !== 0 ? <TopPinIcon /> : null}
-
-        <div className="flex justify-center post-card-title">
-          <Link
-            href={`/post/${props.id}`}
-            target={getTarget(props.openArticleLinksInNewWindow)}
-            style={{ width: '90%' }}
-            title={props.title}
-          >
-            <div className="ua ua-link mt-2 mb-2 block cursor-pointer px-5 text-center text-xl font-semibold leading-snug tracking-tight whitespace-normal break-words text-gray-800 dark:text-dark md:text-[22px]">
-              {props.title}
-            </div>
-          </Link>
-        </div>
-
-        <div className="post-card-sub-title text-center text-xs text-gray-400 divide-x divide-gray-400 dark:text-dark md:text-sm">
-          <span className="inline-flex items-center px-2">
-            {dayjs(props.createdAt).format('YYYY-MM-DD')}
-          </span>
-          {categories.length ? (
-            <span className="inline-flex items-center px-2">
-              <span className="inline-flex flex-wrap justify-center gap-x-2 gap-y-1">
-                {categories.map((category) => (
-                  <Link
-                    key={`category-${category}`}
-                    href={`/category/${encodeQuerystring(category)}`}
-                    target={getTarget(props.openArticleLinksInNewWindow)}
-                    className="cursor-pointer text-blue-500 transition hover:text-blue-600 hover:font-medium dark:text-blue-400 dark:hover:text-blue-300"
-                  >
-                    {category}
-                  </Link>
-                ))}
+        <div>
+          {isFeatured ? (
+            <div className="mb-2 flex justify-center">
+              <span className="inline-flex items-center rounded-vb-pill bg-vb-accent-soft px-2.5 py-0.5 text-xs font-medium text-vb-accent">
+                {props.top !== 0 ? '置顶聚焦' : '最新聚焦'}
               </span>
+            </div>
+          ) : null}
+
+          <div className="flex justify-center post-card-title">
+            <Link
+              href={`/post/${props.id}`}
+              target={getTarget(props.openArticleLinksInNewWindow)}
+              style={{ width: '90%' }}
+              title={props.title}
+            >
+              <div
+                className={`ua ua-link mt-2 mb-2 block cursor-pointer px-5 text-center font-vb-heading font-semibold leading-snug tracking-tight whitespace-normal break-words text-vb-ink ${
+                  isFeatured ? 'text-2xl md:text-[26px]' : 'text-xl md:text-[22px]'
+                }`}
+              >
+                {props.title}
+              </div>
+            </Link>
+          </div>
+
+          <div className="post-card-sub-title text-center text-xs text-vb-ink-muted divide-x divide-vb-border md:text-sm">
+            <span className="inline-flex items-center px-2">
+              {dayjs(props.createdAt).format('YYYY-MM-DD')}
             </span>
-          ) : null}
+            {categories.length ? (
+              <span className="inline-flex items-center px-2">
+                <span className="inline-flex flex-wrap justify-center gap-x-2 gap-y-1">
+                  {categories.map((category) => (
+                    <Link
+                      key={`category-${category}`}
+                      href={`/category/${encodeQuerystring(category)}`}
+                      target={getTarget(props.openArticleLinksInNewWindow)}
+                      className="cursor-pointer text-vb-accent transition hover:text-vb-accent-hover hover:font-medium"
+                    >
+                      {category}
+                    </Link>
+                  ))}
+                </span>
+              </span>
+            ) : null}
+          </div>
+
+          <div className="mx-2 mt-4 text-sm text-vb-ink-secondary md:text-base">
+            {props.private ? (
+              <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
+                该文章已加密，点击 `阅读全文` 并输入密码后方可查看。
+              </p>
+            ) : summary ? (
+              <RenderedMarkdown
+                html={renderedSummary}
+                content={summary}
+                codeMaxLines={props.codeMaxLines}
+                embedded
+              />
+            ) : null}
+          </div>
         </div>
 
-        <div className="mx-2 mt-4 text-sm text-gray-600 md:text-base">
-          {props.private ? (
-            <p className="leading-7 whitespace-pre-line break-words text-gray-600 dark:text-dark">
-              该文章已加密，点击 `阅读全文` 并输入密码后方可查看。
-            </p>
-          ) : summary ? (
-            <RenderedMarkdown
-              html={renderedSummary}
-              content={summary}
-              codeMaxLines={props.codeMaxLines}
-              embedded
-            />
-          ) : null}
-        </div>
-
-        <div className="mt-4 flex w-full justify-center">
+        <div className="mt-5 flex w-full justify-center">
           <Link href={`/post/${props.id}`} target={getTarget(props.openArticleLinksInNewWindow)}>
-            <div className="rounded border-2 border-gray-800 px-2 py-1 text-sm text-gray-700 transition-all hover:bg-gray-800 hover:text-gray-50 dark:border-dark dark:bg-dark dark:text-dark dark:hover:bg-dark-light dark:hover:text-dark-r md:text-base">
+            <div className="rounded-vb-sm border border-vb-accent px-3 py-1 text-sm font-medium text-vb-accent transition-all hover:bg-vb-accent hover:text-vb-accent-ink md:text-base">
               阅读全文
             </div>
           </Link>
         </div>
       </div>
-    </div>
+    </article>
   );
 }

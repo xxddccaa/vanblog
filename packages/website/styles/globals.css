@@ -187,34 +187,46 @@
     border-color: var(--vb-front-dark-border-strong);
   }
   .nav-shadow {
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+    box-shadow: var(--vb-shadow-sm, 0 1px 2px rgba(15, 23, 42, 0.05));
   }
   .nav-shadow-dark {
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    box-shadow: var(--vb-shadow-sm, 0 2px 8px rgba(0, 0, 0, 0.3));
   }
   .vb-surface-card {
-    background-color: var(--vb-front-card-bg-light);
+    background-color: var(--vb-color-surface);
+    border: 1px solid var(--vb-color-border);
+    border-radius: var(--vb-radius-md, 8px);
+    color: var(--vb-color-ink);
   }
   .dark .vb-surface-card {
-    background-color: var(--vb-front-card-bg-dark);
+    background-color: var(--vb-color-surface);
+    border-color: var(--vb-color-border);
+    color: var(--vb-color-ink);
   }
   .vb-surface-card-subtle {
-    background-color: var(--vb-front-card-bg-light-soft);
+    background-color: var(--vb-color-surface-muted);
+    border: 1px solid var(--vb-color-border);
+    border-radius: var(--vb-radius-sm, 4px);
+    color: var(--vb-color-ink);
   }
   .dark .vb-surface-card-subtle {
-    background-color: var(--vb-front-card-bg-dark-soft);
+    background-color: var(--vb-color-surface-muted);
+    border-color: var(--vb-color-border);
+    color: var(--vb-color-ink);
   }
   .vb-surface-card-deep {
-    background-color: var(--vb-front-card-bg-light-deep);
+    background-color: var(--vb-color-bg);
   }
   .dark .vb-surface-card-deep {
-    background-color: var(--vb-front-card-bg-dark-deep);
+    background-color: var(--vb-color-bg);
   }
   .vb-surface-nav {
-    background-color: var(--vb-front-card-bg-light);
+    background-color: var(--vb-color-header-bg);
+    border-color: var(--vb-color-header-border);
   }
   .dark .vb-surface-nav {
-    background-color: var(--vb-front-card-bg-dark);
+    background-color: var(--vb-color-header-bg);
+    border-color: var(--vb-color-header-border);
   }
 }
 .svg-gray {
@@ -352,4 +364,44 @@ body .ua-link::before {
 .dark .post-card-title a > div > span::selection {
   background-color: var(--vb-color-selection-bg, rgba(59, 130, 246, 0.4));
   color: var(--vb-color-selection-ink, inherit);
+}
+
+/* Data-attribute driven navbar, elevation, and density variants */
+html[data-vb-navbar-style="sticky-blur"] #nav,
+#nav[data-vb-navbar-style="sticky-blur"] {
+  background-color: rgb(var(--vb-color-header-bg-rgb) / 0.82);
+  backdrop-filter: blur(var(--vb-surface-blur, 12px));
+  -webkit-backdrop-filter: blur(var(--vb-surface-blur, 12px));
+  box-shadow: var(--vb-shadow-sm);
+}
+
+html[data-vb-navbar-style="solid"] #nav,
+#nav[data-vb-navbar-style="solid"] {
+  background-color: var(--vb-color-header-bg);
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+html[data-vb-navbar-style="minimal"] #nav,
+#nav[data-vb-navbar-style="minimal"] {
+  background-color: rgb(var(--vb-color-bg-rgb) / 0.92);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: none;
+}
+
+html[data-vb-navbar-style="minimal"] #nav > div,
+#nav[data-vb-navbar-style="minimal"] > div {
+  border-bottom-color: transparent;
+}
+
+html[data-vb-elevation="flat"] .card-shadow,
+html[data-vb-elevation="flat"] .card-shadow-dark {
+  box-shadow: none;
+}
+
+@media (min-width: 768px) {
+  .post-card {
+    padding: var(--vb-space-card-y, 1.25rem) var(--vb-space-card-x, 1.5rem);
+  }
 }

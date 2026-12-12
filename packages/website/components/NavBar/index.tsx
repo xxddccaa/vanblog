@@ -4,7 +4,9 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import Headroom from "headroom.js";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { StyleConfigV1 } from "@vanblog/style-engine";
 import ThemeButton from "../ThemeButton";
+import StylePresetSwitcher from "../StylePresetSwitcher";
 import KeyCard from "../KeyCard";
 import { MenuItem } from "../../api/getAllData";
 import AdminButton from "../AdminButton";
@@ -35,6 +37,7 @@ export default function (props: {
   defaultTheme: "dark" | "light";
   subMenuOffset: number;
   openArticleLinksInNewWindow: boolean;
+  styleConfig?: StyleConfigV1;
 }) {
   const [showSearch, setShowSearch] = useState(false);
   const headroomRef = useRef<Headroom | null>(null);
@@ -90,6 +93,9 @@ export default function (props: {
     };
   }, []);
 
+  const navbarStyle = props.styleConfig?.layout?.navbar || "sticky-blur";
+  const visitorSwitch = props.styleConfig?.visitorSwitch || "light-dark";
+
   return (
     <>
       {showSearch ? (
@@ -102,12 +108,13 @@ export default function (props: {
       <div
         id="nav"
         ref={navRef}
-        className=" vb-surface-nav sticky top-0 nav-shadow dark:nav-shadow-dark"
+        data-vb-navbar-style={navbarStyle}
+        className="vb-surface-nav sticky top-0 nav-shadow dark:nav-shadow-dark"
         style={{ zIndex: 90 }}
       >
-        {/* 上面的导航栏 */}
+        {/* Top bar */}
         <div
-          className=" flex  items-center w-full border-b border-gray-200 h-14 dark:border-nav-dark"
+          className="flex items-center w-full border-b border-vb-header-border h-14"
           style={{ height: 56 }}
         >
           <div className="mx-4 flex items-center">
@@ -115,7 +122,6 @@ export default function (props: {
               className="cursor-pointer block md:hidden"
               onClick={() => {
                 if (!props.isOpen) {
-                  // 要打开
                   headroomRef.current?.pin();
                 }
                 props.setOpen(!props.isOpen);
@@ -129,7 +135,7 @@ export default function (props: {
                   p-id="1340"
                   width="24"
                   height="24"
-                  className="dark:text-dark fill-gray-600"
+                  className="text-vb-ink-secondary hover:text-vb-ink fill-current"
                 >
                   <path
                     d="M904 160H120c-4.4 0-8 3.6-8 8v64c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-64c0-4.4-3.6-8-8-8zM904 784H120c-4.4 0-8 3.6-8 8v64c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-64c0-4.4-3.6-8-8-8zM904 472H120c-4.4 0-8 3.6-8 8v64c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-64c0-4.4-3.6-8-8-8z"
@@ -152,24 +158,24 @@ export default function (props: {
           </div>
           {props.headerLeftContent == "siteName" && (
             <Link href="/">
-              <div className="text-gray-800 cursor-pointer select-none text-lg dark:text-dark lg:text-xl font-medium  mr-4 hidden md:block">
+              <div className="text-vb-ink font-vb-heading cursor-pointer select-none text-lg lg:text-xl font-medium mr-4 hidden md:block">
                 {props.siteName}
               </div>
             </Link>
           )}
-          {/* 第二个flex */}
+          {/* Nav content & actions */}
           <div className="flex justify-between items-center h-full flex-grow min-w-0 nav-content">
-            <div className="cursor-pointer md:hidden flex-1 min-w-0 text-center flex items-center justify-center select-none dark:text-dark px-2">
+            <div className="cursor-pointer md:hidden flex-1 min-w-0 text-center flex items-center justify-center select-none text-vb-ink px-2">
               <Link href="/" className="truncate max-w-full">
                 <div className="truncate">{props.siteName}</div>
               </Link>
             </div>
-            <ul className="list-none m-0 p-0 md:flex h-full items-center text-sm text-gray-600 dark:text-dark hidden">
+            <ul className="list-none m-0 p-0 md:flex h-full items-center text-sm text-vb-ink-secondary hidden">
               {displayMenus.map((m) => {
                 return <Item key={m.id} item={m} />;
               })}
             </ul>
-            <div className="flex nav-action">
+            <div className="flex items-center nav-action">
               <div
                 onClick={() => {
                   setShowSearch(true);
@@ -178,7 +184,7 @@ export default function (props: {
                 title="搜索"
                 className="flex group transform hover:scale-110 transition-all select-none cursor-pointer"
               >
-                <div className="flex items-center mr-0 sm:mr-2 hover:cursor-pointer   transition-all dark:text-dark fill-gray-600">
+                <div className="flex items-center mr-0 sm:mr-2 hover:cursor-pointer transition-all text-vb-ink-secondary group-hover:text-vb-ink fill-current">
                   <svg
                     viewBox="0 0 1024 1024"
                     version="1.1"
@@ -201,7 +207,14 @@ export default function (props: {
                   <KeyCard type="search"></KeyCard>
                 </div>
               </div>
-              <ThemeButton defaultTheme={props.defaultTheme} />
+              <StylePresetSwitcher
+                siteStyleConfig={props.styleConfig}
+                defaultTheme={props.defaultTheme}
+              />
+              <ThemeButton
+                defaultTheme={props.defaultTheme}
+                visitorSwitch={visitorSwitch}
+              />
               {props.showRSS == "true" && (
                 <RssButton showAdminButton={props.showAdminButton == "true"} />
               )}
@@ -210,12 +223,12 @@ export default function (props: {
           </div>
         </div>
         {Boolean(props.categories.length) && props.showSubMenu == "true" && (
-          <div className="min-h-10 items-center hidden md:flex border-b border-gray-200 dark:border-nav-dark py-1.5 px-4">
+          <div className="min-h-10 items-center hidden md:flex border-b border-vb-header-border py-1.5 px-4">
             <div
               className="shrink-0"
               style={{ width: Math.max(0, 36 + props.subMenuOffset) }}
             ></div>
-            <ul className="list-none m-0 p-0 flex flex-wrap items-center gap-1.5 text-xs text-gray-600 dark:text-dark">
+            <ul className="list-none m-0 p-0 flex flex-wrap items-center gap-1.5 text-xs text-vb-ink-secondary">
               {props.categories.map((catelog) => {
                 const activeCategory = isCategoryActive(catelog, pathname);
                 return (
@@ -223,10 +236,10 @@ export default function (props: {
                     <Link
                       href={`/category/${encodeQuerystring(catelog)}`}
                       aria-current={activeCategory ? "page" : undefined}
-                      className={`inline-flex items-center rounded-full px-3 py-1 font-medium transition-colors duration-150 ${
+                      className={`inline-flex items-center rounded-vb-pill px-3 py-1 font-medium transition-colors duration-150 ${
                         activeCategory
-                          ? "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400 font-semibold"
-                          : "text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-dark dark:hover:text-dark-hover dark:hover:bg-dark-2"
+                          ? "bg-vb-accent-soft text-vb-accent font-semibold"
+                          : "text-vb-ink-secondary hover:text-vb-ink hover:bg-vb-surface-muted"
                       }`}
                     >
                       {catelog}

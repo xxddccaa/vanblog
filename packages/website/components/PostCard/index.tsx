@@ -117,14 +117,14 @@ export default function (props: {
         
         {props.type === "article" && props.tags && props.tags.length > 0 && (
           <div className="flex justify-center mt-3 mb-2">
-            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-2">
               {props.tags.map((tag) => (
                 <Link
                   key={`article-tag-${tag}`}
                   href={`/tag/${encodeQuerystring(tag)}`}
                   target={getTarget(props.openArticleLinksInNewWindow)}
                 >
-                  <span className="text-sm text-gray-800 hover:text-black dark:text-dark dark:hover:text-dark-hover border-b border-gray-800 hover:border-black dark:border-dark dark:hover:border-dark-hover cursor-pointer transition-colors duration-200">
+                  <span className="inline-block cursor-pointer rounded-vb-pill bg-vb-accent-soft px-2.5 py-0.5 text-xs font-medium text-vb-accent transition-colors duration-200 hover:bg-vb-accent hover:text-vb-accent-ink">
                     {tag}
                   </span>
                 </Link>
@@ -133,7 +133,7 @@ export default function (props: {
           </div>
         )}
 
-        <div className="text-sm md:text-base  text-gray-600 mt-4 mx-2">
+        <div className="text-sm md:text-base text-vb-ink-secondary mt-4 mx-2">
           {props.type == "article" && (
             <AlertCard
               showExpirationReminder={props.showExpirationReminder}
@@ -151,7 +151,7 @@ export default function (props: {
             <>
               {showToc && <TocMobile content={calContent} />}
               {props.type === "overview" ? (
-                <p className="leading-7 text-gray-600 dark:text-dark whitespace-pre-line break-words">
+                <p className="leading-7 text-vb-ink-secondary whitespace-pre-line break-words">
                   {calContent}
                 </p>
               ) : (
@@ -167,7 +167,7 @@ export default function (props: {
               href={`/post/${props.id}`}
               target={getTarget(props.openArticleLinksInNewWindow)}
             >
-              <div className=" dark:bg-dark dark:hover:bg-dark-light dark:hover:text-dark-r dark:border-dark dark:text-dark hover:bg-gray-800 hover:text-gray-50 border-2 border-gray-800 text-sm md:text-base text-gray-700 px-2 py-1 transition-all rounded">
+              <div className="rounded-vb-sm border border-vb-accent px-3 py-1 text-sm md:text-base font-medium text-vb-accent transition-all hover:bg-vb-accent hover:text-vb-accent-ink">
                 阅读全文
               </div>
             </Link>

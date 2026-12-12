@@ -22,8 +22,8 @@ function LinkItemAtom(props: {
     "nav-item group relative h-full flex items-center transition-colors duration-150";
   const clsA = `relative h-full flex items-center px-2.5 md:px-3.5 font-medium transition-colors duration-150 ${
     active
-      ? "text-blue-600 dark:text-blue-400 font-semibold"
-      : "text-gray-600 hover:text-gray-900 dark:text-dark dark:hover:text-dark-hover"
+      ? "text-vb-accent font-semibold"
+      : "text-vb-ink-secondary hover:text-vb-ink"
   }`;
 
   const indicator = !props.cls ? (
@@ -31,8 +31,8 @@ function LinkItemAtom(props: {
       aria-hidden="true"
       className={`pointer-events-none absolute inset-x-2.5 bottom-0 h-[2px] rounded-full transition-all duration-200 ${
         active
-          ? "bg-blue-600 dark:bg-blue-400 opacity-100 scale-x-100"
-          : "bg-gray-400 dark:bg-gray-500 opacity-0 scale-x-75 group-hover:opacity-60 group-hover:scale-x-100"
+          ? "bg-vb-accent opacity-100 scale-x-100"
+          : "bg-vb-border-strong opacity-0 scale-x-75 group-hover:opacity-60 group-hover:scale-x-100"
       }`}
     />
   ) : null;
@@ -124,7 +124,7 @@ function LinkItemWithChildren(props: {
             : "opacity-0 -translate-y-1 pointer-events-none"
         }`}
       >
-        <ul className="list-none m-0 px-0 py-1 rounded-lg border border-gray-200/80 dark:border-dark-2 card-shadow dark:card-shadow-dark vb-surface-card-subtle dark:text-dark">
+        <ul className="list-none m-0 px-0 py-1 rounded-vb-md border border-vb-border shadow-vb-md bg-vb-surface-elevated text-vb-ink">
           {item.children?.map((child) => {
             const childActive = isMenuItemActive(child.value, pathname);
             return (
@@ -134,10 +134,10 @@ function LinkItemWithChildren(props: {
                 key={child.id}
                 clsA={`w-full flex items-center px-3.5 py-2 text-sm whitespace-nowrap ${
                   childActive
-                    ? "text-blue-600 dark:text-blue-400 font-semibold"
-                    : "text-gray-700 dark:text-dark"
+                    ? "text-vb-accent font-semibold"
+                    : "text-vb-ink-secondary hover:text-vb-ink"
                 }`}
-                cls="cursor-pointer flex items-center w-full hover:bg-gray-100 dark:hover:bg-dark-2 transition-colors"
+                cls="cursor-pointer flex items-center w-full hover:bg-vb-surface-muted transition-colors"
               />
             );
           })}

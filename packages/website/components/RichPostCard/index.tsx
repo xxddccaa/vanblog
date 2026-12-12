@@ -118,14 +118,14 @@ export default function RichPostCard(props: {
 
         {props.type === 'article' && props.tags && props.tags.length > 0 && (
           <div className="mt-3 mb-2 flex justify-center">
-            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-2">
               {props.tags.map((tag) => (
                 <Link
                   key={`article-tag-${tag}`}
                   href={`/tag/${encodeQuerystring(tag)}`}
                   target={getTarget(props.openArticleLinksInNewWindow)}
                 >
-                  <span className="cursor-pointer border-b border-gray-800 text-sm text-gray-800 transition-colors duration-200 hover:border-black hover:text-black dark:border-dark dark:text-dark dark:hover:border-dark-hover dark:hover:text-dark-hover">
+                  <span className="inline-block cursor-pointer rounded-vb-pill bg-vb-accent-soft px-2.5 py-0.5 text-xs font-medium text-vb-accent transition-colors duration-200 hover:bg-vb-accent hover:text-vb-accent-ink">
                     {tag}
                   </span>
                 </Link>
@@ -134,7 +134,7 @@ export default function RichPostCard(props: {
           </div>
         )}
 
-        <div className="mx-2 mt-4 text-sm text-gray-600 md:text-base">
+        <div className="mx-2 mt-4 text-sm text-vb-ink-secondary md:text-base">
           {props.type === 'article' && (
             <AlertCard
               showExpirationReminder={props.showExpirationReminder}
