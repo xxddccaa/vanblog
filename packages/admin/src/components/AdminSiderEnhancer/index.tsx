@@ -15,6 +15,19 @@ const ANIMATED_CLASS = 'is-animated';
 const VISIBLE_CLASS = 'is-visible';
 const COLLAPSED_POPUP_ACTIVE_CLASS = 'admin-sider-collapsed';
 
+const setClassIfChanged = (el: Element, className: string, shouldHave: boolean): boolean => {
+  const currentlyHas = el.classList.contains(className);
+  if (currentlyHas === shouldHave) {
+    return false;
+  }
+  if (shouldHave) {
+    el.classList.add(className);
+  } else {
+    el.classList.remove(className);
+  }
+  return true;
+};
+
 const isElementVisible = (el: HTMLElement | null): el is HTMLElement => {
   if (!el) return false;
   const style = window.getComputedStyle(el);
@@ -128,7 +141,7 @@ export default function AdminSiderEnhancer() {
         siderEl.classList.contains('ant-pro-sider-collapsed') ||
         siderEl.classList.contains('ant-layout-sider-collapsed') ||
         menuRoot.classList.contains('ant-menu-inline-collapsed');
-      menuRoot.classList.toggle(COLLAPSED_POPUP_ACTIVE_CLASS, collapsed);
+      setClassIfChanged(menuRoot, COLLAPSED_POPUP_ACTIVE_CLASS, collapsed);
     };
 
     let bindMenu = () => false;
@@ -151,25 +164,34 @@ export default function AdminSiderEnhancer() {
       const rect = resolveActiveIndicatorRect(menuRoot, containerEl);
 
       if (!rect) {
-        indicator.classList.remove(VISIBLE_CLASS);
-        menuRoot.classList.remove(HAS_INDICATOR_CLASS);
+        setClassIfChanged(indicator, VISIBLE_CLASS, false);
+        setClassIfChanged(menuRoot, HAS_INDICATOR_CLASS, false);
+        menuObserver?.takeRecords();
         return;
       }
 
-      indicator.style.transform = `translate3d(0, ${rect.top}px, 0)`;
-      indicator.style.height = `${rect.height}px`;
-      indicator.classList.add(VISIBLE_CLASS);
-      menuRoot.classList.add(HAS_INDICATOR_CLASS);
+      const nextTransform = `translate3d(0, ${rect.top}px, 0)`;
+      const nextHeight = `${rect.height}px`;
+      if (indicator.style.transform !== nextTransform) {
+        indicator.style.transform = nextTransform;
+      }
+      if (indicator.style.height !== nextHeight) {
+        indicator.style.height = nextHeight;
+      }
+      setClassIfChanged(indicator, VISIBLE_CLASS, true);
+      setClassIfChanged(menuRoot, HAS_INDICATOR_CLASS, true);
 
       // Snap cleanly on initial mount so the highlight does not sweep down from y=0.
       if (!hasPositioned) {
         hasPositioned = true;
         window.requestAnimationFrame(() => {
-          indicator.classList.add(ANIMATED_CLASS);
+          setClassIfChanged(indicator, ANIMATED_CLASS, true);
+          menuObserver?.takeRecords();
         });
       } else {
-        indicator.classList.add(ANIMATED_CLASS);
+        setClassIfChanged(indicator, ANIMATED_CLASS, true);
       }
+      menuObserver?.takeRecords();
     };
 
     const scheduleSync = () => {
@@ -252,8 +274,14 @@ export default function AdminSiderEnhancer() {
       siderEl = nextSiderEl;
       hasPositioned = false;
 
-      menuObserver = new MutationObserver(() => {
-        scheduleSettledSync();
+      menuObserver = new MutationObserver((mutations) => {
+        const hasMenuMutation = mutations.some((mutation) => {
+          const target = mutation.target;
+          return !(target instanceof Element && target.closest(`.${INDICATOR_CLASS}`));
+        });
+        if (hasMenuMutation) {
+          scheduleSettledSync();
+        }
       });
       menuObserver.observe(menuRoot, {
         subtree: true,

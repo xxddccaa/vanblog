@@ -206,4 +206,112 @@ describe('DraftProvider', () => {
     expect(clearedOptions).not.toHaveProperty('password');
     expect(clearedOptions).not.toHaveProperty('pathname');
   });
+
+  it('retains saved scheduled password on immediate private publish and rejects passwordless private publish/schedule', async () => {
+    const savedHash = '$argon2id$v=19$m=65536,t=3,p=1$fakeSaltValueHere$fakeDigestValueHere';
+    const articleProvider = {
+      create: jest.fn().mockResolvedValue({ id: 91, title: 'Published' }),
+      getByPathName: jest.fn().mockResolvedValue(null),
+    };
+    const draftStore = new Map<number, any>([
+      [
+        40,
+        {
+          id: 40,
+          title: 'Encrypted Scheduled Draft',
+          content: 'Secret body',
+          tags: [],
+          category: 'Engineering',
+          author: 'alice',
+          scheduledAt: new Date('2026-12-20T08:00:00.000Z'),
+          scheduledOptions: {
+            private: true,
+            password: savedHash,
+            pathname: 'secret-scheduled',
+          },
+        },
+      ],
+      [
+        41,
+        {
+          id: 41,
+          title: 'Unprotected Draft',
+          content: 'Plain body',
+          tags: [],
+          category: 'Engineering',
+          author: 'alice',
+        },
+      ],
+      [
+        42,
+        {
+          id: 42,
+          title: 'Draft In Private Category',
+          content: 'Category protected body',
+          tags: [],
+          category: 'LockedCategory',
+          author: 'alice',
+        },
+      ],
+    ]);
+
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getDraftById: jest.fn(async (id: number) => draftStore.get(id) || null),
+      upsertDraft: jest.fn().mockResolvedValue(undefined),
+      getCategoriesByNames: jest.fn(async (names: string[]) =>
+        names.includes('LockedCategory')
+          ? [{ name: 'LockedCategory', private: true, password: 'category-password-hash' }]
+          : [],
+      ),
+    };
+    const draftModel = {
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+      findOne: jest.fn().mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue(null),
+        }),
+      }),
+    };
+
+    const provider = new DraftProvider(
+      draftModel as any,
+      articleProvider as any,
+      structuredDataService as any,
+    );
+
+    // Scheduled private draft published immediately with blank password must retain saved hash.
+    await provider.publish(40, {
+      private: true,
+      password: undefined,
+      pathname: 'secret-scheduled',
+    } as any);
+    expect(articleProvider.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        private: true,
+        password: savedHash,
+      }),
+    );
+
+    // Private immediate or scheduled publish without any article/category password is rejected.
+    await expect(provider.publish(41, { private: true, password: '' } as any)).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(
+      provider.schedulePublish(41, {
+        scheduledAt: '2026-12-20T08:00:00.000Z',
+        private: true,
+        password: '',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    // Category-level password satisfies private publish requirement.
+    await provider.publish(42, { private: true } as any);
+    expect(articleProvider.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        category: 'LockedCategory',
+        private: true,
+      }),
+    );
+  });
 });

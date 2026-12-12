@@ -32,4 +32,22 @@ describe('CategoryController', () => {
       data: [{ name: 'Private', private: true, password: 'secret' }],
     });
   });
+
+  it('excludes credentialed category details for scoped API tokens with sub=0', async () => {
+    const categoryProvider = {
+      getAllCategories: jest.fn().mockResolvedValue(['Private']),
+    };
+    const controller = new CategoryController(categoryProvider as any, {} as any);
+
+    const result = await controller.getAllCategory(
+      { user: { id: 0, tokenType: 'api', scopes: ['content:read'] } } as any,
+      'true',
+    );
+
+    expect(categoryProvider.getAllCategories).toHaveBeenCalledWith(false);
+    expect(result).toEqual({
+      statusCode: 200,
+      data: ['Private'],
+    });
+  });
 });

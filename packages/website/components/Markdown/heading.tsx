@@ -19,35 +19,30 @@ const onClickHeading = (e: Event) => {
   }
 }
 
+export const extractHeadingText = (node: any): string => {
+  if (!node) {
+    return '';
+  }
+  if (node.type === 'text') {
+    return String(node.value || '');
+  }
+  if (Array.isArray(node.children) && node.children.length > 0) {
+    return node.children.map(extractHeadingText).join('');
+  }
+  return '';
+};
+
+export const normalizeHeadingTitle = (title: string): string =>
+  String(title || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const headingPlugin = () => (tree) => {
   visit(tree, (node) => {
     if (node.type === "element" && headings.includes(node.tagName)) {
-      // 获取标题的完整文本内容，包括处理嵌套元素
-      const getTitleText = (node) => {
-        if (node.type === "text") {
-          return node.value;
-        }
-        if (node.children && node.children.length > 0) {
-          return node.children.map(getTitleText).join('');
-        }
-        return '';
-      };
-      
-      let title = getTitleText(node);
-      
+      const title = normalizeHeadingTitle(extractHeadingText(node));
+
       if (title) {
-        // Clean the title text to match TOC parsing logic
-        title = title
-          .replace(/`([^`]+)`/g, "$1")           // inline code
-          .replace(/\*\*([^*]+)\*\*/g, "$1")    // bold
-          .replace(/\*([^*]+)\*/g, "$1")        // italic
-          .replace(/__([^_]+)__/g, "$1")        // bold
-          .replace(/_([^_]+)_/g, "$1")          // italic
-          .replace(/~~([^~]+)~~/g, "$1")        // strikethrough
-          .replace(/<[^>]+>/g, "")              // HTML tags
-          .replace(/\s+/g, " ")                 // normalize whitespace
-          .trim();
-        
         node.properties['data-id'] = title;
         node.properties['id'] = title;
         node.properties['class'] = 'markdown-heading cursor-pointer';

@@ -88,7 +88,9 @@ export default function (props) {
             return true;
           } catch (error) {
             message.error(
-              error?.message || (isScheduleMode ? '设置定时发布失败！' : '发布草稿失败！'),
+              error?.response?.data?.message ||
+                error?.message ||
+                (isScheduleMode ? '设置定时发布失败！' : '发布草稿失败！'),
             );
             return false;
           }

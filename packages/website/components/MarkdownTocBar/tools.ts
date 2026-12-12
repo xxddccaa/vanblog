@@ -1,9 +1,25 @@
+import gfm from "@bytemd/plugin-gfm";
+import { getProcessor } from "bytemd";
+import { visit } from "unist-util-visit";
+import { customContainer } from "../Markdown/customContainer";
+import { extendedSyntaxPlugin } from "../Markdown/extendedSyntax";
+import { Heading, extractHeadingText, normalizeHeadingTitle } from "../Markdown/heading";
+import { configureMarkdownSanitizeSchema } from "../Markdown/sanitize";
+
 export interface NavItem {
   index: number;
   level: number;
   listNo: string;
   text: string;
 }
+
+const HEADING_TAG_SET = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+
+const tocProcessor = getProcessor({
+  plugins: [gfm(), customContainer(), extendedSyntaxPlugin(), Heading()],
+  remarkRehype: { allowDangerousHtml: true },
+  sanitize: configureMarkdownSanitizeSchema,
+});
 
 const escapeAttributeSelectorValue = (value: string) =>
   value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -101,92 +117,44 @@ export const washMarkdownContent = (source: string) => {
   return content + "\n";
 };
 
-const isValidHeadingTitle = (title: string): boolean =>
-  title.length > 1 && !title.match(/^[^\w\u4e00-\u9fff]*$/);
-
-const canBeSetextHeadingText = (line: string): boolean => {
-  if (!line) return false;
-  if (/^(?:#{1,6}\s|>|[-*+]\s|\d+\.\s|([-*_])\1{2,}$|={2,}$|-{2,}$)/.test(line)) {
-    return false;
-  }
-  return isValidHeadingTitle(line);
-};
-
-// Always derive the TOC from the article's markdown source rather than global DOM scraping,
-// which can read stale `.markdown-body` headings from an unmounting route during transitions.
+// Derive TOC directly from the same ByteMD AST pipeline as Markdown rendering so entities,
+// closing hashes, Unicode scripts, Setext/HTML headings, and single-char titles stay aligned.
 export const parseNavStructure = (source: string): NavItem[] => {
-  const contentWithoutCode = washMarkdownContent(source);
-  const lines = contentWithoutCode.split('\n');
-  const matchResult: Array<{ fullMatch: string; level: number; title: string }> = [];
-  
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    
-    if (!line) continue;
-    
-    // Strict ATX heading pattern matching
-    const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
-    
-    if (headingMatch) {
-      const level = headingMatch[1].length;
-      const title = headingMatch[2].trim();
-      
-      // Additional safety check: the title should not be a single character
-      // or common code-like patterns
-      if (isValidHeadingTitle(title)) {
-        matchResult.push({
-          fullMatch: line,
-          level,
-          title,
-        });
-      }
-      continue;
-    }
-
-    // Setext headings require an underline on the immediately following non-blank line
-    const nextLine = i + 1 < lines.length ? lines[i + 1].trim() : '';
-    const setextMatch = nextLine.match(/^(={2,}|-{2,})$/);
-    if (setextMatch && canBeSetextHeadingText(line)) {
-      matchResult.push({
-        fullMatch: `${line}\n${nextLine}`,
-        level: setextMatch[1].startsWith('=') ? 1 : 2,
-        title: line,
-      });
-      i++;
-    }
+  if (!source || typeof source !== "string") {
+    return [];
   }
+
+  const tree = tocProcessor.runSync(
+    tocProcessor.parse(source),
+    { value: source } as any,
+  );
+  const matchResult: Array<{ level: number; text: string }> = [];
+
+  visit(tree as any, (node: any) => {
+    if (node?.type === "element" && HEADING_TAG_SET.has(node.tagName)) {
+      const level = Number(String(node.tagName).slice(1));
+      const dataId = node.properties?.["data-id"];
+      const text = normalizeHeadingTitle(
+        typeof dataId === "string" ? dataId : extractHeadingText(node),
+      );
+      if (text.length > 0) {
+        matchResult.push({ level, text });
+      }
+    }
+  });
 
   if (!matchResult.length) {
     return [];
   }
 
-  const navData = matchResult.map((match, i) => {
-    const titleText = cleanTitleText(match.title);
-    
-    return {
-      index: i,
-      level: match.level,
-      text: titleText,
-      listNo: '',
-    };
-  });
+  const navData = matchResult.map((match, i) => ({
+    index: i,
+    level: match.level,
+    text: match.text,
+    listNo: "",
+  }));
 
   return generateListNumbers(navData);
-};
-
-// Helper function to clean title text
-const cleanTitleText = (titleText: string): string => {
-  return titleText
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")  // links
-    .replace(/`([^`]+)`/g, "$1")              // inline code
-    .replace(/\*\*([^*]+)\*\*/g, "$1")       // bold
-    .replace(/\*([^*]+)\*/g, "$1")           // italic
-    .replace(/__([^_]+)__/g, "$1")           // bold
-    .replace(/_([^_]+)_/g, "$1")             // italic
-    .replace(/~~([^~]+)~~/g, "$1")           // strikethrough
-    .replace(/<[^>]+>/g, "")                 // HTML tags
-    .replace(/\s+/g, " ")                    // normalize whitespace
-    .trim();
 };
 
 // Helper function to generate list numbers

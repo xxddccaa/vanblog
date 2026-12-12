@@ -223,6 +223,53 @@ describe('ArticleController', () => {
     });
   });
 
+  it('strips article passwords for scoped API tokens even though their subject id is 0, while keeping them for super-admin sessions', async () => {
+    const { controller } = createController({
+      articleProvider: {
+        getByOption: jest.fn().mockResolvedValue({
+          total: 1,
+          articles: [{ id: 7, title: 'Secret', password: 'hashed-password' }],
+        }),
+        getByIdOrPathname: jest.fn().mockResolvedValue({
+          id: 7,
+          title: 'Secret',
+          password: 'hashed-password',
+        }),
+      },
+    });
+
+    const apiTokenReq = {
+      user: { id: 0, tokenType: 'api', scopes: ['content:read'] },
+    } as any;
+    const superAdminSessionReq = {
+      user: { id: 0, type: 'admin' },
+    } as any;
+
+    const apiList = await controller.getByOption(
+      apiTokenReq,
+      1 as any,
+      10 as any,
+      false as any,
+      true as any,
+    );
+    expect(apiList.data.articles[0].password).toBeUndefined();
+
+    const apiDetail = await controller.getOneByIdOrPathname(apiTokenReq, '7');
+    expect(apiDetail.data.password).toBeUndefined();
+
+    const sessionList = await controller.getByOption(
+      superAdminSessionReq,
+      1 as any,
+      10 as any,
+      false as any,
+      true as any,
+    );
+    expect(sessionList.data.articles[0].password).toBe('hashed-password');
+
+    const sessionDetail = await controller.getOneByIdOrPathname(superAdminSessionReq, '7');
+    expect(sessionDetail.data.password).toBe('hashed-password');
+  });
+
   it('uses precise article invalidation for creates', async () => {
     const { controller, articleProvider, isrProvider } = createController({
       articleProvider: {

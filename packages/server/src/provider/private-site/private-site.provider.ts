@@ -129,7 +129,21 @@ export class PrivateSiteProvider {
     }
     let allowed = false;
     try {
-      allowed = await this.tokenProvider.checkToken(token);
+      if (typeof this.tokenProvider.getActiveTokenContext === 'function') {
+        const context = await this.tokenProvider.getActiveTokenContext(token);
+        if (!context) {
+          allowed = false;
+        } else if (context.tokenType === 'api') {
+          // Scoped API tokens must explicitly allow content reads before accessing raw data or private-site pages.
+          allowed =
+            Array.isArray(context.scopes) &&
+            (context.scopes.includes('admin:full') || context.scopes.includes('content:read'));
+        } else {
+          allowed = true;
+        }
+      } else {
+        allowed = await this.tokenProvider.checkToken(token);
+      }
     } catch {
       allowed = false;
     }

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { InjectModel } from 'src/storage/mongoose-compat';
 import { Model } from 'src/storage/mongoose-compat';
 import { CreateArticleDto } from 'src/types/article.dto';
@@ -19,11 +20,67 @@ export type DraftView = 'admin' | 'public' | 'list';
 
 @Injectable()
 export class DraftProvider {
+  private readonly draftLocks = new Map<number, Promise<void>>();
+  private readonly activeDraftLockIds = new AsyncLocalStorage<Set<number>>();
+
   constructor(
     @InjectModel('Draft') private draftModel: Model<DraftDocument>,
     private readonly articleProvider: ArticleProvider,
     private readonly structuredDataService: StructuredDataService,
   ) {}
+
+  private async withDraftLock<T>(id: number, task: () => Promise<T>): Promise<T> {
+    const numericId = Number(id);
+    const activeIds = this.activeDraftLockIds.getStore();
+    if (activeIds?.has(numericId)) {
+      return await task();
+    }
+
+    const previous = this.draftLocks.get(numericId) || Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const gate = previous.then(() => current);
+    this.draftLocks.set(numericId, gate);
+
+    await previous;
+    const nextActive = new Set(activeIds || []);
+    nextActive.add(numericId);
+    try {
+      return await this.activeDraftLockIds.run(nextActive, task);
+    } finally {
+      release();
+      if (this.draftLocks.get(numericId) === gate) {
+        this.draftLocks.delete(numericId);
+      }
+    }
+  }
+
+  private async hasActiveCategoryPassword(categoryName?: string): Promise<boolean> {
+    const trimmed = String(categoryName || '').trim();
+    if (!trimmed) {
+      return false;
+    }
+    if (typeof this.structuredDataService?.getCategoriesByNames === 'function') {
+      const categories = await this.structuredDataService.getCategoriesByNames([trimmed]);
+      if (
+        Array.isArray(categories) &&
+        categories.some(
+          (cat: any) => Boolean(cat?.private) && Boolean(String(cat?.password || '').trim()),
+        )
+      ) {
+        return true;
+      }
+    }
+    if (typeof this.structuredDataService?.getCategoryByName === 'function') {
+      const cat = await this.structuredDataService.getCategoryByName(trimmed);
+      if (cat && Boolean((cat as any).private) && Boolean(String((cat as any).password || '').trim())) {
+        return true;
+      }
+    }
+    return false;
+  }
   publicView = {
     title: 1,
     content: 1,
@@ -335,20 +392,53 @@ export class DraftProvider {
     };
   }
   async publish(id: number, options: PublishDraftDto) {
-    const draft = await this.getById(id);
-    const createArticleDto: CreateArticleDto = {
-      title: draft.title,
-      content: draft.content,
-      tags: draft.tags,
-      category: draft.category,
-      author: draft.author,
-    };
-    for (const [k, v] of Object.entries(options || {})) {
-      createArticleDto[k] = v;
-    }
-    const res = await this.articleProvider.create(createArticleDto);
-    await this.deleteById(id);
-    return res;
+    return await this.withDraftLock(id, async () => {
+      const draft = await this.getById(id);
+      if (!draft) {
+        throw new NotFoundException(`Draft ${id} not found`);
+      }
+      const createArticleDto: CreateArticleDto = {
+        title: draft.title,
+        content: draft.content,
+        tags: draft.tags,
+        category: draft.category,
+        author: draft.author,
+      };
+      for (const [k, v] of Object.entries(options || {})) {
+        if (v !== undefined) {
+          createArticleDto[k] = v;
+        }
+      }
+      delete (createArticleDto as any).hasPassword;
+
+      if (createArticleDto.private) {
+        const explicitPassword =
+          typeof options?.password === 'string' ? options.password.trim() : '';
+        const savedScheduledPassword =
+          typeof (draft as any)?.scheduledOptions?.password === 'string'
+            ? (draft as any).scheduledOptions.password
+            : '';
+        if (explicitPassword) {
+          createArticleDto.password = options.password;
+        } else if (savedScheduledPassword) {
+          createArticleDto.password = savedScheduledPassword;
+        } else if (
+          !(await this.hasActiveCategoryPassword(createArticleDto.category || draft.category))
+        ) {
+          throw new BadRequestException(
+            'Private publish requires a non-empty article password or a password-protected category',
+          );
+        } else {
+          delete createArticleDto.password;
+        }
+      } else {
+        delete createArticleDto.password;
+      }
+
+      const res = await this.articleProvider.create(createArticleDto);
+      await this.deleteById(id);
+      return res;
+    });
   }
 
   async getAll(): Promise<Draft[]> {
@@ -429,21 +519,23 @@ export class DraftProvider {
   }
 
   async deleteById(id: number) {
-    const result = await this.draftModel.updateOne(
-      { id },
-      {
-        deleted: true,
-        scheduledAt: null,
-        scheduledOptions: null,
-        scheduleError: null,
-        updatedAt: new Date(),
-      },
-    );
-    const latest = await this.draftModel.findOne({ id }).lean().exec();
-    if (latest) {
-      await this.structuredDataService.upsertDraft(latest);
-    }
-    return result;
+    return await this.withDraftLock(id, async () => {
+      const result = await this.draftModel.updateOne(
+        { id },
+        {
+          deleted: true,
+          scheduledAt: null,
+          scheduledOptions: null,
+          scheduleError: null,
+          updatedAt: new Date(),
+        },
+      );
+      const latest = await this.draftModel.findOne({ id }).lean().exec();
+      if (latest) {
+        await this.structuredDataService.upsertDraft(latest);
+      }
+      return result;
+    });
   }
 
   private async persistDraftUpdate(id: number, updateFields: Record<string, any>) {
@@ -459,61 +551,100 @@ export class DraftProvider {
   }
 
   async updateById(id: number, updateDraftDto: UpdateDraftDto) {
-    const needsExistingForSchedule =
-      updateDraftDto.scheduledAt !== undefined || updateDraftDto.scheduledOptions !== undefined;
-    const existingDraft = needsExistingForSchedule ? await this.findById(id) : null;
-    const normalizedDto = needsExistingForSchedule
-      ? await this.normalizeDraftScheduleMutation(updateDraftDto as any, existingDraft)
-      : updateDraftDto;
+    return await this.withDraftLock(id, async () => {
+      const needsExistingForSchedule =
+        updateDraftDto.scheduledAt !== undefined || updateDraftDto.scheduledOptions !== undefined;
+      const existingDraft = needsExistingForSchedule ? await this.findById(id) : null;
+      const normalizedDto = needsExistingForSchedule
+        ? await this.normalizeDraftScheduleMutation(updateDraftDto as any, existingDraft)
+        : updateDraftDto;
 
-    return await this.persistDraftUpdate(id, normalizedDto as Record<string, any>);
+      return await this.persistDraftUpdate(id, normalizedDto as Record<string, any>);
+    });
   }
 
   async schedulePublish(id: number, dto: ScheduleDraftDto) {
-    const draft = await this.getById(id);
-    if (!draft) {
-      throw new NotFoundException(`Draft ${id} not found`);
-    }
+    return await this.withDraftLock(id, async () => {
+      const draft = await this.getById(id);
+      if (!draft) {
+        throw new NotFoundException(`Draft ${id} not found`);
+      }
 
-    const parsedScheduledAt = this.parseScheduledAtValue(dto?.scheduledAt ?? null);
-    if (parsedScheduledAt === null) {
+      const parsedScheduledAt = this.parseScheduledAtValue(dto?.scheduledAt ?? null);
+      if (parsedScheduledAt === null) {
+        await this.persistDraftUpdate(id, {
+          scheduledAt: null,
+          scheduledOptions: null,
+          scheduleError: null,
+        });
+        return await this.findById(id);
+      }
+      if (!parsedScheduledAt) {
+        throw new BadRequestException('scheduledAt is required');
+      }
+      if (!String(draft.category || '').trim()) {
+        throw new BadRequestException('Draft category is required before scheduling publish');
+      }
+
+      const { scheduledAt: _ignored, ...optionFields } = dto || ({} as ScheduleDraftDto);
+      const normalizedOptions = await this.normalizeScheduledOptions(
+        optionFields,
+        (draft as any).scheduledOptions,
+      );
+      if (normalizedOptions?.private && !String(normalizedOptions.password || '').trim()) {
+        if (!(await this.hasActiveCategoryPassword(draft.category))) {
+          throw new BadRequestException(
+            'Scheduled private publish requires a non-empty article password or a password-protected category',
+          );
+        }
+      }
+      if (normalizedOptions?.pathname) {
+        const existingArticle = await this.articleProvider?.getByPathName?.(
+          normalizedOptions.pathname,
+          'admin',
+        );
+        if (existingArticle) {
+          throw new BadRequestException(
+            `Custom pathname "${normalizedOptions.pathname}" is already used by another article`,
+          );
+        }
+      }
+
       await this.persistDraftUpdate(id, {
-        scheduledAt: null,
-        scheduledOptions: null,
+        scheduledAt: parsedScheduledAt,
+        scheduledOptions: normalizedOptions ?? null,
         scheduleError: null,
       });
       return await this.findById(id);
-    }
-    if (!parsedScheduledAt) {
-      throw new BadRequestException('scheduledAt is required');
-    }
-    if (!String(draft.category || '').trim()) {
-      throw new BadRequestException('Draft category is required before scheduling publish');
-    }
-
-    const { scheduledAt: _ignored, ...optionFields } = dto || ({} as ScheduleDraftDto);
-    const normalizedOptions = await this.normalizeScheduledOptions(
-      optionFields,
-      (draft as any).scheduledOptions,
-    );
-    if (normalizedOptions?.pathname) {
-      const existingArticle = await this.articleProvider?.getByPathName?.(
-        normalizedOptions.pathname,
-        'admin',
-      );
-      if (existingArticle) {
-        throw new BadRequestException(
-          `Custom pathname "${normalizedOptions.pathname}" is already used by another article`,
-        );
-      }
-    }
-
-    await this.persistDraftUpdate(id, {
-      scheduledAt: parsedScheduledAt,
-      scheduledOptions: normalizedOptions ?? null,
-      scheduleError: null,
     });
-    return await this.findById(id);
+  }
+
+  async publishDueScheduledDraft(
+    id: number,
+    now: Date = new Date(),
+    prepareOptions?: (options: PublishDraftDto) => Promise<PublishDraftDto>,
+  ): Promise<{ status: 'published'; article: any } | { status: 'skipped' }> {
+    return await this.withDraftLock(id, async () => {
+      const latest = await this.getById(id);
+      if (!latest || (latest as any).deleted || !latest.scheduledAt || latest.scheduleError) {
+        return { status: 'skipped' as const };
+      }
+      const scheduledTs = new Date(latest.scheduledAt).getTime();
+      if (!Number.isFinite(scheduledTs) || scheduledTs > now.getTime()) {
+        return { status: 'skipped' as const };
+      }
+
+      const rawOptions = { ...((latest as any).scheduledOptions || {}) };
+      delete rawOptions.hasPassword;
+      try {
+        const publishOptions = prepareOptions ? await prepareOptions(rawOptions) : rawOptions;
+        const article = await this.publish(id, publishOptions);
+        return { status: 'published' as const, article };
+      } catch (error: any) {
+        await this.markScheduleError(id, error?.message || 'Scheduled publish failed');
+        throw error;
+      }
+    });
   }
 
   async listDueScheduledDrafts(now: Date = new Date(), limit = 20): Promise<Draft[]> {
@@ -545,8 +676,10 @@ export class DraftProvider {
     const trimmed = String(errorMessage || 'Scheduled publish failed')
       .trim()
       .slice(0, 500);
-    return await this.updateById(id, {
-      scheduleError: trimmed || 'Scheduled publish failed',
+    return await this.withDraftLock(id, async () => {
+      return await this.persistDraftUpdate(id, {
+        scheduleError: trimmed || 'Scheduled publish failed',
+      });
     });
   }
 

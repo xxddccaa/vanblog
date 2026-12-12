@@ -3,14 +3,13 @@
 //
 // `next dev` rewrites packages/website/next-env.d.ts on compile and, when it
 // detects an AI coding agent environment, writes AGENTS.md / CLAUDE.md inside
-// packages/website. This guard snapshots pristine files before startup and
-// restores or removes generated entries when changes appear.
+// packages/website. This guard snapshots pre-start disk contents before startup
+// and restores or removes generated entries when changes appear.
 //
 // Usage:
 //   native-dev-guard.mjs --snapshot <repo>
 //   native-dev-guard.mjs --watch
 //   native-dev-guard.mjs --restore
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -34,17 +33,6 @@ const abs = (rel) => path.join(repo, rel);
 const readOrNull = (file) => {
   try {
     return fs.readFileSync(file, 'utf8');
-  } catch {
-    return null;
-  }
-};
-
-const headContent = (rel) => {
-  try {
-    return execFileSync('git', ['-C', repo, 'show', `HEAD:${rel}`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
   } catch {
     return null;
   }
@@ -74,9 +62,9 @@ const snapshot = () => {
   const record = { tracked: {}, generated: {} };
 
   for (const rel of TRACKED_FILES) {
-    const fromHead = headContent(rel);
     const onDisk = readOrNull(abs(rel));
-    record.tracked[rel] = { content: fromHead ?? onDisk, existed: onDisk !== null };
+    // Snapshot the pre-start working-tree content so uncommitted developer edits are never clobbered by HEAD.
+    record.tracked[rel] = { content: onDisk, existed: onDisk !== null };
   }
 
   for (const rel of GENERATED_FILES) {
@@ -89,7 +77,7 @@ const snapshot = () => {
 };
 
 const repairTracked = (rel, entry) => {
-  if (!entry || entry.content === null) {
+  if (!entry || !entry.existed || entry.content === null) {
     return false;
   }
   const current = readOrNull(abs(rel));

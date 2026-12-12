@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
+import gfm from "@bytemd/plugin-gfm";
+import { getProcessor } from "bytemd";
 import { describe, expect, it } from "vitest";
 
+import { customContainer } from "../components/Markdown/customContainer";
+import { extendedSyntaxPlugin } from "../components/Markdown/extendedSyntax";
+import { Heading } from "../components/Markdown/heading";
+import { configureMarkdownSanitizeSchema } from "../components/Markdown/sanitize";
 import { getEl, parseNavStructure, type NavItem } from "../components/MarkdownTocBar/tools";
 
 describe("markdown toc tools", () => {
@@ -92,5 +98,45 @@ describe("markdown toc tools", () => {
 
     const snakeCase = parseNavStructure("## Use `a` and snake_case");
     expect(snakeCase.map((item) => item.text)).toEqual(["Use a and snake_case"]);
+
+    const multiSnake = parseNavStructure("## Use `snake_case_a` and `snake_case_b`");
+    expect(multiSnake.map((item) => item.text)).toEqual(["Use snake_case_a and snake_case_b"]);
+  });
+
+  it("matches rendered Markdown headings for closing hashes, HTML entities, single-char headings, and Unicode scripts", () => {
+    const markdown = [
+      "# Hello ###",
+      "",
+      "## Hello &amp; world",
+      "",
+      "### A",
+      "",
+      "#### Привет мир",
+      "",
+      "##### `snake_case_a` and `snake_case_b`",
+    ].join("\n");
+
+    const processor = getProcessor({
+      plugins: [gfm(), customContainer(), extendedSyntaxPlugin(), Heading()],
+      remarkRehype: { allowDangerousHtml: true },
+      sanitize: configureMarkdownSanitizeSchema,
+    });
+    const html = String(processor.processSync({ value: markdown } as any));
+    document.body.innerHTML = `<div class="markdown-body">${html}</div>`;
+
+    const items = parseNavStructure(markdown);
+    expect(items.map((item) => ({ level: item.level, text: item.text }))).toEqual([
+      { level: 1, text: "Hello" },
+      { level: 2, text: "Hello & world" },
+      { level: 3, text: "A" },
+      { level: 4, text: "Привет мир" },
+      { level: 5, text: "snake_case_a and snake_case_b" },
+    ]);
+
+    for (const item of items) {
+      const target = getEl(item, items);
+      expect(target).toBeInstanceOf(HTMLElement);
+      expect(target?.getAttribute("data-id")).toBe(item.text);
+    }
   });
 });

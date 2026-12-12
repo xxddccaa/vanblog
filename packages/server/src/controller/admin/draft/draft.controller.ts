@@ -186,8 +186,20 @@ export class DraftController {
       data: this.sanitizeDraftPayload(data),
     };
   }
+  private sanitizePublishedArticleForRequester(request: any, payload: any) {
+    const isSuperAdminSession =
+      request?.user?.id === 0 && request?.user?.tokenType !== 'api';
+    if (isSuperAdminSession || !payload || typeof payload !== 'object') {
+      return payload;
+    }
+    const base =
+      typeof payload?.toObject === 'function' ? payload.toObject() : payload?._doc || payload;
+    const { password: _password, ...rest } = base;
+    return rest;
+  }
+
   @Post('/publish')
-  async publish(@Query('id') id: number, @Body() publishDto: PublishDraftDto) {
+  async publish(@Query('id') id: number, @Body() publishDto: PublishDraftDto, @Req() req?: any) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,
@@ -242,7 +254,7 @@ export class DraftController {
 
     return {
       statusCode: 200,
-      data,
+      data: this.sanitizePublishedArticleForRequester(req, data),
     };
   }
 

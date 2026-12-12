@@ -134,6 +134,33 @@ describe('DraftController', () => {
     );
   });
 
+  it('strips password from published article responses for API tokens and collaborators', async () => {
+    const { controller } = createController({
+      draftProvider: {
+        publish: jest.fn().mockResolvedValue({
+          id: 82,
+          pathname: 'secret-post',
+          private: true,
+          password: 'hashed-password',
+        }),
+      },
+    });
+
+    const apiRes = await controller.publish(
+      '80' as any,
+      { pathname: 'secret-post', private: true, password: 'plain' } as any,
+      { user: { id: 0, tokenType: 'api', scopes: ['content:write'] } } as any,
+    );
+    expect(apiRes.data).not.toHaveProperty('password');
+
+    const sessionRes = await controller.publish(
+      '80' as any,
+      { pathname: 'secret-post', private: true, password: 'plain' } as any,
+      { user: { id: 0, type: 'admin' } } as any,
+    );
+    expect(sessionRes.data).toHaveProperty('password', 'hashed-password');
+  });
+
   it('schedules a draft and strips hashed password from response payload', async () => {
     const { controller, draftProvider } = createController({
       draftProvider: {

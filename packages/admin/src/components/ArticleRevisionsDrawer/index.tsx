@@ -19,7 +19,7 @@ import {
   message,
 } from 'antd';
 import moment from 'moment';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeLineDiff } from './diff';
 
 interface RevisionSummary {
@@ -68,6 +68,9 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
   const [selectedDetail, setSelectedDetail] = useState<RevisionSummary | null>(null);
   const [fetchedCurrentContent, setFetchedCurrentContent] = useState<string>('');
   const [viewMode, setViewMode] = useState<'diff' | 'raw'>('diff');
+  const detailRequestSeqRef = useRef(0);
+  const listRequestSeqRef = useRef(0);
+  const selectedRevisionIdRef = useRef<number | null>(null);
 
   const isControlled = open !== undefined;
   const drawerOpen = isControlled ? Boolean(open) : internalOpen;
@@ -90,17 +93,34 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
       if (!articleId || !targetRevisionId) {
         return;
       }
+      const requestId = ++detailRequestSeqRef.current;
+      selectedRevisionIdRef.current = targetRevisionId;
+      setSelectedDetail(null);
       setDetailLoading(true);
       try {
         const res = await getArticleRevisionById(articleId, targetRevisionId);
+        if (
+          detailRequestSeqRef.current !== requestId ||
+          selectedRevisionIdRef.current !== targetRevisionId
+        ) {
+          return;
+        }
         if (res?.statusCode !== 200) {
           throw new Error(res?.message || '获取历史版本详情失败');
         }
         setSelectedDetail(res?.data || null);
       } catch (error: any) {
-        message.error(error?.message || '获取历史版本详情失败');
+        if (
+          detailRequestSeqRef.current === requestId &&
+          selectedRevisionIdRef.current === targetRevisionId
+        ) {
+          setSelectedDetail(null);
+          message.error(error?.message || '获取历史版本详情失败');
+        }
       } finally {
-        setDetailLoading(false);
+        if (detailRequestSeqRef.current === requestId) {
+          setDetailLoading(false);
+        }
       }
     },
     [articleId],
@@ -110,6 +130,12 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
     if (!articleId) {
       return;
     }
+    const listRequestId = ++listRequestSeqRef.current;
+    detailRequestSeqRef.current += 1;
+    selectedRevisionIdRef.current = null;
+    setSelectedRevisionId(null);
+    setSelectedDetail(null);
+    setDetailLoading(false);
     setListLoading(true);
     try {
       const requests: Array<Promise<any>> = [getArticleRevisions(articleId, 30)];
@@ -117,6 +143,9 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
         requests.push(getArticleById(articleId));
       }
       const [revRes, articleRes] = await Promise.all(requests);
+      if (listRequestSeqRef.current !== listRequestId) {
+        return;
+      }
       if (revRes?.statusCode !== 200) {
         throw new Error(revRes?.message || '获取历史版本列表失败');
       }
@@ -127,21 +156,37 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
       setRevisions(rows);
       if (rows.length > 0) {
         const nextId = rows[0].id;
+        selectedRevisionIdRef.current = nextId;
         setSelectedRevisionId(nextId);
         await loadRevisionDetail(nextId);
       } else {
+        selectedRevisionIdRef.current = null;
         setSelectedRevisionId(null);
         setSelectedDetail(null);
       }
     } catch (error: any) {
-      message.error(error?.message || '获取历史版本列表失败');
+      if (listRequestSeqRef.current === listRequestId) {
+        message.error(error?.message || '获取历史版本列表失败');
+      }
     } finally {
-      setListLoading(false);
+      if (listRequestSeqRef.current === listRequestId) {
+        setListLoading(false);
+      }
     }
   }, [articleId, currentContent, loadRevisionDetail]);
 
   useEffect(() => {
-    if (drawerOpen && articleId) {
+    if (!drawerOpen) {
+      listRequestSeqRef.current += 1;
+      detailRequestSeqRef.current += 1;
+      selectedRevisionIdRef.current = null;
+      setSelectedRevisionId(null);
+      setSelectedDetail(null);
+      setDetailLoading(false);
+      setListLoading(false);
+      return;
+    }
+    if (articleId) {
       void loadRevisions();
     }
   }, [drawerOpen, articleId, loadRevisions]);
@@ -153,8 +198,14 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
     return computeLineDiff(selectedDetail.content || '', resolvedCurrentContent || '');
   }, [resolvedCurrentContent, selectedDetail, viewMode]);
 
+  const canRestore =
+    !detailLoading &&
+    Boolean(selectedDetail) &&
+    selectedRevisionId !== null &&
+    selectedDetail?.id === selectedRevisionId;
+
   const handleRestore = () => {
-    if (!articleId || !selectedDetail) {
+    if (!articleId || !canRestore || !selectedDetail) {
       return;
     }
     const targetRevId = selectedDetail.id;
@@ -218,7 +269,7 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
             <Button
               type="primary"
               icon={<RollbackOutlined />}
-              disabled={!selectedDetail}
+              disabled={!canRestore}
               loading={restoring}
               onClick={handleRestore}
             >
@@ -258,7 +309,9 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
                     return (
                       <List.Item
                         onClick={() => {
+                          selectedRevisionIdRef.current = item.id;
                           setSelectedRevisionId(item.id);
+                          setSelectedDetail(null);
                           void loadRevisionDetail(item.id);
                         }}
                         style={{

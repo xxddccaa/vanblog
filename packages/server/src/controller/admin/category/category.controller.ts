@@ -20,7 +20,9 @@ export class CategoryController {
 
   @Get('/all')
   async getAllCategory(@Req() req: Request, @Query('detail') detail: string) {
-    const allowDetail = detail == 'true' && (req as any)?.user?.id === 0;
+    const user = (req as any)?.user;
+    // Scoped API tokens share sub=0 with super admins, so exclude tokenType=api from credentialed category details.
+    const allowDetail = detail == 'true' && user?.id === 0 && user?.tokenType !== 'api';
     const data = await this.categoryProvider.getAllCategories(allowDetail);
     return {
       statusCode: 200,

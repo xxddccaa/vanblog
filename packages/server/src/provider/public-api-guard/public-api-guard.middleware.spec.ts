@@ -234,4 +234,48 @@ describe('public api guard middleware', () => {
     middleware({} as any, res2, next2);
     expect(next2).toHaveBeenCalled();
   });
+
+  it('requires content:read or admin:full scopes for API tokens on blocked raw routes', async () => {
+    const tokenContexts: Record<string, { tokenType: 'api' | 'session'; scopes?: string[] }> = {
+      'comment-only-token': { tokenType: 'api', scopes: ['comment:moderate'] },
+      'media-only-token': { tokenType: 'api', scopes: ['media:upload'] },
+      'content-read-token': { tokenType: 'api', scopes: ['content:read'] },
+      'full-admin-token': { tokenType: 'api', scopes: ['admin:full'] },
+      'session-token': { tokenType: 'session' },
+    };
+    const provider = new PrivateSiteProvider(
+      { getSiteInfo: jest.fn(async () => ({ privateSite: 'false' })) } as any,
+      {
+        checkToken: jest.fn(async (t: string) => Boolean(tokenContexts[t])),
+        getActiveTokenContext: jest.fn(async (t: string) => tokenContexts[t] || null),
+      } as any,
+    );
+
+    const commentRes = await runApiGuard(provider, 'GET', '/api/public/meta', {
+      token: 'comment-only-token',
+    });
+    expect(commentRes.next).not.toHaveBeenCalled();
+    expect(commentRes.res.statusCode).toBe(404);
+
+    const mediaRes = await runApiGuard(provider, 'GET', '/api/public/meta', {
+      token: 'media-only-token',
+    });
+    expect(mediaRes.next).not.toHaveBeenCalled();
+    expect(mediaRes.res.statusCode).toBe(404);
+
+    const contentReadRes = await runApiGuard(provider, 'GET', '/api/public/meta', {
+      token: 'content-read-token',
+    });
+    expect(contentReadRes.next).toHaveBeenCalled();
+
+    const fullAdminRes = await runApiGuard(provider, 'GET', '/api/public/meta', {
+      token: 'full-admin-token',
+    });
+    expect(fullAdminRes.next).toHaveBeenCalled();
+
+    const sessionRes = await runApiGuard(provider, 'GET', '/api/public/meta', {
+      token: 'session-token',
+    });
+    expect(sessionRes.next).toHaveBeenCalled();
+  });
 });

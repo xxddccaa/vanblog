@@ -40,38 +40,44 @@ export class ScheduledPublishTask {
       const dueDrafts = await this.draftProvider.listDueScheduledDrafts(now);
       for (const draft of dueDrafts || []) {
         try {
-          const rawOptions = { ...((draft as any)?.scheduledOptions || {}) };
-          delete rawOptions.hasPassword;
-          let publishOptions: PublishDraftDto = rawOptions;
+          const outcome = await this.draftProvider.publishDueScheduledDraft(
+            draft.id,
+            now,
+            async (rawOptions) => {
+              let publishOptions: PublishDraftDto = { ...rawOptions };
+              const trimmedPathname = String(publishOptions.pathname || '').trim();
+              if (trimmedPathname) {
+                if (/^\d+$/.test(trimmedPathname)) {
+                  throw new Error(
+                    'Custom pathname cannot be digits-only to avoid colliding with article IDs',
+                  );
+                }
+                const existing = await this.articleProvider.getByPathName(trimmedPathname, 'admin');
+                if (existing) {
+                  throw new Error(
+                    `Custom pathname "${trimmedPathname}" is already used by another article`,
+                  );
+                }
+                publishOptions.pathname = trimmedPathname;
+              }
 
-          const trimmedPathname = String(publishOptions.pathname || '').trim();
-          if (trimmedPathname) {
-            if (/^\d+$/.test(trimmedPathname)) {
-              throw new Error(
-                'Custom pathname cannot be digits-only to avoid colliding with article IDs',
+              const pipelineResults = await this.pipelineProvider.dispatchEvent(
+                'beforeUpdateArticle',
+                publishOptions,
               );
-            }
-            const existing = await this.articleProvider.getByPathName(trimmedPathname, 'admin');
-            if (existing) {
-              throw new Error(
-                `Custom pathname "${trimmedPathname}" is already used by another article`,
-              );
-            }
-            publishOptions.pathname = trimmedPathname;
-          }
-
-          const pipelineResults = await this.pipelineProvider.dispatchEvent(
-            'beforeUpdateArticle',
-            publishOptions,
+              if (Array.isArray(pipelineResults) && pipelineResults.length > 0) {
+                const lastOutput = pipelineResults[pipelineResults.length - 1]?.output;
+                if (lastOutput) {
+                  publishOptions = lastOutput;
+                }
+              }
+              return publishOptions;
+            },
           );
-          if (Array.isArray(pipelineResults) && pipelineResults.length > 0) {
-            const lastOutput = pipelineResults[pipelineResults.length - 1]?.output;
-            if (lastOutput) {
-              publishOptions = lastOutput;
-            }
+          if (outcome.status !== 'published') {
+            continue;
           }
-
-          const createdArticle = await this.draftProvider.publish(draft.id, publishOptions);
+          const createdArticle = outcome.article;
           this.isrProvider.activeAll('Scheduled draft publish triggered ISR refresh');
           this.pipelineProvider.dispatchEvent('afterUpdateArticle', createdArticle);
           this.isrProvider.activeUrl('/tag', false);
@@ -81,7 +87,6 @@ export class ScheduledPublishTask {
           failed += 1;
           const message = error?.message || 'Scheduled publish failed';
           this.logger.error(`Failed to publish scheduled draft #${draft?.id}: ${message}`);
-          await this.draftProvider.markScheduleError(draft.id, message);
         }
       }
       return { skipped: false, published, failed };

@@ -20,7 +20,6 @@ import {
 } from './article-maintenance.helper';
 import { MetaProvider } from '../meta/meta.provider';
 import { VisitProvider } from '../visit/visit.provider';
-import { sleep } from 'src/utils/sleep';
 import { CategoryDocument } from 'src/scheme/category.schema';
 import { buildArticleMarkdownPreview } from 'src/utils/articlePreview';
 import type { PublicTextMasker } from 'src/utils/publicMask/types';
@@ -29,6 +28,7 @@ export interface PublicArticleOutputOptions {
   /** When set, previews, word counts, and search matching use masked text. */
   maskText?: PublicTextMasker;
 }
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { escapeRegExp } from 'src/utils/escapeRegExp';
 import {
@@ -59,6 +59,8 @@ export interface ArchiveSummaryPayload {
 @Injectable()
 export class ArticleProvider {
   idLock = false;
+  private articleOpChain: Promise<void> = Promise.resolve();
+  private readonly articleOpLock = new AsyncLocalStorage<boolean>();
   constructor(
     @InjectModel('Article')
     private articleModel: Model<ArticleDocument>,
@@ -1784,85 +1786,87 @@ export class ArticleProvider {
     skipUpdateWordCount?: boolean,
     revisionOptions?: { source?: string; skipRevision?: boolean },
   ) {
-    // 获取原始文章以比较标签变化
-    const originalArticle = await this.getById(id, 'admin');
-    const originalSnapshot = originalArticle ? { ...(originalArticle?._doc || originalArticle) } : null;
+    return await this.withIdLock(async () => {
+      // 获取原始文章以比较标签变化
+      const originalArticle = await this.getById(id, 'admin');
+      const originalSnapshot = originalArticle ? { ...(originalArticle?._doc || originalArticle) } : null;
 
-    const normalizedUpdateDto = this.normalizeArticleCategoryPayload(
-      updateArticleDto,
-      updateArticleDto.categories !== undefined || updateArticleDto.category !== undefined,
-    );
-    if (normalizedUpdateDto.password) {
-      normalizedUpdateDto.password = isArgonPasswordHash(normalizedUpdateDto.password)
-        ? normalizedUpdateDto.password
-        : await hashPasswordCredential(normalizedUpdateDto.password);
-    } else if (normalizedUpdateDto.password === '') {
-      delete normalizedUpdateDto.password;
-    }
-    const updateData = {
-      ...normalizedUpdateDto,
-      updatedAt: new Date(),
-    };
-    const mergedAfter = originalSnapshot
-      ? {
+      const normalizedUpdateDto = this.normalizeArticleCategoryPayload(
+        updateArticleDto,
+        updateArticleDto.categories !== undefined || updateArticleDto.category !== undefined,
+      );
+      if (normalizedUpdateDto.password) {
+        normalizedUpdateDto.password = isArgonPasswordHash(normalizedUpdateDto.password)
+          ? normalizedUpdateDto.password
+          : await hashPasswordCredential(normalizedUpdateDto.password);
+      } else if (normalizedUpdateDto.password === '') {
+        delete normalizedUpdateDto.password;
+      }
+      const updateData = {
+        ...normalizedUpdateDto,
+        updatedAt: new Date(),
+      };
+      const mergedAfter = originalSnapshot
+        ? {
+            ...originalSnapshot,
+            ...updateData,
+          }
+        : null;
+
+      if (
+        originalSnapshot &&
+        mergedAfter &&
+        !revisionOptions?.skipRevision &&
+        this.hasSubstantiveRevisionChange(originalSnapshot, mergedAfter) &&
+        typeof this.structuredDataService?.createArticleRevision === 'function'
+      ) {
+        // Never persist password credentials inside revision snapshots.
+        await this.structuredDataService.createArticleRevision({
+          articleId: id,
+          title: String(originalSnapshot.title || ''),
+          content: String(originalSnapshot.content || ''),
+          category: originalSnapshot.category,
+          categories: this.normalizeCategoryList(originalSnapshot),
+          tags: this.normalizeRevisionStringList(originalSnapshot.tags),
+          pathname: originalSnapshot.pathname,
+          author: originalSnapshot.author,
+          copyright: originalSnapshot.copyright,
+          top: Number(originalSnapshot.top || 0),
+          hidden: Boolean(originalSnapshot.hidden),
+          private: Boolean(originalSnapshot.private),
+          source: revisionOptions?.source || 'update',
+          wordCount: wordCount(originalSnapshot.content || ''),
+        });
+      }
+
+      if (!skipUpdateWordCount) {
+        this.metaProvider.updateTotalWords('修改文章');
+      }
+
+      const result = await this.articleModel.updateOne({ id }, updateData);
+      if (originalSnapshot) {
+        await this.structuredDataService.upsertArticle({
           ...originalSnapshot,
           ...updateData,
-        }
-      : null;
-
-    if (
-      originalSnapshot &&
-      mergedAfter &&
-      !revisionOptions?.skipRevision &&
-      this.hasSubstantiveRevisionChange(originalSnapshot, mergedAfter) &&
-      typeof this.structuredDataService?.createArticleRevision === 'function'
-    ) {
-      // Never persist password credentials inside revision snapshots.
-      await this.structuredDataService.createArticleRevision({
-        articleId: id,
-        title: String(originalSnapshot.title || ''),
-        content: String(originalSnapshot.content || ''),
-        category: originalSnapshot.category,
-        categories: this.normalizeCategoryList(originalSnapshot),
-        tags: this.normalizeRevisionStringList(originalSnapshot.tags),
-        pathname: originalSnapshot.pathname,
-        author: originalSnapshot.author,
-        copyright: originalSnapshot.copyright,
-        top: Number(originalSnapshot.top || 0),
-        hidden: Boolean(originalSnapshot.hidden),
-        private: Boolean(originalSnapshot.private),
-        source: revisionOptions?.source || 'update',
-        wordCount: wordCount(originalSnapshot.content || ''),
-      });
-    }
-
-    if (!skipUpdateWordCount) {
-      this.metaProvider.updateTotalWords('修改文章');
-    }
-
-    const result = await this.articleModel.updateOne({ id }, updateData);
-    if (originalSnapshot) {
-      await this.structuredDataService.upsertArticle({
-        ...originalSnapshot,
-        ...updateData,
-      });
-    }
-    
-    // 如果标签发生变化，更新Tag表
-    if (updateArticleDto.tags !== undefined && originalArticle) {
-      const oldTags = originalArticle.tags || [];
-      const newTags = updateArticleDto.tags || [];
-      
-      // 只有当标签真正发生变化时才更新
-      const tagsChanged = JSON.stringify(oldTags.sort()) !== JSON.stringify(newTags.sort());
-      if (tagsChanged) {
-        // 注入TagProvider进行标签更新（需要在constructor中注入）
-        // 这里先注释掉，避免循环依赖
-        // await this.tagProvider.updateTagForArticle(id, oldTags, newTags);
+        });
       }
-    }
-    
-    return result;
+
+      // 如果标签发生变化，更新Tag表
+      if (updateArticleDto.tags !== undefined && originalArticle) {
+        const oldTags = originalArticle.tags || [];
+        const newTags = updateArticleDto.tags || [];
+
+        // 只有当标签真正发生变化时才更新
+        const tagsChanged = JSON.stringify(oldTags.sort()) !== JSON.stringify(newTags.sort());
+        if (tagsChanged) {
+          // 注入TagProvider进行标签更新（需要在constructor中注入）
+          // 这里先注释掉，避免循环依赖
+          // await this.tagProvider.updateTagForArticle(id, oldTags, newTags);
+        }
+      }
+
+      return result;
+    });
   }
 
   async getNewId() {
@@ -1874,14 +1878,27 @@ export class ArticleProvider {
   }
 
   private async withIdLock<T>(task: () => Promise<T>): Promise<T> {
-    while (this.idLock) {
-      await sleep(10);
+    if (this.articleOpLock.getStore()) {
+      return await task();
     }
+    const previous = this.articleOpChain;
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const gate = previous.then(() => current);
+    this.articleOpChain = gate;
+
+    await previous;
     this.idLock = true;
     try {
-      return await task();
+      return await this.articleOpLock.run(true, task);
     } finally {
       this.idLock = false;
+      release();
+      if (this.articleOpChain === gate) {
+        this.articleOpChain = Promise.resolve();
+      }
     }
   }
 
@@ -1966,55 +1983,57 @@ export class ArticleProvider {
   }
 
   async restoreRevision(articleId: number, revisionId: number) {
-    const currentArticle = await this.getById(articleId, 'admin');
-    if (!currentArticle) {
-      throw new NotFoundException(`Article ${articleId} not found`);
-    }
-    const revision = await this.getRevision(articleId, revisionId);
-    const nextPathname = String(revision.pathname || '').trim();
-    if (nextPathname && nextPathname !== String(currentArticle.pathname || '').trim()) {
-      const existing = await this.getByPathName(nextPathname, 'admin');
-      if (existing && existing.id !== articleId) {
-        throw new BadRequestException(
-          `Custom pathname "${nextPathname}" is already used by another article`,
-        );
+    return await this.withIdLock(async () => {
+      const currentArticle = await this.getById(articleId, 'admin');
+      if (!currentArticle) {
+        throw new NotFoundException(`Article ${articleId} not found`);
       }
-    }
-
-    const categories = this.normalizeCategoryList(revision);
-    if (Boolean(revision.private) && !String(currentArticle.password || '').trim()) {
-      const categoryDocs =
-        (await this.structuredDataService?.getCategoriesByNames?.(categories)) || [];
-      const hasCategoryPassword = categoryDocs.some(
-        (category: any) =>
-          Boolean(category?.private) && Boolean(String(category?.password || '').trim()),
-      );
-      if (!hasCategoryPassword) {
-        throw new BadRequestException(
-          'Cannot restore a private revision because no active article or category password is set; configure a password first',
-        );
+      const revision = await this.getRevision(articleId, revisionId);
+      const nextPathname = String(revision.pathname || '').trim();
+      if (nextPathname && nextPathname !== String(currentArticle.pathname || '').trim()) {
+        const existing = await this.getByPathName(nextPathname, 'admin');
+        if (existing && existing.id !== articleId) {
+          throw new BadRequestException(
+            `Custom pathname "${nextPathname}" is already used by another article`,
+          );
+        }
       }
-    }
 
-    const restoredPayload: UpdateArticleDto = {
-      title: revision.title,
-      content: revision.content || '',
-      category: revision.category || categories[0] || '',
-      categories,
-      tags: Array.isArray(revision.tags) ? revision.tags : [],
-      pathname: nextPathname || '',
-      copyright: revision.copyright || '',
-      top: Number(revision.top || 0),
-      hidden: Boolean(revision.hidden),
-      private: Boolean(revision.private),
-      ...(revision.author ? { author: revision.author } : {}),
-    };
+      const categories = this.normalizeCategoryList(revision);
+      if (Boolean(revision.private) && !String(currentArticle.password || '').trim()) {
+        const categoryDocs =
+          (await this.structuredDataService?.getCategoriesByNames?.(categories)) || [];
+        const hasCategoryPassword = categoryDocs.some(
+          (category: any) =>
+            Boolean(category?.private) && Boolean(String(category?.password || '').trim()),
+        );
+        if (!hasCategoryPassword) {
+          throw new BadRequestException(
+            'Cannot restore a private revision because no active article or category password is set; configure a password first',
+          );
+        }
+      }
 
-    await this.updateById(articleId, restoredPayload, false, { source: 'restore' });
-    const updatedArticle = await this.getById(articleId, 'admin');
-    return {
-      article: updatedArticle,
-      restoredFromRevisionId: revisionId,
-    };
+      const restoredPayload: UpdateArticleDto = {
+        title: revision.title,
+        content: revision.content || '',
+        category: revision.category || categories[0] || '',
+        categories,
+        tags: Array.isArray(revision.tags) ? revision.tags : [],
+        pathname: nextPathname || '',
+        copyright: revision.copyright || '',
+        top: Number(revision.top || 0),
+        hidden: Boolean(revision.hidden),
+        private: Boolean(revision.private),
+        ...(revision.author ? { author: revision.author } : {}),
+      };
+
+      await this.updateById(articleId, restoredPayload, false, { source: 'restore' });
+      const updatedArticle = await this.getById(articleId, 'admin');
+      return {
+        article: updatedArticle,
+        restoredFromRevisionId: revisionId,
+      };
+    });
   }
 }

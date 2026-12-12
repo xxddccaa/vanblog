@@ -128,4 +128,42 @@ describe('resolveActiveIndicatorRect', () => {
     expect(container.querySelector(':scope > .admin-sider-sliding-indicator')).toBeNull();
     expect(container.style.position).toBe('');
   });
+
+  it('stops scheduling RAF syncs once menu DOM and indicator geometry stabilize', async () => {
+    const sider = document.createElement('aside');
+    sider.className = 'ant-pro-sider';
+
+    const container = document.createElement('div');
+    mockRect(container, 0, 400);
+
+    const menuRoot = document.createElement('ul');
+    menuRoot.className = 'ant-pro-sider-menu ant-menu';
+    mockRect(menuRoot, 0, 400);
+
+    const leaf = document.createElement('li');
+    leaf.className = 'ant-menu-item ant-menu-item-selected';
+    mockRect(leaf, 80, 40);
+
+    menuRoot.appendChild(leaf);
+    container.appendChild(menuRoot);
+    sider.appendChild(container);
+    document.body.appendChild(sider);
+
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame');
+    const { unmount } = render(React.createElement(AdminSiderEnhancer));
+
+    await waitFor(() => {
+      const pill = container.querySelector(':scope > .admin-sider-sliding-indicator');
+      expect(pill?.classList.contains('is-animated')).toBe(true);
+    });
+
+    // Wait past the 500ms settle timers so initial stabilization finishes completely.
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const settledCallCount = rafSpy.mock.calls.length;
+
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(rafSpy.mock.calls.length).toBe(settledCallCount);
+
+    unmount();
+  });
 });

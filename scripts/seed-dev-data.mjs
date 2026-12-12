@@ -63,6 +63,31 @@ const ensureOk = (label, { response, body }) => {
   return body?.data;
 };
 
+const fetchAllPaginated = async (pathname, listKey, headers, label, pageSize = 100) => {
+  const items = [];
+  const maxPages = 1000;
+  for (let page = 1; page <= maxPages; page += 1) {
+    const separator = pathname.includes('?') ? '&' : '?';
+    const resp = ensureOk(
+      label,
+      await requestJson(`${pathname}${separator}page=${page}&pageSize=${pageSize}`, { headers }),
+    );
+    const batch = Array.isArray(resp?.[listKey]) ? resp[listKey] : [];
+    items.push(...batch);
+    const total = typeof resp?.total === 'number' ? resp.total : undefined;
+    if (batch.length === 0) {
+      break;
+    }
+    if (total !== undefined && items.length >= total) {
+      break;
+    }
+    if (batch.length < pageSize) {
+      break;
+    }
+  }
+  return items;
+};
+
 const ensureInitializedAndGetToken = async () => {
   const check = await requestJson('/api/admin/init/check');
   const initialized = Boolean(ensureOk('init check', check)?.initialized);
@@ -582,11 +607,12 @@ const main = async () => {
   }
 
   // 4. Articles (idempotent by pathname or title).
-  const existingArticlesResp = ensureOk(
+  const existingArticles = await fetchAllPaginated(
+    '/api/admin/article',
+    'articles',
+    { token },
     'list articles',
-    await requestJson('/api/admin/article?page=1&pageSize=100', { headers: { token } }),
   );
-  const existingArticles = existingArticlesResp?.articles || [];
   const articleByPathname = new Map(
     existingArticles.filter((a) => a?.pathname).map((a) => [a.pathname, a]),
   );
@@ -612,12 +638,14 @@ const main = async () => {
   }
 
   // 5. Drafts (idempotent by title).
-  const existingDraftsResp = ensureOk(
+  const existingDrafts = await fetchAllPaginated(
+    '/api/admin/draft',
+    'drafts',
+    { token },
     'list drafts',
-    await requestJson('/api/admin/draft?page=1&pageSize=100', { headers: { token } }),
   );
   const existingDraftTitles = new Set(
-    (existingDraftsResp?.drafts || []).map((d) => d?.title).filter(Boolean),
+    existingDrafts.map((d) => d?.title).filter(Boolean),
   );
   for (const draft of sampleDrafts) {
     if (existingDraftTitles.has(draft.title)) {
@@ -635,12 +663,14 @@ const main = async () => {
   }
 
   // 6. Moments (idempotent by content).
-  const existingMomentsResp = ensureOk(
+  const existingMoments = await fetchAllPaginated(
+    '/api/admin/moment',
+    'moments',
+    { token },
     'list moments',
-    await requestJson('/api/admin/moment?page=1&pageSize=100', { headers: { token } }),
   );
   const existingMomentContents = new Set(
-    (existingMomentsResp?.moments || []).map((m) => m?.content).filter(Boolean),
+    existingMoments.map((m) => m?.content).filter(Boolean),
   );
   for (const moment of sampleMoments) {
     if (existingMomentContents.has(moment.content)) {

@@ -329,4 +329,126 @@ describe('Article revisions', () => {
     });
     expect((restoreRes as any).data.article.password).toBeUndefined();
   });
+
+  it('serializes updateById and revision creation behind reorderArticleIds maintenance lock', async () => {
+    const records = [
+      {
+        _id: 'doc-a',
+        id: 2,
+        title: 'Article A',
+        content: 'Body A',
+        category: 'Notes',
+        categories: ['Notes'],
+        tags: [],
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+      },
+      {
+        _id: 'doc-b',
+        id: 1,
+        title: 'Article B',
+        content: 'Body B',
+        category: 'Notes',
+        categories: ['Notes'],
+        tags: [],
+        createdAt: new Date('2026-02-01T00:00:00.000Z'),
+      },
+    ];
+    let revisions: Array<{ id: number; articleId: number; title: string }> = [
+      { id: 1, articleId: 2, title: 'Old A' },
+      { id: 2, articleId: 1, title: 'Old B' },
+    ];
+
+    let releaseRefresh!: () => void;
+    const refreshPaused = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let enterRefresh!: () => void;
+    const refreshEntered = new Promise<void>((resolve) => {
+      enterRefresh = resolve;
+    });
+
+    const articleModel = {
+      find: jest.fn((query: any) => {
+        const list =
+          query?.id?.$lte !== undefined
+            ? records.filter((item) => item.id <= query.id.$lte && !query._id.$nin.includes(item._id))
+            : [...records];
+        return {
+          sort: jest.fn(() => ({
+            exec: jest.fn(async () =>
+              [...list].sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime()),
+            ),
+          })),
+          exec: jest.fn(async () => list),
+        };
+      }),
+      updateOne: jest.fn(async (filter: any, update: any) => {
+        const row = records.find((item) => item.id === filter.id);
+        if (row) {
+          Object.assign(row, update);
+        }
+        return { acknowledged: true };
+      }),
+      findOne: jest.fn(() => ({
+        lean: jest.fn(() => ({ exec: jest.fn(async () => null) })),
+      })),
+    };
+
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getArticleById: jest.fn(async (id: number) => records.find((r) => r.id === id) || null),
+      getArticleByPathname: jest.fn().mockResolvedValue(null),
+      upsertArticle: jest.fn(async (article: any) => {
+        const row = records.find((r) => r.id === article.id);
+        if (row) Object.assign(row, article);
+      }),
+      refreshArticlesFromRecordStore: jest.fn(async () => {
+        enterRefresh();
+        await refreshPaused;
+      }),
+      remapArticleRevisionIds: jest.fn(async (idMapping: Map<number, number>) => {
+        revisions = revisions.map((rev) => ({
+          ...rev,
+          articleId: idMapping.get(rev.articleId) ?? rev.articleId,
+        }));
+      }),
+      createArticleRevision: jest.fn(async (rev: any) => {
+        revisions.push({
+          id: revisions.length + 1,
+          articleId: rev.articleId,
+          title: rev.title,
+        });
+        return revisions[revisions.length - 1];
+      }),
+    };
+
+    const provider = new ArticleProvider(
+      articleModel as any,
+      {} as any,
+      { updateTotalWords: jest.fn() } as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    const reorderPromise = provider.reorderArticleIds();
+    await refreshEntered;
+
+    // Concurrent update targets Article A's new ID (1) while reorder is mid-flight.
+    const updatePromise = provider.updateById(1, {
+      title: 'Article A v2',
+      content: 'Body A v2',
+    } as any);
+    await Promise.resolve();
+    expect(structuredDataService.createArticleRevision).not.toHaveBeenCalled();
+
+    releaseRefresh();
+    await Promise.all([reorderPromise, updatePromise]);
+
+    // Old A revision remapped 2 -> 1, old B remapped 1 -> 2, new A snapshot recorded at 1.
+    expect(revisions.filter((r) => r.articleId === 1).map((r) => r.title)).toEqual([
+      'Old A',
+      'Article A',
+    ]);
+    expect(revisions.filter((r) => r.articleId === 2).map((r) => r.title)).toEqual(['Old B']);
+  });
 });

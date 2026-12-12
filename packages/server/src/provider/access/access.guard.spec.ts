@@ -218,4 +218,38 @@ describe('AccessGuard', () => {
       guard.validateRequest(createApiReq('post-/api/admin/backup/clear-all', ['admin:full'])),
     ).resolves.toBe(true);
   });
+
+  it('enforces collaborator permissions for article revisions and draft scheduling routes', async () => {
+    const guard = new AccessGuard();
+
+    await expect(
+      guard.validateRequest(createRequest('get-/api/admin/article/:id/revisions', ['article:update'])),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest(
+        createRequest('get-/api/admin/article/:id/revisions/:revisionId', ['article:create']),
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest(createRequest('get-/api/admin/article/:id/revisions', ['draft:publish'])),
+    ).resolves.toBe(false);
+
+    await expect(
+      guard.validateRequest(
+        createRequest('post-/api/admin/article/:id/revisions/:revisionId/restore', ['article:update']),
+      ),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest(
+        createRequest('post-/api/admin/article/:id/revisions/:revisionId/restore', ['article:create']),
+      ),
+    ).resolves.toBe(false);
+
+    await expect(
+      guard.validateRequest(createRequest('post-/api/admin/draft/:id/schedule', ['draft:publish'])),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest(createRequest('post-/api/admin/draft/:id/schedule', ['draft:update'])),
+    ).resolves.toBe(false);
+  });
 });

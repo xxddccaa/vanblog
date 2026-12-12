@@ -155,6 +155,43 @@ describe('private site gate', () => {
     await provider.handleSiteInfoUpdated('true', 'false');
     expect(cloudflare.purgeEverything).toHaveBeenCalledTimes(1);
   });
+
+  it('rejects comment/media-only API tokens while allowing content:read, admin:full, and session tokens on private sites', async () => {
+    const tokenContexts: Record<string, { tokenType: 'api' | 'session'; scopes?: string[] }> = {
+      'comment-only-token': { tokenType: 'api', scopes: ['comment:moderate'] },
+      'media-only-token': { tokenType: 'api', scopes: ['media:upload'] },
+      'content-read-token': { tokenType: 'api', scopes: ['content:read'] },
+      'full-admin-token': { tokenType: 'api', scopes: ['admin:full'] },
+      'session-token': { tokenType: 'session' },
+    };
+    const provider = new PrivateSiteProvider(
+      { getSiteInfo: jest.fn(async () => ({ privateSite: 'true' })) } as any,
+      {
+        checkToken: jest.fn(async (t: string) => Boolean(tokenContexts[t])),
+        getActiveTokenContext: jest.fn(async (t: string) => tokenContexts[t] || null),
+      } as any,
+    );
+
+    await expect(
+      provider.getAccess({ headers: { token: 'comment-only-token' } }),
+    ).resolves.toEqual({ privateSite: true, allowed: false });
+    await expect(
+      provider.getAccess({ headers: { token: 'media-only-token' } }),
+    ).resolves.toEqual({ privateSite: true, allowed: false });
+    await expect(
+      provider.getAccess({ headers: { token: 'content-read-token' } }),
+    ).resolves.toEqual({ privateSite: true, allowed: true });
+    await expect(
+      provider.getAccess({ headers: { token: 'full-admin-token' } }),
+    ).resolves.toEqual({ privateSite: true, allowed: true });
+    await expect(
+      provider.getAccess({ headers: { token: 'session-token' } }),
+    ).resolves.toEqual({ privateSite: true, allowed: true });
+
+    const denied = await run(provider, '/api/public/meta', { token: 'comment-only-token' });
+    expect(denied.next).not.toHaveBeenCalled();
+    expect(denied.res.statusCode).toBe(401);
+  });
 });
 
 describe('private site helpers', () => {

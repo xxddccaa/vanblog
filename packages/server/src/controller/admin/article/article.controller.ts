@@ -44,23 +44,35 @@ export class ArticleController {
     });
   }
 
+  private isSuperAdminSession(request: any): boolean {
+    return request?.user?.id === 0 && request?.user?.tokenType !== 'api';
+  }
+
   private sanitizeArticlePayloadForRequester(request: any, payload: any) {
-    if (request?.user?.id === 0 || !payload) {
+    if (this.isSuperAdminSession(request) || !payload) {
       return payload;
     }
 
     if (Array.isArray(payload?.articles)) {
       return {
         ...payload,
-        articles: payload.articles.map((article: any) => ({
-          ...(article || {}),
-          password: undefined,
-        })),
+        articles: payload.articles.map((article: any) => {
+          const base =
+            typeof article?.toObject === 'function'
+              ? article.toObject()
+              : article?._doc || article || {};
+          return {
+            ...base,
+            password: undefined,
+          };
+        }),
       };
     }
 
+    const base =
+      typeof payload?.toObject === 'function' ? payload.toObject() : payload?._doc || payload || {};
     return {
-      ...(payload || {}),
+      ...base,
       password: undefined,
     };
   }
@@ -252,7 +264,7 @@ export class ArticleController {
   }
 
   @Post()
-  async createArticle(@Body() createArticleDto: CreateArticleDto) {
+  async createArticle(@Body() createArticleDto: CreateArticleDto, @Req() req?: any) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,
@@ -291,7 +303,7 @@ export class ArticleController {
 
     return {
       statusCode: 200,
-      data,
+      data: this.sanitizeArticlePayloadForRequester(req, data),
     };
   }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PublicMetaProp } from "../api/getAllData";
 import type { Article } from "../types/article";
 import {
@@ -230,5 +230,85 @@ describe("seoMetadata helpers", () => {
       }),
     ).toBe("/static/img/site.webp");
     expect(resolvePublicFavicon({})).toBe("/logo.svg");
+  });
+});
+
+describe("nested archive route generateMetadata", () => {
+  it("generates title, canonical URL, and openGraph url for all four category/tag archive routes", async () => {
+    const publicMeta = createPublicMeta();
+    vi.doMock("../api/getAllData", () => ({
+      getPublicMeta: vi.fn(async () => publicMeta),
+    }));
+    vi.doMock("../page-modules/category/[category]/archive/[year]", () => ({
+      default: () => null,
+      getStaticPaths: vi.fn(async () => ({ paths: [] })),
+      getStaticProps: vi.fn(async () => ({ props: {} })),
+    }));
+    vi.doMock("../page-modules/category/[category]/archive/[year]/[month]", () => ({
+      default: () => null,
+      getStaticPaths: vi.fn(async () => ({ paths: [] })),
+      getStaticProps: vi.fn(async () => ({ props: {} })),
+    }));
+    vi.doMock("../page-modules/tag/[tag]/archive/[year]", () => ({
+      default: () => null,
+      getStaticPaths: vi.fn(async () => ({ paths: [] })),
+      getStaticProps: vi.fn(async () => ({ props: {} })),
+    }));
+    vi.doMock("../page-modules/tag/[tag]/archive/[year]/[month]", () => ({
+      default: () => null,
+      getStaticPaths: vi.fn(async () => ({ paths: [] })),
+      getStaticProps: vi.fn(async () => ({ props: {} })),
+    }));
+
+    const catYear = await import("../app/category/[category]/archive/[year]/page");
+    const catMonth = await import("../app/category/[category]/archive/[year]/[month]/page");
+    const tagYear = await import("../app/tag/[tag]/archive/[year]/page");
+    const tagMonth = await import("../app/tag/[tag]/archive/[year]/[month]/page");
+
+    const cyMeta = await catYear.generateMetadata({
+      params: Promise.resolve({ category: "%E7%B3%BB%E7%BB%9F", year: "2026" }),
+    });
+    expect(cyMeta.title).toBe("系统 - 2026年归档 - Acme Notes");
+    expect(cyMeta.alternates?.canonical).toBe(
+      "https://blog.example.com/category/%E7%B3%BB%E7%BB%9F/archive/2026",
+    );
+    expect(cyMeta.openGraph?.url).toBe(
+      "https://blog.example.com/category/%E7%B3%BB%E7%BB%9F/archive/2026",
+    );
+
+    const cmMeta = await catMonth.generateMetadata({
+      params: Promise.resolve({ category: "%E7%B3%BB%E7%BB%9F", year: "2026", month: "05" }),
+    });
+    expect(cmMeta.title).toBe("系统 - 2026年05月归档 - Acme Notes");
+    expect(cmMeta.alternates?.canonical).toBe(
+      "https://blog.example.com/category/%E7%B3%BB%E7%BB%9F/archive/2026/05",
+    );
+    expect(cmMeta.openGraph?.url).toBe(
+      "https://blog.example.com/category/%E7%B3%BB%E7%BB%9F/archive/2026/05",
+    );
+
+    const tyMeta = await tagYear.generateMetadata({
+      params: Promise.resolve({ tag: "nextjs", year: "2026" }),
+    });
+    expect(tyMeta.title).toBe("nextjs - 2026年归档 - Acme Notes");
+    expect(tyMeta.alternates?.canonical).toBe(
+      "https://blog.example.com/tag/nextjs/archive/2026",
+    );
+    expect(tyMeta.openGraph?.url).toBe(
+      "https://blog.example.com/tag/nextjs/archive/2026",
+    );
+
+    const tmMeta = await tagMonth.generateMetadata({
+      params: Promise.resolve({ tag: "nextjs", year: "2026", month: "05" }),
+    });
+    expect(tmMeta.title).toBe("nextjs - 2026年05月归档 - Acme Notes");
+    expect(tmMeta.alternates?.canonical).toBe(
+      "https://blog.example.com/tag/nextjs/archive/2026/05",
+    );
+    expect(tmMeta.openGraph?.url).toBe(
+      "https://blog.example.com/tag/nextjs/archive/2026/05",
+    );
+
+    vi.doUnmock("../api/getAllData");
   });
 });
