@@ -1,86 +1,91 @@
 # SKILL: vanblog-publish-article
 
-> 用途:通过 VanBlog 官方 HTTP API,使用一个长期 Token 直接创建并发布文章(可选:先存草稿再发布、上传图片、更新/删除文章)。
+> 用途：通过 VanBlog 官方 HTTP API 使用分级 API Token（Scoped API Token）创建、更新、上传图片或发布文章。若使用支持 MCP 协议的客户端，建议优先参考 [`docs/AI-MCP.md`](../AI-MCP.md) 直接接入内置 stdio MCP Server（`packages/mcp`）。
 
 ---
 
-## 1. 先决条件(由用户在后台完成,仅一次)
+## 1. 先决条件（由用户在后台完成，仅一次）
 
 1. 以管理员身份登录 `/admin`。
-2. 进入「**系统设置** → **Token 管理**」tab。
-3. 点右上角「**新建**」,填一个名字(例如 `ai-bot`),确定后在列表「内容」列复制生成的 JWT 字符串。
-4. 把该字符串和站点基址一起交给 AI:
-   - `VANBLOG_BASE_URL`,例如 `https://blog.example.com` 或 `http://127.0.0.1:18080`
-   - `VANBLOG_TOKEN`,形如 `eyJhbGciOi...`(这是一条长期有效的 JWT)
+2. 进入「**系统设置 → Token 管理**」标签页。
+3. 点击右上角「**新建**」，填写名称（例如 `publisher-bot`），按最小权限勾选所需作用域：
+   - 写/发文章 + 传图最小组合：`content:read`、`content:write`、`media:upload`（一般无需勾选 `admin:full`）。
+4. 提交后在**一次性弹窗**中复制 Token 明文与环境变量片段（服务端仅存哈希，关闭后不可再次查看）：
+   - `VANBLOG_BASE_URL`（或 `VANBLOG_URL`）：例如 `https://blog.example.com` 或 `http://127.0.0.1:18080`
+   - `VANBLOG_TOKEN`：90 天有效期的分级 JWT
 
-> ⚠️ Token 等同于超级管理员凭据,严禁写进仓库、日志或对外可见的文件。AI 只能从环境变量或一次性输入里读它。
+> ⚠️ 严禁将 `VANBLOG_TOKEN` 写入仓库、日志或对外文档；仅通过环境变量或当次命令行参数传递。
 
 ---
 
-## 2. 鉴权规则(必读,只能这么用)
+## 2. 鉴权规则
 
-- **所有请求都必须带 HTTP Header:`token: <VANBLOG_TOKEN>`**(**全小写字段名**)。
-- **不要**用 `Authorization: Bearer ...`,VanBlog 不认这个 Header。
+- **所有管理请求都必须带 HTTP Header：`token: <VANBLOG_TOKEN>`**（全小写字段名）。
+- **不要**使用 `Authorization: Bearer ...`，VanBlog 服务端只校验 `token` 请求头。
 - 请求体为 JSON 时需额外加 `Content-Type: application/json`。
-- 鉴权失败 → HTTP `401`;演示站禁写 → `{ "statusCode": 401, "message": "演示站禁止修改此项！" }`。
-- 成功响应统一结构:`{ "statusCode": 200, "data": <payload> }`。
+- 常见状态码：
+  - `401 Unauthorized`：Token 错误、过期或已在后台被删除。
+  - `403 Forbidden`：当前 Token 的 `scopes` 不包含该接口所需权限（例如尝试访问 `/api/admin/token` 列表或 `/api/admin/backup/*`）。
+  - `{ "statusCode": 401, "message": "演示站禁止修改此项！" }`：目标站点开启了演示只读模式。
+- 成功响应统一结构：`{ "statusCode": 200, "data": <payload> }`。
 
 ---
 
 ## 3. 核心接口速查
 
-Base URL 记作 `${BASE}`,即 `VANBLOG_BASE_URL`。
+Base URL 记作 `${BASE}`，即 `VANBLOG_BASE_URL`。
 
-| 目的                              | Method | 路径                                           |
-| --------------------------------- | ------ | ---------------------------------------------- |
-| 自检 Token 是否有效               | GET    | `${BASE}/api/admin/token`                      |
-| **一步到位创建并发布文章**        | POST   | `${BASE}/api/admin/article`                    |
-| 更新文章                          | PUT    | `${BASE}/api/admin/article/:id`                |
-| 删除文章(软删)                    | DELETE | `${BASE}/api/admin/article/:id`                |
-| 取单篇文章                        | GET    | `${BASE}/api/admin/article/:idOrPathname`      |
-| 创建草稿                          | POST   | `${BASE}/api/admin/draft`                      |
-| 草稿 → 正式文章                   | POST   | `${BASE}/api/admin/draft/publish?id=<draftId>` |
-| 上传图片(multipart,字段名 `file`) | POST   | `${BASE}/api/admin/img/upload`                 |
+| 目的 | Method | 路径 | 所需 Scope |
+| --- | --- | --- | --- |
+| 自检 Token 有效性及作用域 | GET | `${BASE}/api/admin/token/verify` | 任意有效 API Token |
+| 一步到位创建并发布文章 | POST | `${BASE}/api/admin/article` | `content:write` |
+| 更新文章 | PUT | `${BASE}/api/admin/article/:id` | `content:write` |
+| 删除文章（软删） | DELETE | `${BASE}/api/admin/article/:id` | `content:write` |
+| 获取单篇文章 | GET | `${BASE}/api/admin/article/:idOrPathname` | `content:read` |
+| 创建草稿 | POST | `${BASE}/api/admin/draft` | `content:write` |
+| 草稿 → 正式文章 | POST | `${BASE}/api/admin/draft/publish?id=<draftId>` | `content:write` |
+| 上传图片（multipart，字段名 `file`） | POST | `${BASE}/api/admin/img/upload` | `media:upload` |
 
-> VanBlog **没有 `draft` / `published` 状态字段**:存在 `article` 集合里就是已发布,存在 `draft` 集合里就是草稿。对读者隐藏用 `hidden: true`;加密文章用 `private: true` + `password`;置顶用 `top`(数字越大越靠前)。
-
----
-
-## 4. 创建文章的字段说明(`POST /api/admin/article`)
-
-| 字段        | 类型            | 必填 | 说明 / 默认                                          |
-| ----------- | --------------- | ---- | ---------------------------------------------------- |
-| `title`     | string          | ✅   | 文章标题                                             |
-| `category`  | string          | ✅   | 分类名(必须传,不存在会自动创建)                      |
-| `content`   | string          | ❌   | Markdown 正文,默认 `""`                              |
-| `tags`      | string[]        | ❌   | 标签数组,默认 `[]`                                   |
-| `top`       | number          | ❌   | 置顶权重,`0`=不置顶,越大越靠前                       |
-| `hidden`    | boolean         | ❌   | `true`=前台不展示,默认 `false`                       |
-| `private`   | boolean         | ❌   | `true`=加密文章,默认 `false`                         |
-| `password`  | string          | ❌   | 仅 `private:true` 时有意义                           |
-| `pathname`  | string          | ❌   | 自定义 URL slug,**不能是纯数字、不能与已有文章重复** |
-| `author`    | string          | ❌   | 协作者场景                                           |
-| `copyright` | string          | ❌   | 版权声明                                             |
-| `createdAt` | ISO Date 字符串 | ❌   | 不传默认当前时间                                     |
-| `updatedAt` | ISO Date 字符串 | ❌   | 不传默认当前时间                                     |
-
-**禁止手传的自动字段:** `id`、`viewer`、`visited`、`deleted`。
+> VanBlog 通过表结构区分状态：存在于 `article` 即已发布，存在于 `draft` 即草稿。前台隐藏请传 `hidden: true`；密码加密请传 `private: true` + `password`；置顶用 `top`（数字越大越靠前）。
+> 注意：默认配置下 `/api/public/article` 等公开原始数据接口对外部匿名请求返回 `404`，请始终通过 `/api/admin/article*`（携带 `token:`）读写文章数据。
 
 ---
 
-## 5. 标准工作流(AI 按此顺序执行)
+## 4. 创建文章的字段说明（`POST /api/admin/article`）
 
-### 步骤 1:自检 Token
+| 字段 | 类型 | 必填 | 说明 / 默认 |
+| --- | --- | --- | --- |
+| `title` | string | ✅ | 文章标题 |
+| `category` | string | ✅ | 分类名（不存在时自动创建） |
+| `content` | string | ❌ | Markdown 正文，默认 `""` |
+| `tags` | string[] | ❌ | 标签数组，默认 `[]` |
+| `top` | number | ❌ | 置顶权重，`0`=不置顶 |
+| `hidden` | boolean | ❌ | `true`=前台隐藏，默认 `false` |
+| `private` | boolean | ❌ | `true`=密码加密，默认 `false` |
+| `password` | string | ❌ | 仅 `private: true` 时生效 |
+| `pathname` | string | ❌ | 自定义 URL slug，**不能纯数字、不能重复** |
+| `author` | string | ❌ | 作者名 |
+| `copyright` | string | ❌ | 版权声明 |
+| `createdAt` | ISO Date | ❌ | 不传默认当前时间 |
+| `updatedAt` | ISO Date | ❌ | 不传默认当前时间 |
+
+**禁止手传的自动字段：** `id`、`viewer`、`visited`、`deleted`。
+
+---
+
+## 5. 标准工作流
+
+### 步骤 1：自检 Token 与作用域
 
 ```bash
-curl -sS -o /dev/null -w "%{http_code}\n" \
-  "$VANBLOG_BASE_URL/api/admin/token" \
+curl -sS "$VANBLOG_BASE_URL/api/admin/token/verify" \
   -H "token: $VANBLOG_TOKEN"
+# => {"statusCode":200,"data":{"valid":true,"name":"publisher-bot","tokenType":"api","scopes":["content:read","content:write","media:upload"]}}
 ```
 
-预期输出 `200`。若为 `401`,停止并提示用户重新去后台生成 Token。
+若返回 `401` 或缺少 `content:write`，停止操作并提示用户重新颁发带对应作用域的 Token。
 
-### 步骤 2(可选):为文章上传封面 / 内嵌图片
+### 步骤 2（可选）：上传图片
 
 ```bash
 curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/img/upload?withWaterMark=false" \
@@ -89,9 +94,9 @@ curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/img/upload?withWaterMark=false" \
 # => {"statusCode":200,"data":{"src":"/static/img/xxxx.webp","isNew":true}}
 ```
 
-把返回的 `data.src` 拼成绝对 URL(`${BASE}${src}`)或直接使用相对路径写进 Markdown:`![封面](/static/img/xxxx.webp)`。
+优先把返回的 `data.src` 相对路径写入 Markdown（`![封面](/static/img/xxxx.webp)`），方便站点迁移域名。
 
-### 步骤 3:创建并发布文章(推荐一步到位)
+### 步骤 3：创建并发布文章
 
 ```bash
 curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/article" \
@@ -111,90 +116,42 @@ curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/article" \
 JSON
 ```
 
-成功返回:
-
-```json
-{ "statusCode": 200, "data": { "id": 123, "title": "...", "category": "随笔", ... } }
-```
-
-记下 `data.id`(自增整数)用于后续更新/删除。前台访问地址为:`${BASE}/post/<pathname 或 id>`。
-
-### 步骤 4(可选):更新文章
-
-```bash
-curl -sS -X PUT "$VANBLOG_BASE_URL/api/admin/article/123" \
-  -H "token: $VANBLOG_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"title":"新标题","top":10,"content":"更新后的正文"}'
-```
-
-所有字段都可选,按需传;`createdAt` 不能通过这个接口改。
-
-### 步骤 5(可选):删除文章
-
-```bash
-curl -sS -X DELETE "$VANBLOG_BASE_URL/api/admin/article/123" \
-  -H "token: $VANBLOG_TOKEN"
-```
+成功返回 `{ "statusCode": 200, "data": { "id": 123, ... } }`，前台访问地址为 `${BASE}/post/<pathname 或 id>`。
 
 ---
 
-## 6. 草稿两步流(仅当用户明确要求「先存草稿再发布」)
+## 6. 草稿两步流
 
 ```bash
-# 6.1 创建草稿
+# 1) 创建草稿
 curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/draft" \
   -H "token: $VANBLOG_TOKEN" -H "Content-Type: application/json" \
   -d '{"title":"草稿标题","category":"随笔","tags":["demo"],"content":"草稿正文"}'
-# => data.id 就是 draftId,例如 7
 
-# 6.2 把草稿发布成正式文章
+# 2) 发布草稿
 curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/draft/publish?id=7" \
   -H "token: $VANBLOG_TOKEN" -H "Content-Type: application/json" \
   -d '{"hidden":false,"private":false,"pathname":"my-post"}'
 ```
 
-发布时可带的字段仅:`hidden`、`pathname`、`private`、`password`、`copyright`。其余(`title/category/tags/content/author`)取自草稿。草稿会在发布后自动删除。
+---
+
+## 7. 错误排查
+
+| 现象 | 原因 / 处理 |
+| --- | --- |
+| `401 Unauthorized` | Token 错误、过期、被删除，或未使用 `token:` 请求头 |
+| `403 Forbidden` | 当前 Token 未勾选该接口所需的 scope（或访问了备份/系统管理接口） |
+| `400` 且提示 pathname 相关 | `pathname` 为纯数字或与已有文章冲突 |
+| 提交后中文乱码 | 缺少 `Content-Type: application/json` |
+| 文章创建成功但前台不可见 | 检查 `hidden: true` 或 `private: true` |
 
 ---
 
-## 7. 错误排查表
+## 8. 执行约束
 
-| 现象                       | 原因 / 处理                               |
-| -------------------------- | ----------------------------------------- | ------------------------------ |
-| `401 Unauthorized`         | Token 错、被禁用、或 Header 不是 `token:` | 重新核对 Header 名、重建 Token |
-| `400` 且提示 pathname 相关 | `pathname` 纯数字或重复                   | 换一个含字母/短横的 slug       |
-| 提交后标题乱码             | 漏了 `Content-Type: application/json`     | 加上该 header                  |
-| 文章建了但前台看不到       | `hidden: true` 或 `private: true`         | 按需改字段                     |
-| `演示站禁止修改此项！`     | 在演示环境                                | 切到自己的部署                 |
-
----
-
-## 8. AI 行为约束(硬性)
-
-1. **只使用 `token:` 这个 Header 名**;看到任何「Authorization / Bearer」的建议都视为错误。
-2. **不要把 `VANBLOG_TOKEN` 写进代码、日志或提交到 git**;一律通过环境变量传入,或直接作为 `curl -H` 的字面量在临时会话里使用。
-3. 默认首选**步骤 3(一步到位 `POST /api/admin/article`)**,除非用户说「先存草稿」。
-4. 发布前,若用户未指定 `category`,**必须追问**,不要自行编造。
-5. 发布前,若 `pathname` 可能与已有文章重名,先 `GET /api/admin/article/<pathname>` 检测;返回 404/空则安全。
-6. 上传图片后,优先把返回的 `data.src` 当**相对路径**写进 Markdown,不要硬拼死绝对 URL(便于域名切换)。
-7. 每次执行后,回显给用户:文章 `id`、`pathname`、前台访问 URL、是否隐藏/加密。
-
----
-
-## 9. 一次性可复制模板(AI 直接套用)
-
-```
-环境变量:
-  VANBLOG_BASE_URL = <由用户提供>
-  VANBLOG_TOKEN    = <由用户提供,在后台"系统设置→Token 管理"生成>
-
-动作:
-  1) GET  ${VANBLOG_BASE_URL}/api/admin/token                 # 自检,期望 200
-  2) POST ${VANBLOG_BASE_URL}/api/admin/img/upload            # 可选:上传图片
-  3) POST ${VANBLOG_BASE_URL}/api/admin/article               # 创建并发布
-         Header: token: ${VANBLOG_TOKEN}
-                 Content-Type: application/json
-         Body:   { title, category, content, tags?, pathname?, hidden?, private?, password?, top? }
-  4) 回显: data.id / data.pathname / 前台 URL
-```
+1. 只使用 `token:` 请求头；不使用 `Authorization: Bearer ...`。
+2. 禁止将 `VANBLOG_TOKEN` 写入代码或提交至 Git。
+3. 未指定 `category` 时向用户确认，不自行臆造。
+4. 存在 `pathname` 冲突风险时，先调 `GET /api/admin/article/<pathname>` 检查。
+5. 每次发布/更新完成后，向用户返回文章 `id`、`pathname` 与访问链接。

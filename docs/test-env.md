@@ -6,7 +6,7 @@ title: 本机测试环境
 
 这台机器上有一套**独立的 all-in-one 测试环境**，用 all-in-one 镜像 + 挂载宿主机预编译产物的方式，供 AI 或人工在不影响两套生产栈的前提下，快速验证还没发版的源码改动（`/admin`、`/api`、主题、登录态、markdown 渲染等联调）。
 
-> 本文档只描述**这台机器当前实际在用的**测试环境。`docs/quick-debug.md` 是同一套 8020 路径 A 的简化操作版；`docs/host-debug.md` 则描述独立的 18080 开发调试入口。
+> 本文档只描述**这台机器当前实际在用的**独立 `8020` 测试环境。[`docs/quick-debug.md`](./quick-debug.md) 是同一套 8020 路径 A 的命令速查；日常无容器开发（`native:dev`）与混合宿主机开发（`host:dev`，入口 `18080`）见 [`docs/host-debug.md`](./host-debug.md)。
 
 ## 位置
 

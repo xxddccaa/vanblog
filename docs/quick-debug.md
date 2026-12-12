@@ -1,6 +1,6 @@
 # 快速调试工作流（all-in-one 产物挂载）
 
-本文档是 `docs/test-env.md` 的简化操作版，说明如何用当前机器的独立测试环境快速验证还未发布的 server、website 和 admin 源码改动。
+> 本地开发环境总览见 [`docs/host-debug.md`](./host-debug.md)（包含无容器 `pnpm native:dev:up`、示例数据 `pnpm dev:seed` 与混合 `pnpm host:dev:up`，统一入口 `18080`）。本文是 [`docs/test-env.md`](./test-env.md) 的精简速查版，用于在独立 `all-in-one` 测试容器（入口 `8020`）中快速验证未发布的源码产物。
 
 ## 当前环境
 

@@ -1,9 +1,15 @@
-# 18080 调试工作流
+# 本地开发与 18080 调试工作流
 
-这台机器现在约定了两种常用调试方式，二者都可以把博客入口放到 `18080`，方便外层穿透或反向代理统一指向同一个端口：
+本仓库提供四类本地开发/调试方式，请按运行环境与目标场景选用：
 
-1. Docker compose 调试：更接近镜像/生产行为，适合做回归和验收
-2. 宿主机调试：改代码更快，适合快速修功能
+| 模式 | 入口 | 适用场景 | 启动命令 | 停止命令 |
+| --- | --- | --- | --- | --- |
+| 无容器全栈调试（`native:dev`） | `http://127.0.0.1:18080` | 无 Docker 环境或纯宿主机快速开发，原生拉起 Postgres / Redis / Caddy + 前后台 | `pnpm native:dev:up` | `pnpm native:dev:down` |
+| 混合宿主机调试（`host:dev`） | `http://127.0.0.1:18080` | 有 Docker 时：Docker Postgres/Redis + 本机热更新 `server` / `website` / `admin` | `pnpm host:dev:up` | `pnpm host:dev:down` |
+| Docker 源码构建调试 | `http://127.0.0.1:18080` | 验证 Dockerfile、Caddy、`/admin` 子路径构建产物 | `VANBLOG_HTTP_PORT=18080 docker compose up -d --build` | `VANBLOG_HTTP_PORT=18080 docker compose down` |
+| Docker 镜像态调试 | `http://127.0.0.1:18080` | 基于固定发布镜像对照基线行为 | `docker compose -f tests/manual-v1.3.0/docker-compose.yaml -p vanblog-manual-v130 up -d` | `docker compose -f tests/manual-v1.3.0/docker-compose.yaml -p vanblog-manual-v130 down` |
+
+> 若需使用独立 `all-in-one` 容器挂载宿主机编译产物（入口 `8020`），见 [`docs/test-env.md`](./test-env.md) 与速查 [`docs/quick-debug.md`](./quick-debug.md)。
 
 如果这台机器联网需要代理，先导出：
 
@@ -14,19 +20,24 @@ export HTTP_PROXY="$http_proxy"
 export HTTPS_PROXY="$https_proxy"
 ```
 
-## 先看结论
+## 无容器全栈调试（`native:dev` + 示例数据填充）
 
-| 模式 | 入口 | 适用场景 | 启动命令 | 停止命令 |
-| --- | --- | --- | --- | --- |
-| Docker 镜像态调试 | `http://127.0.0.1:18080` | 验证 `/admin` 子路径、静态资源、Caddy、镜像行为 | `docker compose -f tests/manual-v1.3.0/docker-compose.yaml -p vanblog-manual-v130 up -d` | `docker compose -f tests/manual-v1.3.0/docker-compose.yaml -p vanblog-manual-v130 down` |
-| Docker 源码构建调试 | `http://127.0.0.1:18080` | 想直接用当前仓库源码构建整套容器 | `VANBLOG_HTTP_PORT=18080 docker compose up -d --build` | `VANBLOG_HTTP_PORT=18080 docker compose down` |
-| 宿主机快速调试 | `http://127.0.0.1:18080` | 快速改 `server` / `website` / `admin` 并立即看效果 | `pnpm host:dev:up` | `pnpm host:dev:down` |
+适用于宿主机已安装 PostgreSQL、Redis（或无 Docker daemon 的开发容器），脚本会全部在 `tests/native-dev/runtime/` 下隔离初始化数据与端口，不污染全局服务：
 
-后续 AI 默认按这个判断：
+```bash
+pnpm native:dev:up
+pnpm dev:seed               # 初始化站点与管理员（默认 admin / admin123）并写入中英文示例文章/动态/分类/导航
+pnpm native:dev:status
+pnpm native:dev:down
+```
 
-- 需要“快速修、快速看”时，优先用宿主机调试
-- 需要“确认镜像态没问题”时，回到 Docker compose 调试
-- 涉及 `/admin` 子路径、静态资源、Caddy、容器健康检查时，不能只看宿主机调试结果，必须再跑一次 Docker 调试
+默认端口（与系统默认服务错开）：`PostgreSQL: 25432`、`Redis: 16379`、`Website Control: 13011`、`Server: 3000`、`Website: 3001`、`Admin: 3002`、`Caddy: 18080`。
+
+## 模式选择约定
+
+- 需要“快速修、快速看”且在普通 Linux 环境：优先用 `pnpm native:dev:up` 或 `pnpm host:dev:up`
+- 需要“确认镜像态没问题”时：回到 Docker compose 调试或 `docs/test-env.md`（`8020`）
+- 涉及 `/admin` 子路径、静态资源、Caddy、容器健康检查时，不能只看 dev server 结果，必须再跑生产构建与网关验收
 
 ## Docker compose 调试
 
