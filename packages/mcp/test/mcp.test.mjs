@@ -140,6 +140,22 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       return;
     }
 
+    if (req.method === 'PATCH' && url.pathname === '/api/admin/comment/5') {
+      const body = JSON.parse(rawBody.toString('utf8'));
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 5, ...body } }));
+      return;
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/comment/5') {
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 5, deleted: true } }));
+      return;
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/comment/5/purge') {
+      res.end(JSON.stringify({ statusCode: 200, data: { purged: 1 } }));
+      return;
+    }
+
     res.statusCode = 403;
     res.end(JSON.stringify({ statusCode: 403, message: 'Forbidden resource' }));
   });
@@ -182,6 +198,30 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       jsonrpc: '2.0',
       id: 5,
       method: 'tools/call',
+      params: { name: 'moderate_comment', arguments: { id: 5, action: 'approve' } },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'moderate_comment', arguments: { id: 5, action: 'delete' } },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: { name: 'moderate_comment', arguments: { id: 5, action: 'purge' } },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: { name: 'moderate_comment', arguments: { id: 5 } },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: 9,
+      method: 'tools/call',
       params: { name: 'list_moments', arguments: { page: 1 } },
     });
 
@@ -195,7 +235,7 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       .split('\n')
       .map((line) => JSON.parse(line));
 
-    assert.equal(parsed.length, 5);
+    assert.equal(parsed.length, 9);
     assert.deepEqual(JSON.parse(parsed[0].result.content[0].text), {
       valid: true,
       name: 'mcp',
@@ -216,8 +256,21 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       updated: 2,
       failed: [],
     });
-    assert.equal(parsed[4].result.isError, true);
-    assert.match(parsed[4].result.content[0].text, /HTTP 403.*insufficient API token scope/);
+    assert.deepEqual(JSON.parse(parsed[4].result.content[0].text), {
+      id: 5,
+      status: 'approved',
+    });
+    assert.deepEqual(JSON.parse(parsed[5].result.content[0].text), {
+      id: 5,
+      deleted: true,
+    });
+    assert.deepEqual(JSON.parse(parsed[6].result.content[0].text), {
+      purged: 1,
+    });
+    assert.equal(parsed[7].result.isError, true);
+    assert.match(parsed[7].result.content[0].text, /At least one of action, status, pinned, or content/);
+    assert.equal(parsed[8].result.isError, true);
+    assert.match(parsed[8].result.content[0].text, /HTTP 403.*insufficient API token scope/);
   } finally {
     await mock.close();
   }

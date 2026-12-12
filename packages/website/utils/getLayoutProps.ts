@@ -74,6 +74,11 @@ export interface HeadTag {
   content: string;
 }
 
+const resolveShowRss = (data: PublicMetaProp): "true" | "false" =>
+  data?.rssEnabled === true && data?.meta?.siteInfo?.showRSS === "true"
+    ? "true"
+    : "false";
+
 const buildAuthorCardProps = (
   data: PublicMetaProp,
   counts: Partial<Pick<AuthorCardProps, "postNum" | "tagNum" | "catelogNum">> = {}
@@ -81,10 +86,7 @@ const buildAuthorCardProps = (
   const showSubMenu =
     Boolean(data.meta.categories.length) &&
     data.meta.siteInfo?.showSubMenu == "true";
-  let showRSS: "true" | "false" = "true";
-  if (data.meta.siteInfo?.showRSS && data.meta.siteInfo?.showRSS == "false") {
-    showRSS = "false";
-  }
+  const showRSS = resolveShowRss(data);
 
   return {
     socials: data.meta.socials,
@@ -152,10 +154,7 @@ export function getLayoutProps(data: PublicMetaProp): LayoutProps {
   if (siteInfo?.showDonateButton == "false") {
     showDonateButton = "false";
   }
-  let showRSS: "true" | "false" = "true";
-  if (data.meta.siteInfo?.showRSS && data.meta.siteInfo?.showRSS == "false") {
-    showRSS = "false";
-  }
+  const showRSS = resolveShowRss(data);
   let showExpirationReminder: "true" | "false" = "true";
   if (
     data.meta.siteInfo?.showExpirationReminder &&

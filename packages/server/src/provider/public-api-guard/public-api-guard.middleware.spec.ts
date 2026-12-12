@@ -57,17 +57,27 @@ const runApiGuard = async (
 
 describe('public api guard middleware', () => {
   const originalInternalSecret = process.env.VANBLOG_ISR_TOKEN;
+  const originalSharedSecret = process.env.VANBLOG_SHARED_SECRET;
+  const originalLegacySecret = process.env.WALINE_JWT_TOKEN;
+  const originalNodeEnv = process.env.NODE_ENV;
   const originalApiFlag = process.env[PUBLIC_API_INTERNAL_ONLY_ENV];
   const originalRssFlag = process.env[PUBLIC_RSS_ENABLED_ENV];
 
   beforeEach(() => {
     process.env.VANBLOG_ISR_TOKEN = 'internal-secret-value';
+    process.env.NODE_ENV = 'test';
     delete process.env[PUBLIC_API_INTERNAL_ONLY_ENV];
     delete process.env[PUBLIC_RSS_ENABLED_ENV];
   });
 
   afterAll(() => {
     process.env.VANBLOG_ISR_TOKEN = originalInternalSecret;
+    if (originalSharedSecret === undefined) delete process.env.VANBLOG_SHARED_SECRET;
+    else process.env.VANBLOG_SHARED_SECRET = originalSharedSecret;
+    if (originalLegacySecret === undefined) delete process.env.WALINE_JWT_TOKEN;
+    else process.env.WALINE_JWT_TOKEN = originalLegacySecret;
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
     if (originalApiFlag === undefined) delete process.env[PUBLIC_API_INTERNAL_ONLY_ENV];
     else process.env[PUBLIC_API_INTERNAL_ONLY_ENV] = originalApiFlag;
     if (originalRssFlag === undefined) delete process.env[PUBLIC_RSS_ENABLED_ENV];
@@ -168,6 +178,34 @@ describe('public api guard middleware', () => {
     const { next } = await runApiGuard(provider, 'GET', '/api/public/article/1');
     expect(next).toHaveBeenCalled();
     expect(isPublicApiInteractiveRequest('GET', '/api/public/article/1')).toBe(false);
+  });
+
+  it('bypasses in non-production without a shared secret, while enforcing in production or when secret is present', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      delete process.env.VANBLOG_ISR_TOKEN;
+      delete process.env.VANBLOG_SHARED_SECRET;
+      delete process.env.WALINE_JWT_TOKEN;
+
+      process.env.NODE_ENV = 'development';
+      const provider = createProvider();
+      const devNoSecret = await runApiGuard(provider, 'GET', '/api/public/article/1');
+      expect(devNoSecret.next).toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      process.env.NODE_ENV = 'production';
+      const prodNoSecret = await runApiGuard(provider, 'GET', '/api/public/article/1');
+      expect(prodNoSecret.next).not.toHaveBeenCalled();
+      expect(prodNoSecret.res.statusCode).toBe(404);
+
+      process.env.NODE_ENV = 'development';
+      process.env.VANBLOG_SHARED_SECRET = 'shared-dev-secret';
+      const devWithSecret = await runApiGuard(provider, 'GET', '/api/public/article/1');
+      expect(devWithSecret.next).not.toHaveBeenCalled();
+      expect(devWithSecret.res.statusCode).toBe(404);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('blocks /rss by default and allows it only when VANBLOG_PUBLIC_RSS_ENABLED=true', () => {

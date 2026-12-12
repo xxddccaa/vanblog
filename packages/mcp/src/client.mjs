@@ -252,7 +252,14 @@ export class VanBlogClient {
   }
 
   moderateComment(params = {}) {
-    if (Array.isArray(params.ids) && params.ids.length > 0) {
+    const hasIds = Array.isArray(params.ids) && params.ids.length > 0;
+    const hasId = params.id !== undefined && params.id !== null && params.id !== '';
+
+    if (hasId && hasIds) {
+      throw new Error('Provide either id or ids, not both');
+    }
+
+    if (hasIds) {
       if (!params.action) {
         throw new Error('action is required when moderating comments in batch');
       }
@@ -264,16 +271,43 @@ export class VanBlogClient {
       });
     }
 
-    if (params.id === undefined || params.id === null || params.id === '') {
+    if (!hasId) {
       throw new Error('Either id or ids is required');
     }
 
+    const encodedId = encodeURIComponent(String(params.id));
+    if (params.action === 'delete') {
+      return this.request('DELETE', `/api/admin/comment/${encodedId}`);
+    }
+    if (params.action === 'purge') {
+      return this.request('DELETE', `/api/admin/comment/${encodedId}/purge`);
+    }
+
     const body = {};
+    if (params.action !== undefined) {
+      const actionStatusMap = {
+        approve: 'approved',
+        spam: 'spam',
+        pending: 'pending',
+      };
+      const mappedStatus = actionStatusMap[params.action];
+      if (!mappedStatus) {
+        throw new Error(`Unsupported comment action: ${String(params.action)}`);
+      }
+      if (params.status !== undefined && params.status !== mappedStatus) {
+        throw new Error(`Conflicting status "${params.status}" for action "${params.action}"`);
+      }
+      body.status = mappedStatus;
+    }
     if (params.status !== undefined) body.status = params.status;
     if (params.pinned !== undefined) body.pinned = params.pinned;
     if (params.content !== undefined) body.content = params.content;
 
-    return this.request('PATCH', `/api/admin/comment/${encodeURIComponent(String(params.id))}`, {
+    if (Object.keys(body).length === 0) {
+      throw new Error('At least one of action, status, pinned, or content is required');
+    }
+
+    return this.request('PATCH', `/api/admin/comment/${encodedId}`, {
       body,
     });
   }

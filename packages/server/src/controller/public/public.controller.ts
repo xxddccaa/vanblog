@@ -39,6 +39,7 @@ import { PublicMaskBase64Fields } from 'src/provider/public-mask/public-mask.dec
 import { PUBLIC_MASK_UNMATCHABLE_INPUT } from 'src/provider/public-mask/public-output.interceptor';
 import { INACTIVE_PUBLIC_MASKER } from 'src/utils/publicMask';
 import { PrivateSiteProvider } from 'src/provider/private-site/private-site.provider';
+import { isPublicRssEnabled } from 'src/provider/public-api-guard/public-api-guard.middleware';
 
 @ApiTags('public')
 @Controller('/api/public/')
@@ -1077,7 +1078,10 @@ export class PublicController {
       );
       return {
         statusCode: 200,
-        data: cached,
+        data: {
+          ...(cached as any),
+          rssEnabled: isPublicRssEnabled(),
+        } as any,
       };
     }
 
@@ -1109,6 +1113,7 @@ export class PublicController {
 
     const data = {
       version: version,
+      rssEnabled: isPublicRssEnabled(),
       tags,
       meta: {
         ...metaDoc,

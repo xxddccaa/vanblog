@@ -150,4 +150,44 @@ describe("getLayoutProps", () => {
     expect(customLayoutProps.frontCardBackgroundColor).toBe("#f5fbff");
     expect(customLayoutProps.frontCardBackgroundColorDark).toBe("#15314d");
   });
+
+  it("hides the RSS button unless both server RSS feeds and siteInfo.showRSS are enabled", () => {
+    const baseMeta = {
+      version: "1.2.0",
+      tags: [],
+      totalArticles: 0,
+      totalWordCount: 0,
+      menus: [],
+      meta: {
+        categories: [],
+        socials: [],
+        siteInfo: {
+          favicon: "/favicon.ico",
+          siteName: "VanBlog",
+          siteDesc: "Cache-first blog",
+        },
+      },
+    } as any;
+
+    expect(getLayoutProps(baseMeta).showRSS).toBe("false");
+    expect(
+      getLayoutProps({
+        ...baseMeta,
+        meta: {
+          ...baseMeta.meta,
+          siteInfo: { ...baseMeta.meta.siteInfo, showRSS: "true" },
+        },
+      }).showRSS,
+    ).toBe("false");
+    expect(
+      getLayoutProps({
+        ...baseMeta,
+        rssEnabled: true,
+        meta: {
+          ...baseMeta.meta,
+          siteInfo: { ...baseMeta.meta.siteInfo, showRSS: "true" },
+        },
+      }).showRSS,
+    ).toBe("true");
+  });
 });

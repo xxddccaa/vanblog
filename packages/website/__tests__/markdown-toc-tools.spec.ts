@@ -80,4 +80,11 @@ describe("markdown toc tools", () => {
       { level: 2, text: "Setext Subheading" },
     ]);
   });
+
+  it("ignores HTML heading tags inside inline code spans while keeping code inside real headings", () => {
+    expect(parseNavStructure("Inline `<h2>Not Heading</h2>` and ``<h3>Also Not</h3>`` here.")).toEqual([]);
+
+    const items = parseNavStructure("## Using `fetch()` safely");
+    expect(items.map((item) => item.text)).toEqual(["Using fetch() safely"]);
+  });
 });

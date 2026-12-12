@@ -251,7 +251,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'moderate_comment',
     description:
-      'Approve, mark spam, pin, edit, or delete comments (supports single id update or batch ids/action).',
+      'Moderate comments either by single id (with status/pinned/content or action) or in batch by ids + action.',
     inputSchema: {
       type: 'object',
       properties: {

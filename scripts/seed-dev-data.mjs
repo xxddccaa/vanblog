@@ -95,7 +95,7 @@ const ensureInitializedAndGetToken = async () => {
           showAdminButton: 'true',
           showFriends: 'true',
           showCopyRight: 'true',
-          showRSS: 'true',
+          showRSS: 'false',
           showRunningTime: 'true',
         },
       }),
@@ -539,7 +539,7 @@ const main = async () => {
         showAdminButton: 'true',
         showFriends: 'true',
         showCopyRight: 'true',
-        showRSS: 'true',
+        showRSS: 'false',
         showRunningTime: 'true',
       }),
     }).then((res) => ensureOk('update siteInfo', res));

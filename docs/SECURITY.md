@@ -41,7 +41,9 @@
 2. Server 使用时间恒定比对（`timingSafeEqual`）验证 `x-vanblog-internal-token`；合法的管理员会话 Token 也可直接放行。
 3. **网关清洗与日志脱敏**：Caddy 在 `handle /api/*` 转发上游前会强制删除外部客户端携带的 `X-Vanblog-Internal-Token` 与 `X-Vanblog-Isr-Token`，并在 JSON 访问日志中删除 `Token`、`X-Debug-Super-Token`、`X-Vanblog-Internal-Token` 等敏感请求头与 `?token=` 查询参数。
 
-> 如果某些外部脚本确实需要匿名调用原始 `/api/public/*` JSON，可在环境变量显式设置 `VANBLOG_PUBLIC_API_INTERNAL_ONLY=false`，但不建议对公网开启。
+> 补充说明：
+> - 多容器或跨主机部署时，务必确保 `server` 与 `website` 共享同一个 `VANBLOG_SHARED_SECRET`（标准 Compose 通过共同挂载 `${VANBLOG_LOG_DIR}:/var/log` 自动同步）；若独立运行无密钥的本地裸进程开发态（非 `production` 且未配置共享密钥），守卫会自动跳过以便局部联调。
+> - 如某些外部脚本确实需要匿名调用原始 `/api/public/*` JSON，可在环境变量显式设置 `VANBLOG_PUBLIC_API_INTERNAL_ONLY=false`，但不建议对公网开启。
 
 ---
 
@@ -53,7 +55,7 @@
 2. Server 在 `/rss` 静态挂载前通过 `createPublicRssGuard()` 返回 `404`（仅当 `VANBLOG_PUBLIC_RSS_ENABLED=true` 时放行）。
 3. 搜索引擎站点地图 `/sitemap.xml`（重写到 `/sitemap/sitemap.xml`）默认保持开启。
 
-若你确定需要恢复 RSS 订阅，请同时设置环境变量 `VANBLOG_PUBLIC_RSS_ENABLED=true`，并在所用 Caddyfile 中将 `/feed.json`、`/feed.xml`、`/atom.xml`、`/rss/*` 恢复为 `reverse_proxy` 到 `server:3000`。
+若你确定需要恢复 RSS 订阅，请同时设置环境变量 `VANBLOG_PUBLIC_RSS_ENABLED=true`，并在所用 Caddyfile 中将 `/feed.json`、`/feed.xml`、`/atom.xml`、`/rss/*` 恢复为 `reverse_proxy` 到 `server:3000`（对于 `all-in-one` 单镜像，`/etc/caddy/Caddyfile` 已打入镜像内部，需要挂载自定义 Caddyfile 覆盖 `/etc/caddy/Caddyfile` 或重新构建镜像）。同时将后台站点设置「是否显示 RSS 按钮」设为「显示」。
 
 ---
 

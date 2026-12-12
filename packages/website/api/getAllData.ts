@@ -218,6 +218,7 @@ export interface FontSettingProp {
 
 export interface PublicMetaProp {
   version: string;
+  rssEnabled?: boolean;
   tags: string[];
   totalArticles: number;
   meta: MetaProps;
@@ -273,7 +274,7 @@ const defaultMeta: MetaProps = {
     showCopyRight: "true",
     showDonateButton: "true",
     showExpirationReminder: "true",
-    showRSS: "true",
+    showRSS: "false",
     openArticleLinksInNewWindow: "false",
     showEditButton: "false",
     privateSite: "false",

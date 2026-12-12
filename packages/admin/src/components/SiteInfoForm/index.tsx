@@ -352,12 +352,14 @@ export default function (props: {
           <ProFormSelect
             name={'showRSS'}
             label="是否显示 RSS 按钮"
-            placeholder={'显示'}
+            placeholder={'隐藏'}
             valueEnum={{
               true: '显示',
               false: '隐藏',
             }}
-            tooltip={'默认显示，关闭后所有位置会隐藏 RSS 按钮。'}
+            tooltip={
+              'RSS 订阅端点默认关闭；仅当服务端与网关也显式开启 RSS 且此处设为「显示」时，前台才会展示订阅按钮。'
+            }
           />
           <ProFormSelect
             name={'openArticleLinksInNewWindow'}

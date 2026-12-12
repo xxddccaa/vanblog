@@ -1,6 +1,9 @@
 import type { NextFunction, Request, Response } from 'express';
 import { normalizePrivateSitePath } from '../private-site/private-site.middleware';
-import type { PrivateSiteProvider } from '../private-site/private-site.provider';
+import {
+  resolveInternalRequestSecret,
+  type PrivateSiteProvider,
+} from '../private-site/private-site.provider';
 
 export const PUBLIC_API_INTERNAL_ONLY_ENV = 'VANBLOG_PUBLIC_API_INTERNAL_ONLY';
 export const PUBLIC_RSS_ENABLED_ENV = 'VANBLOG_PUBLIC_RSS_ENABLED';
@@ -49,8 +52,17 @@ const INTERACTIVE_POST_PATTERNS = [
   /^\/api\/public\/article\/[^/]+\/admin$/,
 ];
 
-export const isPublicApiInternalOnlyEnabled = (): boolean =>
-  process.env[PUBLIC_API_INTERNAL_ONLY_ENV] !== 'false';
+export const isPublicApiInternalOnlyEnabled = (): boolean => {
+  const configured = process.env[PUBLIC_API_INTERNAL_ONLY_ENV];
+  if (configured === 'false') {
+    return false;
+  }
+  if (configured === 'true') {
+    return true;
+  }
+  // Enforce in production or whenever SSR shares an internal secret; allow standalone local dev without extra setup.
+  return process.env.NODE_ENV === 'production' || Boolean(resolveInternalRequestSecret());
+};
 
 export const isPublicRssEnabled = (): boolean =>
   process.env[PUBLIC_RSS_ENABLED_ENV] === 'true';
@@ -105,11 +117,18 @@ export const isPublicApiInteractiveRequest = (method: string, rawUrl: string): b
  * requests or authenticated admin sessions when `VANBLOG_PUBLIC_API_INTERNAL_ONLY`
  * is not explicitly disabled.
  */
-export const createPublicApiGuardMiddleware =
-  (provider: PrivateSiteProvider) =>
-  async (req: Request, res: Response, next: NextFunction) => {
+export const createPublicApiGuardMiddleware = (provider: PrivateSiteProvider) => {
+  let warnedDevBypass = false;
+
+  return async (req: Request, res: Response, next: NextFunction) => {
     try {
       if (!isPublicApiInternalOnlyEnabled()) {
+        if (!warnedDevBypass && process.env[PUBLIC_API_INTERNAL_ONLY_ENV] !== 'false') {
+          warnedDevBypass = true;
+          console.warn(
+            '[PublicApiGuard] Disabled in non-production without VANBLOG_SHARED_SECRET/VANBLOG_ISR_TOKEN so standalone local SSR stays reachable.',
+          );
+        }
         return next();
       }
       const rawUrl = req.originalUrl || req.url;
@@ -135,6 +154,7 @@ export const createPublicApiGuardMiddleware =
       next(error);
     }
   };
+};
 
 /** Disables `/rss/*` static feeds unless `VANBLOG_PUBLIC_RSS_ENABLED=true`. */
 export const createPublicRssGuard =
