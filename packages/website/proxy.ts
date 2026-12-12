@@ -14,10 +14,17 @@ import {
   readAccessCookie,
 } from "./utils/privateSiteGate";
 
-export const buildContentSecurityPolicy = (nonce: string) =>
-  [
+export const buildContentSecurityPolicy = (
+  nonce: string,
+  isDev = process.env.NODE_ENV === "development",
+) => {
+  // React/Turbopack dev mode calls eval() to reconstruct callstacks in the browser.
+  const scriptSrc = isDev
+    ? `script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`
+    : `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`;
+  return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    scriptSrc,
     "style-src 'self' 'unsafe-inline' https:",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data: https:",
@@ -30,6 +37,7 @@ export const buildContentSecurityPolicy = (nonce: string) =>
     "frame-ancestors 'self'",
     "form-action 'self'",
   ].join("; ");
+};
 
 const applyContentSecurityPolicy = (
   response: NextResponse,

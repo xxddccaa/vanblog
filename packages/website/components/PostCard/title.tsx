@@ -1,7 +1,7 @@
 import React from "react";
 import dayjs from "dayjs";
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { encodeQuerystring } from "../../utils/encode";
 import PostViewerStats from "../PostViewerStats";
 import { getTarget } from "../Link/tools";
@@ -15,7 +15,12 @@ export function Title(props: {
   openArticleLinksInNewWindow: boolean;
   showEditButton: boolean;
 }) {
-  const showEditButton = props.showEditButton && checkLogin();
+  // Defer client token check until after hydration so SSR and initial client HTML match.
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  useEffect(() => {
+    setIsLoggedIn(checkLogin());
+  }, []);
+  const showEditButton = props.showEditButton && isLoggedIn;
   const newTab = useMemo(() => {
     if (props.type == "overview" && props.openArticleLinksInNewWindow) {
       return true;

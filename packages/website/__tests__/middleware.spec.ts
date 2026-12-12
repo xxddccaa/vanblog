@@ -27,6 +27,19 @@ describe("website proxy cache normalization", () => {
     expect(policy).not.toMatch(/script-src[^;]*'unsafe-eval'/);
   });
 
+  it("allows unsafe-eval in development mode for Next.js dev tooling", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      const policy = buildContentSecurityPolicy("test-nonce");
+      expect(policy).toContain(
+        "script-src 'self' 'nonce-test-nonce' 'strict-dynamic' 'unsafe-eval'",
+      );
+      expect(policy).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("redirects public html requests to a tracking-param-free url", async () => {
     const result = await proxy({
       method: "GET",

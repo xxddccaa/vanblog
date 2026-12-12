@@ -11,10 +11,12 @@ const headings = [
   'h6'
 ]
 
-const onClickHeading = (e: any) => {
-  const id = e.target.getAttribute('data-id');
-  // 改一下 hash
-  window.location.hash = `#${id}`;
+const onClickHeading = (e: Event) => {
+  const target = e.currentTarget as HTMLElement | null;
+  const id = target?.getAttribute('data-id');
+  if (id) {
+    window.location.hash = `#${id}`;
+  }
 }
 
 const headingPlugin = () => (tree) => {
