@@ -115,6 +115,10 @@ describe("markdown toc tools", () => {
       "### Power $x^2$",
       "",
       "#### Bracket \\(a+b\\)",
+      "",
+      "# :note[==Marked==]",
+      "",
+      "## :tag[a~b~]",
     ].join("\n");
 
     const html = renderMarkdownToHtml(markdown);
@@ -130,6 +134,8 @@ describe("markdown toc tools", () => {
       { level: 2, text: "Formula x" },
       { level: 3, text: "Power x^2" },
       { level: 4, text: "Bracket a+b" },
+      { level: 1, text: ":note[==Marked==]" },
+      { level: 2, text: ":tag[a~b~]" },
     ]);
 
     for (const item of items) {

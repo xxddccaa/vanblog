@@ -6,6 +6,7 @@ import { bracketMathPlugin } from "../Markdown/bracketMath";
 import { customContainer } from "../Markdown/customContainer";
 import { extendedSyntaxPlugin } from "../Markdown/extendedSyntax";
 import { Heading, extractHeadingText, normalizeHeadingTitle } from "../Markdown/heading";
+import rawHTML from "../Markdown/rawHTML";
 import { configureMarkdownSanitizeSchema } from "../Markdown/sanitize";
 
 export interface NavItem {
@@ -19,6 +20,7 @@ const HEADING_TAG_SET = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
 const tocProcessor = getProcessor({
   plugins: [
+    rawHTML(),
     gfm(),
     math({
       katexOptions: {
@@ -27,8 +29,8 @@ const tocProcessor = getProcessor({
       },
     }),
     bracketMathPlugin(),
-    customContainer(),
     extendedSyntaxPlugin(),
+    customContainer(),
     Heading(),
   ],
   remarkRehype: { allowDangerousHtml: true },
