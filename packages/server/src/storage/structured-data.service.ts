@@ -1057,6 +1057,7 @@ export class StructuredDataService implements OnModuleInit {
       'TRUNCATE TABLE vanblog_categories CASCADE',
       'TRUNCATE TABLE vanblog_tags CASCADE',
       'TRUNCATE TABLE vanblog_articles CASCADE',
+      'TRUNCATE TABLE vanblog_article_revisions CASCADE',
       'TRUNCATE TABLE vanblog_drafts CASCADE',
       'TRUNCATE TABLE vanblog_custom_pages CASCADE',
       'TRUNCATE TABLE vanblog_nav_categories CASCADE',
@@ -4579,5 +4580,52 @@ export class StructuredDataService implements OnModuleInit {
       [articleId, revisionId],
     );
     return mapArticleRevisionRow(result.rows[0], true);
+  }
+
+  async deleteArticleRevisionsByArticleIds(articleIds: number[] = []) {
+    const normalizedIds = Array.from(
+      new Set(
+        (articleIds || [])
+          .map((id) => normalizeNumericId(id))
+          .filter((id): id is number => id !== null),
+      ),
+    );
+    if (!normalizedIds.length) {
+      return;
+    }
+    await this.store.query(
+      'DELETE FROM vanblog_article_revisions WHERE article_id = ANY($1::bigint[])',
+      [normalizedIds],
+    );
+  }
+
+  async remapArticleRevisionIds(
+    idMapping: Map<number, number>,
+    deletedArticleIds: number[] = [],
+  ) {
+    await this.deleteArticleRevisionsByArticleIds(deletedArticleIds);
+    const oldIds: number[] = [];
+    const newIds: number[] = [];
+    for (const [rawOldId, rawNewId] of idMapping.entries()) {
+      const oldId = normalizeNumericId(rawOldId);
+      const newId = normalizeNumericId(rawNewId);
+      if (oldId === null || newId === null || oldId === newId) {
+        continue;
+      }
+      oldIds.push(oldId);
+      newIds.push(newId);
+    }
+    if (!oldIds.length) {
+      return;
+    }
+    await this.store.query(
+      `
+        UPDATE vanblog_article_revisions AS r
+        SET article_id = m.new_id
+        FROM unnest($1::bigint[], $2::bigint[]) AS m(old_id, new_id)
+        WHERE r.article_id = m.old_id
+      `,
+      [oldIds, newIds],
+    );
   }
 }

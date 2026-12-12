@@ -598,13 +598,69 @@ describe('StructuredDataService', () => {
     );
     expect(insertCall).toBeDefined();
     expect(String(insertCall![0])).toContain('scheduled_at, scheduled_options, schedule_error');
-    expect(insertCall![1]).toEqual(
-      expect.arrayContaining([
-        14,
-        '2026-12-25T10:00:00.000Z',
-        JSON.stringify({ pathname: 'christmas-post', hidden: true, private: false }),
-        'previous collision',
+    expect(insertCall![1]).toEqual([
+      14,
+      'Scheduled rebuild draft',
+      'Body',
+      ['sched'],
+      null,
+      'Engineering',
+      false,
+      '2026-12-25T10:00:00.000Z',
+      JSON.stringify({ pathname: 'christmas-post', hidden: true, private: false }),
+      'previous collision',
+      '2026-12-01T00:00:00.000Z',
+      '2026-12-02T00:00:00.000Z',
+      null,
+    ]);
+  });
+
+  it('truncates vanblog_article_revisions on full backup restore cleanup', async () => {
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await service.clearStructuredDataForRestore([0]);
+
+    const queries = store.query.mock.calls.map(([sql]) => String(sql));
+    expect(queries).toContain('TRUNCATE TABLE vanblog_article_revisions CASCADE');
+  });
+
+  it('remaps and deletes article revision article_id references atomically during ID maintenance', async () => {
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await service.remapArticleRevisionIds(
+      new Map([
+        [1, 2],
+        [2, 1],
+        [3, 3],
       ]),
+      [99, 99],
+    );
+
+    expect(store.query).toHaveBeenNthCalledWith(
+      1,
+      'DELETE FROM vanblog_article_revisions WHERE article_id = ANY($1::bigint[])',
+      [[99]],
+    );
+    expect(store.query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('FROM unnest($1::bigint[], $2::bigint[])'),
+      [
+        [1, 2],
+        [2, 1],
+      ],
+    );
+
+    await service.deleteArticleRevisionsByArticleIds([50001, 50002]);
+    expect(store.query).toHaveBeenNthCalledWith(
+      3,
+      'DELETE FROM vanblog_article_revisions WHERE article_id = ANY($1::bigint[])',
+      [[50001, 50002]],
     );
   });
 });

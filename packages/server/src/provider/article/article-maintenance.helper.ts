@@ -3,9 +3,18 @@ import { ArticleDocument } from 'src/scheme/article.schema';
 
 export type RefreshStructuredArticles = (reason: string) => Promise<void>;
 
+export interface ArticleRevisionMaintenanceHooks {
+  remapArticleIds?: (
+    idMapping: Map<number, number>,
+    deletedArticleIds?: number[],
+  ) => Promise<void>;
+  deleteArticleIds?: (articleIds: number[]) => Promise<void>;
+}
+
 export async function reorderArticleIds(
   articleModel: Model<ArticleDocument>,
   refreshStructuredArticles: RefreshStructuredArticles,
+  revisionHooks?: ArticleRevisionMaintenanceHooks,
 ) {
   try {
     console.log('开始执行文章序号重排...');
@@ -53,6 +62,7 @@ export async function reorderArticleIds(
         _id: { $nin: articles.map((a) => a._id) },
       })
       .exec();
+    const conflictingOriginalIds = conflictingArticles.map((article) => article.id);
 
     if (conflictingArticles.length > 0) {
       console.log(`发现 ${conflictingArticles.length} 篇可能冲突的文章，先将它们移动到安全位置`);
@@ -144,6 +154,7 @@ export async function reorderArticleIds(
     console.log('提示: 文章ID变更后，可能需要手动清理浏览量统计缓存');
 
     await refreshStructuredArticles('article-reorder');
+    await revisionHooks?.remapArticleIds?.(idMapping, conflictingOriginalIds);
 
     return {
       totalArticles: articles.length,
@@ -160,6 +171,7 @@ export async function reorderArticleIds(
 export async function fixNegativeIds(
   articleModel: Model<ArticleDocument>,
   refreshStructuredArticles: RefreshStructuredArticles,
+  revisionHooks?: ArticleRevisionMaintenanceHooks,
 ) {
   try {
     console.log('开始修复负数ID...');
@@ -184,6 +196,7 @@ export async function fixNegativeIds(
       .limit(1);
 
     let nextId = maxPositiveIdResult.length > 0 ? maxPositiveIdResult[0].id + 1 : 1;
+    const idMapping = new Map<number, number>();
 
     for (const article of negativeIdArticles) {
       await articleModel.updateOne(
@@ -193,12 +206,14 @@ export async function fixNegativeIds(
           updatedAt: new Date(),
         },
       );
+      idMapping.set(article.id, nextId);
       console.log(`修复文章ID: ${article.id} -> ${nextId} (${article.title})`);
       nextId++;
     }
 
     console.log('负数ID修复完成');
     await refreshStructuredArticles('article-fix-negative-ids');
+    await revisionHooks?.remapArticleIds?.(idMapping);
 
     return {
       fixedCount: negativeIdArticles.length,
@@ -213,6 +228,7 @@ export async function fixNegativeIds(
 export async function cleanupTempIds(
   articleModel: Model<ArticleDocument>,
   refreshStructuredArticles: RefreshStructuredArticles,
+  revisionHooks?: ArticleRevisionMaintenanceHooks,
 ) {
   try {
     console.log('开始清理临时ID文章...');
@@ -229,13 +245,16 @@ export async function cleanupTempIds(
     console.log(`找到 ${tempIdArticles.length} 篇临时ID文章`);
 
     let cleanedCount = 0;
+    const cleanedIds: number[] = [];
     for (const article of tempIdArticles) {
       await articleModel.deleteOne({ id: article.id });
+      cleanedIds.push(article.id);
       console.log(`删除临时ID文章: ${article.id} - ${article.title}`);
       cleanedCount++;
     }
 
     await refreshStructuredArticles('article-cleanup-temp-ids');
+    await revisionHooks?.deleteArticleIds?.(cleanedIds);
 
     return {
       cleanedCount: cleanedCount,

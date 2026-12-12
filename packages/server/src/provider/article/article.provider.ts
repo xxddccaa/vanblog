@@ -1885,21 +1885,51 @@ export class ArticleProvider {
     }
   }
 
+  private getRevisionMaintenanceHooks() {
+    return {
+      remapArticleIds: async (
+        idMapping: Map<number, number>,
+        deletedArticleIds: number[] = [],
+      ) => {
+        if (typeof this.structuredDataService?.remapArticleRevisionIds === 'function') {
+          await this.structuredDataService.remapArticleRevisionIds(idMapping, deletedArticleIds);
+        }
+      },
+      deleteArticleIds: async (articleIds: number[]) => {
+        if (typeof this.structuredDataService?.deleteArticleRevisionsByArticleIds === 'function') {
+          await this.structuredDataService.deleteArticleRevisionsByArticleIds(articleIds);
+        }
+      },
+    };
+  }
+
   async reorderArticleIds() {
     return await this.withIdLock(() =>
-      reorderArticleIdsHelper(this.articleModel, (reason) => this.refreshStructuredArticles(reason)),
+      reorderArticleIdsHelper(
+        this.articleModel,
+        (reason) => this.refreshStructuredArticles(reason),
+        this.getRevisionMaintenanceHooks(),
+      ),
     );
   }
 
   async fixNegativeIds() {
     return await this.withIdLock(() =>
-      fixNegativeIdsHelper(this.articleModel, (reason) => this.refreshStructuredArticles(reason)),
+      fixNegativeIdsHelper(
+        this.articleModel,
+        (reason) => this.refreshStructuredArticles(reason),
+        this.getRevisionMaintenanceHooks(),
+      ),
     );
   }
 
   async cleanupTempIds() {
     return await this.withIdLock(() =>
-      cleanupTempIdsHelper(this.articleModel, (reason) => this.refreshStructuredArticles(reason)),
+      cleanupTempIdsHelper(
+        this.articleModel,
+        (reason) => this.refreshStructuredArticles(reason),
+        this.getRevisionMaintenanceHooks(),
+      ),
     );
   }
 

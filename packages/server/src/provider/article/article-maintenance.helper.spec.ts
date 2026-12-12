@@ -29,8 +29,9 @@ describe('article-maintenance.helper', () => {
       deleteOne: jest.fn().mockResolvedValue(undefined),
     };
     const refresh = jest.fn().mockResolvedValue(undefined);
+    const remapArticleIds = jest.fn().mockResolvedValue(undefined);
 
-    const result = await reorderArticleIds(articleModel, refresh);
+    const result = await reorderArticleIds(articleModel, refresh, { remapArticleIds });
 
     expect(result).toMatchObject({
       totalArticles: 2,
@@ -42,6 +43,13 @@ describe('article-maintenance.helper', () => {
       expect.objectContaining({ content: 'See /post/2' }),
     );
     expect(refresh).toHaveBeenCalledWith('article-reorder');
+    expect(remapArticleIds).toHaveBeenCalledWith(
+      new Map([
+        [10, 1],
+        [20, 2],
+      ]),
+      [],
+    );
   });
 
   it('fixes negative ids using the next available positive id', async () => {
@@ -53,8 +61,9 @@ describe('article-maintenance.helper', () => {
       updateOne: jest.fn().mockResolvedValue(undefined),
     };
     const refresh = jest.fn().mockResolvedValue(undefined);
+    const remapArticleIds = jest.fn().mockResolvedValue(undefined);
 
-    const result = await fixNegativeIds(articleModel, refresh);
+    const result = await fixNegativeIds(articleModel, refresh, { remapArticleIds });
 
     expect(result.fixedCount).toBe(1);
     expect(articleModel.updateOne).toHaveBeenCalledWith(
@@ -62,6 +71,7 @@ describe('article-maintenance.helper', () => {
       expect.objectContaining({ id: 6 }),
     );
     expect(refresh).toHaveBeenCalledWith('article-fix-negative-ids');
+    expect(remapArticleIds).toHaveBeenCalledWith(new Map([[-2, 6]]));
   });
 
   it('cleans temporary ids >= 50000', async () => {
@@ -70,12 +80,14 @@ describe('article-maintenance.helper', () => {
       deleteOne: jest.fn().mockResolvedValue(undefined),
     };
     const refresh = jest.fn().mockResolvedValue(undefined);
+    const deleteArticleIds = jest.fn().mockResolvedValue(undefined);
 
-    const result = await cleanupTempIds(articleModel, refresh);
+    const result = await cleanupTempIds(articleModel, refresh, { deleteArticleIds });
 
     expect(result.cleanedCount).toBe(1);
     expect(articleModel.deleteOne).toHaveBeenCalledWith({ id: 50001 });
     expect(refresh).toHaveBeenCalledWith('article-cleanup-temp-ids');
+    expect(deleteArticleIds).toHaveBeenCalledWith([50001]);
   });
 
   it('keeps the earliest article pathname and unsets duplicates', async () => {
