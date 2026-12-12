@@ -223,16 +223,18 @@
 
   &.dark > .markdown-body,
   &.dark .bytemd-viewer .markdown-body {
-    color: var(--admin-editor-text, #e9f3ff) !important;
+    color: var(--vb-color-ink, var(--admin-editor-text, #e9f3ff)) !important;
     background-color: transparent !important;
-    --color-fg-default: var(--admin-editor-text, #e9f3ff) !important;
-    --color-fg-muted: var(--admin-editor-muted, #cbdcf0) !important;
-    --color-fg-subtle: var(--admin-editor-subtle, #94a8c2) !important;
-    --color-canvas-default: transparent !important;
-    --color-canvas-subtle: var(--admin-editor-panel-bg-alt, rgba(19, 34, 53, 0.4)) !important;
-    --color-border-default: var(--admin-editor-border-strong, rgba(111, 186, 255, 0.24)) !important;
-    --color-border-muted: var(--admin-editor-border, rgba(111, 186, 255, 0.18)) !important;
-    --color-neutral-muted: var(--admin-editor-hover, rgba(111, 186, 255, 0.14)) !important;
+    --color-fg-default: var(--vb-color-ink, var(--admin-editor-text, #e9f3ff)) !important;
+    --color-fg-muted: var(--vb-color-ink-secondary, var(--admin-editor-muted, #cbdcf0)) !important;
+    --color-fg-subtle: var(--vb-color-ink-muted, var(--admin-editor-subtle, #94a8c2)) !important;
+    --color-canvas-default: var(--vb-color-surface, transparent) !important;
+    --color-canvas-subtle: var(--vb-color-surface-muted, var(--admin-editor-panel-bg-alt, rgba(19, 34, 53, 0.4))) !important;
+    --color-border-default: var(--vb-color-border, var(--admin-editor-border-strong, rgba(111, 186, 255, 0.24))) !important;
+    --color-border-muted: var(--vb-color-border, var(--admin-editor-border, rgba(111, 186, 255, 0.18))) !important;
+    --color-neutral-muted: rgb(var(--vb-color-ink-rgb) / 0.1) !important;
+    --color-accent-fg: var(--vb-color-accent, var(--admin-editor-accent, #58a6ff)) !important;
+    --color-accent-emphasis: var(--vb-color-accent, var(--admin-editor-accent-strong, #1f6feb)) !important;
   }
 
   &.document-viewer--inherit-scroll {

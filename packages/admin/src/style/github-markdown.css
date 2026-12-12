@@ -1406,8 +1406,8 @@ body[data-theme='dark'] .markdown-body .code-content-wrapper > code:not(.hljs) *
 html.dark,
 html.dark body,
 .dark {
-  --color-canvas-default: #212428 !important;
-  --vb-bg-color: #212428 !important;
+  --color-canvas-default: var(--vb-color-surface, #212428) !important;
+  --vb-bg-color: var(--vb-color-surface, #212428) !important;
 }
 
 /* 预览区域背景 - 最高优先级 */
@@ -1418,8 +1418,8 @@ body.dark .bytemd-preview,
 .dark .bytemd-preview,
 body .dark .bytemd-preview,
 html body .dark .bytemd-preview {
-  background: #212428 !important;
-  background-color: #212428 !important;
+  background: var(--vb-color-surface, #212428) !important;
+  background-color: var(--vb-color-surface, #212428) !important;
 }
 
 /* markdown-body 背景 - 覆盖主题的 transparent 设置 */
@@ -1432,9 +1432,9 @@ body.dark .markdown-body,
 body .dark .markdown-body,
 html body .dark .markdown-body,
 html body .dark .bytemd-preview .markdown-body {
-  background: #212428 !important;
-  background-color: #212428 !important;
-  --color-canvas-default: #212428 !important;
+  background: var(--vb-color-surface, #212428) !important;
+  background-color: var(--vb-color-surface, #212428) !important;
+  --color-canvas-default: var(--vb-color-surface, #212428) !important;
 }
 
 /* 编辑器整体容器背景 */

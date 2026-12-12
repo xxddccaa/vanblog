@@ -64,6 +64,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <style
           id="vanblog-style-tokens"
           nonce={nonce}
+          suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: compiledStyle.cssText }}
         />
         <script

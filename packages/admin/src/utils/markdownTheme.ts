@@ -37,11 +37,15 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
     '.document-viewer .markdown-body',
     '.document-viewer.light .markdown-body',
     '.document-viewer.dark .markdown-body',
+    '.document-viewer.dark > .markdown-body',
+    '.document-viewer.dark .bytemd-viewer .markdown-body',
     '.light .document-viewer .markdown-body',
     '.dark .document-viewer .markdown-body',
     '.bytemd-preview .markdown-body',
     '.light .bytemd-preview .markdown-body',
     '.dark .bytemd-preview .markdown-body',
+    'html.dark .bytemd-preview .markdown-body.markdown-body',
+    '.dark .bytemd-preview .markdown-body.markdown-body',
   ].join(',\n');
 
   const lightCodeScopes = [
@@ -53,24 +57,25 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
   const scopedRule = (selectors: string[], body: string) => `${selectors.join(',\n')} {\n${body}\n}`;
 
   return [
-    `:root,\n.document-viewer.light,\n.light .editor-wrapper {\n  color-scheme: light;\n${formatDeclarations({
+    `:root,\n.document-viewer.light,\n.light .editor-wrapper,\n.light .bytemd-preview {\n  color-scheme: light;\n${formatDeclarations({
       ...compiled.surfaceVars,
       ...compiled.lightVars,
     })}\n}`,
-    `html.dark,\n.document-viewer.dark,\n.dark .editor-wrapper {\n  color-scheme: dark;\n${formatDeclarations(
+    `html.dark,\n.document-viewer.dark,\n.dark .editor-wrapper,\n.dark .bytemd-preview {\n  color-scheme: dark;\n${formatDeclarations(
       compiled.darkVars,
     )}\n}`,
+    `.light .bytemd-preview,\n.dark .bytemd-preview,\nhtml.dark .bytemd-preview {\n  background: var(--vb-color-surface) !important;\n  background-color: var(--vb-color-surface) !important;\n}`,
     `${adminScopes} {
-  --color-fg-default: var(--vb-color-ink);
-  --color-fg-muted: var(--vb-color-ink-secondary);
-  --color-fg-subtle: var(--vb-color-ink-muted);
-  --color-canvas-default: var(--vb-color-surface);
-  --color-canvas-subtle: var(--vb-color-surface-muted);
-  --color-border-default: var(--vb-color-border);
-  --color-border-muted: var(--vb-color-border);
-  --color-neutral-muted: rgb(var(--vb-color-ink-rgb) / 0.1);
-  --color-accent-fg: var(--vb-color-accent);
-  --color-accent-emphasis: var(--vb-color-accent);
+  --color-fg-default: var(--vb-color-ink) !important;
+  --color-fg-muted: var(--vb-color-ink-secondary) !important;
+  --color-fg-subtle: var(--vb-color-ink-muted) !important;
+  --color-canvas-default: var(--vb-color-surface) !important;
+  --color-canvas-subtle: var(--vb-color-surface-muted) !important;
+  --color-border-default: var(--vb-color-border) !important;
+  --color-border-muted: var(--vb-color-border) !important;
+  --color-neutral-muted: rgb(var(--vb-color-ink-rgb) / 0.1) !important;
+  --color-accent-fg: var(--vb-color-accent) !important;
+  --color-accent-emphasis: var(--vb-color-accent) !important;
   --vb-md-code-panel-bg: var(--vb-color-code-bg);
   --vb-md-code-panel-border: var(--vb-color-code-border);
   --vb-md-code-panel-shadow: var(--vb-shadow-card, none);
@@ -94,7 +99,7 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
   --vb-md-code-added-text: #86efac;
   --vb-md-code-deleted-shadow: rgb(253 164 175 / 0.32);
   --vb-md-code-deleted-text: #fda4af;
-  color: var(--vb-color-ink);
+  color: var(--vb-color-ink) !important;
   font-family: var(--vb-font-body) !important;
   line-height: var(--vb-prose-line-height, 1.78);
 }`,
@@ -116,7 +121,7 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
 }`,
     `.document-viewer .markdown-body a,
 .bytemd-preview .markdown-body a {
-  color: var(--vb-color-accent);
+  color: var(--vb-color-accent) !important;
 }`,
     `.document-viewer .markdown-body blockquote,
 .bytemd-preview .markdown-body blockquote {

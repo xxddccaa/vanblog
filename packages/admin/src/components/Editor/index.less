@@ -276,12 +276,8 @@ body[data-theme='dark'] .editor-wrapper .bytemd-preview,
 body.dark .bytemd-preview,
 .dark .editor-wrapper .bytemd-preview,
 .dark .bytemd-preview {
-  background: linear-gradient(
-    180deg,
-    var(--vb-editor-dark-panel-2),
-    var(--vb-editor-dark-preview)
-  ) !important;
-  background-color: var(--vb-editor-dark-preview) !important;
+  background: var(--vb-color-surface, var(--vb-editor-dark-preview)) !important;
+  background-color: var(--vb-color-surface, var(--vb-editor-dark-preview)) !important;
 }
 
 html.dark body .bytemd-preview .markdown-body.markdown-body,
@@ -292,12 +288,16 @@ body[data-theme='dark'] .bytemd-preview .markdown-body,
 .dark .bytemd-preview .markdown-body {
   background: transparent !important;
   background-color: transparent !important;
-  color: var(--vb-editor-dark-text) !important;
-  --color-fg-default: var(--vb-editor-dark-text) !important;
-  --color-fg-muted: var(--vb-editor-dark-muted) !important;
-  --color-fg-subtle: var(--vb-editor-dark-subtle) !important;
-  --color-border-default: var(--vb-editor-dark-border-strong) !important;
-  --color-border-muted: var(--vb-editor-dark-border) !important;
+  color: var(--vb-color-ink, var(--vb-editor-dark-text)) !important;
+  --color-fg-default: var(--vb-color-ink, var(--vb-editor-dark-text)) !important;
+  --color-fg-muted: var(--vb-color-ink-secondary, var(--vb-editor-dark-muted)) !important;
+  --color-fg-subtle: var(--vb-color-ink-muted, var(--vb-editor-dark-subtle)) !important;
+  --color-canvas-default: var(--vb-color-surface, var(--vb-editor-dark-preview)) !important;
+  --color-canvas-subtle: var(--vb-color-surface-muted, var(--vb-editor-dark-panel-2)) !important;
+  --color-border-default: var(--vb-color-border, var(--vb-editor-dark-border-strong)) !important;
+  --color-border-muted: var(--vb-color-border, var(--vb-editor-dark-border)) !important;
+  --color-accent-fg: var(--vb-color-accent, var(--vb-editor-dark-accent)) !important;
+  --color-accent-emphasis: var(--vb-color-accent, var(--vb-editor-dark-accent-strong)) !important;
 }
 
 html.dark body .bytemd.bytemd,
