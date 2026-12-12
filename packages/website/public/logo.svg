@@ -1,10 +1,24 @@
-<svg version="1.1" id="图层_1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" x="0px" y="0px"
-	 viewBox="0 0 1741.4 1955" style="enable-background:new 0 0 1741.4 1955;" xml:space="preserve">
-<style type="text/css">
-	.st0{fill:#1772B4;}
-</style>
-<polyline class="st0" points="871.6,0.3 1052.3,627.1 871.6,969 872.2,968.6 691.5,626.8 872.2,0 "/>
-<polyline class="st0" points="871.9,1954.7 1052.6,1327.9 871.9,986 872.6,986.4 691.9,1328.2 872.6,1955 "/>
-<polyline class="st0" points="1741.2,986 1194.1,812.3 895.8,986 896,985.3 1194.3,1159 1741.4,985.3 "/>
-<polyline class="st0" points="845.7,986 547.3,812.3 0.3,986 0,985.3 547.1,1159 845.4,985.3 "/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="vanblogMarkBg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#1E3A8A" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#vanblogMarkBg)" />
+  <rect
+    x="2.75"
+    y="2.75"
+    width="58.5"
+    height="58.5"
+    rx="15.25"
+    stroke="#94A3B8"
+    stroke-opacity="0.28"
+    stroke-width="1.5"
+  />
+  <path
+    d="M14.5 20H23.5L32 39.5L40.5 20H49.5L35.5 49.5H28.5L14.5 20Z"
+    fill="#F8FAFC"
+  />
+  <circle cx="32" cy="18.5" r="4.25" fill="#38BDF8" />
 </svg>

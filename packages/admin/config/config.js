@@ -18,6 +18,7 @@ const markdownThemeAssetVersion =
 export default defineConfig({
   hash: true,
   base: '/admin/',
+  favicons: ['/admin/logo.svg'],
   publicPath:
     process.env.EEE === 'production' || process.env.NODE_ENV === 'production'
       ? '/admin/'
