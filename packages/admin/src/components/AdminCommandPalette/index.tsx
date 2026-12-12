@@ -222,12 +222,16 @@ export default function AdminCommandPalette(props: {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<any>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const items = useMemo(
     () => buildCommandPaletteItems({ isAdmin, isSuperAdmin, theme }),
     [isAdmin, isSuperAdmin, theme],
   );
   const filtered = useMemo(() => filterCommandPaletteItems(items, query), [items, query]);
+  const getOptionId = (id: string) => `admin-command-palette-option-${id}`;
+  const activeItem = filtered[activeIndex];
+  const activeDescendantId = open && activeItem ? getOptionId(activeItem.id) : undefined;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -256,6 +260,16 @@ export default function AdminCommandPalette(props: {
     setActiveIndex(0);
   }, [query]);
 
+  useEffect(() => {
+    if (!open || !listRef.current) {
+      return;
+    }
+    const activeEl = listRef.current.querySelector<HTMLElement>('.admin-command-palette-item.is-active');
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ block: 'nearest' });
+    }
+  }, [open, activeIndex, filtered.length]);
+
   const executeItem = (item?: CommandPaletteItem) => {
     if (!item) return;
     onClose();
@@ -273,6 +287,14 @@ export default function AdminCommandPalette(props: {
   };
 
   const handleInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // Let IME finish composition before intercepting arrow navigation or Enter execution.
+    const isComposing =
+      Boolean((event.nativeEvent as KeyboardEvent | undefined)?.isComposing) ||
+      event.keyCode === 229 ||
+      event.key === 'Process';
+    if (isComposing) {
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       setActiveIndex((prev) => (filtered.length ? (prev + 1) % filtered.length : 0));
@@ -307,8 +329,17 @@ export default function AdminCommandPalette(props: {
           onKeyDown={handleInputKeyDown}
           variant="borderless"
           className="admin-command-palette-input"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls="admin-command-palette-listbox"
+          aria-activedescendant={activeDescendantId}
         />
-        <div className="admin-command-palette-list" role="listbox">
+        <div
+          id="admin-command-palette-listbox"
+          ref={listRef}
+          className="admin-command-palette-list"
+          role="listbox"
+        >
           {filtered.length === 0 ? (
             <div className="admin-command-palette-empty">未找到匹配的页面或操作</div>
           ) : (
@@ -317,6 +348,7 @@ export default function AdminCommandPalette(props: {
               return (
                 <button
                   key={item.id}
+                  id={getOptionId(item.id)}
                   type="button"
                   role="option"
                   aria-selected={isSelected}

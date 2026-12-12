@@ -72,9 +72,13 @@ export const resolveActiveIndicatorRect = (
   return null;
 };
 
-const ensureIndicatorElement = (container: HTMLElement): HTMLElement => {
+const ensureIndicatorElement = (
+  container: HTMLElement,
+): { indicator: HTMLElement; didSetRelative: boolean } => {
+  let didSetRelative = false;
   if (window.getComputedStyle(container).position === 'static') {
     container.style.position = 'relative';
+    didSetRelative = true;
   }
   let indicator = container.querySelector<HTMLElement>(`:scope > .${INDICATOR_CLASS}`);
   if (!indicator) {
@@ -86,7 +90,7 @@ const ensureIndicatorElement = (container: HTMLElement): HTMLElement => {
     indicator.appendChild(pill);
     container.prepend(indicator);
   }
-  return indicator;
+  return { indicator, didSetRelative };
 };
 
 export default function AdminSiderEnhancer() {
@@ -97,12 +101,21 @@ export default function AdminSiderEnhancer() {
 
     let menuRoot: HTMLElement | null = null;
     let containerEl: HTMLElement | null = null;
+    let containerSetRelative = false;
     let siderEl: HTMLElement | null = null;
     let menuObserver: MutationObserver | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let rafId: number | null = null;
     let settleTimers: number[] = [];
     let hasPositioned = false;
+
+    const cleanupContainer = (targetContainer: HTMLElement | null, resetPosition: boolean) => {
+      if (!targetContainer) return;
+      targetContainer.querySelector(`:scope > .${INDICATOR_CLASS}`)?.remove();
+      if (resetPosition && targetContainer.style.position === 'relative') {
+        targetContainer.style.removeProperty('position');
+      }
+    };
 
     const clearSettleTimers = () => {
       settleTimers.forEach((id) => window.clearTimeout(id));
@@ -131,7 +144,10 @@ export default function AdminSiderEnhancer() {
         return;
       }
       updateCollapsedState();
-      const indicator = ensureIndicatorElement(containerEl);
+      const { indicator, didSetRelative } = ensureIndicatorElement(containerEl);
+      if (didSetRelative) {
+        containerSetRelative = true;
+      }
       const rect = resolveActiveIndicatorRect(menuRoot, containerEl);
 
       if (!rect) {
@@ -190,8 +206,14 @@ export default function AdminSiderEnhancer() {
       if (!menuRoot?.classList.contains('ant-menu-inline-collapsed')) return;
       const target = event.target instanceof Element ? event.target.closest('.ant-menu-submenu-title') : null;
       if (target instanceof HTMLElement && !target.closest('.ant-menu-submenu-open')) {
-        // Trigger AntD vertical popup immediately on tap/click without waiting for hover delay.
-        target.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+        // React synthesizes onMouseEnter from mouseover/mouseout; mouseenter alone is ignored by rc-menu.
+        target.dispatchEvent(
+          new MouseEvent('mouseover', {
+            bubbles: true,
+            cancelable: true,
+            relatedTarget: document.body,
+          }),
+        );
       }
     };
 
@@ -212,6 +234,11 @@ export default function AdminSiderEnhancer() {
       if (menuRoot) {
         menuRoot.removeEventListener('transitionend', handleTransitionEnd);
         menuRoot.removeEventListener('click', handleCollapsedSubmenuClick);
+        menuRoot.classList.remove(HAS_INDICATOR_CLASS, COLLAPSED_POPUP_ACTIVE_CLASS);
+      }
+      if (containerEl && containerEl !== nextContainerEl) {
+        cleanupContainer(containerEl, containerSetRelative);
+        containerSetRelative = false;
       }
       if (siderEl) {
         siderEl.removeEventListener('transitionend', handleTransitionEnd);
@@ -219,6 +246,9 @@ export default function AdminSiderEnhancer() {
 
       menuRoot = nextMenuRoot;
       containerEl = nextContainerEl;
+      if (containerEl) {
+        containerSetRelative = false;
+      }
       siderEl = nextSiderEl;
       hasPositioned = false;
 
@@ -274,7 +304,8 @@ export default function AdminSiderEnhancer() {
         menuRoot.classList.remove(HAS_INDICATOR_CLASS, COLLAPSED_POPUP_ACTIVE_CLASS);
       }
       if (containerEl) {
-        containerEl.querySelector(`:scope > .${INDICATOR_CLASS}`)?.remove();
+        cleanupContainer(containerEl, containerSetRelative);
+        containerSetRelative = false;
       }
       if (siderEl) {
         siderEl.removeEventListener('transitionend', handleTransitionEnd);

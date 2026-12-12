@@ -65,8 +65,13 @@ export const washMarkdownContent = (source: string) => {
   content = content
     // Remove HTML comments
     .replace(/<!--[\s\S]*?-->/g, "")
-    // Remove custom containers (:::)
-    .replace(/:::[\s\S]*?:::/g, "")
+    // Strip directive container fences while keeping inner headings intact
+    .replace(/^\s*:::.*$/gm, "")
+    // Normalize raw HTML heading tags into ATX headings so TOC keeps them
+    .replace(/<h([1-6])(?:\s[^>]*)?>([\s\S]*?)<\/h\1>/gi, (_, level, inner) => {
+      const cleanInner = String(inner).replace(/\s+/g, " ").trim();
+      return `\n${"#".repeat(Number(level))} ${cleanInner}\n`;
+    })
     // Remove inline code but keep the content
     .replace(/`([^`\n]+)`/g, "$1")
     // Remove bold/italic formatting but keep the content
@@ -82,48 +87,22 @@ export const washMarkdownContent = (source: string) => {
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, "")
     // Remove HTML tags but keep content
     .replace(/<[^>]+>/g, "")
-    // Clean up extra whitespace
-    .replace(/\n\s*\n/g, "\n")
+    // Collapse consecutive blank lines to a single blank line so thematic breaks stay separated
+    .replace(/\r?\n(?:[ \t]*\r?\n)+/g, "\n\n")
     .trim();
   
   return content + "\n";
 };
 
-// DOM-based approach for when available
-export const parseNavStructureFromHTML = (): NavItem[] => {
-  if (typeof document === 'undefined') {
-    return [];
+const isValidHeadingTitle = (title: string): boolean =>
+  title.length > 1 && !title.match(/^[^\w\u4e00-\u9fff]*$/);
+
+const canBeSetextHeadingText = (line: string): boolean => {
+  if (!line) return false;
+  if (/^(?:#{1,6}\s|>|[-*+]\s|\d+\.\s|([-*_])\1{2,}$|={2,}$|-{2,}$)/.test(line)) {
+    return false;
   }
-
-  const headingSelectors = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
-  const allHeadings = document.querySelectorAll(
-    '.markdown-body ' + headingSelectors.join(', .markdown-body ')
-  );
-
-  if (!allHeadings.length) {
-    return [];
-  }
-
-  const navData: NavItem[] = [];
-  
-  allHeadings.forEach((heading, index) => {
-    const tagName = heading.tagName.toLowerCase();
-    const level = parseInt(tagName.replace('h', ''));
-    
-    let text = heading.textContent?.trim() || '';
-    text = text.replace(/\s+/g, ' ').trim();
-    
-    if (text) {
-      navData.push({
-        index,
-        level,
-        text,
-        listNo: ''
-      });
-    }
-  });
-
-  return generateListNumbers(navData);
+  return isValidHeadingTitle(line);
 };
 
 // Always derive the TOC from the article's markdown source rather than global DOM scraping,
@@ -131,29 +110,42 @@ export const parseNavStructureFromHTML = (): NavItem[] => {
 export const parseNavStructure = (source: string): NavItem[] => {
   const contentWithoutCode = washMarkdownContent(source);
   const lines = contentWithoutCode.split('\n');
-  const matchResult = [];
+  const matchResult: Array<{ fullMatch: string; level: number; title: string }> = [];
   
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     
     if (!line) continue;
     
-    // Strict heading pattern matching
+    // Strict ATX heading pattern matching
     const headingMatch = line.match(/^(#{1,6})\s+(.+)$/);
     
     if (headingMatch) {
-      const hashes = headingMatch[1];
+      const level = headingMatch[1].length;
       const title = headingMatch[2].trim();
       
       // Additional safety check: the title should not be a single character
       // or common code-like patterns
-      if (title.length > 1 && !title.match(/^[^\w\u4e00-\u9fff]*$/)) {
+      if (isValidHeadingTitle(title)) {
         matchResult.push({
           fullMatch: line,
-          hashes,
-          title
+          level,
+          title,
         });
       }
+      continue;
+    }
+
+    // Setext headings require an underline on the immediately following non-blank line
+    const nextLine = i + 1 < lines.length ? lines[i + 1].trim() : '';
+    const setextMatch = nextLine.match(/^(={2,}|-{2,})$/);
+    if (setextMatch && canBeSetextHeadingText(line)) {
+      matchResult.push({
+        fullMatch: `${line}\n${nextLine}`,
+        level: setextMatch[1].startsWith('=') ? 1 : 2,
+        title: line,
+      });
+      i++;
     }
   }
 
@@ -162,11 +154,11 @@ export const parseNavStructure = (source: string): NavItem[] => {
   }
 
   const navData = matchResult.map((match, i) => {
-    let titleText = cleanTitleText(match.title);
+    const titleText = cleanTitleText(match.title);
     
     return {
       index: i,
-      level: match.hashes.length,
+      level: match.level,
       text: titleText,
       listNo: '',
     };

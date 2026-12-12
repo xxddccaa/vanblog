@@ -158,8 +158,7 @@ const hasClass = (node: any, name: string) => {
 const commentOutputPolicy = () => (tree: any) => {
   visit(tree, 'element', (node: any, index: number | null, parent: any) => {
     if (HEADING_TAG.test(node.tagName)) {
-      // Comment headings must not join the article outline or the TOC scanner,
-      // which walks every `.markdown-body h1..h6` on the page.
+      // Comment headings must not join the article outline.
       if (hasClass(node, 'sr-only')) {
         node.tagName = 'p';
         return;

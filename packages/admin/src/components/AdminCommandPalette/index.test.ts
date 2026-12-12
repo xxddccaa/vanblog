@@ -1,8 +1,26 @@
-import { describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { buildCommandPaletteItems, filterCommandPaletteItems } from './index';
+const historyPushMock = vi.fn();
+
+vi.mock('@umijs/max', () => ({
+  history: {
+    push: (...args: unknown[]) => historyPushMock(...args),
+  },
+}));
+
+import AdminCommandPalette, {
+  buildCommandPaletteItems,
+  filterCommandPaletteItems,
+} from './index';
 
 describe('AdminCommandPalette helpers', () => {
+  afterEach(() => {
+    cleanup();
+    historyPushMock.mockReset();
+  });
+
   it('filters routes by admin and super-admin permissions', () => {
     const collaboratorItems = buildCommandPaletteItems({
       isAdmin: false,
@@ -41,5 +59,83 @@ describe('AdminCommandPalette helpers', () => {
       'nav-site-comment',
     );
     expect(filterCommandPaletteItems(items, 'wzgl').map((i) => i.id)).toContain('nav-article');
+  });
+
+  it('ignores ArrowDown and Enter while IME composition is active', () => {
+    const onClose = vi.fn();
+    render(
+      React.createElement(AdminCommandPalette, {
+        open: true,
+        onClose,
+        onToggleOpen: vi.fn(),
+        onToggleTheme: vi.fn(),
+        isAdmin: true,
+        isSuperAdmin: true,
+        theme: 'light',
+      }),
+    );
+
+    const input = document.body.querySelector('.admin-command-palette-input input') as HTMLInputElement;
+    expect(input).toBeTruthy();
+
+    const arrowEvent = new KeyboardEvent('keydown', {
+      key: 'ArrowDown',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    input.dispatchEvent(arrowEvent);
+    expect(arrowEvent.defaultPrevented).toBe(false);
+
+    const enterComposing = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    input.dispatchEvent(enterComposing);
+    expect(enterComposing.defaultPrevented).toBe(false);
+    expect(historyPushMock).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+
+    const enterKey229 = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.dispatchEvent(enterKey229);
+    expect(enterKey229.defaultPrevented).toBe(false);
+    expect(historyPushMock).not.toHaveBeenCalled();
+  });
+
+  it('scrolls the active option into view and tracks aria-activedescendant on ArrowDown', async () => {
+    const scrollIntoViewMock = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoViewMock,
+    });
+
+    render(
+      React.createElement(AdminCommandPalette, {
+        open: true,
+        onClose: vi.fn(),
+        onToggleOpen: vi.fn(),
+        onToggleTheme: vi.fn(),
+        isAdmin: true,
+        isSuperAdmin: true,
+        theme: 'light',
+      }),
+    );
+
+    const input = document.body.querySelector('.admin-command-palette-input input') as HTMLInputElement;
+    expect(input.getAttribute('aria-activedescendant')).toBe('admin-command-palette-option-nav-article');
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+
+    await waitFor(() => {
+      expect(input.getAttribute('aria-activedescendant')).toBe('admin-command-palette-option-nav-draft');
+    });
+    expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest' });
   });
 });

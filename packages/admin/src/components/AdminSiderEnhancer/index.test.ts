@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, waitFor } from '@testing-library/react';
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { resolveActiveIndicatorRect } from './index';
+vi.mock('@umijs/max', () => ({
+  history: {
+    listen: () => () => {},
+  },
+}));
+
+import AdminSiderEnhancer, { resolveActiveIndicatorRect } from './index';
 
 const mockRect = (el: HTMLElement, top: number, height: number, width = 180) => {
   el.getBoundingClientRect = () =>
@@ -18,6 +26,11 @@ const mockRect = (el: HTMLElement, top: number, height: number, width = 180) => 
 };
 
 describe('resolveActiveIndicatorRect', () => {
+  afterEach(() => {
+    cleanup();
+    document.body.innerHTML = '';
+  });
+
   it('measures visible selected leaf menu item relative to menu root scroll', () => {
     const menuRoot = document.createElement('ul');
     mockRect(menuRoot, 64, 420);
@@ -68,5 +81,51 @@ describe('resolveActiveIndicatorRect', () => {
     mockRect(menuRoot, 0, 400);
 
     expect(resolveActiveIndicatorRect(menuRoot)).toBeNull();
+  });
+
+  it('dispatches bubbling mouseover on collapsed submenu click and restores container on unmount', async () => {
+    const sider = document.createElement('aside');
+    sider.className = 'ant-pro-sider ant-pro-sider-collapsed';
+
+    const container = document.createElement('div');
+    container.style.position = 'static';
+    mockRect(container, 0, 400);
+
+    const menuRoot = document.createElement('ul');
+    menuRoot.className = 'ant-pro-sider-menu ant-menu ant-menu-inline-collapsed';
+    mockRect(menuRoot, 0, 400);
+
+    const submenu = document.createElement('li');
+    submenu.className = 'ant-menu-submenu';
+    const title = document.createElement('div');
+    title.className = 'ant-menu-submenu-title';
+    const leaf = document.createElement('li');
+    leaf.className = 'ant-menu-item ant-menu-item-selected';
+    mockRect(leaf, 100, 40);
+
+    submenu.appendChild(title);
+    menuRoot.appendChild(submenu);
+    menuRoot.appendChild(leaf);
+    container.appendChild(menuRoot);
+    sider.appendChild(container);
+    document.body.appendChild(sider);
+
+    const mouseoverSpy = vi.fn();
+    title.addEventListener('mouseover', mouseoverSpy);
+
+    const { unmount } = render(React.createElement(AdminSiderEnhancer));
+
+    await waitFor(() => {
+      expect(container.querySelector(':scope > .admin-sider-sliding-indicator')).toBeTruthy();
+    });
+    expect(container.style.position).toBe('relative');
+
+    title.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(mouseoverSpy).toHaveBeenCalledTimes(1);
+    expect(mouseoverSpy.mock.calls[0][0].relatedTarget).toBe(document.body);
+
+    unmount();
+    expect(container.querySelector(':scope > .admin-sider-sliding-indicator')).toBeNull();
+    expect(container.style.position).toBe('');
   });
 });

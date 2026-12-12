@@ -53,4 +53,31 @@ describe("markdown toc tools", () => {
     expect(el).toBeInstanceOf(HTMLElement);
     expect(el?.textContent).toContain("$HOST_MODEL_PATH");
   });
+
+  it("supports Setext headings, raw HTML headings, and headings inside directive blocks without misreading thematic breaks", () => {
+    const items = parseNavStructure([
+      "Setext Main Title",
+      "=================",
+      "",
+      "Paragraph before thematic break.",
+      "",
+      "---",
+      "",
+      ":::note Callout",
+      "## Inside Directive",
+      ":::",
+      "",
+      "<h3>Raw HTML Subheading</h3>",
+      "",
+      "Setext Subheading",
+      "---",
+    ].join("\n"));
+
+    expect(items.map((item) => ({ level: item.level, text: item.text }))).toEqual([
+      { level: 1, text: "Setext Main Title" },
+      { level: 2, text: "Inside Directive" },
+      { level: 3, text: "Raw HTML Subheading" },
+      { level: 2, text: "Setext Subheading" },
+    ]);
+  });
 });
