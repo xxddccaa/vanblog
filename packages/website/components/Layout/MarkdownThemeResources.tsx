@@ -24,12 +24,51 @@ const getAbsoluteHref = (document: Document, href?: string) => {
 };
 
 const setStylesheetEnabled = (link: HTMLLinkElement, enabled: boolean) => {
-  link.disabled = !enabled;
   if (enabled) {
-    link.removeAttribute("disabled");
+    if (link.disabled !== false) link.disabled = false;
+    if (link.hasAttribute("disabled")) link.removeAttribute("disabled");
   } else {
-    link.setAttribute("disabled", "");
+    if (link.disabled !== true) link.disabled = true;
+    if (!link.hasAttribute("disabled")) link.setAttribute("disabled", "");
   }
+};
+
+const ownerRegistries = new WeakMap<
+  Document,
+  Map<symbol, MarkdownThemeResourceProps>
+>();
+
+// Keep markdown stylesheets enabled across client route transitions whenever at least one active root or page owner requires them.
+export const registerMarkdownThemeResourceState = (
+  document: Document,
+  props: MarkdownThemeResourceProps,
+): (() => void) => {
+  let registry = ownerRegistries.get(document);
+  if (!registry) {
+    registry = new Map<symbol, MarkdownThemeResourceProps>();
+    ownerRegistries.set(document, registry);
+  }
+  const token = Symbol("markdown-theme-owner");
+  registry.set(token, props);
+
+  const syncEffectiveState = () => {
+    const entries = Array.from(registry!.values());
+    const activeEntry = [...entries].reverse().find((entry) => entry.enabled);
+    syncMarkdownThemeResourceState(
+      document,
+      activeEntry ?? { enabled: false },
+    );
+  };
+
+  syncEffectiveState();
+
+  return () => {
+    registry!.delete(token);
+    if (registry!.size === 0) {
+      ownerRegistries.delete(document);
+    }
+    syncEffectiveState();
+  };
 };
 
 const enableOnlyMatchingStylesheet = (

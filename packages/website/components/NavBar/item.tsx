@@ -1,18 +1,40 @@
+"use client";
+
 import Link from "next/link";
-import { MouseEventHandler, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import { MouseEventHandler, useState } from "react";
 import { MenuItem } from "../../api/getAllData";
+import { hasActiveChildMenu, isMenuItemActive } from "./navState";
 
 function LinkItemAtom(props: {
   item: MenuItem;
+  active?: boolean;
   onMouseEnter?: MouseEventHandler<HTMLLIElement>;
   onMouseLeave?: MouseEventHandler<HTMLLIElement>;
   children?: React.ReactNode;
   clsA?: string;
   cls?: string;
 }) {
-  const { item } = props;
-  const cls = `nav-item transform hover:scale-110 dark:border-nav-dark  dark:transition-all ua`;
-  const clsA = `h-full flex items-center px-2 md:px-4 `;
+  const { item, active = false } = props;
+  const cls =
+    "nav-item group relative h-full flex items-center transition-colors duration-150";
+  const clsA = `relative h-full flex items-center px-2.5 md:px-3.5 font-medium transition-colors duration-150 ${
+    active
+      ? "text-blue-600 dark:text-blue-400 font-semibold"
+      : "text-gray-600 hover:text-gray-900 dark:text-dark dark:hover:text-dark-hover"
+  }`;
+
+  const indicator = !props.cls ? (
+    <span
+      aria-hidden="true"
+      className={`pointer-events-none absolute inset-x-2.5 bottom-0 h-[2px] rounded-full transition-all duration-200 ${
+        active
+          ? "bg-blue-600 dark:bg-blue-400 opacity-100 scale-x-100"
+          : "bg-gray-400 dark:bg-gray-500 opacity-0 scale-x-75 group-hover:opacity-60 group-hover:scale-x-100"
+      }`}
+    />
+  ) : null;
+
   if (item.value.includes("http")) {
     return (
       <li
@@ -25,89 +47,96 @@ function LinkItemAtom(props: {
           className={props.clsA ? props.clsA : clsA}
           href={item.value}
           target="_blank"
+          rel="noopener noreferrer"
         >
-          {item.name}
+          <span>{item.name}</span>
+          {indicator}
         </a>
         {props?.children}
       </li>
     );
-  } else {
-    return (
-      <li
-        onMouseEnter={props?.onMouseEnter}
-        onMouseLeave={props?.onMouseLeave}
-        key={item.id}
-        className={props.cls ? props.cls : cls}
-      >
-        <Link href={item.value} style={{ height: "100%" }}>
-          <div className={props.clsA ? props.clsA : clsA}>{item.name}</div>
-        </Link>
-      </li>
-    );
   }
-}
-
-function LinkItemWithChildren(props: { item: MenuItem }) {
-  const { item } = props;
-  const [hover, setHover] = useState(false);
-  const [hoverSub, setHoverSub] = useState(false);
-  const show = useMemo(() => {
-    return hover || hoverSub;
-  }, [hover, hoverSub]);
 
   return (
-    <>
-      <div className="h-full relative">
-        <LinkItemAtom
-          item={item}
-          onMouseEnter={() => {
-            setHover(true);
-          }}
-          onMouseLeave={() => {
-            setHover(false);
-          }}
-        />
+    <li
+      onMouseEnter={props?.onMouseEnter}
+      onMouseLeave={props?.onMouseLeave}
+      key={item.id}
+      className={props.cls ? props.cls : cls}
+    >
+      <Link
+        href={item.value}
+        aria-current={active ? "page" : undefined}
+        className="h-full flex items-center"
+      >
+        <div className={props.clsA ? props.clsA : clsA}>
+          <span>{item.name}</span>
+          {indicator}
+        </div>
+      </Link>
+    </li>
+  );
+}
 
-        <div
-          className="card-shadow vb-surface-card-subtle block transition-all dark:text-dark dark:card-shadow-dark"
-          style={{
-            position: "absolute",
-            minWidth: 100,
-            top: 50,
-            left: "-4px",
-            transform: show ? "scale(100%)" : "scale(0)",
-            zIndex: 80,
-          }}
-          onMouseEnter={() => {
-            setHoverSub(true);
-          }}
-          onMouseLeave={() => {
-            setHoverSub(false);
-          }}
-        >
-          {item.children?.map((c) => {
+function LinkItemWithChildren(props: {
+  item: MenuItem;
+  pathname: string | null;
+}) {
+  const { item, pathname } = props;
+  const [open, setOpen] = useState(false);
+  const parentActive =
+    isMenuItemActive(item.value, pathname) || hasActiveChildMenu(item, pathname);
+
+  return (
+    <div
+      className="h-full relative"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <LinkItemAtom item={item} active={parentActive} />
+
+      <div
+        className={`absolute left-0 top-full pt-1 min-w-[140px] z-[80] transition-all duration-150 ${
+          open
+            ? "opacity-100 translate-y-0 pointer-events-auto"
+            : "opacity-0 -translate-y-1 pointer-events-none"
+        }`}
+      >
+        <ul className="list-none m-0 px-0 py-1 rounded-lg border border-gray-200/80 dark:border-dark-2 card-shadow dark:card-shadow-dark vb-surface-card-subtle dark:text-dark">
+          {item.children?.map((child) => {
+            const childActive = isMenuItemActive(child.value, pathname);
             return (
               <LinkItemAtom
-                item={c}
-                key={c.id}
-                clsA={"h-full flex items-center px-2 md:px-4 py-2 "}
-                cls={
-                  "transition-all cursor-pointer flex items-center h-full hover:bg-gray-300 transition-all dark:hover:bg-dark-2  dark:text-dark dark:hover:text-dark-hover"
-                }
+                item={child}
+                active={childActive}
+                key={child.id}
+                clsA={`w-full flex items-center px-3.5 py-2 text-sm whitespace-nowrap ${
+                  childActive
+                    ? "text-blue-600 dark:text-blue-400 font-semibold"
+                    : "text-gray-700 dark:text-dark"
+                }`}
+                cls="cursor-pointer flex items-center w-full hover:bg-gray-100 dark:hover:bg-dark-2 transition-colors"
               />
             );
           })}
-        </div>
+        </ul>
       </div>
-    </>
+    </div>
   );
 }
 
 export default function (props: { item: MenuItem }) {
   const { item } = props;
-  if (!item.children) {
-    return <LinkItemAtom item={item} />;
-  } else {
-    return <LinkItemWithChildren item={item} />;
+  const pathname = usePathname();
+
+  if (!item.children || item.children.length === 0) {
+    return (
+      <LinkItemAtom
+        item={item}
+        active={isMenuItemActive(item.value, pathname)}
+      />
+    );
   }
+
+  return <LinkItemWithChildren item={item} pathname={pathname} />;
 }

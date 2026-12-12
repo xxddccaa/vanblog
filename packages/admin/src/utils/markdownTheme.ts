@@ -7,8 +7,8 @@ export const MARKDOWN_THEME_ASSET_VERSION =
   process.env.NEXT_PUBLIC_MARKDOWN_THEME_ASSET_VERSION || 'dev';
 
 export const MARKDOWN_THEME_DEFAULTS = {
-  light: '/markdown-themes/phycat-sky-light-only.css',
-  dark: '/markdown-themes/vanblog-graphite-dark-only.css',
+  light: '/markdown-themes/vanblog-observatory-light-only.css',
+  dark: '/markdown-themes/vanblog-observatory-dark-only.css',
 } as const;
 
 type MarkdownThemeMode = 'light' | 'dark';

@@ -316,7 +316,20 @@
   [data-vb-markdown-dark-theme-id].dark,
   .dark [data-vb-markdown-dark-theme-id]:not(.light)
 ) .markdown-body :is(strong, b) {
-  color: var(--vb-md-body-strong) !important;
+  color: var(--vb-strong-color, var(--vb-md-body-strong)) !important;
+}
+
+:is(
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
+  [data-vb-markdown-light-theme-id].light,
+  .light [data-vb-markdown-light-theme-id]:not(.dark),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
+  [data-vb-markdown-dark-theme-id].dark,
+  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+) .markdown-body :is(h1, h2, h3, h4, h5, h6) :is(strong, b) {
+  color: inherit !important;
 }
 
 :is(
@@ -329,7 +342,7 @@
   [data-vb-markdown-dark-theme-id].dark,
   .dark [data-vb-markdown-dark-theme-id]:not(.light)
 ) .markdown-body :is(em, i) {
-  color: color-mix(in srgb, var(--vb-md-body-strong) 88%, var(--vb-md-link) 12%) !important;
+  color: var(--vb-em-color, color-mix(in srgb, var(--vb-md-body-strong) 88%, var(--vb-md-link) 12%)) !important;
 }
 
 :is(
@@ -355,7 +368,7 @@
   [data-vb-markdown-dark-theme-id].dark,
   .dark [data-vb-markdown-dark-theme-id]:not(.light)
 ) .markdown-body :is(ul li::marker, ol li::marker) {
-  color: color-mix(in srgb, var(--vb-md-link) 72%, var(--vb-md-body-muted) 28%) !important;
+  color: var(--vb-list-marker, color-mix(in srgb, var(--vb-md-link) 72%, var(--vb-md-body-muted) 28%)) !important;
 }
 
 :is(
@@ -399,10 +412,23 @@
   [data-vb-markdown-dark-theme-id].dark,
   .dark [data-vb-markdown-dark-theme-id]:not(.light)
 ) .markdown-body blockquote {
-  background: var(--vb-md-surface-1) !important;
+  background: var(--vb-quote-bg, var(--vb-md-surface-1)) !important;
   border: 1px solid var(--vb-md-border) !important;
-  border-left: 3px solid var(--vb-md-border-strong) !important;
+  border-left: 3px solid var(--vb-quote-border, var(--vb-md-border-strong)) !important;
   box-shadow: none !important;
+}
+
+:is(
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
+  [data-vb-markdown-light-theme-id].light,
+  .light [data-vb-markdown-light-theme-id]:not(.dark),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
+  [data-vb-markdown-dark-theme-id].dark,
+  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+) .markdown-body blockquote :is(p, li) {
+  color: var(--vb-quote-text, var(--vb-md-body-text)) !important;
 }
 
 :is(
@@ -431,7 +457,7 @@
 ) .markdown-body :is(:not(pre) > code, kbd, samp) {
   background: color-mix(in srgb, var(--vb-md-inline-code-bg) 86%, transparent) !important;
   color: var(--vb-md-inline-code-text) !important;
-  border: 0 !important;
+  border: var(--vb-inline-code-border, 0) !important;
   border-radius: 0.45rem !important;
   padding: 0.14em 0.42em !important;
   box-shadow: none !important;
@@ -449,7 +475,7 @@
 ) .markdown-body code.code-inline {
   background: color-mix(in srgb, var(--vb-md-inline-code-bg) 86%, transparent) !important;
   color: var(--vb-md-inline-code-text) !important;
-  border: 0 !important;
+  border: var(--vb-inline-code-border, 0) !important;
   border-radius: 0.45rem !important;
   padding: 0.14em 0.42em !important;
   box-shadow: none !important;
@@ -500,8 +526,8 @@
   [data-vb-markdown-dark-theme-id].dark,
   .dark [data-vb-markdown-dark-theme-id]:not(.light)
 ) .markdown-body table th {
-  background: var(--vb-md-surface-2) !important;
-  color: var(--vb-md-body-strong) !important;
+  background: var(--vb-table-header-bg, var(--vb-md-surface-2)) !important;
+  color: var(--vb-table-header-text, var(--vb-md-body-strong)) !important;
   border-color: var(--vb-md-border) !important;
 }
 
@@ -533,14 +559,14 @@
 }
 
 :is(
-  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
-  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
-  [data-vb-markdown-light-theme-id].light,
-  .light [data-vb-markdown-light-theme-id]:not(.dark),
-  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
-  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
-  [data-vb-markdown-dark-theme-id].dark,
-  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-light-theme-id].light:not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  .light [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-dark-theme-id].dark:not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  .dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory'])
 ) .markdown-body h2 {
   display: block !important;
   width: auto !important;
@@ -561,14 +587,14 @@
 }
 
 :is(
-  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
-  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
-  [data-vb-markdown-light-theme-id].light,
-  .light [data-vb-markdown-light-theme-id]:not(.dark),
-  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
-  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
-  [data-vb-markdown-dark-theme-id].dark,
-  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-light-theme-id].light:not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  .light [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-dark-theme-id].dark:not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  .dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory'])
 ) .markdown-body h2::before {
   content: '' !important;
   position: absolute !important;
@@ -584,14 +610,14 @@
 }
 
 :is(
-  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
-  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
-  [data-vb-markdown-light-theme-id].light,
-  .light [data-vb-markdown-light-theme-id]:not(.dark),
-  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
-  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
-  [data-vb-markdown-dark-theme-id].dark,
-  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-light-theme-id].light:not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  .light [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-dark-theme-id].dark:not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  .dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory'])
 ) .markdown-body h2::after {
   content: '' !important;
   position: absolute !important;
@@ -607,14 +633,14 @@
 }
 
 :is(
-  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
-  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
-  [data-vb-markdown-light-theme-id].light,
-  .light [data-vb-markdown-light-theme-id]:not(.dark),
-  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
-  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
-  [data-vb-markdown-dark-theme-id].dark,
-  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-light-theme-id].light:not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  .light [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-dark-theme-id].dark:not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  .dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory'])
 ) .markdown-body h2:hover {
   transform: none !important;
   background: linear-gradient(
@@ -627,27 +653,27 @@
 }
 
 :is(
-  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
-  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
-  [data-vb-markdown-light-theme-id].light,
-  .light [data-vb-markdown-light-theme-id]:not(.dark),
-  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
-  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
-  [data-vb-markdown-dark-theme-id].dark,
-  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-light-theme-id].light:not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  .light [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-dark-theme-id].dark:not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  .dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory'])
 ) .markdown-body h2:hover::before {
   opacity: 0.96 !important;
 }
 
 :is(
-  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark),
-  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark),
-  [data-vb-markdown-light-theme-id].light,
-  .light [data-vb-markdown-light-theme-id]:not(.dark),
-  html.dark [data-vb-markdown-dark-theme-id]:not(.light),
-  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light),
-  [data-vb-markdown-dark-theme-id].dark,
-  .dark [data-vb-markdown-dark-theme-id]:not(.light)
+  html:not(.dark) [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html[data-theme='light'] [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-light-theme-id].light:not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  .light [data-vb-markdown-light-theme-id]:not(.dark):not([data-vb-markdown-light-theme-id*='vanblog-observatory']),
+  html.dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  html[data-theme='dark'] [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  [data-vb-markdown-dark-theme-id].dark:not([data-vb-markdown-dark-theme-id*='vanblog-observatory']),
+  .dark [data-vb-markdown-dark-theme-id]:not(.light):not([data-vb-markdown-dark-theme-id*='vanblog-observatory'])
 ) .markdown-body h2:hover::after {
   width: clamp(92px, 22%, 164px) !important;
   opacity: 0.55 !important;
@@ -1030,4 +1056,65 @@
   background: transparent !important;
   color: var(--vb-md-code-deleted-text) !important;
   box-shadow: inset 0 -0.08em 0 var(--vb-md-code-deleted-shadow);
+}
+
+/* Keep embedded preview cards subordinate to the card title across all themes. */
+html .markdown-body.vb-embedded-markdown,
+html.dark .markdown-body.vb-embedded-markdown,
+html:not(.dark) .markdown-body.vb-embedded-markdown {
+  max-width: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  font-size: 15px !important;
+  line-height: 1.65 !important;
+  letter-spacing: 0 !important;
+}
+
+html .markdown-body.vb-embedded-markdown::before,
+html .markdown-body.vb-embedded-markdown::after {
+  content: none !important;
+  display: none !important;
+}
+
+html .markdown-body.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6) {
+  display: block !important;
+  width: auto !important;
+  margin: 0.7em 0 0.35em !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  text-align: left !important;
+  text-shadow: none !important;
+  transform: none !important;
+  line-height: 1.38 !important;
+  font-weight: 600 !important;
+}
+
+html .markdown-body.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6)::before,
+html .markdown-body.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6)::after {
+  content: none !important;
+  display: none !important;
+}
+
+html .markdown-body.vb-embedded-markdown h1 {
+  font-size: 1.125em !important;
+}
+
+html .markdown-body.vb-embedded-markdown h2 {
+  font-size: 1.0625em !important;
+}
+
+html .markdown-body.vb-embedded-markdown :is(h3, h4, h5, h6) {
+  font-size: 1em !important;
+}
+
+html .markdown-body.vb-embedded-markdown > :first-child {
+  margin-top: 0 !important;
+}
+
+html .markdown-body.vb-embedded-markdown > :last-child {
+  margin-bottom: 0 !important;
 }

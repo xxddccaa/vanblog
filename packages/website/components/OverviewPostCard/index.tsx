@@ -51,7 +51,7 @@ export default function OverviewPostCard(props: {
             style={{ width: '90%' }}
             title={props.title}
           >
-            <div className="ua ua-link mt-2 mb-2 block cursor-pointer px-5 text-center text-lg font-medium whitespace-normal break-words text-gray-700 dark:text-dark md:text-xl">
+            <div className="ua ua-link mt-2 mb-2 block cursor-pointer px-5 text-center text-xl font-semibold leading-snug tracking-tight whitespace-normal break-words text-gray-800 dark:text-dark md:text-[22px]">
               {props.title}
             </div>
           </Link>

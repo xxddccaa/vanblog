@@ -1,18 +1,26 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { GlobalContext, GlobalState } from '../utils/globalContext';
 import { getPageview, recordPageview } from '../api/pageview';
 import { createReloadViewer } from '../utils/pageviewLifecycle';
 import { CspNonceContext } from '../utils/cspNonceContext';
+import { registerMarkdownThemeResourceState } from '../components/Layout/MarkdownThemeResources';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export default function Providers({
   children,
   nonce,
+  markdownTheme,
 }: {
   children: React.ReactNode;
   nonce: string;
+  markdownTheme?: {
+    lightThemeUrl?: string;
+    darkThemeUrl?: string;
+  };
 }) {
   const pathname = usePathname();
   const { current } = useRef({ hasInit: false });
@@ -35,6 +43,14 @@ export default function Providers({
 
     void reloadViewer();
   }, [current, pathname]);
+
+  useIsomorphicLayoutEffect(() => {
+    return registerMarkdownThemeResourceState(document, {
+      enabled: true,
+      lightThemeUrl: markdownTheme?.lightThemeUrl,
+      darkThemeUrl: markdownTheme?.darkThemeUrl,
+    });
+  }, [markdownTheme?.darkThemeUrl, markdownTheme?.lightThemeUrl]);
 
   return (
     <CspNonceContext.Provider value={nonce}>

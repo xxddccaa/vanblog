@@ -8,6 +8,45 @@
   margin: 0;
   padding: 0;
   background: transparent;
+  font-size: 15px;
+  line-height: 1.65;
+  letter-spacing: 0;
+}
+#write.vb-embedded-markdown::before,
+#write.vb-embedded-markdown::after {
+  content: none;
+  display: none;
+}
+#write.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6) {
+  display: block;
+  width: auto;
+  margin: 0.7em 0 0.35em;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  line-height: 1.38;
+  font-weight: 600;
+}
+#write.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6)::before,
+#write.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6)::after {
+  content: none;
+  display: none;
+}
+#write.vb-embedded-markdown h1 {
+  font-size: 1.125em;
+}
+#write.vb-embedded-markdown h2 {
+  font-size: 1.0625em;
+}
+#write.vb-embedded-markdown :is(h3, h4, h5, h6) {
+  font-size: 1em;
+}
+#write.vb-embedded-markdown > :first-child {
+  margin-top: 0;
+}
+#write.vb-embedded-markdown > :last-child {
+  margin-bottom: 0;
 }
 
 @layer base {

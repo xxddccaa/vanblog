@@ -1,0 +1,185 @@
+/* Vanblog Observatory Light: clean multi-tone semantic hierarchy for technical reading */
+html:not(.dark) .markdown-body {
+  --md-heading-1: #1d4ed8;
+  --md-heading-2: #2563eb;
+  --md-heading-3: #6d28d9;
+  --md-heading-4: #c2410c;
+  --md-heading-5: #15803d;
+  --md-heading-6: #b91c1c;
+
+  --vb-body-text: #1f2937;
+  --vb-body-strong: #111827;
+  --vb-body-muted: #64748b;
+  --vb-strong-color: #9a3412;
+  --vb-em-color: #6d28d9;
+
+  --vb-link: #2563eb;
+  --vb-link-hover: #1d4ed8;
+  --vb-list-marker: #2563eb;
+
+  --vb-inline-code-text: #0369a1;
+  --vb-inline-code-bg: #f1f5f9;
+  --vb-inline-code-border: 1px solid #cbd5e1;
+
+  --vb-quote-border: #16a34a;
+  --vb-quote-bg: rgba(22, 163, 74, 0.06);
+  --vb-quote-text: #334155;
+
+  --vb-surface-1: #ffffff;
+  --vb-surface-2: #f8fafc;
+  --vb-surface-3: #f1f5f9;
+  --vb-border: #e2e8f0;
+  --vb-border-strong: #cbd5e1;
+  --vb-mark-bg: #fef08a;
+  --vb-table-header-bg: #eff6ff;
+  --vb-table-header-text: #1d4ed8;
+  --vb-table-stripe-bg: #f8fafc;
+
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 4px 2px;
+  color: var(--vb-body-text);
+  background-color: transparent;
+  font-size: 16px;
+  line-height: 1.72;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+html:not(.dark) .markdown-body::before,
+html:not(.dark) .markdown-body::after {
+  content: none;
+  display: none;
+}
+
+html:not(.dark) .markdown-body > :first-child {
+  margin-top: 0;
+}
+
+html:not(.dark) .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+html:not(.dark) .markdown-body :is(p, ul, ol, blockquote, pre, table) {
+  margin: 0 0 14px;
+}
+
+html:not(.dark) .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 24px 0 10px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  text-shadow: none;
+  transform: none;
+}
+
+html:not(.dark) .markdown-body :is(h1, h2, h3, h4, h5, h6)::before,
+html:not(.dark) .markdown-body :is(h1, h2, h3, h4, h5, h6)::after {
+  content: none;
+  display: none;
+}
+
+html:not(.dark) .markdown-body h1 {
+  font-size: 1.5em;
+  color: var(--md-heading-1);
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+}
+
+html:not(.dark) .markdown-body h2 {
+  font-size: 1.3125em;
+  color: var(--md-heading-2);
+  padding-bottom: 0.28em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
+
+html:not(.dark) .markdown-body h3 {
+  font-size: 1.15em;
+  color: var(--md-heading-3);
+}
+
+html:not(.dark) .markdown-body h4 {
+  font-size: 1.05em;
+  color: var(--md-heading-4);
+}
+
+html:not(.dark) .markdown-body h5 {
+  font-size: 1em;
+  color: var(--md-heading-5);
+}
+
+html:not(.dark) .markdown-body h6 {
+  font-size: 0.9375em;
+  color: var(--md-heading-6);
+}
+
+html:not(.dark) .markdown-body :is(h1, h2, h3, h4, h5, h6) :is(strong, b) {
+  color: inherit !important;
+}
+
+html:not(.dark) .markdown-body :is(ul, ol) {
+  padding-left: 24px;
+}
+
+html:not(.dark) .markdown-body li {
+  line-height: 1.68;
+}
+
+html:not(.dark) .markdown-body li + li {
+  margin-top: 5px;
+}
+
+html:not(.dark) .markdown-body blockquote {
+  padding: 8px 14px;
+  border-radius: 0 6px 6px 0;
+  line-height: 1.68;
+}
+
+html:not(.dark) .markdown-body blockquote p:first-child {
+  margin-top: 0;
+}
+
+html:not(.dark) .markdown-body blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+html:not(.dark) .markdown-body table {
+  border-collapse: collapse;
+}
+
+html:not(.dark) .markdown-body table tr:nth-child(2n) {
+  background-color: var(--vb-table-stripe-bg);
+}
+
+html:not(.dark) .markdown-body table :is(th, td) {
+  min-width: 6rem;
+  padding: 8px 12px;
+  vertical-align: top;
+}
+
+html:not(.dark) .markdown-body table code {
+  white-space: nowrap;
+}
+
+html:not(.dark) .markdown-body hr {
+  height: 1px;
+  margin: 22px 0;
+  border: 0;
+  background: var(--vb-border-strong);
+}
+
+html:not(.dark) .markdown-body .katex-display {
+  max-width: 100%;
+  margin: 16px 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+html:not(.dark) .markdown-body ::selection {
+  background: rgba(37, 99, 235, 0.18);
+  color: #0f172a;
+}

@@ -1,0 +1,185 @@
+/* Vanblog Observatory Dark: clean multi-tone semantic hierarchy for technical reading */
+html.dark .markdown-body {
+  --md-heading-1: #8bb3ff;
+  --md-heading-2: #8bb3ff;
+  --md-heading-3: #d2a8ff;
+  --md-heading-4: #ffa657;
+  --md-heading-5: #7ee787;
+  --md-heading-6: #ff7b72;
+
+  --vb-body-text: #e6edf3;
+  --vb-body-strong: #f0f6fc;
+  --vb-body-muted: #98a19a;
+  --vb-strong-color: #f2cc60;
+  --vb-em-color: #d2a8ff;
+
+  --vb-link: #8bb3ff;
+  --vb-link-hover: #b6ceff;
+  --vb-list-marker: #8bb3ff;
+
+  --vb-inline-code-text: #a5d6ff;
+  --vb-inline-code-bg: #1b1f1c;
+  --vb-inline-code-border: 1px solid #2a302c;
+
+  --vb-quote-border: #3fb950;
+  --vb-quote-bg: rgba(63, 185, 80, 0.08);
+  --vb-quote-text: #c9d1d9;
+
+  --vb-panel-bg: #151816;
+  --vb-panel-bg-2: #1b1f1c;
+  --vb-hover-bg: #222723;
+  --vb-border: #2a302c;
+  --vb-border-strong: #3a433d;
+  --vb-mark-bg: rgba(110, 159, 248, 0.18);
+  --vb-table-header-bg: color-mix(in srgb, #6e9ff8 10%, #1b1f1c);
+  --vb-table-header-text: #8bb3ff;
+  --vb-table-stripe-bg: rgba(255, 255, 255, 0.025);
+
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 4px 2px;
+  color: var(--vb-body-text);
+  background-color: transparent;
+  font-size: 16px;
+  line-height: 1.72;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
+html.dark .markdown-body::before,
+html.dark .markdown-body::after {
+  content: none;
+  display: none;
+}
+
+html.dark .markdown-body > :first-child {
+  margin-top: 0;
+}
+
+html.dark .markdown-body > :last-child {
+  margin-bottom: 0;
+}
+
+html.dark .markdown-body :is(p, ul, ol, blockquote, pre, table) {
+  margin: 0 0 14px;
+}
+
+html.dark .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 24px 0 10px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  text-shadow: none;
+  transform: none;
+}
+
+html.dark .markdown-body :is(h1, h2, h3, h4, h5, h6)::before,
+html.dark .markdown-body :is(h1, h2, h3, h4, h5, h6)::after {
+  content: none;
+  display: none;
+}
+
+html.dark .markdown-body h1 {
+  font-size: 1.5em;
+  color: var(--md-heading-1);
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+}
+
+html.dark .markdown-body h2 {
+  font-size: 1.3125em;
+  color: var(--md-heading-2);
+  padding-bottom: 0.28em;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+}
+
+html.dark .markdown-body h3 {
+  font-size: 1.15em;
+  color: var(--md-heading-3);
+}
+
+html.dark .markdown-body h4 {
+  font-size: 1.05em;
+  color: var(--md-heading-4);
+}
+
+html.dark .markdown-body h5 {
+  font-size: 1em;
+  color: var(--md-heading-5);
+}
+
+html.dark .markdown-body h6 {
+  font-size: 0.9375em;
+  color: var(--md-heading-6);
+}
+
+html.dark .markdown-body :is(h1, h2, h3, h4, h5, h6) :is(strong, b) {
+  color: inherit !important;
+}
+
+html.dark .markdown-body :is(ul, ol) {
+  padding-left: 24px;
+}
+
+html.dark .markdown-body li {
+  line-height: 1.68;
+}
+
+html.dark .markdown-body li + li {
+  margin-top: 5px;
+}
+
+html.dark .markdown-body blockquote {
+  padding: 8px 14px;
+  border-radius: 0 6px 6px 0;
+  line-height: 1.68;
+}
+
+html.dark .markdown-body blockquote p:first-child {
+  margin-top: 0;
+}
+
+html.dark .markdown-body blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+html.dark .markdown-body table {
+  border-collapse: collapse;
+}
+
+html.dark .markdown-body table tr:nth-child(2n) {
+  background-color: var(--vb-table-stripe-bg);
+}
+
+html.dark .markdown-body table :is(th, td) {
+  min-width: 6rem;
+  padding: 8px 12px;
+  vertical-align: top;
+}
+
+html.dark .markdown-body table code {
+  white-space: nowrap;
+}
+
+html.dark .markdown-body hr {
+  height: 1px;
+  margin: 22px 0;
+  border: 0;
+  background: var(--vb-border-strong);
+}
+
+html.dark .markdown-body .katex-display {
+  max-width: 100%;
+  margin: 16px 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+html.dark .markdown-body ::selection {
+  background: rgba(110, 159, 248, 0.28);
+  color: #f8fbff;
+}

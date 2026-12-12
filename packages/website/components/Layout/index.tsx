@@ -28,7 +28,7 @@ import {
   getMarkdownThemeId,
 } from "../../utils/markdownTheme";
 import MarkdownThemeResources, {
-  syncMarkdownThemeResourceState,
+  registerMarkdownThemeResourceState,
 } from "./MarkdownThemeResources";
 
 const NavBarMobile = dynamic(() => import("../NavBarMobile"), {
@@ -174,17 +174,11 @@ export default function (props: {
   ]);
 
   useLayoutEffect(() => {
-    syncMarkdownThemeResourceState(document, {
+    return registerMarkdownThemeResourceState(document, {
       enabled: props.includeMarkdownThemeHead,
       lightThemeUrl: props.option.markdownLightThemeUrl,
       darkThemeUrl: props.option.markdownDarkThemeUrl,
     });
-
-    return () => {
-      syncMarkdownThemeResourceState(document, {
-        enabled: false,
-      });
-    };
   }, [
     props.includeMarkdownThemeHead,
     props.option.markdownDarkThemeUrl,

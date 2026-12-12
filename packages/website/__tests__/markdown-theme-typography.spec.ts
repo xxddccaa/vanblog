@@ -135,4 +135,20 @@ describe('markdown theme typography', () => {
       expect(size).toBeLessThanOrEqual(28.8);
     }
   });
+
+  it('keeps embedded preview headings compact so they stay smaller than card titles', () => {
+    const hotfix = postcss.parse(readTheme('vanblog-theme-hotfix.css'));
+    const h1Sizes: number[] = [];
+    hotfix.walkRules((rule) => {
+      if (!rule.selectors.some((selector) => selector.includes('.vb-embedded-markdown h1'))) return;
+      rule.walkDecls('font-size', (decl) => {
+        h1Sizes.push(toPx(decl.value.replace(/\s*!important$/i, '')));
+      });
+    });
+
+    expect(h1Sizes.length).toBeGreaterThan(0);
+    for (const size of h1Sizes) {
+      expect(size).toBeLessThanOrEqual(19);
+    }
+  });
 });

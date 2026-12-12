@@ -13,6 +13,7 @@ import RssButton from "../RssButton";
 import Item from "./item";
 import { encodeQuerystring } from "../../utils/encode";
 import { usePathname } from "next/navigation";
+import { isCategoryActive, normalizeDisplayMenus } from "./navState";
 
 const SearchCard = dynamic(() => import("../SearchCard"), {
   ssr: false,
@@ -41,30 +42,10 @@ export default function (props: {
   const { theme } = useContext(ThemeContext);
   const pathname = usePathname();
 
-  // Check if we're on the nav page
-  const isNavPage = useMemo(() => {
-    return pathname === "/nav";
-  }, [pathname]);
-
-  // If we're on the nav page and 'nav' is not in the menus, add it temporarily
-  const displayMenus = useMemo(() => {
-    if (isNavPage && !props.menus.some(menu => menu.value === '/nav')) {
-      // console.log('Adding nav menu item for display');
-      const menusCopy = [...props.menus];
-      // Add nav item before 'about' if it exists
-      const aboutIndex = menusCopy.findIndex(menu => menu.value === '/about');
-      const insertIndex = aboutIndex !== -1 ? aboutIndex : menusCopy.length;
-      
-      menusCopy.splice(insertIndex, 0, {
-        id: Date.now(),
-        name: '导航',
-        value: '/nav',
-        level: 0
-      });
-      return menusCopy;
-    }
-    return props.menus;
-  }, [props.menus, isNavPage]);
+  const displayMenus = useMemo(
+    () => normalizeDisplayMenus(props.menus, pathname),
+    [props.menus, pathname],
+  );
 
   const picUrl = useMemo(() => {
     if (theme.includes("dark") && props.logoDark && props.logoDark != "") {
@@ -177,16 +158,13 @@ export default function (props: {
             </Link>
           )}
           {/* 第二个flex */}
-          <div className="flex justify-between h-full flex-grow nav-content">
-            <div
-              style={{ transform: "translateX(30px)" }}
-              className="cursor-pointer md:hidden  flex-grow text-center  flex items-center justify-center select-none dark:text-dark"
-            >
-              <Link href="/">
-                <div>{props.siteName}</div>
+          <div className="flex justify-between items-center h-full flex-grow min-w-0 nav-content">
+            <div className="cursor-pointer md:hidden flex-1 min-w-0 text-center flex items-center justify-center select-none dark:text-dark px-2">
+              <Link href="/" className="truncate max-w-full">
+                <div className="truncate">{props.siteName}</div>
               </Link>
             </div>
-            <ul className=" md:flex h-full items-center  text-sm text-gray-600 dark:text-dark hidden">
+            <ul className="list-none m-0 p-0 md:flex h-full items-center text-sm text-gray-600 dark:text-dark hidden">
               {displayMenus.map((m) => {
                 return <Item key={m.id} item={m} />;
               })}
@@ -232,20 +210,26 @@ export default function (props: {
           </div>
         </div>
         {Boolean(props.categories.length) && props.showSubMenu == "true" && (
-          <div className="min-h-10 items-center hidden md:flex border-b border-gray-200 dark:border-nav-dark py-2">
+          <div className="min-h-10 items-center hidden md:flex border-b border-gray-200 dark:border-nav-dark py-1.5 px-4">
             <div
-              className="mx-5"
-              style={{ width: 52 + props.subMenuOffset }}
+              className="shrink-0"
+              style={{ width: Math.max(0, 36 + props.subMenuOffset) }}
             ></div>
-            <ul className="flex flex-wrap items-center text-sm text-gray-600 dark:text-dark">
+            <ul className="list-none m-0 p-0 flex flex-wrap items-center gap-1.5 text-xs text-gray-600 dark:text-dark">
               {props.categories.map((catelog) => {
+                const activeCategory = isCategoryActive(catelog, pathname);
                 return (
-                  <li
-                    key={catelog}
-                    className="flex items-center md:px-2 hover:text-gray-900 dark:hover:text-dark-hover transform hover:scale-110 cursor-pointer transition-all py-1"
-                  >
-                    <Link href={`/category/${encodeQuerystring(catelog)}`}>
-                      <div>{catelog}</div>
+                  <li key={catelog}>
+                    <Link
+                      href={`/category/${encodeQuerystring(catelog)}`}
+                      aria-current={activeCategory ? "page" : undefined}
+                      className={`inline-flex items-center rounded-full px-3 py-1 font-medium transition-colors duration-150 ${
+                        activeCategory
+                          ? "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400 font-semibold"
+                          : "text-gray-600 hover:text-gray-900 hover:bg-gray-100 dark:text-dark dark:hover:text-dark-hover dark:hover:bg-dark-2"
+                      }`}
+                    >
+                      {catelog}
                     </Link>
                   </li>
                 );

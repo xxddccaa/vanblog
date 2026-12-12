@@ -4,13 +4,20 @@ import { MARKDOWN_THEME_PLAIN_PRESET, resolveMarkdownThemeUrl } from '@/utils/ma
 const { Text, Paragraph } = Typography;
 const CUSTOM_PRESET_VALUE = '__custom__';
 const DEFAULT_FRONT_DARK_COLOR = '#111315';
-const DEFAULT_MARKDOWN_DARK_PRESET = '/markdown-themes/vanblog-graphite-dark-only.css';
+const DEFAULT_MARKDOWN_DARK_PRESET = '/markdown-themes/vanblog-observatory-dark-only.css';
 
 const FRONT_DARK_STYLE_PRESETS = [
   {
+    value: 'observatory',
+    label: 'Observatory（语义高亮）',
+    description: '近黑石墨卡片 + 清晰语义彩色标题/引用/行内代码，阅读层次分明。',
+    frontCardBackgroundColorDark: '#111315',
+    markdownDarkThemePreset: '/markdown-themes/vanblog-observatory-dark-only.css',
+  },
+  {
     value: 'graphite',
     label: '炭黑石墨',
-    description: '近黑石墨卡片 + 克制的石墨灰 Markdown，最稳。',
+    description: '近黑石墨卡片 + 克制的石墨灰 Markdown，低饱和。',
     frontCardBackgroundColorDark: '#111315',
     markdownDarkThemePreset: '/markdown-themes/vanblog-graphite-dark-only.css',
   },
@@ -40,8 +47,13 @@ const PRESET_THEMES = {
   light: [
     {
       value: '',
-      label: 'Vanblog Default（冷静蓝青）',
-      description: '系统默认的彩色主题：冷静蓝青，适合技术博客阅读与预览一致性',
+      label: 'Vanblog Default（Observatory 亮色）',
+      description: '系统默认：清爽分层语义标题、绿色引用块与紧凑表格，适合技术阅读',
+    },
+    {
+      value: '/markdown-themes/vanblog-observatory-light-only.css',
+      label: 'Vanblog Observatory（语义高亮·亮色）',
+      description: '分级彩色标题 + 高对比代码块与表格（仅亮色）',
     },
     {
       value: MARKDOWN_THEME_PLAIN_PRESET,
@@ -162,8 +174,13 @@ const PRESET_THEMES = {
   dark: [
     {
       value: '',
-      label: 'Vanblog Default（炭黑石墨）',
-      description: '系统默认的炭黑石墨主题：近黑底色，更克制耐看',
+      label: 'Vanblog Default（Observatory 暗色）',
+      description: '系统默认：暗底语义着色标题、暖金粗体、翠绿引用与高对比表格',
+    },
+    {
+      value: '/markdown-themes/vanblog-observatory-dark-only.css',
+      label: 'Vanblog Observatory（语义高亮·暗色）',
+      description: '分级彩色标题 + 暖金强调 + 翠绿引用与紧凑表格（仅暗色）',
     },
     {
       value: MARKDOWN_THEME_PLAIN_PRESET,
@@ -340,8 +357,8 @@ export default function MarkdownThemeSelector(props: {
             </Paragraph>
             <Paragraph>3. 如果自定义 Markdown CSS 路径，会覆盖暗色预设联动。</Paragraph>
             <Paragraph>
-              4. 不选任何自定义时，暗色默认使用炭黑石墨；选择「Vanblog Plain」才会回到 GitHub
-              朴素风。
+              4. 不选任何自定义时，默认使用 Observatory 语义高亮方案；选择「Vanblog Plain」可回到
+              GitHub 朴素风。
             </Paragraph>
             <Paragraph>5. 需要在「站点配置 - 布局设置」中开启客制化功能才能生效。</Paragraph>
           </div>

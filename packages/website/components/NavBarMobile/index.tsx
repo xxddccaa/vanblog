@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useCallback, useMemo } from "react";
 import { MenuItem } from "../../api/getAllData";
 import { usePathname } from "next/navigation";
+import { isMenuItemActive, normalizeDisplayMenus } from "../NavBar/navState";
 
 export default function (props: {
   isOpen: boolean;
@@ -15,32 +16,13 @@ export default function (props: {
 }) {
   const pathname = usePathname();
   
-  // Check if we're on the nav page
-  const isNavPage = useMemo(() => {
-    return pathname === "/nav";
-  }, [pathname]);
-
-  // If we're on the nav page and 'nav' is not in the menus, add it temporarily
-  const displayMenus = useMemo(() => {
-    if (isNavPage && !props.menus.some(menu => menu.value === '/nav')) {
-      // console.log('Adding nav menu item for mobile display');
-      const menusCopy = [...props.menus];
-      // Add nav item before 'about' if it exists
-      const aboutIndex = menusCopy.findIndex(menu => menu.value === '/about');
-      const insertIndex = aboutIndex !== -1 ? aboutIndex : menusCopy.length;
-      
-      menusCopy.splice(insertIndex, 0, {
-        id: Date.now(),
-        name: '导航',
-        value: '/nav',
-        level: 0
-      });
-      return menusCopy;
-    }
-    return props.menus;
-  }, [props.menus, isNavPage]);
+  const displayMenus = useMemo(
+    () => normalizeDisplayMenus(props.menus, pathname),
+    [props.menus, pathname],
+  );
 
   const renderItem = useCallback((item: MenuItem, isSub?: boolean) => {
+    const active = isMenuItemActive(item.value, pathname);
     if (item.value.includes("http")) {
       return (
         <li
@@ -50,6 +32,7 @@ export default function (props: {
           <a
             className={`w-full inline-block  ${isSub ? "px-6" : "px-4"}`}
             target="_blank"
+            rel="noopener noreferrer"
             href={item.value}
           >
             {item.name}
@@ -59,10 +42,12 @@ export default function (props: {
     } else {
       return (
         <li
-          className="side-bar-item dark:border-dark-2 dark:hover:bg-dark-2"
+          className={`side-bar-item dark:border-dark-2 dark:hover:bg-dark-2 ${
+            active ? "text-blue-600 dark:text-blue-400 font-semibold" : ""
+          }`}
           key={item.id}
         >
-          <Link href={item.value}>
+          <Link href={item.value} aria-current={active ? "page" : undefined}>
             <div className={`w-full inline-block  ${isSub ? "px-8" : "px-4"}`}>
               {item.name}
             </div>
@@ -70,7 +55,7 @@ export default function (props: {
         </li>
       );
     }
-  }, []);
+  }, [pathname]);
   
   const renderLinks = useCallback(() => {
     const arr: any[] = [];
@@ -112,7 +97,7 @@ export default function (props: {
               document.body.style.overflow = "auto";
               props.setIsOpen(false);
             }}
-            className=" sm:flex h-full items-center  text-sm text-gray-600 hidden divide-y divide-dashed dark:text-dark "
+            className="list-none m-0 p-0 sm:flex h-full items-center text-sm text-gray-600 hidden divide-y divide-dashed dark:text-dark"
           >
             {renderLinks()}
             {props.showAdminButton == "true" && (

@@ -3,6 +3,7 @@ import { headers } from 'next/headers';
 import Providers from './providers';
 import { getPublicMeta } from '../api/getAllData';
 import '../styles/globals.css';
+import '../styles/markdown-content.css';
 import '../styles/side-bar.css';
 import '../styles/var.css';
 import '../styles/tip-card.css';
@@ -15,6 +16,7 @@ import {
   getThemeSnapshot,
   normalizeThemePreference,
 } from '../utils/themeBoot';
+import MarkdownThemeResources from '../components/Layout/MarkdownThemeResources';
 
 export const metadata: Metadata = {
 };
@@ -87,7 +89,20 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         className={initialTheme.bodyClassName}
         data-theme={initialTheme.bodyDataTheme}
       >
-        <Providers nonce={nonce}>{children}</Providers>
+        <MarkdownThemeResources
+          enabled
+          lightThemeUrl={layoutProps.markdownLightThemeUrl}
+          darkThemeUrl={layoutProps.markdownDarkThemeUrl}
+        />
+        <Providers
+          nonce={nonce}
+          markdownTheme={{
+            lightThemeUrl: layoutProps.markdownLightThemeUrl,
+            darkThemeUrl: layoutProps.markdownDarkThemeUrl,
+          }}
+        >
+          {children}
+        </Providers>
       </body>
     </html>
   );
