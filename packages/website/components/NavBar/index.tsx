@@ -185,7 +185,7 @@ export default function (props: {
                   document.body.style.overflow = "hidden";
                 }}
                 title="搜索"
-                className="flex group transform hover:scale-110 transition-all select-none cursor-pointer"
+                className="flex items-center group rounded-vb-sm px-1.5 py-1 transition-colors hover:bg-vb-surface-muted select-none cursor-pointer"
               >
                 <div className="flex items-center mr-0 sm:mr-2 hover:cursor-pointer transition-all text-vb-ink-secondary group-hover:text-vb-ink fill-current">
                   <svg
@@ -226,7 +226,7 @@ export default function (props: {
           </div>
         </div>
         {Boolean(props.categories.length) && props.showSubMenu == "true" && (
-          <div className="min-h-10 items-center hidden md:flex border-b border-vb-header-border py-1.5 px-4">
+          <div className="min-h-9 items-center hidden md:flex border-b border-vb-header-border/60 py-1 px-4">
             <div
               className="shrink-0"
               style={{ width: Math.max(0, 36 + props.subMenuOffset) }}

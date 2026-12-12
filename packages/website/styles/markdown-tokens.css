@@ -129,13 +129,12 @@
   color: var(--vb-color-code-ink);
 }
 
-/* Light-mode syntax hues adjusted for crisp legibility on dark codeBg surfaces. */
+/* Avoid italic slanting so CJK code comments remain sharp on dark codeBg surfaces. */
 .light .hljs-comment,
 .light .hljs-quote,
 html:not(.dark) .hljs-comment,
 html:not(.dark) .hljs-quote {
   color: #86efac;
-  font-style: italic;
 }
 
 .light .hljs-built_in,

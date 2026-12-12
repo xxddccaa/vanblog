@@ -46,7 +46,10 @@ export default defineConfig({
   },
   esbuildMinifyIIFE: true,
   fastRefresh: true,
-  mfsu: {},
+  mfsu: {
+    // Exclude the local workspace package so rebuilt style tokens/presets are never served stale by MFSU in dev.
+    exclude: [/^@vanblog\/style-engine(\/|$)/],
+  },
   chainWebpack(memo, { env, webpack, createCSSRule }) {
     memo
       .plugin('monaco-editor-webpack-plugin')

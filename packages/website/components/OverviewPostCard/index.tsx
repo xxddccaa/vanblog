@@ -61,7 +61,7 @@ export default function OverviewPostCard(props: {
               </Link>
             </h2>
             <div className="post-card-sub-title flex shrink-0 flex-wrap items-center gap-x-2 text-xs text-vb-ink-muted">
-              <span>{dayjs(props.createdAt).format('YYYY-MM-DD')}</span>
+              <span className="tabular-nums">{dayjs(props.createdAt).format('YYYY-MM-DD')}</span>
               {categories.map((category) => (
                 <Link
                   key={`category-${category}`}
@@ -145,7 +145,7 @@ export default function OverviewPostCard(props: {
           </div>
 
           <div className="post-card-sub-title text-center text-xs text-vb-ink-muted divide-x divide-vb-border md:text-sm">
-            <span className="inline-flex items-center px-2">
+            <span className="inline-flex items-center px-2 tabular-nums">
               {dayjs(props.createdAt).format('YYYY-MM-DD')}
             </span>
             {categories.length ? (
@@ -184,7 +184,7 @@ export default function OverviewPostCard(props: {
 
         <div className="mt-5 flex w-full justify-center">
           <Link href={`/post/${props.id}`} target={getTarget(props.openArticleLinksInNewWindow)}>
-            <div className="rounded-vb-sm border border-vb-accent px-3 py-1 text-sm font-medium text-vb-accent transition-all hover:bg-vb-accent hover:text-vb-accent-ink md:text-base">
+            <div className="rounded-vb-sm border border-vb-accent px-3 py-1 text-sm font-medium text-vb-accent transition-colors hover:bg-vb-accent hover:text-vb-accent-ink md:text-base">
               阅读全文
             </div>
           </Link>

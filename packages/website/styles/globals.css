@@ -20,13 +20,13 @@
 #write.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6) {
   display: block;
   width: auto;
-  margin: 0.7em 0 0.35em;
+  margin: 0.45em 0 0.25em;
   padding: 0;
   border: 0;
   background: transparent;
   text-align: left;
   line-height: 1.38;
-  font-weight: 600;
+  font-weight: 500;
 }
 #write.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6)::before,
 #write.vb-embedded-markdown :is(h1, h2, h3, h4, h5, h6)::after {
@@ -59,6 +59,7 @@
     background-color: var(--vb-color-bg, #f8fafc);
     color: var(--vb-color-ink, #0f172a);
     font-family: var(--vb-font-body, sans-serif);
+    line-break: strict;
     overscroll-behavior-y: none;
   }
   html.dark {
@@ -71,6 +72,7 @@
     background-color: var(--vb-color-bg, #f8fafc) !important;
     color: var(--vb-color-ink, #0f172a);
     font-family: var(--vb-font-body, sans-serif);
+    line-break: strict;
     background-image: var(--bg-image);
     background-size: cover;
     background-position: center;
@@ -331,7 +333,11 @@ body .ua-link::before {
   word-break: keep-all;
 }
 
-/* 改善文章标题的文本选择体验 */
+/* Balance multi-line headings and preserve crisp title selection across themes. */
+.post-card-title {
+  text-wrap: balance;
+}
+
 .post-card-title a {
   text-decoration: none;
 }
@@ -370,8 +376,8 @@ body .ua-link::before {
 html[data-vb-navbar-style="sticky-blur"] #nav,
 #nav[data-vb-navbar-style="sticky-blur"] {
   background-color: rgb(var(--vb-color-header-bg-rgb) / 0.82);
-  backdrop-filter: blur(var(--vb-surface-blur, 12px));
-  -webkit-backdrop-filter: blur(var(--vb-surface-blur, 12px));
+  backdrop-filter: blur(var(--vb-surface-blur, 14px)) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--vb-surface-blur, 14px)) saturate(160%);
   box-shadow: var(--vb-shadow-sm);
 }
 
@@ -403,5 +409,33 @@ html[data-vb-elevation="flat"] .card-shadow-dark {
 @media (min-width: 768px) {
   .post-card {
     padding: var(--vb-space-card-y, 1.25rem) var(--vb-space-card-x, 1.5rem);
+  }
+}
+
+/* System accessibility fallbacks matching desktop HIG conventions. */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-vb-navbar-style] #nav,
+  #nav[data-vb-navbar-style] {
+    background-color: var(--vb-color-header-bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #nav,
+  .ua:before,
+  .side-bar {
+    transition: none !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .vb-surface-card,
+  .vb-surface-card-subtle,
+  #nav[data-vb-navbar-style] {
+    border-color: var(--vb-color-border-strong);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }

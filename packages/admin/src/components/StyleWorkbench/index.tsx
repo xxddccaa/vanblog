@@ -100,6 +100,9 @@ export default function StyleWorkbench(props: {
   value?: StyleConfigV1 | null;
   onChange: (next: StyleConfigV1) => void;
   siteName?: string;
+  onSave?: () => void;
+  onReset?: () => void;
+  saving?: boolean;
 }) {
   const config = useMemo(() => normalizeStyleConfig(props.value), [props.value]);
   const [previewMode, setPreviewMode] = useState<StyleMode>(config.defaultMode);
@@ -370,7 +373,7 @@ export default function StyleWorkbench(props: {
 
           <div>
             <Text strong style={{ display: 'block', marginBottom: 8 }}>
-              亮色配色方案（6 套）
+              {`亮色配色方案（${LIGHT_PALETTES.length} 套）`}
             </Text>
             <Row gutter={[10, 10]}>
               {LIGHT_PALETTES.map((palette) => (
@@ -393,7 +396,7 @@ export default function StyleWorkbench(props: {
 
           <div>
             <Text strong style={{ display: 'block', marginBottom: 8 }}>
-              暗色配色方案（6 套）
+              {`暗色配色方案（${DARK_PALETTES.length} 套）`}
             </Text>
             <Row gutter={[10, 10]}>
               {DARK_PALETTES.map((palette) => (
@@ -706,22 +709,67 @@ export default function StyleWorkbench(props: {
   ];
 
   return (
-    <Row gutter={[20, 20]} align="top">
-      <Col xs={24} lg={14}>
-        <Tabs
-          activeKey={activeSubTab}
-          onChange={setActiveSubTab}
-          items={tabItems}
-        />
-      </Col>
-      <Col xs={24} lg={10}>
-        <PreviewPanel
-          compiled={compiled}
-          previewMode={previewMode}
-          onPreviewModeChange={handlePreviewModeChange}
-          siteName={props.siteName}
-        />
-      </Col>
-    </Row>
+    <div>
+      {props.onSave || props.onReset ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+            paddingBottom: 12,
+            borderBottom: '1px solid rgba(128, 128, 128, 0.16)',
+          }}
+        >
+          <Space size={8} wrap>
+            <Text strong>当前方案</Text>
+            <Tag color="blue">{config.presetId}</Tag>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              切换后可在右侧即时预览，保存后生效到前台
+            </Text>
+          </Space>
+          <Space size={8}>
+            {props.onReset ? (
+              <Button
+                data-testid="style-workbench-reset-btn"
+                onClick={props.onReset}
+                disabled={props.saving}
+              >
+                重置
+              </Button>
+            ) : null}
+            {props.onSave ? (
+              <Button
+                type="primary"
+                data-testid="style-workbench-save-btn"
+                loading={props.saving}
+                onClick={props.onSave}
+              >
+                保存配置
+              </Button>
+            ) : null}
+          </Space>
+        </div>
+      ) : null}
+      <Row gutter={[20, 20]} align="top">
+        <Col xs={24} lg={14}>
+          <Tabs
+            activeKey={activeSubTab}
+            onChange={setActiveSubTab}
+            items={tabItems}
+          />
+        </Col>
+        <Col xs={24} lg={10}>
+          <PreviewPanel
+            compiled={compiled}
+            previewMode={previewMode}
+            onPreviewModeChange={handlePreviewModeChange}
+            siteName={props.siteName}
+          />
+        </Col>
+      </Row>
+    </div>
   );
 }

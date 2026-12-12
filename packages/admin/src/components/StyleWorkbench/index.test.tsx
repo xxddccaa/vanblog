@@ -140,4 +140,28 @@ describe('StyleWorkbench', () => {
     expect(onChangeSpy.mock.calls[2][0].customTokens?.light?.accent).toBe('#0f766e');
     expect(accentInput.value).toBe('#0f766e');
   });
+
+  it('renders apple-clarity and linear-craft presets and wires top Save/Reset toolbar callbacks', () => {
+    const onSave = vi.fn();
+    const onReset = vi.fn();
+    const onChange = vi.fn();
+
+    render(
+      <StyleWorkbench
+        value={DEFAULT_STYLE_CONFIG}
+        onChange={onChange}
+        onSave={onSave}
+        onReset={onReset}
+      />,
+    );
+
+    expect(screen.getByTestId('preset-card-apple-clarity')).toBeTruthy();
+    expect(screen.getByTestId('preset-card-linear-craft')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('style-workbench-save-btn'));
+    fireEvent.click(screen.getByTestId('style-workbench-reset-btn'));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
 });

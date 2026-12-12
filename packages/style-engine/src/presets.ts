@@ -170,6 +170,51 @@ export const STYLE_PRESETS: readonly StylePresetDefinition[] = [
       },
     },
   },
+  {
+    id: 'apple-clarity',
+    label: '苹果澄明',
+    description: '冷清柔白卡片叠加交互蓝与吸顶毛玻璃导航，留白舒展而克制',
+    config: {
+      version: 1,
+      presetId: 'apple-clarity',
+      defaultMode: 'light',
+      visitorSwitch: 'light-dark',
+      lightPaletteId: 'apple-clarity',
+      darkPaletteId: 'linear-obsidian',
+      surfaceId: 'card-soft',
+      surface: {
+        radius: 'md',
+        elevation: 'subtle',
+        typography: 'sans-editorial',
+        density: 'comfortable',
+      },
+      layout: {
+        home: 'minimal-list',
+        post: 'with-toc',
+        navbar: 'sticky-blur',
+      },
+    },
+  },
+  {
+    id: 'linear-craft',
+    label: 'Linear 石墨工坊',
+    description: '极细石墨灰阶与克制靛紫强调色，搭配实底顶栏与经典目录双栏结构',
+    config: {
+      version: 1,
+      presetId: 'linear-craft',
+      defaultMode: 'dark',
+      visitorSwitch: 'light-dark',
+      lightPaletteId: 'apple-clarity',
+      darkPaletteId: 'linear-obsidian',
+      surfaceId: 'crisp',
+      surface: cloneSurface('crisp'),
+      layout: {
+        home: 'classic-sidebar',
+        post: 'with-toc',
+        navbar: 'solid',
+      },
+    },
+  },
 ];
 
 const PRESET_INDEX = new Map(STYLE_PRESETS.map((preset) => [preset.id, preset]));

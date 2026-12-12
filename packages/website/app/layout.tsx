@@ -53,7 +53,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
 
   return (
     <html
-      lang="zh"
+      lang="zh-Hans"
       suppressHydrationWarning
       className={initialTheme.className}
       data-theme={initialTheme.dataTheme}

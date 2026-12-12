@@ -6,6 +6,7 @@ import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
 import { DEFAULT_STYLE_CONFIG, normalizeStyleConfig, validateStyleConfigStrict } from '@vanblog/style-engine';
 import { Button, Card, message, Modal, Spin } from 'antd';
+import { BgColorsOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 const CodeEditor = lazy(() => import('@/components/CodeEditor'));
@@ -124,12 +125,22 @@ export default function () {
   const tabList = [
     {
       key: 'mdTheme',
-      label: '🎨 风格引擎',
+      label: (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <BgColorsOutlined />
+          风格引擎
+        </span>
+      ),
       shortLabel: '风格引擎',
     },
     {
       key: 'animations',
-      label: '🎭 动画效果',
+      label: (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <ThunderboltOutlined />
+          动画效果
+        </span>
+      ),
       shortLabel: '动画',
     },
     {
@@ -170,14 +181,18 @@ export default function () {
         activeTabKey={tab}
         defaultActiveTabKey={'mdTheme'}
         className={isCodeTab ? 'card-body-full' : undefined}
-        actions={[
-          <Button type="link" key="save" onClick={handleSave}>
-            保存
-          </Button>,
-          <Button type="link" key="reset" onClick={handleReset}>
-            重置
-          </Button>,
-        ]}
+        actions={
+          tab === 'mdTheme'
+            ? undefined
+            : [
+                <Button type="link" key="save" onClick={handleSave}>
+                  保存
+                </Button>,
+                <Button type="link" key="reset" onClick={handleReset}>
+                  重置
+                </Button>,
+              ]
+        }
       >
         {mobile ? <ResponsivePageTabs items={tabList} activeKey={tab} onChange={setTab} /> : null}
         <Spin spinning={loading}>
@@ -186,6 +201,9 @@ export default function () {
               value={styleConfig}
               onChange={setStyleConfig}
               siteName={siteName}
+              onSave={handleSave}
+              onReset={handleReset}
+              saving={loading}
             />
           )}
           {tab == 'animations' && (

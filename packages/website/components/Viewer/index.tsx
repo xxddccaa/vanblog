@@ -5,7 +5,7 @@ export default function () {
   const { state } = useContext(GlobalContext);
   // 全站浏览量统计
   return (
-    <span className="flex justify-center items-center dark:text-dark fill-gray-600 divide-gray-600">
+    <span className="flex justify-center items-center tabular-nums text-vb-ink-muted fill-current divide-vb-border">
       <span className="flex items-center justify-center pr-2">
         <span>
           <svg
