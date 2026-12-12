@@ -1,10 +1,10 @@
 import ResponsivePageTabs from '@/components/ResponsivePageTabs';
 import AnimationEffects from '@/components/AnimationEffects';
-import MarkdownThemeSelector from '@/components/MarkdownThemeSelector';
-import { getLayoutConfig, updateLayoutConfig } from '@/services/van-blog/api';
-import { getSiteInfo, updateSiteInfo } from '@/services/van-blog/api';
+import StyleWorkbench from '@/components/StyleWorkbench';
+import { getLayoutConfig, getSiteInfo, updateLayoutConfig, updateSiteInfo } from '@/services/van-blog/api';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
+import { DEFAULT_STYLE_CONFIG, normalizeStyleConfig, validateStyleConfigStrict } from '@vanblog/style-engine';
 import { Button, Card, message, Modal, Spin } from 'antd';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
@@ -13,15 +13,16 @@ const CodeEditor = lazy(() => import('@/components/CodeEditor'));
 export default function () {
   const { mobile } = useAdminResponsive();
   const tabKeys = ['mdTheme', 'animations', 'css', 'script', 'html', 'head'];
-  const [tab, setTab] = useTab('animations', 'customTab', tabKeys);
+  const [tab, setTab] = useTab('mdTheme', 'customTab', tabKeys);
   const [loading, setLoading] = useState(true);
+  const [siteName, setSiteName] = useState('VanBlog');
   const [values, setValues] = useState({
     css: '',
     script: '',
     html: '',
     head: '',
     animations: {
-      enabled: true, // 设为true以便初始时动画可以生效
+      enabled: true,
       snowflake: {
         enabled: false,
         color: '#ff69b4',
@@ -42,14 +43,9 @@ export default function () {
       },
     },
   });
-  const [themeValues, setThemeValues] = useState({
-    frontCardBackgroundColorDark: '',
-    markdownLightThemeUrl: '',
-    markdownDarkThemeUrl: '',
-    markdownLightThemePreset: '',
-    markdownDarkThemePreset: '',
-  });
+  const [styleConfig, setStyleConfig] = useState(DEFAULT_STYLE_CONFIG);
   const cardRef = useRef();
+
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
@@ -66,52 +62,57 @@ export default function () {
       }
 
       if (siteInfoRes.data) {
-        setThemeValues({
-          frontCardBackgroundColorDark: siteInfoRes.data?.frontCardBackgroundColorDark || '',
-          markdownLightThemeUrl: siteInfoRes.data?.markdownLightThemeUrl || '',
-          markdownDarkThemeUrl: siteInfoRes.data?.markdownDarkThemeUrl || '',
-          markdownLightThemePreset: siteInfoRes.data?.markdownLightThemePreset || '',
-          markdownDarkThemePreset: siteInfoRes.data?.markdownDarkThemePreset || '',
-        });
+        setSiteName(siteInfoRes.data?.siteName || 'VanBlog');
+        setStyleConfig(
+          normalizeStyleConfig(siteInfoRes.data?.styleConfig, {
+            defaultTheme: siteInfoRes.data?.defaultTheme,
+          }),
+        );
       }
-    } catch (err) {
-      throw err;
     } finally {
       setLoading(false);
     }
-  }, [setValues, setThemeValues, setLoading]);
+  }, []);
+
+  const persistAllChanges = async () => {
+    const validation = validateStyleConfigStrict(styleConfig);
+    if ('errors' in validation) {
+      message.error(`风格配置校验失败：${validation.errors.join('；')}`);
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await updateLayoutConfig(values);
+      await updateSiteInfo({ styleConfig: validation.config });
+      message.success('更新成功！');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSave = async () => {
+    if (tab === 'mdTheme') {
+      await persistAllChanges();
+      return;
+    }
     Modal.confirm({
       title: '保存确认',
       content:
         '在保存前请确认代码的正确性,有问题的代码可能导致前台报错！如不生效，请检查是否在站点配置/布局设置中打开了客制化功能。',
-      onOk: async () => {
-        setLoading(true);
-        try {
-          // 保存布局配置
-          await updateLayoutConfig(values);
-
-          // 同步保存 Markdown 主题配置（避免用户切换到其他tab后点击“保存”导致主题未写入）
-          await updateSiteInfo(themeValues);
-
-          setLoading(false);
-          message.success('更新成功！');
-        } catch (err) {
-          throw err;
-        } finally {
-          setLoading(false);
-        }
-      },
+      onOk: persistAllChanges,
     });
   };
+
   const handleReset = async () => {
-    fetchData();
+    await fetchData();
     message.success('重置成功！');
   };
 
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
   const languageMap = {
     css: 'css',
     script: 'javascript',
@@ -123,8 +124,8 @@ export default function () {
   const tabList = [
     {
       key: 'mdTheme',
-      label: '🎨 Markdown 主题',
-      shortLabel: 'Markdown',
+      label: '🎨 风格引擎',
+      shortLabel: '风格引擎',
     },
     {
       key: 'animations',
@@ -152,6 +153,7 @@ export default function () {
       shortLabel: 'HTML head',
     },
   ];
+
   return (
     <>
       <Card
@@ -166,7 +168,7 @@ export default function () {
         }
         onTabChange={setTab}
         activeTabKey={tab}
-        defaultActiveTabKey={'animations'}
+        defaultActiveTabKey={'mdTheme'}
         className="card-body-full"
         actions={[
           <Button type="link" key="save" onClick={handleSave}>
@@ -180,11 +182,10 @@ export default function () {
         {mobile ? <ResponsivePageTabs items={tabList} activeKey={tab} onChange={setTab} /> : null}
         <Spin spinning={loading}>
           {tab == 'mdTheme' && (
-            <MarkdownThemeSelector
-              value={themeValues}
-              onChange={(newThemeValues) => {
-                setThemeValues(newThemeValues);
-              }}
+            <StyleWorkbench
+              value={styleConfig}
+              onChange={setStyleConfig}
+              siteName={siteName}
             />
           )}
           {tab == 'animations' && (

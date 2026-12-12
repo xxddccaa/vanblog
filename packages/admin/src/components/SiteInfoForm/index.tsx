@@ -4,8 +4,6 @@ import {
   ProFormSelect,
   ProFormText,
 } from '@ant-design/pro-components';
-import { Form } from 'antd';
-import ColorValueInput, { optionalHexRule } from '../ColorValueInput';
 import UrlFormItem from '../UrlFormItem';
 
 export default function (props: {
@@ -496,22 +494,6 @@ export default function (props: {
             required={false}
             isBackground={true}
           />
-          <Form.Item
-            name="frontCardBackgroundColor"
-            label="前台卡片背景色"
-            tooltip="用于前台主要内容卡片、导航壳层与侧栏卡片。留空使用默认亮色白底。"
-            rules={[optionalHexRule]}
-          >
-            <ColorValueInput placeholder="#ffffff，留空使用默认亮色白底" defaultValue="#ffffff" />
-          </Form.Item>
-          <Form.Item
-            name="frontCardBackgroundColorDark"
-            label="前台卡片背景色（暗色模式）"
-            tooltip="高级自定义入口。默认暗色已切到炭黑石墨，普通情况更推荐在 Markdown 主题里选预设方案。"
-            rules={[optionalHexRule]}
-          >
-            <ColorValueInput placeholder="#111315，留空使用默认炭黑石墨" defaultValue="#111315" />
-          </Form.Item>
         </>
       )}
     </>
