@@ -433,6 +433,7 @@ html[data-vb-elevation="flat"] .card-shadow-dark {
 @media (prefers-contrast: more) {
   .vb-surface-card,
   .vb-surface-card-subtle,
+  html[data-vb-navbar-style] #nav,
   #nav[data-vb-navbar-style] {
     border-color: var(--vb-color-border-strong);
     backdrop-filter: none;
