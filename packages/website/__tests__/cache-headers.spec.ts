@@ -163,4 +163,27 @@ describe("website cache headers", () => {
     expect(keys).not.toContain("Set-Cookie");
     expect(keys).toContain("Vary");
   });
+
+  it("disables immutable caching on /_next/static assets in development mode", async () => {
+    const configPath = require.resolve("../next.config.js");
+    const prevEnv = process.env.NODE_ENV;
+    delete require.cache[configPath];
+
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV = "development";
+      const devConfig = require("../next.config.js");
+      const devRules = await devConfig.headers();
+      const nextStaticDevRule = devRules.find((rule: any) => rule.source === "/_next/static/:path*");
+
+      expect(nextStaticDevRule.headers).toEqual([
+        {
+          key: "Cache-Control",
+          value: "no-store, must-revalidate",
+        },
+      ]);
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+      delete require.cache[configPath];
+    }
+  });
 });
