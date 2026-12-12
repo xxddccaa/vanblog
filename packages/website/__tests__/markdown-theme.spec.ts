@@ -83,7 +83,7 @@ const createPublicMeta = (siteInfoOverrides: Record<string, unknown> = {}) => ({
 }) as any;
 
 describe('markdown theme resolution', () => {
-  it('uses the graphite dark theme when theme fields are blank', () => {
+  it('uses the observatory dark theme when theme fields are blank', () => {
     expect(
       resolveMarkdownThemeConfig({
         markdownLightThemeUrl: '',

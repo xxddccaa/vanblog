@@ -87,7 +87,7 @@ native_dev_start_service() {
 
   (
     cd "${cwd}"
-    if command -v setsid > /dev/null 2>&1; then
+    if command -v setsid > /dev/null 2>&1 && setsid --help 2>&1 | grep -q -- '-f'; then
       setsid -f bash -c 'echo $$ > "$0"; exec "$@"' "${tmp}" "$@" \
         >> "${logfile}" 2>&1 < /dev/null
     else
@@ -223,10 +223,17 @@ native_dev_pg_mkdir_owned() {
 
 native_dev_pg_touch_owned() {
   local mode="$1" file="$2"
-  if native_dev_pg_uses_service_user; then
-    install -m "${mode}" -o postgres -g postgres /dev/null "${file}"
+  if [[ ! -e "${file}" ]]; then
+    if native_dev_pg_uses_service_user; then
+      install -m "${mode}" -o postgres -g postgres /dev/null "${file}"
+    else
+      : > "${file}"
+      chmod "${mode}" "${file}"
+    fi
+  elif native_dev_pg_uses_service_user; then
+    chown postgres:postgres "${file}"
+    chmod "${mode}" "${file}"
   else
-    : > "${file}"
     chmod "${mode}" "${file}"
   fi
 }
@@ -270,7 +277,20 @@ native_dev_pg_running() { [[ "$(native_dev_pg_identity)" == "ours" ]]; }
 
 native_dev_pg_init() {
   [[ -f "${NATIVE_DEV_PG_DATA}/PG_VERSION" ]] && return 0
+  if [[ "$(id -u)" -eq 0 ]] && ! native_dev_pg_uses_service_user; then
+    native_dev_die "PostgreSQL cannot initialize as root without a local 'postgres' system user; re-run as a non-root user or create the 'postgres' user"
+  fi
   local pwfile="${NATIVE_DEV_PG_RUN_DIR}/initdb.pw"
+  local -a locale_args=()
+  if command -v locale > /dev/null 2>&1; then
+    local avail_locales
+    avail_locales="$(locale -a 2> /dev/null || true)"
+    if grep -Fxq 'C.UTF-8' <<< "${avail_locales}" || grep -Fxq 'C.utf8' <<< "${avail_locales}"; then
+      locale_args=(--locale=C.UTF-8)
+    elif grep -Fxq 'en_US.UTF-8' <<< "${avail_locales}" || grep -Fxq 'en_US.utf8' <<< "${avail_locales}"; then
+      locale_args=(--locale=en_US.UTF-8)
+    fi
+  fi
   native_dev_log "initializing PostgreSQL data directory ${NATIVE_DEV_PG_DATA}"
   native_dev_pg_mkdir_owned 0700 "${NATIVE_DEV_PG_DATA}"
   native_dev_pg_mkdir_owned 0750 "${NATIVE_DEV_PG_RUN_DIR}"
@@ -278,7 +298,7 @@ native_dev_pg_init() {
   printf '%s' "${NATIVE_DEV_PG_PASSWORD}" > "${pwfile}"
   native_dev_as_postgres "${NATIVE_DEV_PG_BIN}/initdb" -D "${NATIVE_DEV_PG_DATA}" -U "${NATIVE_DEV_PG_USER}" \
     --pwfile="${pwfile}" --auth-local=trust --auth-host=scram-sha-256 \
-    -E UTF8 --locale=C.UTF-8 > "${NATIVE_DEV_LOG_DIR}/postgres-initdb.log" 2>&1 \
+    -E UTF8 "${locale_args[@]}" > "${NATIVE_DEV_LOG_DIR}/postgres-initdb.log" 2>&1 \
     || {
       rm -f "${pwfile}"
       native_dev_die "initdb failed; see ${NATIVE_DEV_LOG_DIR}/postgres-initdb.log"

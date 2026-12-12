@@ -58,6 +58,9 @@ done
     fi
   elif command -v shasum > /dev/null 2>&1; then
     shasum -c expected.sum > /dev/null
+  else
+    native_dev_warn "neither sha512sum nor shasum is installed to verify ${CADDY_ARCHIVE}"
+    exit 1
   fi
 ) || native_dev_die "checksum verification failed for ${CADDY_ARCHIVE}"
 

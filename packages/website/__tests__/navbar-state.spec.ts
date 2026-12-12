@@ -103,5 +103,7 @@ describe("NavBar tab matching and active indicator", () => {
     );
 
     expect(dropdownHtml).toContain("<ul class=\"list-none");
+    expect(dropdownHtml).toContain('aria-haspopup="menu"');
+    expect(dropdownHtml).toContain('aria-expanded="false"');
   });
 });

@@ -62,7 +62,8 @@ const isGeneratedTemplate = (rel, content) => {
 
 const writeAtomic = (file, content) => {
   const tmp = `${file}.native-guard.${process.pid}`;
-  fs.writeFileSync(tmp, content, { mode: fs.statSync(file).mode });
+  const mode = fs.statSync(file, { throwIfNoEntry: false })?.mode ?? 0o644;
+  fs.writeFileSync(tmp, content, { mode });
   fs.renameSync(tmp, file);
 };
 
@@ -171,7 +172,13 @@ if (mode === '--snapshot') {
     process.exit(1);
   }
   restoreAll(record);
-  const timer = setInterval(() => restoreAll(record), 200);
+  const timer = setInterval(() => {
+    try {
+      restoreAll(record);
+    } catch (error) {
+      log(`watch restore failed: ${error?.message || error}`);
+    }
+  }, 200);
   const shutdown = () => {
     clearInterval(timer);
     restoreAll(record);

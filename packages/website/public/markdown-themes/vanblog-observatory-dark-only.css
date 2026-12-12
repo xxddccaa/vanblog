@@ -27,6 +27,9 @@ html.dark .markdown-body {
 
   --vb-panel-bg: #151816;
   --vb-panel-bg-2: #1b1f1c;
+  --vb-surface-1: #151816;
+  --vb-surface-2: #1b1f1c;
+  --vb-surface-3: #222723;
   --vb-hover-bg: #222723;
   --vb-border: #2a302c;
   --vb-border-strong: #3a433d;

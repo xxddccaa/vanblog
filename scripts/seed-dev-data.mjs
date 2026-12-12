@@ -738,23 +738,13 @@ const main = async () => {
     console.log(`[seed-dev] created nav tool: ${tool.name}`);
   }
 
-  // 10. Native comments on the first two public articles, /about, and /link.
+  // 10. Native comments on the first public English article, two Chinese articles, /about, and /link (5 visitor writes max per 10-minute rate window).
   const commentTargets = [];
-  if (seededArticles[0]?.id) {
-    const seededByPathname = new Map(
+  const seededByPathname = new Map(
     seededArticles.filter((a) => a?.pathname).map((a) => [a.pathname, a]),
   );
-  for (const [pathname, commentSpec] of Object.entries(zhFixture.commentsByPathname || {})) {
-    const matched = seededByPathname.get(pathname);
-    if (matched?.id && commentSpec?.root) {
-      commentTargets.push({
-        target: `post:${matched.id}`,
-        root: commentSpec.root,
-        reply: commentSpec.reply,
-      });
-    }
-  }
-  commentTargets.push({
+  if (seededArticles[0]?.id) {
+    commentTargets.push({
       target: `post:${seededArticles[0].id}`,
       root: {
         nick: 'Reader Alice',
@@ -769,32 +759,6 @@ const main = async () => {
       },
     });
   }
-  if (seededArticles[1]?.id) {
-    const seededByPathname = new Map(
-    seededArticles.filter((a) => a?.pathname).map((a) => [a.pathname, a]),
-  );
-  for (const [pathname, commentSpec] of Object.entries(zhFixture.commentsByPathname || {})) {
-    const matched = seededByPathname.get(pathname);
-    if (matched?.id && commentSpec?.root) {
-      commentTargets.push({
-        target: `post:${matched.id}`,
-        root: commentSpec.root,
-        reply: commentSpec.reply,
-      });
-    }
-  }
-  commentTargets.push({
-      target: `post:${seededArticles[1].id}`,
-      root: {
-        nick: 'Bob',
-        mail: 'bob@example.com',
-        content: 'Both the Mermaid diagram and the KaTeX integral rendered sharply in dark mode.',
-      },
-    });
-  }
-  const seededByPathname = new Map(
-    seededArticles.filter((a) => a?.pathname).map((a) => [a.pathname, a]),
-  );
   for (const [pathname, commentSpec] of Object.entries(zhFixture.commentsByPathname || {})) {
     const matched = seededByPathname.get(pathname);
     if (matched?.id && commentSpec?.root) {
@@ -824,9 +788,13 @@ const main = async () => {
     },
   );
 
-  const commentHeaders = {
+  // Omit the admin token when creating reader comments so server keeps fixture nick/mail/link instead of overwriting with Admin.
+  const publicCommentHeaders = {
     'content-type': 'application/json',
     origin: baseOrigin,
+  };
+  const adminCommentHeaders = {
+    ...publicCommentHeaders,
     token,
   };
 
@@ -840,26 +808,40 @@ const main = async () => {
       `create comment on ${spec.target}`,
       await requestJson('/api/public/comment', {
         method: 'POST',
-        headers: commentHeaders,
+        headers: publicCommentHeaders,
         body: JSON.stringify({ target: spec.target, ...spec.root }),
       }),
     );
-    const rootId = createdRoot?.comment?.id;
-    console.log(`[seed-dev] created comment #${rootId} on ${spec.target}`);
+    const rootComment = createdRoot?.comment;
+    const rootId = rootComment?.id;
+    if (!rootId || rootComment?.nick !== spec.root.nick) {
+      throw new Error(
+        `[seed-dev] unexpected seeded comment author on ${spec.target}: expected ${spec.root.nick}, got ${rootComment?.nick}`,
+      );
+    }
+    if (rootComment?.status && rootComment.status !== 'approved') {
+      ensureOk(
+        `approve comment #${rootId}`,
+        await requestJson(`/api/admin/comment/${rootId}`, {
+          method: 'PATCH',
+          headers: adminCommentHeaders,
+          body: JSON.stringify({ status: 'approved' }),
+        }),
+      );
+    }
+    console.log(`[seed-dev] created comment #${rootId} (${rootComment.nick}) on ${spec.target}`);
 
     if (rootId && spec.reply) {
-      await requestJson('/api/public/comment', {
+      await requestJson(`/api/admin/comment/${rootId}/reply`, {
         method: 'POST',
-        headers: commentHeaders,
+        headers: adminCommentHeaders,
         body: JSON.stringify({
-          target: spec.target,
-          parentId: rootId,
-          ...spec.reply,
+          content: spec.reply.content,
         }),
       }).then((res) => ensureOk(`create reply on ${spec.target}`, res));
       await requestJson(`/api/public/comment/${rootId}/like`, {
         method: 'POST',
-        headers: commentHeaders,
+        headers: publicCommentHeaders,
         body: JSON.stringify({}),
       });
     }

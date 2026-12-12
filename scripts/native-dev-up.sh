@@ -7,8 +7,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=native-dev-env.sh
 source "${SCRIPT_DIR}/native-dev-env.sh"
-# shellcheck source=native-dev-runtime-env.sh
-source "${SCRIPT_DIR}/native-dev-runtime-env.sh"
 # shellcheck source=native-dev-lib.sh
 source "${SCRIPT_DIR}/native-dev-lib.sh"
 
@@ -29,6 +27,9 @@ esac
 
 native_dev_lock
 trap 'native_dev_unlock' EXIT
+# Generate/read runtime secrets only while holding the stack lock so concurrent starts never diverge.
+# shellcheck source=native-dev-runtime-env.sh
+source "${SCRIPT_DIR}/native-dev-runtime-env.sh"
 
 for cmd in curl node pnpm redis-server redis-cli ps; do
   command -v "${cmd}" > /dev/null 2>&1 || native_dev_die "required command not found: ${cmd}"

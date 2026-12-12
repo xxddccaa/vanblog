@@ -68,9 +68,16 @@ export NATIVE_DEV_CADDY_BIN
 export POSTGRES_PORT="${POSTGRES_PORT:-25432}"
 export REDIS_PORT="${REDIS_PORT:-16379}"
 export WEBSITE_CONTROL_PORT="${WEBSITE_CONTROL_PORT:-13011}"
-export SERVER_PORT="${SERVER_PORT:-3000}"
-export WEBSITE_PORT="${WEBSITE_PORT:-3001}"
-export ADMIN_PORT="${ADMIN_PORT:-3002}"
+# App dev scripts bind fixed ports 3000/3001/3002 (and admin proxy targets them).
+if [[ -n "${SERVER_PORT:-}" && "${SERVER_PORT}" != "3000" ]] \
+  || [[ -n "${WEBSITE_PORT:-}" && "${WEBSITE_PORT}" != "3001" ]] \
+  || [[ -n "${ADMIN_PORT:-}" && "${ADMIN_PORT}" != "3002" ]]; then
+  printf '[native-dev] ERROR: SERVER_PORT=3000, WEBSITE_PORT=3001, and ADMIN_PORT=3002 are fixed to match app dev scripts\n' >&2
+  return 1 2> /dev/null || exit 1
+fi
+export SERVER_PORT=3000
+export WEBSITE_PORT=3001
+export ADMIN_PORT=3002
 export NATIVE_DEV_HTTP_PORT="${NATIVE_DEV_HTTP_PORT:-18080}"
 export HOST_DEV_HTTP_PORT="${NATIVE_DEV_HTTP_PORT}"
 

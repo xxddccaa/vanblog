@@ -11,6 +11,8 @@ function LinkItemAtom(props: {
   active?: boolean;
   onMouseEnter?: MouseEventHandler<HTMLLIElement>;
   onMouseLeave?: MouseEventHandler<HTMLLIElement>;
+  ariaHaspopup?: "menu" | "listbox" | "true";
+  ariaExpanded?: boolean;
   children?: React.ReactNode;
   clsA?: string;
   cls?: string;
@@ -48,6 +50,8 @@ function LinkItemAtom(props: {
           href={item.value}
           target="_blank"
           rel="noopener noreferrer"
+          aria-haspopup={props.ariaHaspopup}
+          aria-expanded={props.ariaExpanded}
         >
           <span>{item.name}</span>
           {indicator}
@@ -67,6 +71,8 @@ function LinkItemAtom(props: {
       <Link
         href={item.value}
         aria-current={active ? "page" : undefined}
+        aria-haspopup={props.ariaHaspopup}
+        aria-expanded={props.ariaExpanded}
         className="h-full flex items-center"
       >
         <div className={props.clsA ? props.clsA : clsA}>
@@ -92,8 +98,24 @@ function LinkItemWithChildren(props: {
       className="h-full relative"
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
+      onFocus={() => setOpen(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setOpen(false);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          setOpen(false);
+        }
+      }}
     >
-      <LinkItemAtom item={item} active={parentActive} />
+      <LinkItemAtom
+        item={item}
+        active={parentActive}
+        ariaHaspopup="menu"
+        ariaExpanded={open}
+      />
 
       <div
         className={`absolute left-0 top-full pt-1 min-w-[140px] z-[80] transition-all duration-150 ${
