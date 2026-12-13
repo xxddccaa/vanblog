@@ -186,4 +186,31 @@ describe("website cache headers", () => {
       delete require.cache[configPath];
     }
   });
+
+  it("assigns a dev deploymentId only in development mode when NEXT_DEPLOYMENT_ID is unset", () => {
+    const configPath = require.resolve("../next.config.js");
+    const prevEnv = process.env.NODE_ENV;
+    const prevDplId = process.env.NEXT_DEPLOYMENT_ID;
+    delete process.env.NEXT_DEPLOYMENT_ID;
+    delete require.cache[configPath];
+
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV = "development";
+      const devConfig = require("../next.config.js");
+      expect(devConfig.deploymentId).toBe("dev-nocache-1");
+
+      delete require.cache[configPath];
+      (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+      const prodConfig = require("../next.config.js");
+      expect(prodConfig.deploymentId).toBeUndefined();
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+      if (prevDplId === undefined) {
+        delete process.env.NEXT_DEPLOYMENT_ID;
+      } else {
+        process.env.NEXT_DEPLOYMENT_ID = prevDplId;
+      }
+      delete require.cache[configPath];
+    }
+  });
 });

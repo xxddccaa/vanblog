@@ -4,6 +4,7 @@ const withBundleAnalyzer = require("@next/bundle-analyzer")({
 });
 const os = require("os");
 const isDev = process.env.NODE_ENV == "development";
+const DEV_ASSET_DEPLOYMENT_ID = "dev-nocache-1";
 const rewites =
   process.env.NODE_ENV == "development"
     ? {
@@ -95,6 +96,8 @@ module.exports = withBundleAnalyzer({
   reactStrictMode: true,
   generateEtags: true,
   output: "standalone",
+  // Append ?dpl= to dev static assets so browsers bypass any previously cached immutable Turbopack chunk URLs.
+  deploymentId: isDev && !process.env.NEXT_DEPLOYMENT_ID ? DEV_ASSET_DEPLOYMENT_ID : undefined,
   allowedDevOrigins: isDev ? getAllowedDevOrigins() : undefined,
   experimental: {
     largePageDataBytes: 1024 * 1024 * 10,
