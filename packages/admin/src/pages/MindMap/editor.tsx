@@ -98,6 +98,7 @@ export default function MindMapEditor() {
   );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [updatingInfo, setUpdatingInfo] = useState(false);
   const [mindMapData, setMindMapData] = useState<MindMapRecord | null>(null);
   const [initialMapData, setInitialMapData] = useState<MindElixirData | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
@@ -120,12 +121,18 @@ export default function MindMapEditor() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const mindRef = useRef<MindElixir | null>(null);
   const savingRef = useRef(false);
+  const updatingInfoRef = useRef(false);
   const isDarkRef = useRef(isDark);
   const titleRef = useRef(title);
   const descriptionRef = useRef(description);
   const mindMapDataRef = useRef<MindMapRecord | null>(mindMapData);
   const currentMindMapIdRef = useRef<string | null>(currentMindMapId);
-  const saveSeqRef = useRef(0);
+  const writeEpochRef = useRef({
+    cancelled: false,
+    queue: Promise.resolve(),
+    latestWriteSeq: 0,
+    saveInFlightCount: 0,
+  });
   const lastSavedContentRef = useRef('');
   const preserveUnsavedOnInitRef = useRef(false);
   const showEditModalRef = useRef(showEditModal);
@@ -199,9 +206,17 @@ export default function MindMapEditor() {
 
   useEffect(() => {
     let cancelled = false;
-    saveSeqRef.current += 1;
+    writeEpochRef.current.cancelled = true;
+    writeEpochRef.current = {
+      cancelled: false,
+      queue: Promise.resolve(),
+      latestWriteSeq: 0,
+      saveInFlightCount: 0,
+    };
     savingRef.current = false;
+    updatingInfoRef.current = false;
     setSaving(false);
+    setUpdatingInfo(false);
     lastSavedContentRef.current = '';
 
     const loadRecord = async () => {
@@ -244,10 +259,12 @@ export default function MindMapEditor() {
       }
     };
 
+    const epoch = writeEpochRef.current;
     loadRecord();
 
     return () => {
       cancelled = true;
+      epoch.cancelled = true;
     };
   }, [currentMindMapId]);
 
@@ -392,72 +409,99 @@ export default function MindMapEditor() {
       return;
     }
 
-    const currentData = readCurrentMindData();
-    if (!currentData) {
+    // Commit any active inline node text immediately when save is triggered.
+    const initialData = readCurrentMindData();
+    if (!initialData) {
       message.error('无法获取思维导图数据');
       return;
     }
 
+    const epoch = writeEpochRef.current;
     const targetId = currentMindMapId;
     const targetMind = mindRef.current;
-    const saveToken = ++saveSeqRef.current;
+    const writeSeq = ++epoch.latestWriteSeq;
 
+    epoch.saveInFlightCount += 1;
     savingRef.current = true;
     setSaving(true);
-    try {
-      const serialized = serializeMindMapContent(currentData);
-      const currentTitle =
-        titleRef.current.trim() || mindMapDataRef.current?.title || '未命名思维导图';
-      const currentDescription =
-        descriptionRef.current !== undefined
-          ? descriptionRef.current.trim()
-          : mindMapDataRef.current?.description || '';
 
-      await updateMindMap(targetId, {
-        title: currentTitle,
-        description: currentDescription,
-        content: serialized,
+    const queuedSave = epoch.queue
+      .catch(() => {})
+      .then(async () => {
+        if (epoch.cancelled || currentMindMapIdRef.current !== targetId) {
+          return;
+        }
+
+        const latestData = readCurrentMindData();
+        if (!latestData) {
+          message.error('无法获取思维导图数据');
+          return;
+        }
+
+        const serialized = serializeMindMapContent(latestData);
+        const currentTitle =
+          mindMapDataRef.current?.title || titleRef.current.trim() || '未命名思维导图';
+        const currentDescription =
+          mindMapDataRef.current?.description !== undefined
+            ? mindMapDataRef.current.description
+            : descriptionRef.current.trim();
+
+        await updateMindMap(targetId, {
+          title: currentTitle,
+          description: currentDescription,
+          content: serialized,
+        });
+
+        if (
+          epoch.cancelled ||
+          currentMindMapIdRef.current !== targetId ||
+          mindRef.current !== targetMind
+        ) {
+          return;
+        }
+
+        lastSavedContentRef.current = serialized;
+        preserveUnsavedOnInitRef.current = false;
+
+        const updatedRecord: MindMapRecord = {
+          ...(mindMapDataRef.current || { _id: targetId, title: currentTitle }),
+          title: currentTitle,
+          description: currentDescription,
+          content: serialized,
+        };
+        setMindMapData(updatedRecord);
+        mindMapDataRef.current = updatedRecord;
+
+        if (epoch.latestWriteSeq === writeSeq) {
+          const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
+          const liveSnapshot = targetMind
+            ? serializeMindMapContent(targetMind.getData())
+            : serialized;
+          setHasUnsavedChanges(isInlineEditing || liveSnapshot !== serialized);
+        }
+
+        message.success('保存成功');
+      })
+      .catch((error) => {
+        if (
+          !epoch.cancelled &&
+          currentMindMapIdRef.current === targetId &&
+          mindRef.current === targetMind
+        ) {
+          const errorMsg = error instanceof Error ? error.message : '未知错误';
+          message.error(`保存失败: ${errorMsg}`);
+        }
+      })
+      .finally(() => {
+        epoch.saveInFlightCount = Math.max(0, epoch.saveInFlightCount - 1);
+        if (!epoch.cancelled && epoch.saveInFlightCount === 0) {
+          savingRef.current = false;
+          setSaving(false);
+        }
       });
 
-      // Ignore responses belonging to an unmounted canvas or previously navigated mind map record.
-      if (
-        currentMindMapIdRef.current !== targetId ||
-        mindRef.current !== targetMind ||
-        saveSeqRef.current !== saveToken
-      ) {
-        return;
-      }
-
-      lastSavedContentRef.current = serialized;
-      preserveUnsavedOnInitRef.current = false;
-
-      const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
-      const latestSnapshot = targetMind
-        ? serializeMindMapContent(targetMind.getData())
-        : serialized;
-      setHasUnsavedChanges(isInlineEditing || latestSnapshot !== serialized);
-
-      const updatedRecord: MindMapRecord = {
-        ...(mindMapDataRef.current || { _id: targetId, title: currentTitle }),
-        title: currentTitle,
-        description: currentDescription,
-        content: serialized,
-      };
-      setMindMapData(updatedRecord);
-      mindMapDataRef.current = updatedRecord;
-
-      message.success('保存成功');
-    } catch (error) {
-      if (currentMindMapIdRef.current === targetId && mindRef.current === targetMind) {
-        const errorMsg = error instanceof Error ? error.message : '未知错误';
-        message.error(`保存失败: ${errorMsg}`);
-      }
-    } finally {
-      if (saveSeqRef.current === saveToken) {
-        savingRef.current = false;
-        setSaving(false);
-      }
-    }
+    epoch.queue = queuedSave;
+    await queuedSave;
   }, [currentMindMapId, readCurrentMindData]);
 
   useEffect(() => {
@@ -686,61 +730,92 @@ export default function MindMapEditor() {
       return;
     }
 
-    const trimmedTitle = title.trim();
-    const trimmedDesc = description.trim();
-    if (!trimmedTitle) {
+    if (updatingInfoRef.current) {
+      return;
+    }
+
+    const submittedTitle = title.trim();
+    const submittedDescription = description.trim();
+    if (!submittedTitle) {
       message.error('标题不能为空');
       return;
     }
 
+    const epoch = writeEpochRef.current;
     const targetId = currentMindMapId;
     const targetMind = mindRef.current;
-    const updateToken = ++saveSeqRef.current;
+    const writeSeq = ++epoch.latestWriteSeq;
 
-    try {
-      const currentData = readCurrentMindData();
-      const serialized = currentData
-        ? serializeMindMapContent(currentData)
-        : mindMapData?.content || '';
+    updatingInfoRef.current = true;
+    setUpdatingInfo(true);
 
-      await updateMindMap(targetId, {
-        title: trimmedTitle,
-        description: trimmedDesc,
-        content: serialized,
+    const queuedUpdate = epoch.queue
+      .catch(() => {})
+      .then(async () => {
+        if (epoch.cancelled || currentMindMapIdRef.current !== targetId) {
+          return;
+        }
+
+        const currentData = readCurrentMindData();
+        const serialized = currentData
+          ? serializeMindMapContent(currentData)
+          : mindMapDataRef.current?.content || '';
+
+        await updateMindMap(targetId, {
+          title: submittedTitle,
+          description: submittedDescription,
+          content: serialized,
+        });
+
+        if (
+          epoch.cancelled ||
+          currentMindMapIdRef.current !== targetId ||
+          mindRef.current !== targetMind
+        ) {
+          return;
+        }
+
+        const updatedRecord: MindMapRecord = {
+          ...(mindMapDataRef.current || { _id: targetId, title: submittedTitle }),
+          title: submittedTitle,
+          description: submittedDescription,
+          content: serialized,
+        };
+        setMindMapData(updatedRecord);
+        mindMapDataRef.current = updatedRecord;
+        if (serialized) {
+          lastSavedContentRef.current = serialized;
+          preserveUnsavedOnInitRef.current = false;
+          if (epoch.latestWriteSeq === writeSeq) {
+            const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
+            const latestSnapshot = targetMind
+              ? serializeMindMapContent(targetMind.getData())
+              : serialized;
+            setHasUnsavedChanges(isInlineEditing || latestSnapshot !== serialized);
+          }
+        }
+
+        message.success('更新成功');
+        setShowEditModal(false);
+      })
+      .catch(() => {
+        if (
+          !epoch.cancelled &&
+          currentMindMapIdRef.current === targetId &&
+          mindRef.current === targetMind
+        ) {
+          message.error('更新失败');
+        }
+      })
+      .finally(() => {
+        if (!epoch.cancelled) {
+          updatingInfoRef.current = false;
+          setUpdatingInfo(false);
+        }
       });
 
-      if (
-        currentMindMapIdRef.current !== targetId ||
-        mindRef.current !== targetMind ||
-        saveSeqRef.current !== updateToken
-      ) {
-        return;
-      }
-
-      const updatedRecord: MindMapRecord = {
-        ...(mindMapDataRef.current || { _id: targetId, title: trimmedTitle }),
-        title: trimmedTitle,
-        description: trimmedDesc,
-        content: serialized,
-      };
-      setMindMapData(updatedRecord);
-      mindMapDataRef.current = updatedRecord;
-      if (serialized) {
-        lastSavedContentRef.current = serialized;
-        const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
-        const latestSnapshot = targetMind
-          ? serializeMindMapContent(targetMind.getData())
-          : serialized;
-        setHasUnsavedChanges(isInlineEditing || latestSnapshot !== serialized);
-      }
-
-      message.success('更新成功');
-      setShowEditModal(false);
-    } catch {
-      if (currentMindMapIdRef.current === targetId && mindRef.current === targetMind) {
-        message.error('更新失败');
-      }
-    }
+    epoch.queue = queuedUpdate;
+    await queuedUpdate;
   };
 
   const currentTitleLabel = mindMapData?.title || '加载中...';
@@ -956,6 +1031,7 @@ export default function MindMapEditor() {
       <Modal
         title="编辑思维导图信息"
         open={showEditModal}
+        confirmLoading={updatingInfo}
         onOk={handleUpdateInfo}
         onCancel={() => {
           setShowEditModal(false);

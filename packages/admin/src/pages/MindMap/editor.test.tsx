@@ -650,4 +650,105 @@ describe('MindMapEditor behavior', () => {
     });
     consoleErrorSpy.mockRestore();
   });
+
+  it('serializes overlapping save and metadata update requests, releases save lock, and keeps subsequent Ctrl+S working', async () => {
+    let persistedRecord = {
+      _id: 'map-1',
+      title: 'Original Title',
+      description: 'Old Desc',
+      content: JSON.stringify({
+        nodeData: { id: 'root-1', topic: 'Original Node', children: [] },
+        direction: 2,
+      }),
+    };
+    mockState.getMindMapById = async () => ({ data: { ...persistedRecord } });
+
+    const deferreds: Array<ReturnType<typeof createDeferred<any>>> = [];
+    mockState.updateMindMap = (_id: string, payload: any) => {
+      const deferred = createDeferred<any>();
+      deferreds.push(deferred);
+      const originalResolve = deferred.resolve;
+      deferred.resolve = (val: any) => {
+        persistedRecord = {
+          ...persistedRecord,
+          title: payload.title,
+          description: payload.description,
+          content: payload.content,
+        };
+        originalResolve(val);
+      };
+      return deferred.promise;
+    };
+
+    render(<MindMapEditor />);
+
+    await waitFor(() => {
+      expect(mockState.instances).toHaveLength(1);
+      expect(screen.getByText('已保存')).toBeTruthy();
+    });
+
+    // Start ordinary save while server response stays pending.
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /保存 \(Ctrl\+S\)/ }));
+    });
+    await waitFor(() => {
+      expect(apiCalls.updateMindMap).toHaveLength(1);
+    });
+
+    // While first save is pending, open Edit Info modal, change title, and submit.
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: '编辑信息' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('编辑思维导图信息')).toBeTruthy();
+    });
+
+    const titleInput = screen.getByPlaceholderText('请输入思维导图标题');
+    act(() => {
+      fireEvent.change(titleInput, { target: { value: 'Updated Modal Title' } });
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^确\s*定$|^确定$/ }));
+    });
+
+    // Queuing prevents overlapping concurrent PUT requests while request 1 is in flight.
+    await Promise.resolve();
+    expect(apiCalls.updateMindMap).toHaveLength(1);
+
+    // Resolve first save; second serialized request should now fire with the new title.
+    await act(async () => {
+      deferreds[0].resolve({ statusCode: 200 });
+      await deferreds[0].promise;
+    });
+
+    await waitFor(() => {
+      expect(apiCalls.updateMindMap).toHaveLength(2);
+    });
+    expect(apiCalls.updateMindMap[1][1].title).toBe('Updated Modal Title');
+
+    await act(async () => {
+      deferreds[1].resolve({ statusCode: 200 });
+      await deferreds[1].promise;
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Updated Modal Title')).toBeTruthy();
+    });
+    expect(persistedRecord.title).toBe('Updated Modal Title');
+
+    // Verify save lock was released and subsequent Ctrl+S sends a third save with the latest state.
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true, bubbles: true });
+    });
+    await waitFor(() => {
+      expect(apiCalls.updateMindMap).toHaveLength(3);
+    });
+    expect(apiCalls.updateMindMap[2][1].title).toBe('Updated Modal Title');
+
+    await act(async () => {
+      deferreds[2].resolve({ statusCode: 200 });
+      await deferreds[2].promise;
+    });
+    expect(persistedRecord.title).toBe('Updated Modal Title');
+  });
 });
