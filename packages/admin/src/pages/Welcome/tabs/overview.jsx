@@ -22,7 +22,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import RecentComments from '../RecentComments';
 import style from '../index.less';
 import {
-  WELCOME_CHART_COLORS,
   getWelcomeAreaFill,
   getWelcomeAxisStyle,
   useWelcomeThemePalette,
@@ -126,7 +125,7 @@ const OverView = ({ compact = false }) => {
       buildLineConfig({
         chartData: eachData,
         yField: '访客数',
-        colorPair: WELCOME_CHART_COLORS.accent,
+        colorPair: palette.chartColors.accent,
         useArea: true,
       }),
     [buildLineConfig, eachData],
@@ -137,7 +136,7 @@ const OverView = ({ compact = false }) => {
       buildLineConfig({
         chartData: eachData,
         yField: '访问量',
-        colorPair: WELCOME_CHART_COLORS.primary,
+        colorPair: palette.chartColors.primary,
       }),
     [buildLineConfig, eachData],
   );
@@ -147,7 +146,7 @@ const OverView = ({ compact = false }) => {
       buildLineConfig({
         chartData: totalData,
         yField: '访客数',
-        colorPair: WELCOME_CHART_COLORS.success,
+        colorPair: palette.chartColors.success,
         useArea: true,
       }),
     [buildLineConfig, totalData],
@@ -158,7 +157,7 @@ const OverView = ({ compact = false }) => {
       buildLineConfig({
         chartData: totalData,
         yField: '访问量',
-        colorPair: WELCOME_CHART_COLORS.primary,
+        colorPair: palette.chartColors.primary,
       }),
     [buildLineConfig, totalData],
   );
@@ -199,21 +198,21 @@ const OverView = ({ compact = false }) => {
       value: data?.viewer?.add?.visited || 0,
       helper: '近一天新增独立访客',
       percent: Math.min(100, (data?.viewer?.add?.visited || 0) * 2),
-      strokeColor: WELCOME_CHART_COLORS.primary[0],
+      strokeColor: palette.chartColors.primary[0],
     },
     {
       label: '今日新增访问',
       value: data?.viewer?.add?.viewer || 0,
       helper: '近一天新增访问次数',
       percent: Math.min(100, (data?.viewer?.add?.viewer || 0) * 1.5),
-      strokeColor: WELCOME_CHART_COLORS.accent[0],
+      strokeColor: palette.chartColors.accent[0],
     },
     {
       label: '平均文章热度',
       value: interestingMetrics?.avgViewerPerArticle || 0,
       helper: '单篇文章平均访问量',
       percent: Math.min(100, (interestingMetrics?.avgViewerPerArticle || 0) / 2),
-      strokeColor: WELCOME_CHART_COLORS.cyan[0],
+      strokeColor: palette.chartColors.cyan[0],
     },
   ];
 
@@ -222,13 +221,13 @@ const OverView = ({ compact = false }) => {
       label: '创作评分',
       value: interestingMetrics?.productivityScore || 0,
       note: '基于文章数量与总字数综合计算。',
-      strokeColor: WELCOME_CHART_COLORS.success[0],
+      strokeColor: palette.chartColors.success[0],
     },
     {
       label: '受欢迎度',
       value: interestingMetrics?.engagementScore || 0,
       note: '基于访问量与访客量衡量内容吸引力。',
-      strokeColor: WELCOME_CHART_COLORS.accent[0],
+      strokeColor: palette.chartColors.accent[0],
     },
   ];
 
@@ -495,7 +494,7 @@ const OverView = ({ compact = false }) => {
                           0,
                           Math.min(100, interestingMetrics?.productivityScore || 0),
                         )}
-                        strokeColor={WELCOME_CHART_COLORS.success[0]}
+                        strokeColor={palette.chartColors.success[0]}
                         trailColor={palette.progressTrail}
                         format={() => (
                           <span style={{ color: palette.textPrimary }}>
@@ -518,7 +517,7 @@ const OverView = ({ compact = false }) => {
                           0,
                           Math.min(100, interestingMetrics?.engagementScore || 0),
                         )}
-                        strokeColor={WELCOME_CHART_COLORS.accent[0]}
+                        strokeColor={palette.chartColors.accent[0]}
                         trailColor={palette.progressTrail}
                         format={() => (
                           <span style={{ color: palette.textPrimary }}>

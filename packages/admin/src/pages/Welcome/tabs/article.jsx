@@ -18,7 +18,6 @@ import {
   BulbOutlined,
 } from '@ant-design/icons';
 import {
-  WELCOME_CHART_COLORS,
   getWelcomeAreaFill,
   getWelcomeAxisStyle,
   getWelcomeLegendStyle,
@@ -59,19 +58,7 @@ const ArticleTab = ({ compact = false }) => {
     [data?.articleNum, data?.categoryNum, data?.tagNum, data?.wordNum],
   );
 
-  const chartColors = useMemo(
-    () => [
-      WELCOME_CHART_COLORS.primary[0],
-      WELCOME_CHART_COLORS.primary[1],
-      WELCOME_CHART_COLORS.accent[0],
-      WELCOME_CHART_COLORS.accent[1],
-      WELCOME_CHART_COLORS.cyan[0],
-      WELCOME_CHART_COLORS.cyan[1],
-      WELCOME_CHART_COLORS.success[0],
-      WELCOME_CHART_COLORS.success[1],
-    ],
-    [],
-  );
+  const chartColors = palette.chartColors.series;
 
   const compactCategoryData = useMemo(() => {
     const raw = (data?.categoryPieData || []).filter((item) => item.value > 0);
@@ -291,8 +278,8 @@ const ArticleTab = ({ compact = false }) => {
       area: {
         style: {
           fill: getWelcomeAreaFill(
-            WELCOME_CHART_COLORS.primary[0],
-            WELCOME_CHART_COLORS.accent[0],
+            palette.chartColors.primary[0],
+            palette.chartColors.accent[0],
             palette,
           ),
           fillOpacity: palette.isDark ? 0.22 : 0.3,
@@ -300,7 +287,7 @@ const ArticleTab = ({ compact = false }) => {
       },
       line: {
         style: {
-          stroke: WELCOME_CHART_COLORS.primary[0],
+          stroke: palette.chartColors.primary[0],
           lineWidth: 2,
         },
       },
@@ -458,7 +445,7 @@ const ArticleTab = ({ compact = false }) => {
                           <div className={style['metric-helper']}>{item.detail}</div>
                           <Progress
                             percent={Math.min(100, Math.round(item.value))}
-                            strokeColor={WELCOME_CHART_COLORS.primary[0]}
+                            strokeColor={palette.chartColors.primary[0]}
                             trailColor={palette.progressTrail}
                             size="small"
                             showInfo={false}
@@ -553,7 +540,7 @@ const ArticleTab = ({ compact = false }) => {
                         </div>
                         <Progress
                           percent={creativeAnalytics.productivityScore}
-                          strokeColor={WELCOME_CHART_COLORS.primary[0]}
+                          strokeColor={palette.chartColors.primary[0]}
                           trailColor={palette.progressTrail}
                           size="small"
                         />
@@ -568,7 +555,7 @@ const ArticleTab = ({ compact = false }) => {
                         </div>
                         <Progress
                           percent={Math.min(100, creativeAnalytics.avgWordsPerArticle / 20)}
-                          strokeColor={WELCOME_CHART_COLORS.accent[0]}
+                          strokeColor={palette.chartColors.accent[0]}
                           trailColor={palette.progressTrail}
                           size="small"
                         />
@@ -582,7 +569,7 @@ const ArticleTab = ({ compact = false }) => {
                         </div>
                         <Progress
                           percent={Math.min(100, creativeAnalytics.categoryBalance * 5)}
-                          strokeColor={WELCOME_CHART_COLORS.success[0]}
+                          strokeColor={palette.chartColors.success[0]}
                           trailColor={palette.progressTrail}
                           size="small"
                         />

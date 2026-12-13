@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { theme as antdTheme } from 'antd';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ADMIN_STYLE_PRESETS, DEFAULT_ADMIN_STYLE_CONFIG } from '@vanblog/style-engine';
@@ -101,5 +102,23 @@ describe('adminTheme AntD v5 engine integration', () => {
     expect(root.getAttribute('data-admin-elevation')).toBe('brutal');
     expect(root.style.getPropertyValue('--admin-card-border-width')).toBe('2px');
     expect(root.style.getPropertyValue('--admin-shell-canvas-radius')).toBe('0px');
+  });
+
+  it('keeps floating surfaces and the aurora wash above legacy dark background overrides', () => {
+    const source = readFileSync(new URL('../global.less', import.meta.url), 'utf8');
+    const darkOverrideIndex = source.indexOf("html[data-theme='dark'] {");
+    const floatingIndex = source.indexOf("html[data-admin-shell='floating']");
+    const auroraIndex = source.indexOf("html[data-admin-preset='aurora-glass']");
+
+    expect(darkOverrideIndex).toBeGreaterThan(-1);
+    expect(floatingIndex).toBeGreaterThan(darkOverrideIndex);
+    expect(auroraIndex).toBeGreaterThan(darkOverrideIndex);
+
+    const floatingBlock = source.slice(
+      floatingIndex,
+      source.indexOf("html[data-admin-elevation='brutal']", floatingIndex),
+    );
+    expect(floatingBlock).toContain('background: var(--admin-surface-bg) !important;');
+    expect(source).toContain('var(--admin-canvas-bg) !important;');
   });
 });

@@ -40,12 +40,6 @@ vi.mock('@/pages/Welcome/RecentComments', () => ({
 
 vi.mock('@/pages/Welcome/theme', () => ({
   __esModule: true,
-  WELCOME_CHART_COLORS: {
-    primary: ['#0b66d4', '#0956b5'],
-    accent: ['#b45309', '#dc2626'],
-    cyan: ['#0e7490', '#0b66d4'],
-    success: ['#15803d', '#0e7490'],
-  },
   getWelcomeAreaFill: () => 'url(#welcome-area)',
   getWelcomeAxisStyle: () => ({ label: { style: {} } }),
   useWelcomeThemePalette: () => ({
@@ -62,6 +56,13 @@ vi.mock('@/pages/Welcome/theme', () => ({
     badgeNeutralBg: '#f4f4f5',
     badgeNeutralText: '#525252',
     roseLabel: '#ffffff',
+    chartColors: {
+      primary: ['#0b66d4', '#0956b5'],
+      accent: ['#b45309', '#dc2626'],
+      cyan: ['#0e7490', '#0b66d4'],
+      success: ['#15803d', '#0e7490'],
+      series: ['#0b66d4', '#0956b5', '#b45309', '#dc2626', '#0e7490', '#0b66d4', '#15803d', '#0e7490'],
+    },
   }),
 }));
 

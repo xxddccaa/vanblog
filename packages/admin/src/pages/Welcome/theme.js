@@ -1,86 +1,58 @@
 import { useModel } from '@umijs/max';
 import { useMemo } from 'react';
-
-// Read the live admin style-engine variables so Welcome follows whichever preset is active.
-const readCssVar = (name, fallback) => {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return fallback;
-  }
-  const value = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
-};
+import { compileAdminStyleConfig } from '@vanblog/style-engine';
 
 /**
- * Chart colors are declared as getters so every render resolves them against the
- * currently applied admin theme instead of freezing the palette at module load.
+ * Derives the Welcome palette from the resolved admin style bundle so preset or
+ * palette changes re-render without depending on DOM variable timing.
  */
-export const WELCOME_CHART_COLORS = {
-  get primary() {
-    return [
-      readCssVar('--admin-accent', '#0b66d4'),
-      readCssVar('--admin-accent-hover', '#0956b5'),
-    ];
-  },
-  get accent() {
-    return [
-      readCssVar('--admin-status-warning', '#b45309'),
-      readCssVar('--admin-status-danger', '#dc2626'),
-    ];
-  },
-  get cyan() {
-    return [
-      readCssVar('--admin-status-info', '#0e7490'),
-      readCssVar('--admin-accent', '#0b66d4'),
-    ];
-  },
-  get success() {
-    return [
-      readCssVar('--admin-status-success', '#15803d'),
-      readCssVar('--admin-status-info', '#0e7490'),
-    ];
-  },
-};
-
 export const useWelcomeThemePalette = () => {
   const { initialState } = useModel('@@initialState');
+  const theme = initialState?.theme;
+  const navTheme = initialState?.settings?.navTheme;
+  const adminThemeConfig = initialState?.adminThemeConfig;
 
   return useMemo(() => {
-    const navTheme = initialState?.settings?.navTheme || 'light';
-    const isDark = initialState?.theme === 'dark' || navTheme.toLowerCase().includes('dark');
-    const darkFallback = {
-      textPrimary: '#f1f5f9',
-      textSecondary: '#b8c2d0',
-      textTertiary: '#8e9aab',
-      chartGrid: 'rgba(148, 163, 184, 0.18)',
-      areaBase: '#1a1e24',
-      neutralBg: 'rgba(148, 163, 184, 0.16)',
+    const isDark =
+      theme === 'dark' || String(navTheme || 'light').toLowerCase().includes('dark');
+    const compiled = compileAdminStyleConfig(adminThemeConfig);
+    const tokens = isDark ? compiled.darkTokens : compiled.lightTokens;
+    const chartColors = {
+      primary: [tokens.accent, tokens.accentHover],
+      accent: [tokens.warning, tokens.danger],
+      cyan: [tokens.info, tokens.accent],
+      success: [tokens.success, tokens.info],
     };
-    const lightFallback = {
-      textPrimary: '#141923',
-      textSecondary: '#4b5565',
-      textTertiary: '#687385',
-      chartGrid: 'rgba(15, 23, 42, 0.08)',
-      areaBase: '#ffffff',
-      neutralBg: 'rgba(15, 23, 42, 0.08)',
-    };
-    const fallback = isDark ? darkFallback : lightFallback;
 
     return {
       isDark,
-      textPrimary: readCssVar('--admin-ink', fallback.textPrimary),
-      textSecondary: readCssVar('--admin-ink-secondary', fallback.textSecondary),
-      textTertiary: readCssVar('--admin-ink-muted', fallback.textTertiary),
-      link: readCssVar('--admin-accent', '#0b66d4'),
-      progressTrail: readCssVar('--admin-primary-soft-bg', fallback.neutralBg),
-      chartLabel: readCssVar('--admin-ink-secondary', fallback.textSecondary),
-      chartGrid: readCssVar('--admin-border', fallback.chartGrid),
-      chartAreaBase: readCssVar('--admin-surface-bg', fallback.areaBase),
-      statisticText: readCssVar('--admin-ink', fallback.textPrimary),
-      badgeNeutralBg: readCssVar('--admin-surface-bg-subtle', fallback.neutralBg),
-      badgeNeutralText: readCssVar('--admin-ink-muted', fallback.textTertiary),
+      textPrimary: tokens.ink,
+      textSecondary: tokens.inkSecondary,
+      textTertiary: tokens.inkMuted,
+      link: tokens.accent,
+      progressTrail: tokens.accentSoft,
+      chartLabel: tokens.inkSecondary,
+      chartGrid: tokens.border,
+      chartAreaBase: tokens.surface,
+      statisticText: tokens.ink,
+      badgeNeutralBg: tokens.surfaceSubtle,
+      badgeNeutralText: tokens.inkMuted,
       roseLabel: '#ffffff',
+      chartColors: {
+        ...chartColors,
+        series: [
+          chartColors.primary[0],
+          chartColors.primary[1],
+          chartColors.accent[0],
+          chartColors.accent[1],
+          chartColors.cyan[0],
+          chartColors.cyan[1],
+          chartColors.success[0],
+          chartColors.success[1],
+        ],
+      },
     };
-  }, [initialState?.theme, initialState?.settings?.navTheme]);
+  }, [theme, navTheme, adminThemeConfig]);
 };
 
 export const getWelcomeAreaFill = (startColor, endColor, palette) =>

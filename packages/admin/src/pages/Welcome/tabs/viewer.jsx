@@ -18,7 +18,7 @@ import {
   HeartOutlined,
 } from '@ant-design/icons';
 import { Liquid, Column } from '@ant-design/plots';
-import { WELCOME_CHART_COLORS, getWelcomeAxisStyle, useWelcomeThemePalette } from '../theme';
+import { getWelcomeAxisStyle, useWelcomeThemePalette } from '../theme';
 
 const Viewer = ({ compact = false }) => {
   const [data, setData] = useState();
@@ -89,7 +89,7 @@ const Viewer = ({ compact = false }) => {
       percent: visitorAnalytics?.loyaltyRate / 100 || 0,
       height: 220,
       shape: 'diamond',
-      color: WELCOME_CHART_COLORS.primary,
+      color: palette.chartColors.primary,
       statistic: {
         title: {
           formatter: () => '访客忠诚度',
@@ -108,7 +108,7 @@ const Viewer = ({ compact = false }) => {
         },
       },
     }),
-    [palette.statisticText, palette.textSecondary, visitorAnalytics?.loyaltyRate],
+    [palette, palette.statisticText, palette.textSecondary, visitorAnalytics?.loyaltyRate],
   );
 
   const topArticlesConfig = useMemo(
@@ -121,7 +121,7 @@ const Viewer = ({ compact = false }) => {
       xField: 'title',
       yField: 'viewer',
       height: 320,
-      color: WELCOME_CHART_COLORS.accent[0],
+      color: palette.chartColors.accent[0],
       columnStyle: {
         radius: [4, 4, 0, 0],
       },
@@ -317,7 +317,7 @@ const Viewer = ({ compact = false }) => {
                       </div>
                       <Progress
                         percent={visitorAnalytics?.loyaltyRate || 0}
-                        strokeColor={WELCOME_CHART_COLORS.primary[0]}
+                        strokeColor={palette.chartColors.primary[0]}
                         trailColor={palette.progressTrail}
                         showInfo={false}
                       />
@@ -382,7 +382,7 @@ const Viewer = ({ compact = false }) => {
                           <div className={style['metric-label']}>访客质量</div>
                           <Progress
                             percent={visitorAnalytics?.visitorQuality || 0}
-                            strokeColor={WELCOME_CHART_COLORS.success[0]}
+                            strokeColor={palette.chartColors.success[0]}
                             trailColor={palette.progressTrail}
                             showInfo={false}
                             className={style['metric-progress']}
@@ -482,7 +482,7 @@ const Viewer = ({ compact = false }) => {
                           <Progress
                             percent={visitorAnalytics?.visitorQuality || 0}
                             size="small"
-                            strokeColor={WELCOME_CHART_COLORS.success[0]}
+                            strokeColor={palette.chartColors.success[0]}
                             trailColor={palette.progressTrail}
                           />
                         </div>

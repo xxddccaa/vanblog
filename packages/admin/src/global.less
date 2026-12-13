@@ -2070,7 +2070,7 @@ html[data-theme='dark'] {
       margin: 10px 10px 10px 0;
       border: 1px solid var(--admin-border);
       border-radius: var(--admin-shell-canvas-radius, 16px);
-      background: var(--admin-surface-bg);
+      background: var(--admin-surface-bg) !important;
       box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
       overflow: hidden;
     }
@@ -2080,7 +2080,7 @@ html[data-theme='dark'] {
       margin: 0;
       border: 0;
       border-radius: 0;
-      background: var(--admin-surface-bg);
+      background: var(--admin-surface-bg) !important;
       box-shadow: none;
       overflow: visible;
     }
@@ -2125,7 +2125,7 @@ html[data-admin-elevation='brutal'] {
 }
 
 /* Aurora glass ambience keeps the themed accent as a soft background wash. */
-html[data-admin-preset='aurora-glass'] .ant-pro-layout {
+.aurora-canvas-wash() {
   background:
     radial-gradient(
       circle at 12% 0%,
@@ -2137,7 +2137,25 @@ html[data-admin-preset='aurora-glass'] .ant-pro-layout {
       color-mix(in srgb, var(--admin-status-info) 12%, transparent),
       transparent 46%
     ),
-    var(--admin-canvas-bg);
+    var(--admin-canvas-bg) !important;
+}
+
+html[data-admin-preset='aurora-glass'] {
+  .ant-pro-layout {
+    .aurora-canvas-wash();
+  }
+
+  // Let the wash reach the viewport edge instead of the opaque layout shells.
+  .ant-pro-layout-container,
+  .ant-pro-layout-bg-list,
+  .ant-layout {
+    background: transparent !important;
+  }
+}
+
+// Classic split shell keeps content on the canvas, so the wash moves onto it.
+html[data-admin-preset='aurora-glass'][data-admin-shell='classic'] .ant-pro-layout-content {
+  .aurora-canvas-wash();
 }
 
 .ant-pro-sider-collapsed .ant-pro-sider-extra,
