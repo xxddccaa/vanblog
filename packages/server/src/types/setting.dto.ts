@@ -1,6 +1,7 @@
 import { MenuItem } from './menu.dto';
 import type { PublicMaskSetting } from 'src/utils/publicMask/types';
 import type { CommentSetting } from './comment.dto';
+import { DEFAULT_ADMIN_STYLE_CONFIG, type AdminStyleConfigV1 } from '@vanblog/style-engine';
 
 export const defaultStaticSetting: StaticSetting = {
   storageType: 'local',
@@ -152,12 +153,7 @@ export interface AdminLayoutSetting {
   menuItems: AdminMenuItem[];
 }
 
-export interface AdminThemeSetting {
-  lightPrimaryColor: string;
-  darkPrimaryColor: string;
-  lightBackgroundColor: string;
-  darkBackgroundColor: string;
-}
+export type AdminThemeSetting = AdminStyleConfigV1;
 
 export interface AdminMenuItem {
   key: string;
@@ -255,12 +251,7 @@ export const defaultAdminLayoutSetting: AdminLayoutSetting = {
   ],
 };
 
-export const defaultAdminThemeSetting: AdminThemeSetting = {
-  lightPrimaryColor: '#1772b4',
-  darkPrimaryColor: '#60a5fa',
-  lightBackgroundColor: '#f4f8fb',
-  darkBackgroundColor: '#111315',
-};
+export const defaultAdminThemeSetting: AdminThemeSetting = DEFAULT_ADMIN_STYLE_CONFIG;
 
 export interface AutoBackupSetting {
   enabled: boolean;

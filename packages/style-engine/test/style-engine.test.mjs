@@ -259,3 +259,197 @@ test('auditPaletteContrast enforces exact WCAG AA thresholds without rounding bo
   assert.equal(surfaceCheck.pass, false);
   assert.equal(audit.pass, false);
 });
+
+test('all 12 built-in admin palettes and 6 admin presets pass WCAG contrast and strict validation', () => {
+  const {
+    ADMIN_LIGHT_PALETTES,
+    ADMIN_DARK_PALETTES,
+    BUILT_IN_ADMIN_PALETTES,
+    ADMIN_PALETTE_TOKEN_KEYS,
+    ADMIN_STYLE_PRESETS,
+    ADMIN_CODE_THEMES,
+    DEFAULT_ADMIN_STYLE_CONFIG,
+    auditAdminPaletteContrast,
+    compileAdminStyleConfig,
+    validateAdminStyleConfigStrict,
+  } = esmEngine;
+
+  assert.equal(ADMIN_LIGHT_PALETTES.length, 6);
+  assert.equal(ADMIN_DARK_PALETTES.length, 6);
+  assert.equal(BUILT_IN_ADMIN_PALETTES.length, 12);
+  assert.equal(ADMIN_STYLE_PRESETS.length, 6);
+  assert.equal(ADMIN_CODE_THEMES.length, 4);
+  assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.presetId, 'macos-studio');
+  assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.editor.previewMode, 'follow-admin');
+  assert.equal(cjsEngine.DEFAULT_ADMIN_STYLE_CONFIG.presetId, 'macos-studio');
+
+  const seenIds = new Set();
+  for (const palette of BUILT_IN_ADMIN_PALETTES) {
+    assert.equal(seenIds.has(palette.id), false, `Duplicate admin palette: ${palette.id}`);
+    seenIds.add(palette.id);
+
+    for (const key of ADMIN_PALETTE_TOKEN_KEYS) {
+      assert.ok(
+        isValidHexColor(palette.tokens[key]),
+        `Admin palette ${palette.id} token ${key} invalid: ${palette.tokens[key]}`,
+      );
+    }
+
+    const audit = auditAdminPaletteContrast(palette.tokens, palette.mode);
+    const failed = audit.checks.filter((check) => !check.pass);
+    assert.equal(
+      audit.pass,
+      true,
+      `Admin palette ${palette.id} failed WCAG audit: ${JSON.stringify(failed)}`,
+    );
+  }
+
+  for (const preset of ADMIN_STYLE_PRESETS) {
+    const strict = validateAdminStyleConfigStrict(preset.config);
+    assert.equal(
+      strict.valid,
+      true,
+      `Admin preset ${preset.id} failed strict validation: ${
+        !strict.valid ? strict.errors.join('; ') : ''
+      }`,
+    );
+
+    const compiled = compileAdminStyleConfig(preset.config);
+    assert.equal(compiled.contrastAudit.light.pass, true, `Preset ${preset.id} light failed audit`);
+    assert.equal(compiled.contrastAudit.dark.pass, true, `Preset ${preset.id} dark failed audit`);
+  }
+});
+
+test('normalizeAdminStyleConfig migrates legacy 4-color payloads cleanly and handles malformed input', () => {
+  const {
+    DEFAULT_ADMIN_STYLE_CONFIG,
+    normalizeAdminStyleConfig,
+    parseAdminStyleConfigJson,
+    serializeAdminStyleConfigJson,
+    validateAdminStyleConfigStrict,
+  } = esmEngine;
+
+  assert.deepEqual(normalizeAdminStyleConfig(null), DEFAULT_ADMIN_STYLE_CONFIG);
+
+  // Built-in legacy 4-color presets auto-upgrade to macOS Studio default.
+  const legacyDefault = normalizeAdminStyleConfig({
+    lightPrimaryColor: '#1772b4',
+    darkPrimaryColor: '#60a5fa',
+    lightBackgroundColor: '#f4f8fb',
+    darkBackgroundColor: '#111827',
+  });
+  assert.deepEqual(legacyDefault, DEFAULT_ADMIN_STYLE_CONFIG);
+
+  const legacyCurrentDefault = normalizeAdminStyleConfig({
+    lightPrimaryColor: '#1772b4',
+    darkPrimaryColor: '#60a5fa',
+    lightBackgroundColor: '#f4f8fb',
+    darkBackgroundColor: '#111315',
+  });
+  assert.deepEqual(legacyCurrentDefault, DEFAULT_ADMIN_STYLE_CONFIG);
+
+  // Custom legacy 4-color payloads keep valid custom colors and normalize invalid ones.
+  const customLegacy = normalizeAdminStyleConfig({
+    lightPrimaryColor: 'invalid-hex',
+    darkPrimaryColor: '#ABCDEF',
+    lightBackgroundColor: '#F5F7FA',
+    darkBackgroundColor: 'bad-dark',
+  });
+  assert.equal(customLegacy.presetId, 'custom');
+  assert.equal(customLegacy.lightPrimaryColor, DEFAULT_ADMIN_STYLE_CONFIG.lightPrimaryColor);
+  assert.equal(customLegacy.darkPrimaryColor, '#abcdef');
+  assert.equal(customLegacy.lightBackgroundColor, '#f5f7fa');
+  assert.equal(customLegacy.darkBackgroundColor, DEFAULT_ADMIN_STYLE_CONFIG.darkBackgroundColor);
+  assert.deepEqual(customLegacy.customTokens, {
+    light: { canvas: '#f5f7fa' },
+    dark: { accent: '#abcdef' },
+  });
+
+  // Malformed v1 input clamps bounds and rejects unsafe hex values.
+  const normalizedMalicious = normalizeAdminStyleConfig({
+    version: 1,
+    presetId: 'unknown',
+    lightPaletteId: 'macos-studio-dark',
+    darkPaletteId: 'nonexistent',
+    chrome: { radius: 'huge', elevation: 'bordered', density: 'compact', typography: 'mono-accent' },
+    editor: { previewMode: 'bad', codeTheme: 'nord-frost', maxWidthCh: 200 },
+    customTokens: {
+      light: {
+        accent: 'red; behavior: url(x)',
+        ink: '#112233',
+      },
+    },
+  });
+  assert.equal(normalizedMalicious.presetId, 'macos-studio');
+  assert.equal(normalizedMalicious.lightPaletteId, 'macos-studio-light');
+  assert.equal(normalizedMalicious.chrome.radius, 'balanced');
+  assert.equal(normalizedMalicious.chrome.elevation, 'bordered');
+  assert.equal(normalizedMalicious.editor.previewMode, 'follow-admin');
+  assert.equal(normalizedMalicious.editor.codeTheme, 'nord-frost');
+  assert.equal(normalizedMalicious.editor.maxWidthCh, 96);
+  assert.deepEqual(normalizedMalicious.customTokens, { light: { ink: '#112233' } });
+
+  const invalidStrict = validateAdminStyleConfigStrict({
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    unknownKey: true,
+    editor: { ...DEFAULT_ADMIN_STYLE_CONFIG.editor, maxWidthCh: 40 },
+  });
+  assert.equal(invalidStrict.valid, false);
+  assert.ok(invalidStrict.errors.some((err) => err.includes('unknownKey')));
+  assert.ok(invalidStrict.errors.some((err) => err.includes('maxWidthCh')));
+
+  const roundTrip = parseAdminStyleConfigJson(serializeAdminStyleConfigJson(DEFAULT_ADMIN_STYLE_CONFIG));
+  assert.equal(roundTrip.valid, true);
+  assert.deepEqual(roundTrip.config, DEFAULT_ADMIN_STYLE_CONFIG);
+});
+
+test('compileAdminStyleConfig derives accentInk/surfaces on custom overrides and adaptive code tokens', () => {
+  const {
+    DEFAULT_ADMIN_STYLE_CONFIG,
+    compileAdminStyleConfig,
+    getAdaptiveSyntaxTokens,
+  } = esmEngine;
+
+  const compiled = compileAdminStyleConfig({
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    presetId: 'custom',
+    chrome: {
+      radius: 'sharp',
+      elevation: 'bordered',
+      density: 'compact',
+      typography: 'mono-accent',
+    },
+    editor: {
+      previewMode: 'writing-paper',
+      codeTheme: 'warm-ink',
+      maxWidthCh: 70,
+    },
+    customTokens: {
+      light: {
+        accent: '#fef08a',
+        canvas: '#eef2f6',
+      },
+      dark: {
+        accent: '#0f172a',
+        canvas: '#080b10',
+      },
+    },
+  });
+
+  // Bright yellow accent automatically pairs with dark accentInk; deep navy pairs with white.
+  assert.equal(compiled.lightTokens.accentInk, '#090d14');
+  assert.equal(compiled.darkTokens.accentInk, '#ffffff');
+  assert.equal(compiled.lightVars['--admin-primary'], '#fef08a');
+  assert.equal(compiled.darkVars['--admin-app-background'], '#080b10');
+  assert.equal(compiled.chromeVars['--admin-radius-md'], '6px');
+  assert.equal(compiled.chromeVars['--admin-editor-max-width'], '70ch');
+  assert.equal(compiled.antdTokens.light.controlHeight, 28);
+  assert.equal(compiled.antdTokens.light.borderRadius, 6);
+  assert.equal(compiled.rootDataAttributes['data-admin-preview-mode'], 'writing-paper');
+  assert.equal(compiled.rootDataAttributes['data-admin-code-theme'], 'warm-ink');
+
+  const lightCodeTokens = getAdaptiveSyntaxTokens('#f8fafc');
+  const darkCodeTokens = getAdaptiveSyntaxTokens('#14171f');
+  assert.equal(lightCodeTokens.keyword, '#cf222e');
+  assert.equal(darkCodeTokens.keyword, '#7dd3fc');
+});

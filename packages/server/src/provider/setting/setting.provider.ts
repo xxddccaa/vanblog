@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { normalizeAdminStyleConfig } from '@vanblog/style-engine';
 import { InjectModel } from 'src/storage/mongoose-compat';
 import { Model } from 'src/storage/mongoose-compat';
 import {
@@ -43,7 +44,6 @@ import {
 @Injectable()
 export class SettingProvider {
   logger = new Logger(SettingProvider.name);
-  private static readonly adminThemeColorPattern = /^#[0-9a-f]{6}$/i;
 
   constructor(
     @InjectModel('Setting')
@@ -216,45 +216,8 @@ export class SettingProvider {
     }
   }
 
-  private normalizeAdminThemeColor(value: unknown, fallback: string) {
-    const normalized = String(value || '')
-      .trim()
-      .toLowerCase();
-
-    if (SettingProvider.adminThemeColorPattern.test(normalized)) {
-      return normalized;
-    }
-
-    return fallback;
-  }
-
   private normalizeAdminThemeSetting(value?: Partial<AdminThemeSetting> | null): AdminThemeSetting {
-    const normalized = {
-      lightPrimaryColor: this.normalizeAdminThemeColor(
-        value?.lightPrimaryColor,
-        defaultAdminThemeSetting.lightPrimaryColor,
-      ),
-      darkPrimaryColor: this.normalizeAdminThemeColor(
-        value?.darkPrimaryColor,
-        defaultAdminThemeSetting.darkPrimaryColor,
-      ),
-      lightBackgroundColor: this.normalizeAdminThemeColor(
-        value?.lightBackgroundColor,
-        defaultAdminThemeSetting.lightBackgroundColor,
-      ),
-      darkBackgroundColor: this.normalizeAdminThemeColor(
-        value?.darkBackgroundColor,
-        defaultAdminThemeSetting.darkBackgroundColor,
-      ),
-    };
-
-    const shouldUpgradeLegacyTheme =
-      normalized.lightPrimaryColor === '#1772b4' &&
-      normalized.darkPrimaryColor === '#60a5fa' &&
-      normalized.lightBackgroundColor === '#f4f8fb' &&
-      normalized.darkBackgroundColor === '#111827';
-
-    return shouldUpgradeLegacyTheme ? defaultAdminThemeSetting : normalized;
+    return normalizeAdminStyleConfig(value);
   }
 
   private normalizeAdminLayoutSetting(

@@ -43,7 +43,7 @@ describe('SettingProvider adminTheme', () => {
     );
   });
 
-  it('normalizes persisted admin theme colors before returning them', async () => {
+  it('normalizes legacy 4-color payloads while preserving custom hex values', async () => {
     const { provider, structuredDataService } = createProvider();
     structuredDataService.getSetting.mockResolvedValue({
       value: {
@@ -55,14 +55,20 @@ describe('SettingProvider adminTheme', () => {
     });
 
     await expect(provider.getAdminThemeSetting()).resolves.toEqual({
-      lightPrimaryColor: '#1772b4',
+      ...defaultAdminThemeSetting,
+      presetId: 'custom',
+      customTokens: {
+        light: { canvas: '#f5f7fa' },
+        dark: { accent: '#abcdef' },
+      },
+      lightPrimaryColor: defaultAdminThemeSetting.lightPrimaryColor,
       darkPrimaryColor: '#abcdef',
       lightBackgroundColor: '#f5f7fa',
-      darkBackgroundColor: '#111315',
+      darkBackgroundColor: defaultAdminThemeSetting.darkBackgroundColor,
     });
   });
 
-  it('upgrades the old built-in blue dark preset to the new graphite preset', async () => {
+  it('upgrades built-in legacy 4-color defaults to the macOS Studio default preset', async () => {
     const { provider, structuredDataService } = createProvider();
     structuredDataService.getSetting.mockResolvedValue({
       value: {
@@ -76,11 +82,24 @@ describe('SettingProvider adminTheme', () => {
     await expect(provider.getAdminThemeSetting()).resolves.toEqual(defaultAdminThemeSetting);
   });
 
-  it('validates and lowercases admin theme colors before persisting them', async () => {
+  it('normalizes and persists legacy 4-color updates alongside full v1 style configs', async () => {
     const { provider, settingModel, structuredDataService } = createProvider();
     structuredDataService.getSetting
       .mockResolvedValueOnce({ value: defaultAdminThemeSetting })
       .mockResolvedValueOnce({ value: defaultAdminThemeSetting });
+
+    const expectedLegacyMigrated = {
+      ...defaultAdminThemeSetting,
+      presetId: 'custom',
+      customTokens: {
+        light: { canvas: '#fafbfc' },
+        dark: { accent: '#abc123', canvas: '#101820' },
+      },
+      lightPrimaryColor: defaultAdminThemeSetting.lightPrimaryColor,
+      darkPrimaryColor: '#abc123',
+      lightBackgroundColor: '#fafbfc',
+      darkBackgroundColor: '#101820',
+    };
 
     await expect(
       provider.updateAdminThemeSetting({
@@ -88,34 +107,46 @@ describe('SettingProvider adminTheme', () => {
         darkPrimaryColor: '#ABC123',
         lightBackgroundColor: '#FAFBFC',
         darkBackgroundColor: '#101820',
-      }),
-    ).resolves.toEqual({
-      lightPrimaryColor: '#1772b4',
-      darkPrimaryColor: '#abc123',
-      lightBackgroundColor: '#fafbfc',
-      darkBackgroundColor: '#101820',
-    });
+      } as any),
+    ).resolves.toEqual(expectedLegacyMigrated);
 
     expect(settingModel.updateOne).toHaveBeenCalledWith(
       { type: 'adminTheme' },
       {
         type: 'adminTheme',
-        value: {
-          lightPrimaryColor: '#1772b4',
-          darkPrimaryColor: '#abc123',
-          lightBackgroundColor: '#fafbfc',
-          darkBackgroundColor: '#101820',
-        },
+        value: expectedLegacyMigrated,
         updatedAt: expect.any(Date),
       },
       { upsert: true },
     );
-    expect(structuredDataService.upsertSetting).toHaveBeenCalledWith('adminTheme', {
-      lightPrimaryColor: '#1772b4',
-      darkPrimaryColor: '#abc123',
-      lightBackgroundColor: '#fafbfc',
-      darkBackgroundColor: '#101820',
-    });
+    expect(structuredDataService.upsertSetting).toHaveBeenCalledWith(
+      'adminTheme',
+      expectedLegacyMigrated,
+    );
+
+    const v1Payload = {
+      ...defaultAdminThemeSetting,
+      presetId: 'linear-graphite' as const,
+      lightPaletteId: 'linear-graphite-light',
+      darkPaletteId: 'linear-graphite-dark',
+      chrome: {
+        radius: 'sharp' as const,
+        elevation: 'bordered' as const,
+        density: 'compact' as const,
+        typography: 'mono-accent' as const,
+      },
+      editor: {
+        previewMode: 'writing-paper' as const,
+        codeTheme: 'nord-frost' as const,
+        maxWidthCh: 70,
+      },
+    };
+
+    const savedV1 = await provider.updateAdminThemeSetting(v1Payload);
+    expect(savedV1.presetId).toBe('linear-graphite');
+    expect(savedV1.chrome.density).toBe('compact');
+    expect(savedV1.editor.previewMode).toBe('writing-paper');
+    expect(savedV1.lightPrimaryColor).toBe('#4f46e5');
   });
 
   describe('encodeLayoutSetting animations', () => {

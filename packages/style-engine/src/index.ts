@@ -6,3 +6,4 @@ export * from './layouts.js';
 export * from './presets.js';
 export * from './schema.js';
 export * from './compiler.js';
+export * from './admin/index.js';
