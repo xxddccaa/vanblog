@@ -2,19 +2,18 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('@playwright/test');
 
+const {
+  resolveChromiumExecutablePath,
+  assertCollapsedAndExpandedSiderGeometry,
+  assertAdminStyleWorkbenchLayout,
+} = require('./admin-layout-regression.cjs');
+
 const baseUrl = process.env.VANBLOG_TEST_BASE_URL || 'http://127.0.0.1:18080';
 const debugSuperToken =
   process.env.VANBLOG_TEST_DEBUG_SUPER_TOKEN || process.env.VAN_BLOG_DEBUG_SUPER_TOKEN || '';
 
 function getChromeExecutablePath() {
-  const candidates = [
-    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser',
-  ].filter(Boolean);
-
-  return candidates.find((candidate) => fs.existsSync(candidate));
+  return resolveChromiumExecutablePath(chromium);
 }
 
 async function fetchJson(url, options = {}) {
@@ -796,6 +795,10 @@ async function main() {
   });
 
   try {
+    await assertCollapsedAndExpandedSiderGeometry(page, baseUrl);
+    await assertAdminStyleWorkbenchLayout(page, baseUrl);
+    await page.setViewportSize({ width: 1280, height: 720 });
+
     const articleBody = await openAdminRoute(page, '/article');
     assert.ok(articleBody.includes('文章管理'), 'article page did not render');
     await assertAdminShell(page);

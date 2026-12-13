@@ -29,6 +29,7 @@
     "start:pre": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=1 REACT_APP_ENV=pre UMI_ENV=dev max dev",
     "start:test": "cross-env BROWSERSLIST_IGNORE_OLD_DATA=1 REACT_APP_ENV=test MOCK=none UMI_ENV=dev max dev",
     "test:current-stack": "node tests/current-stack.smoke.cjs",
+    "test:layout": "node tests/admin-layout-regression.cjs",
     "test": "pnpm test:unit",
     "test:component": "vitest run src/components",
     "test:e2e": "node ./tests/run-tests.js",

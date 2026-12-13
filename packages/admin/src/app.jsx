@@ -126,31 +126,35 @@ const writeDesktopCollapsedPreference = (collapsed) => {
   window.localStorage.setItem(ADMIN_SIDER_COLLAPSE_STORAGE_KEY, String(Boolean(collapsed)));
 };
 
-const ThemeLightIcon = ({ size = 16 }) => (
-  <svg
-    className="fill-gray-600"
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 1024 1024"
-    fill="currentColor"
-    aria-label="light icon"
-    width={size}
-    height={size}
-  >
+const ThemeLightIcon = ({ size = 16, className = '' }) => (
+  <span role="img" aria-label="light icon" className={`anticon ${className}`.trim()}>
+    <svg
+      className="fill-gray-600"
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 1024 1024"
+      fill="currentColor"
+      aria-hidden="true"
+      width={size}
+      height={size}
+    >
     <path d="M952 552h-80a40 40 0 0 1 0-80h80a40 40 0 0 1 0 80zM801.88 280.08a41 41 0 0 1-57.96-57.96l57.96-58a41.04 41.04 0 0 1 58 58l-58 57.96zM512 752a240 240 0 1 1 0-480 240 240 0 0 1 0 480zm0-560a40 40 0 0 1-40-40V72a40 40 0 0 1 80 0v80a40 40 0 0 1-40 40zm-289.88 88.08-58-57.96a41.04 41.04 0 0 1 58-58l57.96 58a41 41 0 0 1-57.96 57.96zM192 512a40 40 0 0 1-40 40H72a40 40 0 0 1 0-80h80a40 40 0 0 1 40 40zm30.12 231.92a41 41 0 0 1 57.96 57.96l-57.96 58a41.04 41.04 0 0 1-58-58l58-57.96zM512 832a40 40 0 0 1 40 40v80a40 40 0 0 1-80 0v-80a40 40 0 0 1 40-40zm289.88-88.08 58 57.96a41.04 41.04 0 0 1-58 58l-57.96-58a41 41 0 0 1 57.96-57.96z"></path>
-  </svg>
+    </svg>
+  </span>
 );
 
-const ThemeDarkIcon = ({ size = 16 }) => (
-  <svg
-    xmlns="http://www.w3.org/2000/svg"
-    viewBox="0 0 1024 1024"
-    fill="currentColor"
-    aria-label="dark icon"
-    width={size}
-    height={size}
-  >
-    <path d="M524.8 938.667h-4.267a439.893 439.893 0 0 1-313.173-134.4 446.293 446.293 0 0 1-11.093-597.334A432.213 432.213 0 0 1 366.933 90.027a42.667 42.667 0 0 1 45.227 9.386 42.667 42.667 0 0 1 10.24 42.667 358.4 358.4 0 0 0 82.773 375.893 361.387 361.387 0 0 0 376.747 82.774 42.667 42.667 0 0 1 54.187 55.04 433.493 433.493 0 0 1-99.84 154.88 438.613 438.613 0 0 1-311.467 128z"></path>
-  </svg>
+const ThemeDarkIcon = ({ size = 16, className = '' }) => (
+  <span role="img" aria-label="dark icon" className={`anticon ${className}`.trim()}>
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="0 0 1024 1024"
+      fill="currentColor"
+      aria-hidden="true"
+      width={size}
+      height={size}
+    >
+      <path d="M524.8 938.667h-4.267a439.893 439.893 0 0 1-313.173-134.4 446.293 446.293 0 0 1-11.093-597.334A432.213 432.213 0 0 1 366.933 90.027a42.667 42.667 0 0 1 45.227 9.386 42.667 42.667 0 0 1 10.24 42.667 358.4 358.4 0 0 0 82.773 375.893 361.387 361.387 0 0 0 376.747 82.774 42.667 42.667 0 0 1 54.187 55.04 433.493 433.493 0 0 1-99.84 154.88 438.613 438.613 0 0 1-311.467 128z"></path>
+    </svg>
+  </span>
 );
 
 const getResolvedThemeMode = (initialState) =>
@@ -703,20 +707,40 @@ export const layout = ({ initialState, setInitialState }) => {
   return {
     menuDataRender,
     menuItemRender: renderAdminMenuItem,
-    menuHeaderRender: (_, __, props) => (
-      <Link
-        to="/"
-        data-testid="admin-sider-logo"
-        style={{ display: 'flex', alignItems: 'center', gap: 12, color: siderHeaderColor }}
-      >
-        <img src={adminLogo} alt="VanBlog logo" style={{ width: 32, height: 32, flexShrink: 0 }} />
-        {!props?.collapsed ? (
-          <h1 style={{ margin: 0, fontSize: 18, lineHeight: '32px', color: siderHeaderColor }}>
-            VanBlog
-          </h1>
-        ) : null}
-      </Link>
-    ),
+    menuHeaderRender: (_, __, props) => {
+      const collapsed = Boolean(props?.collapsed);
+      return (
+        <Link
+          to="/"
+          data-testid="admin-sider-logo"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: collapsed ? 'center' : 'flex-start',
+            width: collapsed ? '100%' : 'auto',
+            gap: collapsed ? 0 : 12,
+            color: siderHeaderColor,
+          }}
+        >
+          <img
+            src={adminLogo}
+            alt="VanBlog logo"
+            style={{
+              width: collapsed ? 28 : 32,
+              height: collapsed ? 28 : 32,
+              display: 'block',
+              objectFit: 'contain',
+              flexShrink: 0,
+            }}
+          />
+          {!collapsed ? (
+            <h1 style={{ margin: 0, fontSize: 18, lineHeight: '32px', color: siderHeaderColor }}>
+              VanBlog
+            </h1>
+          ) : null}
+        </Link>
+      );
+    },
     rightContentRender: false,
     menuFooterRender: (props) => (
       <AdminSiderFooter

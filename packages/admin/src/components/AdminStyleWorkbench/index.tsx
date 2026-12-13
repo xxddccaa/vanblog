@@ -561,24 +561,26 @@ export default function AdminStyleWorkbench(props: {
           </div>
 
           <Card size="small" title={`专注纸感阅读行宽：${config.editor.maxWidthCh} ch`}>
-            <Slider
-              min={ADMIN_EDITOR_MAX_WIDTH_MIN}
-              max={ADMIN_EDITOR_MAX_WIDTH_MAX}
-              step={2}
-              value={config.editor.maxWidthCh}
-              onChange={(val) =>
-                emitConfig({
-                  ...config,
-                  editor: { ...config.editor, maxWidthCh: val },
-                })
-              }
-              marks={{
-                64: '64ch 紧凑',
-                74: '74ch 标准',
-                84: '84ch 宽幅',
-                96: '96ch 全幅',
-              }}
-            />
+            <div data-testid="admin-editor-width-slider-wrap" style={{ padding: '4px 12px 6px' }}>
+              <Slider
+                min={ADMIN_EDITOR_MAX_WIDTH_MIN}
+                max={ADMIN_EDITOR_MAX_WIDTH_MAX}
+                step={2}
+                value={config.editor.maxWidthCh}
+                onChange={(val) =>
+                  emitConfig({
+                    ...config,
+                    editor: { ...config.editor, maxWidthCh: val },
+                  })
+                }
+                marks={{
+                  64: { label: '64ch 紧凑', style: { transform: 'translateX(0%)', whiteSpace: 'nowrap' } },
+                  74: { label: '74ch 标准', style: { whiteSpace: 'nowrap' } },
+                  84: { label: '84ch 宽幅', style: { whiteSpace: 'nowrap' } },
+                  96: { label: '96ch 全幅', style: { transform: 'translateX(-100%)', whiteSpace: 'nowrap' } },
+                }}
+              />
+            </div>
           </Card>
         </Space>
       ),

@@ -115,6 +115,12 @@ describe('AdminStyleWorkbench', () => {
     render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
 
     fireEvent.click(screen.getByRole('tab', { name: '写作与预览' }));
+
+    const minMark = screen.getByText('64ch 紧凑');
+    const maxMark = screen.getByText('96ch 全幅');
+    expect(minMark.style.transform).toBe('translateX(0%)');
+    expect(maxMark.style.transform).toBe('translateX(-100%)');
+
     fireEvent.click(screen.getByTestId('admin-editor-preview-writing-paper'));
 
     expect(onChange).toHaveBeenCalledTimes(1);
