@@ -372,7 +372,7 @@ git log -5 --oneline
 Warning: git worktree is not clean. Releasing from a dirty tree may reduce traceability.
 ```
 
-这个警告不能默认忽略。Docker 构建上下文读取的是当前文件系统，不只读取 Git 提交；未提交或未跟踪文件即使没有进入发布提交，也可能影响 website/admin/mind-map 构建产物，导致镜像标签写着某个 Git SHA，实际内容却不完全对应这个提交。
+这个警告不能默认忽略。Docker 构建上下文读取的是当前文件系统，不只读取 Git 提交；未提交或未跟踪文件即使没有进入发布提交，也可能影响 website/admin 构建产物，导致镜像标签写着某个 Git SHA，实际内容却不完全对应这个提交。
 
 推荐做法：
 

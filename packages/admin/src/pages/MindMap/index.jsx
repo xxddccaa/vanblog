@@ -11,12 +11,13 @@ import {
 } from '@ant-design/icons';
 import { history } from '@umijs/max';
 import moment from 'moment';
-import { 
+import {
   getMindMaps,
   createMindMap,
   deleteMindMap,
   searchMindMap,
 } from '@/services/van-blog/api';
+import { createDefaultMindElixirData, serializeMindMapContent } from './mindElixirData';
 import './index.less';
 
 export default function MindMap() {
@@ -52,40 +53,27 @@ export default function MindMap() {
     loadMindMaps();
   }, []);
 
-  // 创建新思维导图
   const handleCreate = async () => {
-    if (!newMindMapTitle.trim()) {
+    const trimmedTitle = newMindMapTitle.trim();
+    const trimmedDesc = newMindMapDesc.trim();
+    if (!trimmedTitle) {
       message.error('请输入思维导图标题');
       return;
     }
 
     try {
+      const initialContent = serializeMindMapContent(createDefaultMindElixirData(trimmedTitle));
       const { data } = await createMindMap({
-        title: newMindMapTitle,
-        description: newMindMapDesc,
-        content: JSON.stringify({
-          root: {
-            data: {
-              text: '根节点'
-            },
-            children: []
-          },
-          theme: {
-            template: 'avocado',
-            config: {}
-          },
-          layout: 'logicalStructure',
-          config: {},
-          view: null
-        }),
+        title: trimmedTitle,
+        description: trimmedDesc,
+        content: initialContent,
       });
-      
+
       message.success('创建成功');
       setShowCreateModal(false);
       setNewMindMapTitle('');
       setNewMindMapDesc('');
-      
-      // 跳转到编辑页面
+
       history.push(`/mindmap/editor?id=${data._id}`);
     } catch (error) {
       message.error('创建失败');

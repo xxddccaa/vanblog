@@ -14,9 +14,6 @@ packages/*/dist
 packages/website/.next
 packages/admin/src/.umi
 packages/admin/src/.umi-production
-mind-map/*/node_modules
-mind-map/*/dist
-mind-map/dist
 .playwright-mcp
 .serena
 output

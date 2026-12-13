@@ -54,19 +54,12 @@ async function createTempMindMap(token) {
       title: `[current-stack-mindmap] ${stamp}`,
       description: 'mindmap smoke',
       content: JSON.stringify({
-        root: {
-          data: {
-            text: '根节点',
-          },
+        nodeData: {
+          id: 'smoke-root',
+          topic: 'Smoke Root',
           children: [],
         },
-        theme: {
-          template: 'avocado',
-          config: {},
-        },
-        layout: 'logicalStructure',
-        config: {},
-        view: null,
+        direction: 2,
       }),
     }),
   });
@@ -831,19 +824,6 @@ async function main() {
       }
     }
 
-    const staticMindMapShell = await fetch(`${baseUrl}/admin/mindmap/index.html`).then((response) =>
-      response.text(),
-    );
-    assert.ok(
-      staticMindMapShell.includes('window.externalPublicPath'),
-      'mindmap shell is missing static editor bootstrap code',
-    );
-    assert.equal(
-      staticMindMapShell.includes('/admin/umi.'),
-      false,
-      'mindmap shell still falls back to admin SPA index.html',
-    );
-
     let tempMindMapId;
     try {
       tempMindMapId = await createTempMindMap(token);
@@ -858,13 +838,13 @@ async function main() {
         'mindmap editor still failed to load a valid record',
       );
 
-      const mindMapFrame = page.locator('iframe[src*="/admin/mindmap/index.html"]').first();
-      await mindMapFrame.waitFor({ state: 'visible', timeout: 15000 });
-      const frameSrc = await mindMapFrame.getAttribute('src');
-      assert.ok(
-        frameSrc?.includes('/admin/mindmap/index.html'),
-        `unexpected mindmap iframe src: ${frameSrc}`,
-      );
+      const legacyFrameCount = await page.locator('iframe[src*="/admin/mindmap/index.html"]').count();
+      assert.equal(legacyFrameCount, 0, 'legacy mindmap iframe should no longer exist');
+
+      const mindMapCanvas = page.locator('[data-testid="mindmap-canvas-host"] .map-container').first();
+      await mindMapCanvas.waitFor({ state: 'visible', timeout: 15000 });
+      const rootTopic = page.locator('[data-testid="mindmap-canvas-host"] .me-root .me-tpc').first();
+      await rootTopic.waitFor({ state: 'visible', timeout: 15000 });
     } finally {
       await deleteTempMindMap(token, tempMindMapId);
     }
