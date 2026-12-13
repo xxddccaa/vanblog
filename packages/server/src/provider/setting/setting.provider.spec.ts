@@ -134,6 +134,7 @@ describe('SettingProvider adminTheme', () => {
         elevation: 'bordered' as const,
         density: 'compact' as const,
         typography: 'mono-accent' as const,
+        shellLayout: 'classic' as const,
       },
       editor: {
         previewMode: 'writing-paper' as const,

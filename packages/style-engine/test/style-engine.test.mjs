@@ -260,7 +260,7 @@ test('auditPaletteContrast enforces exact WCAG AA thresholds without rounding bo
   assert.equal(audit.pass, false);
 });
 
-test('all 12 built-in admin palettes and 6 admin presets pass WCAG contrast and strict validation', () => {
+test('all 20 built-in admin palettes and 10 admin presets pass WCAG contrast and strict validation', () => {
   const {
     ADMIN_LIGHT_PALETTES,
     ADMIN_DARK_PALETTES,
@@ -274,12 +274,13 @@ test('all 12 built-in admin palettes and 6 admin presets pass WCAG contrast and 
     validateAdminStyleConfigStrict,
   } = esmEngine;
 
-  assert.equal(ADMIN_LIGHT_PALETTES.length, 6);
-  assert.equal(ADMIN_DARK_PALETTES.length, 6);
-  assert.equal(BUILT_IN_ADMIN_PALETTES.length, 12);
-  assert.equal(ADMIN_STYLE_PRESETS.length, 6);
+  assert.equal(ADMIN_LIGHT_PALETTES.length, 10);
+  assert.equal(ADMIN_DARK_PALETTES.length, 10);
+  assert.equal(BUILT_IN_ADMIN_PALETTES.length, 20);
+  assert.equal(ADMIN_STYLE_PRESETS.length, 10);
   assert.equal(ADMIN_CODE_THEMES.length, 4);
   assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.presetId, 'macos-studio');
+  assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.chrome.shellLayout, 'floating');
   assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.editor.previewMode, 'follow-admin');
   assert.equal(cjsEngine.DEFAULT_ADMIN_STYLE_CONFIG.presetId, 'macos-studio');
 
@@ -564,4 +565,92 @@ test('enforces strict WCAG AA checks on muted/accent pairs, strict enum typing, 
   });
   assert.equal(importedWithOverrides.presetId, 'custom');
   assert.equal(importedWithOverrides.lightPrimaryColor, '#ff0000');
+});
+
+test('normalizes chrome.shellLayout, keeps legacy configs valid, and rejects invalid shell values', () => {
+  const {
+    ADMIN_STYLE_PRESETS,
+    DEFAULT_ADMIN_STYLE_CONFIG,
+    compileAdminStyleConfig,
+    normalizeAdminStyleConfig,
+    validateAdminStyleConfigStrict,
+  } = esmEngine;
+
+  // Every preset declares a shell layout and preserves it through normalization.
+  for (const preset of ADMIN_STYLE_PRESETS) {
+    assert.ok(
+      preset.config.chrome.shellLayout === 'classic' ||
+        preset.config.chrome.shellLayout === 'floating',
+      `Preset ${preset.id} is missing a valid chrome.shellLayout`,
+    );
+    const normalized = normalizeAdminStyleConfig(preset.config);
+    assert.equal(normalized.presetId, preset.id);
+    assert.equal(normalized.chrome.shellLayout, preset.config.chrome.shellLayout);
+  }
+
+  // Legacy exports omit shellLayout: normalization inherits the preset default, strict validation passes.
+  const { shellLayout: _droppedShell, ...legacyChrome } = DEFAULT_ADMIN_STYLE_CONFIG.chrome;
+  assert.equal(_droppedShell, 'floating');
+  const legacyConfig = {
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    chrome: legacyChrome,
+  };
+  const legacyStrict = validateAdminStyleConfigStrict(legacyConfig);
+  assert.equal(
+    legacyStrict.valid,
+    true,
+    `Legacy config without shellLayout should stay valid: ${
+      !legacyStrict.valid ? legacyStrict.errors.join('; ') : ''
+    }`,
+  );
+  assert.equal(normalizeAdminStyleConfig(legacyConfig).chrome.shellLayout, 'floating');
+
+  // An explicitly invalid shell layout is rejected strictly and falls back during normalization.
+  const invalidShell = {
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    chrome: { ...DEFAULT_ADMIN_STYLE_CONFIG.chrome, shellLayout: 'spaceship' },
+  };
+  const invalidStrict = validateAdminStyleConfigStrict(invalidShell);
+  assert.equal(invalidStrict.valid, false);
+  assert.ok(invalidStrict.errors.some((err) => err.includes('chrome.shellLayout')));
+  assert.equal(normalizeAdminStyleConfig(invalidShell).chrome.shellLayout, 'floating');
+
+  // Switching shell layout away from the preset is treated as a deviation.
+  const floatingToClassic = normalizeAdminStyleConfig({
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    chrome: { ...DEFAULT_ADMIN_STYLE_CONFIG.chrome, shellLayout: 'classic' },
+  });
+  assert.equal(floatingToClassic.presetId, 'custom');
+  assert.equal(floatingToClassic.chrome.shellLayout, 'classic');
+});
+
+test('compiles brutal elevation and floating shell into chrome vars and root data attributes', () => {
+  const {
+    DEFAULT_ADMIN_STYLE_CONFIG,
+    compileAdminStyleConfig,
+    validateAdminStyleConfigStrict,
+  } = esmEngine;
+
+  const brutalConfig = {
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    presetId: 'custom',
+    chrome: {
+      ...DEFAULT_ADMIN_STYLE_CONFIG.chrome,
+      elevation: 'brutal',
+      shellLayout: 'classic',
+    },
+  };
+  assert.equal(validateAdminStyleConfigStrict(brutalConfig).valid, true);
+
+  const brutalCompiled = compileAdminStyleConfig(brutalConfig);
+  assert.equal(brutalCompiled.rootDataAttributes['data-admin-elevation'], 'brutal');
+  assert.equal(brutalCompiled.rootDataAttributes['data-admin-shell'], 'classic');
+  assert.equal(brutalCompiled.chromeVars['--admin-card-border-width'], '2px');
+  assert.equal(brutalCompiled.chromeVars['--admin-shell-canvas-radius'], '0px');
+  assert.match(brutalCompiled.lightVars['--admin-card-shadow'], /^3px 3px 0 /);
+
+  const floatingCompiled = compileAdminStyleConfig(DEFAULT_ADMIN_STYLE_CONFIG);
+  assert.equal(floatingCompiled.rootDataAttributes['data-admin-shell'], 'floating');
+  assert.equal(floatingCompiled.chromeVars['--admin-card-border-width'], '1px');
+  assert.equal(floatingCompiled.chromeVars['--admin-shell-canvas-radius'], '16px');
 });

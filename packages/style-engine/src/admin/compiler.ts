@@ -321,6 +321,13 @@ const ELEVATION_SHADOWS: Record<
     darkElevated: '0 18px 44px rgba(0, 0, 0, 0.48)',
     siderBackdrop: 'blur(14px) saturate(160%)',
   },
+  brutal: {
+    lightCard: '3px 3px 0 rgba(15, 23, 42, 0.82)',
+    darkCard: '3px 3px 0 rgba(255, 255, 255, 0.52)',
+    lightElevated: '4px 4px 0 rgba(15, 23, 42, 0.9)',
+    darkElevated: '4px 4px 0 rgba(255, 255, 255, 0.6)',
+    siderBackdrop: 'none',
+  },
 };
 
 function buildChromeVars(config: AdminStyleConfigV1): Record<string, string> {
@@ -340,6 +347,8 @@ function buildChromeVars(config: AdminStyleConfigV1): Record<string, string> {
     '--admin-font-mono': typo.mono,
     '--admin-font-writing': typo.writing,
     '--admin-sider-backdrop': elevation.siderBackdrop,
+    '--admin-card-border-width': config.chrome.elevation === 'brutal' ? '2px' : '1px',
+    '--admin-shell-canvas-radius': config.chrome.shellLayout === 'floating' ? '16px' : '0px',
     '--admin-editor-max-width': `${config.editor.maxWidthCh}ch`,
   };
 }
@@ -604,6 +613,7 @@ export function compileAdminStyleConfig(input?: unknown): CompiledAdminStyleBund
     'data-admin-elevation': config.chrome.elevation,
     'data-admin-density': config.chrome.density,
     'data-admin-typography': config.chrome.typography,
+    'data-admin-shell': config.chrome.shellLayout,
     'data-admin-preview-mode': config.editor.previewMode,
     'data-admin-code-theme': config.editor.codeTheme,
   };

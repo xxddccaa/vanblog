@@ -22,10 +22,11 @@ afterEach(() => {
 });
 
 describe('AdminStyleWorkbench', () => {
-  it('renders all 6 presets and emits updated config on click', () => {
+  it('renders every preset card and emits updated config on click', () => {
     const onChange = vi.fn();
     render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
 
+    expect(ADMIN_STYLE_PRESETS).toHaveLength(10);
     ADMIN_STYLE_PRESETS.forEach((preset) => {
       expect(screen.getByTestId(`admin-preset-card-${preset.id}`)).toBeTruthy();
     });
@@ -37,7 +38,31 @@ describe('AdminStyleWorkbench', () => {
     expect(nextConfig.presetId).toBe('linear-graphite');
     expect(nextConfig.chrome.elevation).toBe('bordered');
     expect(nextConfig.chrome.density).toBe('compact');
+    expect(nextConfig.chrome.shellLayout).toBe('classic');
     expect(nextConfig.editor.codeTheme).toBe('github-clean');
+  });
+
+  it('switches shell layout and brutal elevation through the chrome tab', () => {
+    const onChange = vi.fn();
+    render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('tab', { name: '材质与密度' }));
+
+    expect(screen.getByTestId('admin-chrome-elevation-brutal')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('admin-chrome-shell-classic'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].chrome.shellLayout).toBe('classic');
+
+    onChange.mockClear();
+    fireEvent.click(screen.getByTestId('admin-chrome-shell-floating'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].chrome.shellLayout).toBe('floating');
+
+    onChange.mockClear();
+    fireEvent.click(screen.getByTestId('admin-chrome-elevation-brutal'));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].chrome.elevation).toBe('brutal');
   });
 
   it('rejects invalid JSON payloads and accepts valid JSON config import', () => {

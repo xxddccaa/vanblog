@@ -18,6 +18,7 @@ import {
   ADMIN_CHROME_DENSITY_OPTIONS,
   ADMIN_CHROME_ELEVATION_OPTIONS,
   ADMIN_CHROME_RADIUS_OPTIONS,
+  ADMIN_CHROME_SHELL_LAYOUT_OPTIONS,
   ADMIN_CHROME_TYPOGRAPHY_OPTIONS,
   ADMIN_CODE_THEME_OPTIONS,
   ADMIN_DARK_PALETTES,
@@ -429,6 +430,25 @@ export default function AdminStyleWorkbench(props: {
       label: '材质与密度',
       children: (
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
+          <div>
+            <Text strong style={{ display: 'block', marginBottom: 8 }}>
+              布局壳层形态
+            </Text>
+            <Row gutter={[10, 10]}>
+              {ADMIN_CHROME_SHELL_LAYOUT_OPTIONS.map((opt) => (
+                <Col xs={24} sm={12} key={opt.id}>
+                  <SelectionTile
+                    testId={`admin-chrome-shell-${opt.id}`}
+                    selected={config.chrome.shellLayout === opt.id}
+                    onClick={() => handleChromeChange('shellLayout', opt.id)}
+                    title={opt.label}
+                    description={opt.description}
+                  />
+                </Col>
+              ))}
+            </Row>
+          </div>
+
           <div>
             <Text strong style={{ display: 'block', marginBottom: 8 }}>
               圆角气质

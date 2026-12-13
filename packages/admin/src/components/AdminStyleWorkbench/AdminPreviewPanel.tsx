@@ -88,8 +88,12 @@ export default function AdminPreviewPanel(props: {
 
   const radiusMd = antd.borderRadius;
   const radiusSm = antd.borderRadiusSM;
-  const cardShadow =
-    config.chrome.elevation === 'elevated'
+  const isFloatingShell = config.chrome.shellLayout === 'floating';
+  const isBrutalElevation = config.chrome.elevation === 'brutal';
+  const cardBorderWidth = isBrutalElevation ? 2 : 1;
+  const cardShadow = isBrutalElevation
+    ? `3px 3px 0 ${tokens.borderStrong}`
+    : config.chrome.elevation === 'elevated'
       ? previewMode === 'dark'
         ? '0 4px 14px rgba(0, 0, 0, 0.32)'
         : '0 4px 12px rgba(15, 23, 42, 0.06)'
@@ -152,6 +156,8 @@ export default function AdminPreviewPanel(props: {
       <div
         data-testid="admin-style-workbench-preview"
         data-preview-mode={previewMode}
+        data-admin-shell-layout={config.chrome.shellLayout}
+        data-admin-elevation={config.chrome.elevation}
         style={{
           display: 'grid',
           gridTemplateColumns: '98px minmax(0, 1fr)',
@@ -167,8 +173,8 @@ export default function AdminPreviewPanel(props: {
         {/* Mini sidebar */}
         <div
           style={{
-            backgroundColor: tokens.sider,
-            borderRight: `1px solid ${tokens.border}`,
+            backgroundColor: isFloatingShell ? 'transparent' : tokens.sider,
+            borderRight: isFloatingShell ? 'none' : `1px solid ${tokens.border}`,
             padding: '12px 8px',
             display: 'flex',
             flexDirection: 'column',
@@ -208,12 +214,27 @@ export default function AdminPreviewPanel(props: {
         </div>
 
         {/* Mini workspace + split markdown preview */}
-        <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div
+          data-testid="admin-style-preview-canvas"
+          style={{
+            margin: isFloatingShell ? '10px 10px 10px 0' : 0,
+            padding: 10,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            backgroundColor: isFloatingShell ? tokens.surface : 'transparent',
+            border: isFloatingShell
+              ? `${cardBorderWidth}px solid ${tokens.border}`
+              : 'none',
+            borderRadius: isFloatingShell ? antd.borderRadiusLG : 0,
+            boxShadow: isFloatingShell ? cardShadow : undefined,
+          }}
+        >
           {/* Mini top card */}
           <div
             style={{
               backgroundColor: tokens.surface,
-              border: `1px solid ${tokens.border}`,
+              border: `${cardBorderWidth}px solid ${tokens.border}`,
               borderRadius: radiusMd,
               padding: 10,
               boxShadow: cardShadow,
@@ -281,7 +302,7 @@ export default function AdminPreviewPanel(props: {
             data-testid="admin-style-editor-preview-box"
             style={{
               backgroundColor: tokens.surface,
-              border: `1px solid ${tokens.border}`,
+              border: `${cardBorderWidth}px solid ${tokens.border}`,
               borderRadius: radiusMd,
               overflow: 'hidden',
               boxShadow: cardShadow,

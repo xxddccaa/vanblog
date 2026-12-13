@@ -12,7 +12,12 @@ import {
   TrophyOutlined,
   UserOutlined,
   EditOutlined,
+  PlusOutlined,
+  FolderOpenOutlined,
+  ThunderboltOutlined,
+  ApartmentOutlined,
 } from '@ant-design/icons';
+import { history } from '@umijs/max';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import RecentComments from '../RecentComments';
 import style from '../index.less';
@@ -227,6 +232,37 @@ const OverView = ({ compact = false }) => {
     },
   ];
 
+  const quickActions = [
+    {
+      key: 'article',
+      label: '写新文章',
+      hint: '开始一篇新文章',
+      icon: <PlusOutlined />,
+      path: '/article',
+    },
+    {
+      key: 'draft',
+      label: '草稿箱',
+      hint: '继续未完成草稿',
+      icon: <FolderOpenOutlined />,
+      path: '/draft',
+    },
+    {
+      key: 'moment',
+      label: '发一条动态',
+      hint: '记录此刻想法',
+      icon: <ThunderboltOutlined />,
+      path: '/moment',
+    },
+    {
+      key: 'mindmap',
+      label: '思维导图',
+      hint: '梳理文章结构',
+      icon: <ApartmentOutlined />,
+      path: '/mindmap',
+    },
+  ];
+
   const renderEmptyChart = (description, compactHeight = false) => (
     <div className={`${style['chart-empty']} ${compactHeight ? style['compact-empty'] : ''}`}>
       <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={description} />
@@ -311,6 +347,33 @@ const OverView = ({ compact = false }) => {
     <div className={style['welcome-tab-panel']}>
       <Spin spinning={loading}>
         <div className={style['section-stack']}>
+          <section>
+            <div className={style['bento-quick-header']}>
+              <span className={style['bento-quick-title']}>Bento 创作快捷台</span>
+              <span className={style['live-status']} data-testid="welcome-live-pulse">
+                <span className={style['live-pulse-dot']} aria-hidden="true" />
+                实时数据同步中
+              </span>
+            </div>
+            <div className={style['bento-quick-actions']} data-testid="welcome-bento-quick-actions">
+              {quickActions.map((action) => (
+                <button
+                  key={action.key}
+                  type="button"
+                  className={style['bento-quick-action']}
+                  data-testid={`welcome-quick-action-${action.key}`}
+                  onClick={() => history.push(action.path)}
+                >
+                  <span className={style['bento-quick-action-icon']} aria-hidden="true">
+                    {action.icon}
+                  </span>
+                  <span className={style['bento-quick-action-label']}>{action.label}</span>
+                  <span className={style['bento-quick-action-hint']}>{action.hint}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
           <section className={style['kpi-grid']}>
             {kpiItems.map((item) => (
               <div key={item.label} className={style['stat-card']}>

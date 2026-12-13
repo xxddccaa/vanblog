@@ -3,6 +3,7 @@ import type {
   AdminChromeDensity,
   AdminChromeElevation,
   AdminChromeRadius,
+  AdminChromeShellLayout,
   AdminChromeTypography,
   AdminCodeThemeId,
   AdminEditorPreviewMode,
@@ -22,10 +23,25 @@ export const ADMIN_CHROME_RADIUS_OPTIONS: readonly AdminOptionMetadata<AdminChro
   { id: 'soft', label: '柔和温润', description: '12px/16px 柔和圆角，视觉包裹感更强。' },
 ];
 
+export const ADMIN_CHROME_SHELL_LAYOUT_OPTIONS: readonly AdminOptionMetadata<AdminChromeShellLayout>[] =
+  [
+    {
+      id: 'classic',
+      label: '经典分栏',
+      description: '侧栏与内容区共用整块画布，仅用 1px 分隔线划分边界。',
+    },
+    {
+      id: 'floating',
+      label: '悬浮画布',
+      description: '侧栏透明融入画布，主内容区成为独立的圆角悬浮卡片。',
+    },
+  ];
+
 export const ADMIN_CHROME_ELEVATION_OPTIONS: readonly AdminOptionMetadata<AdminChromeElevation>[] = [
   { id: 'bordered', label: '极简细边', description: '靠 1px 清晰边框区隔层级，接近 Linear 质感。' },
   { id: 'elevated', label: '轻浮卡片', description: '带柔和环境阴影的卡片层级，区块边界更立体。' },
   { id: 'translucent', label: '轻磨砂侧栏', description: '侧栏启用轻磨砂与通透细边，还原桌面 Studio 手感。' },
+  { id: 'brutal', label: '波普粗框', description: '2px 硬描边配 3px 硬偏移阴影，强对比波普海报质感。' },
 ];
 
 export const ADMIN_CHROME_DENSITY_OPTIONS: readonly AdminOptionMetadata<AdminChromeDensity>[] = [
@@ -112,6 +128,7 @@ export const DEFAULT_ADMIN_STYLE_CONFIG: AdminStyleConfigV1 = createPresetConfig
     elevation: 'translucent',
     density: 'comfortable',
     typography: 'sans-studio',
+    shellLayout: 'floating',
   },
   editor: {
     previewMode: 'follow-admin',
@@ -140,6 +157,7 @@ export const ADMIN_STYLE_PRESETS: readonly AdminStylePresetDefinition[] = [
         elevation: 'bordered',
         density: 'compact',
         typography: 'mono-accent',
+        shellLayout: 'classic',
       },
       editor: {
         previewMode: 'follow-admin',
@@ -161,6 +179,7 @@ export const ADMIN_STYLE_PRESETS: readonly AdminStylePresetDefinition[] = [
         elevation: 'elevated',
         density: 'relaxed',
         typography: 'editorial-writing',
+        shellLayout: 'floating',
       },
       editor: {
         previewMode: 'writing-paper',
@@ -182,6 +201,7 @@ export const ADMIN_STYLE_PRESETS: readonly AdminStylePresetDefinition[] = [
         elevation: 'elevated',
         density: 'comfortable',
         typography: 'sans-studio',
+        shellLayout: 'floating',
       },
       editor: {
         previewMode: 'follow-admin',
@@ -203,6 +223,7 @@ export const ADMIN_STYLE_PRESETS: readonly AdminStylePresetDefinition[] = [
         elevation: 'translucent',
         density: 'comfortable',
         typography: 'editorial-writing',
+        shellLayout: 'floating',
       },
       editor: {
         previewMode: 'writing-paper',
@@ -224,11 +245,100 @@ export const ADMIN_STYLE_PRESETS: readonly AdminStylePresetDefinition[] = [
         elevation: 'bordered',
         density: 'comfortable',
         typography: 'mono-accent',
+        shellLayout: 'classic',
       },
       editor: {
         previewMode: 'follow-admin',
         codeTheme: 'github-clean',
         maxWidthCh: 76,
+      },
+    }),
+  },
+  {
+    id: 'pop-bento',
+    label: 'Pop Bento 糖果活力',
+    description: '柔和圆角糖果色块与紫罗兰强调，悬浮画布让总览像一块活泼的便利贴墙。',
+    config: createPresetConfig({
+      presetId: 'pop-bento',
+      lightPaletteId: 'pop-bento-light',
+      darkPaletteId: 'pop-bento-dark',
+      chrome: {
+        radius: 'soft',
+        elevation: 'elevated',
+        density: 'comfortable',
+        typography: 'sans-studio',
+        shellLayout: 'floating',
+      },
+      editor: {
+        previewMode: 'follow-admin',
+        codeTheme: 'one-dark-pro',
+        maxWidthCh: 74,
+      },
+    }),
+  },
+  {
+    id: 'neo-brutal',
+    label: 'Neo Brutal 波普硬描边',
+    description: '2px 纯黑硬描边与 3px 硬偏移阴影，经典分栏下呈现海报级的强对比。',
+    config: createPresetConfig({
+      presetId: 'neo-brutal',
+      lightPaletteId: 'neo-brutal-light',
+      darkPaletteId: 'neo-brutal-dark',
+      chrome: {
+        radius: 'sharp',
+        elevation: 'brutal',
+        density: 'comfortable',
+        typography: 'mono-accent',
+        shellLayout: 'classic',
+      },
+      editor: {
+        previewMode: 'follow-admin',
+        codeTheme: 'github-clean',
+        maxWidthCh: 76,
+      },
+    }),
+  },
+  {
+    id: 'aurora-glass',
+    label: 'Aurora Glass 极光玻璃',
+    description: '柔和磨砂侧栏与半透明表面配薄荷极光，悬浮画布下层次通透。',
+    config: createPresetConfig({
+      presetId: 'aurora-glass',
+      lightPaletteId: 'aurora-glass-light',
+      darkPaletteId: 'aurora-glass-dark',
+      chrome: {
+        radius: 'soft',
+        elevation: 'translucent',
+        density: 'comfortable',
+        typography: 'sans-studio',
+        shellLayout: 'floating',
+      },
+      editor: {
+        previewMode: 'follow-admin',
+        codeTheme: 'nord-frost',
+        maxWidthCh: 74,
+      },
+    }),
+  },
+  {
+    id: 'acid-terminal',
+    label: 'Acid Terminal 酸绿终端',
+    description: '等宽技术字体与极简细边配酸绿强调，经典分栏下像一台干净的终端。',
+    config: createPresetConfig({
+      presetId: 'acid-terminal',
+      lightPaletteId: 'acid-terminal-light',
+      darkPaletteId: 'acid-terminal-dark',
+      chrome: {
+        radius: 'sharp',
+        elevation: 'bordered',
+        density: 'compact',
+        typography: 'mono-accent',
+        shellLayout: 'classic',
+      },
+      editor: {
+        previewMode: 'follow-admin',
+        codeTheme: 'one-dark-pro',
+        maxWidthCh: 78,
       },
     }),
   },

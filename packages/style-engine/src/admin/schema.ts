@@ -4,6 +4,7 @@ import {
   ADMIN_CHROME_DENSITY_OPTIONS,
   ADMIN_CHROME_ELEVATION_OPTIONS,
   ADMIN_CHROME_RADIUS_OPTIONS,
+  ADMIN_CHROME_SHELL_LAYOUT_OPTIONS,
   ADMIN_CHROME_TYPOGRAPHY_OPTIONS,
   ADMIN_CODE_THEME_OPTIONS,
   ADMIN_EDITOR_PREVIEW_OPTIONS,
@@ -14,6 +15,7 @@ import type {
   AdminChromeDensity,
   AdminChromeElevation,
   AdminChromeRadius,
+  AdminChromeShellLayout,
   AdminChromeTypography,
   AdminCodeThemeId,
   AdminCustomPaletteOverrides,
@@ -26,6 +28,7 @@ import type {
 
 const RADIUS_SET = new Set<string>(ADMIN_CHROME_RADIUS_OPTIONS.map((item) => item.id));
 const ELEVATION_SET = new Set<string>(ADMIN_CHROME_ELEVATION_OPTIONS.map((item) => item.id));
+const SHELL_LAYOUT_SET = new Set<string>(ADMIN_CHROME_SHELL_LAYOUT_OPTIONS.map((item) => item.id));
 const DENSITY_SET = new Set<string>(ADMIN_CHROME_DENSITY_OPTIONS.map((item) => item.id));
 const TYPOGRAPHY_SET = new Set<string>(ADMIN_CHROME_TYPOGRAPHY_OPTIONS.map((item) => item.id));
 const PREVIEW_MODE_SET = new Set<string>(ADMIN_EDITOR_PREVIEW_OPTIONS.map((item) => item.id));
@@ -269,6 +272,11 @@ export function normalizeAdminStyleConfig(input?: unknown): AdminStyleConfigV1 {
       typeof rawChrome.typography === 'string' && TYPOGRAPHY_SET.has(rawChrome.typography)
         ? (rawChrome.typography as AdminChromeTypography)
         : base.chrome.typography,
+    // Legacy exports predate this field, so an omitted value inherits the preset default.
+    shellLayout:
+      typeof rawChrome.shellLayout === 'string' && SHELL_LAYOUT_SET.has(rawChrome.shellLayout)
+        ? (rawChrome.shellLayout as AdminChromeShellLayout)
+        : base.chrome.shellLayout,
   };
 
   const rawEditor = isPlainRecord(input.editor) ? input.editor : {};
@@ -293,7 +301,8 @@ export function normalizeAdminStyleConfig(input?: unknown): AdminStyleConfigV1 {
     chrome.radius !== base.chrome.radius ||
     chrome.elevation !== base.chrome.elevation ||
     chrome.density !== base.chrome.density ||
-    chrome.typography !== base.chrome.typography;
+    chrome.typography !== base.chrome.typography ||
+    chrome.shellLayout !== base.chrome.shellLayout;
 
   const presetId: AdminStyleConfigV1['presetId'] = deviatesFromPreset
     ? 'custom'
@@ -387,7 +396,7 @@ export function validateAdminStyleConfigStrict(input: unknown): AdminStrictValid
       typeof input.chrome.elevation !== 'string' ||
       !ELEVATION_SET.has(input.chrome.elevation)
     ) {
-      errors.push('chrome.elevation: must be "bordered", "elevated", or "translucent"');
+      errors.push('chrome.elevation: must be "bordered", "elevated", "translucent", or "brutal"');
     }
     if (typeof input.chrome.density !== 'string' || !DENSITY_SET.has(input.chrome.density)) {
       errors.push('chrome.density: must be "compact", "comfortable", or "relaxed"');
@@ -397,6 +406,14 @@ export function validateAdminStyleConfigStrict(input: unknown): AdminStrictValid
       !TYPOGRAPHY_SET.has(input.chrome.typography)
     ) {
       errors.push('chrome.typography: must be "sans-studio", "mono-accent", or "editorial-writing"');
+    }
+    // Legacy exports omit shellLayout entirely; only an explicitly supplied invalid value is rejected.
+    if (
+      input.chrome.shellLayout !== undefined &&
+      (typeof input.chrome.shellLayout !== 'string' ||
+        !SHELL_LAYOUT_SET.has(input.chrome.shellLayout))
+    ) {
+      errors.push('chrome.shellLayout: must be "classic" or "floating"');
     }
   }
 

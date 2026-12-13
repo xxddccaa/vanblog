@@ -7,13 +7,19 @@ export type AdminStylePresetId =
   | 'nordic-mist'
   | 'botanical-sage'
   | 'high-contrast-mono'
+  | 'pop-bento'
+  | 'neo-brutal'
+  | 'aurora-glass'
+  | 'acid-terminal'
   | 'custom';
 
 export type BuiltInAdminStylePresetId = Exclude<AdminStylePresetId, 'custom'>;
 
 export type AdminChromeRadius = 'sharp' | 'balanced' | 'soft';
 
-export type AdminChromeElevation = 'bordered' | 'elevated' | 'translucent';
+export type AdminChromeShellLayout = 'classic' | 'floating';
+
+export type AdminChromeElevation = 'bordered' | 'elevated' | 'translucent' | 'brutal';
 
 export type AdminChromeDensity = 'compact' | 'comfortable' | 'relaxed';
 
@@ -62,6 +68,7 @@ export interface AdminChromeConfig {
   elevation: AdminChromeElevation;
   density: AdminChromeDensity;
   typography: AdminChromeTypography;
+  shellLayout: AdminChromeShellLayout;
 }
 
 export interface AdminEditorStyleConfig {

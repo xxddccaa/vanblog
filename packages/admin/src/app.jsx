@@ -28,6 +28,7 @@ import {
   PictureOutlined,
   ToolOutlined,
   FolderOutlined,
+  SearchOutlined,
 } from '@ant-design/icons';
 import { ConfigProvider, Menu, message, Modal, notification } from 'antd';
 import dayjs from 'dayjs';
@@ -376,6 +377,38 @@ const AdminSiderFooter = ({ collapsed, initialState, setInitialState }) => {
         items={footerItems}
         onClick={handleFooterClick}
       />
+    </div>
+  );
+};
+
+const AdminSiderCommandTrigger = ({ collapsed }) => {
+  const handleOpenPalette = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }),
+    );
+  }, []);
+
+  return (
+    <div className="admin-sider-command-wrap">
+      <button
+        type="button"
+        data-testid="admin-sider-command-trigger"
+        className="admin-sider-command-trigger"
+        aria-label="快速搜索"
+        title="快速搜索（⌘K）"
+        onClick={handleOpenPalette}
+      >
+        <SearchOutlined className="admin-sider-command-icon" />
+        {!collapsed ? (
+          <>
+            <span className="admin-sider-command-label">快速搜索</span>
+            <span className="admin-sider-command-kbd">⌘K</span>
+          </>
+        ) : null}
+      </button>
     </div>
   );
 };
@@ -742,6 +775,9 @@ export const layout = ({ initialState, setInitialState }) => {
       );
     },
     rightContentRender: false,
+    menuExtraRender: (props) => (
+      <AdminSiderCommandTrigger collapsed={Boolean(props?.collapsed)} />
+    ),
     menuFooterRender: (props) => (
       <AdminSiderFooter
         collapsed={Boolean(props?.collapsed)}

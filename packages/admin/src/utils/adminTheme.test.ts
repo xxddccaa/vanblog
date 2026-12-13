@@ -79,12 +79,27 @@ describe('adminTheme AntD v5 engine integration', () => {
     expect(root.getAttribute('data-admin-density')).toBe('relaxed');
     expect(root.getAttribute('data-admin-preview-mode')).toBe('writing-paper');
     expect(root.getAttribute('data-admin-code-theme')).toBe('warm-ink');
+    expect(root.getAttribute('data-admin-shell')).toBe('floating');
     expect(root.style.getPropertyValue('--admin-primary')).toBe('#e09f5a');
     expect(root.style.getPropertyValue('--admin-canvas-bg')).toBe('#151310');
     expect(root.style.getPropertyValue('--admin-radius-lg')).toBe('16px');
+    expect(root.style.getPropertyValue('--admin-card-border-width')).toBe('1px');
+    expect(root.style.getPropertyValue('--admin-shell-canvas-radius')).toBe('16px');
     expect(window.localStorage.getItem(ADMIN_THEME_STORAGE_KEY)).toBeNull();
 
     const meta = document.head.querySelector('meta[name="theme-color"]');
     expect(meta?.getAttribute('content')).toBe('#e09f5a');
+  });
+
+  it('writes brutal border width and classic shell radius for the neo-brutal preset', () => {
+    const neoBrutal = ADMIN_STYLE_PRESETS.find((item) => item.id === 'neo-brutal')!;
+    applyAdminTheme('light', neoBrutal.config, { persist: false });
+
+    const root = document.documentElement;
+    expect(root.getAttribute('data-admin-preset')).toBe('neo-brutal');
+    expect(root.getAttribute('data-admin-shell')).toBe('classic');
+    expect(root.getAttribute('data-admin-elevation')).toBe('brutal');
+    expect(root.style.getPropertyValue('--admin-card-border-width')).toBe('2px');
+    expect(root.style.getPropertyValue('--admin-shell-canvas-radius')).toBe('0px');
   });
 });
