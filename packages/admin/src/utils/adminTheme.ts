@@ -14,6 +14,7 @@ export interface AdminThemeSyncMeta {
   runtimeVersion: number;
   persistedVersion: number;
   savedBaselineUpdated?: boolean;
+  instanceId?: number;
 }
 
 export const ADMIN_THEME_STORAGE_KEY = 'vanblog.admin.theme.config';

@@ -449,4 +449,44 @@ describe('Cross-entry AdminTheme write coordination (R3-A1, R3-A2, R3-A3)', () =
     expect(sharedState.adminThemeSavedConfig.presetId).toBe('linear-graphite');
     expect(readStoredAdminThemeConfig().presetId).toBe('linear-graphite');
   });
+
+  it('updates a newly mounted workbench instance baseline when a previous instance save commits (R5-A1)', async () => {
+    const view1 = render(<AdminStyleTab />);
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    });
+
+    fireEvent.click(screen.getByTestId('admin-preset-card-warm-paper'));
+    fireEvent.click(screen.getByTestId('admin-style-save-btn'));
+    expect(mockServer.putCalls).toHaveLength(1);
+
+    // Unmount instance #1 before its PUT resolves and mount fresh instance #2 whose GET sees pre-commit macos-studio.
+    view1.unmount();
+
+    render(<AdminStyleTab />);
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    });
+
+    // Previous instance's Warm Paper save completes 200 -> instance #2 must receive the updated saved baseline.
+    await act(async () => {
+      mockServer.persistedConfig = mockServer.putCalls[0].payload;
+      mockServer.putCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockServer.putCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect((screen.getByTestId('admin-style-revert-btn') as HTMLButtonElement).disabled).toBe(false);
+
+    // Picking Linear Graphite and clicking Revert in instance #2 must revert to Warm Paper, never stale macos-studio.
+    fireEvent.click(screen.getByTestId('admin-preset-card-linear-graphite'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('linear-graphite');
+
+    fireEvent.click(screen.getByTestId('admin-style-revert-btn'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('warm-paper');
+    expect(readStoredAdminThemeConfig().presetId).toBe('warm-paper');
+  });
 });

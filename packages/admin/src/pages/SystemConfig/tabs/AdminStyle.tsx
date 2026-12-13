@@ -37,6 +37,8 @@ function ensureSuccessData<T>(
   return response.data as T;
 }
 
+let nextWorkbenchInstanceId = 0;
+
 export default function AdminStyleTab() {
   const { initialState, setInitialState } = useModel('@@initialState') || {};
   const [loading, setLoading] = useState(true);
@@ -52,6 +54,10 @@ export default function AdminStyleTab() {
   );
 
   const mountedRef = useRef(true);
+  const instanceIdRef = useRef(0);
+  if (instanceIdRef.current === 0) {
+    instanceIdRef.current = ++nextWorkbenchInstanceId;
+  }
   const ownerTokenRef = useRef(Symbol('admin-style-workbench'));
   const loadSeqRef = useRef(0);
   const writeSeqRef = useRef(0);
@@ -135,6 +141,7 @@ export default function AdminStyleTab() {
           : { adminThemeSavedConfig: state?.adminThemeSavedConfig ?? savedBaselineRef.current }),
         adminThemeSyncMeta: {
           source: 'workbench',
+          instanceId: instanceIdRef.current,
           persisted: options.persist,
           savedBaselineUpdated: options.persist,
           ...versions,
@@ -162,8 +169,10 @@ export default function AdminStyleTab() {
       : null;
     const savedCandidateSerialized = savedCandidate ? JSON.stringify(savedCandidate) : null;
 
+    const isFromThisInstance =
+      syncMeta?.source === 'workbench' && syncMeta.instanceId === instanceIdRef.current;
     const isSelfWorkbenchEvent =
-      syncMeta?.source === 'workbench' &&
+      isFromThisInstance &&
       syncMeta.runtimeVersion === lastWorkbenchRuntimeVersionRef.current &&
       externalSerialized === lastWorkbenchSyncedRef.current &&
       (!syncMeta.savedBaselineUpdated ||
@@ -173,7 +182,7 @@ export default function AdminStyleTab() {
       return;
     }
 
-    const externalMeta = syncMeta && syncMeta.source !== 'workbench' ? syncMeta : undefined;
+    const externalMeta = syncMeta && !isFromThisInstance ? syncMeta : undefined;
     const isExplicitBaselineOnly = Boolean(externalMeta?.savedBaselineUpdated && !externalMeta.persisted);
     const isExternalPreview = externalMeta
       ? !externalMeta.persisted && !externalMeta.savedBaselineUpdated
@@ -349,6 +358,7 @@ export default function AdminStyleTab() {
               adminThemeSavedConfig: persisted,
               adminThemeSyncMeta: {
                 source: 'workbench',
+                instanceId: instanceIdRef.current,
                 persisted: !hasNewerRuntime,
                 savedBaselineUpdated: true,
                 runtimeVersion,
@@ -376,6 +386,7 @@ export default function AdminStyleTab() {
               adminThemeSavedConfig: persisted,
               adminThemeSyncMeta: {
                 source: 'workbench',
+                instanceId: instanceIdRef.current,
                 persisted: false,
                 savedBaselineUpdated: true,
                 runtimeVersion,
