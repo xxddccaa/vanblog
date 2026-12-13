@@ -70,7 +70,7 @@ const AnimationEffects = ({ value = {}, onChange }) => {
   return (
     <div>
       {/* 鼠标拖动特效 */}
-      <Card title="🌟 鼠标拖动特效" style={{ marginBottom: 16 }}>
+      <Card title="鼠标拖动特效" style={{ marginBottom: 16 }}>
         <Row gutter={[16, 16]}>
           <Col span={24}>
             <Space align="center">
@@ -174,7 +174,7 @@ const AnimationEffects = ({ value = {}, onChange }) => {
       </Card>
 
       {/* 雪花动画 */}
-      <Card title="❄️ 雪花动画" style={{ marginBottom: 16 }}>
+      <Card title="雪花动画" style={{ marginBottom: 16 }}>
         <Row gutter={[16, 16]}>
           <Col span={24}>
             <Space align="center">
@@ -240,7 +240,7 @@ const AnimationEffects = ({ value = {}, onChange }) => {
       </Card>
 
       {/* 粒子连线动画 */}
-      <Card title="🔗 粒子连线动画" style={{ marginBottom: 16 }}>
+      <Card title="粒子连线动画" style={{ marginBottom: 16 }}>
         <Row gutter={[16, 16]}>
           <Col span={24}>
             <Space align="center">
@@ -313,7 +313,7 @@ const AnimationEffects = ({ value = {}, onChange }) => {
       </Card>
 
       {/* 心形点击爆炸动画 */}
-      <Card title="💖 心形点击爆炸" style={{ marginBottom: 16 }}>
+      <Card title="心形点击爆炸" style={{ marginBottom: 16 }}>
         <Row gutter={[16, 16]}>
           <Col span={24}>
             <Space align="center">

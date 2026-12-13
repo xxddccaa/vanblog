@@ -1,16 +1,17 @@
+import HelpTip from '@/components/HelpTip';
 import React, { useState, useEffect } from 'react';
-import { 
-  Card, 
-  Form, 
-  Switch, 
-  TimePicker, 
-  InputNumber, 
-  Button, 
-  message, 
-  Spin, 
-  List, 
-  Typography, 
-  Space, 
+import {
+  Card,
+  Form,
+  Switch,
+  TimePicker,
+  InputNumber,
+  Button,
+  message,
+  Spin,
+  List,
+  Typography,
+  Space,
   Divider,
   Alert,
   Tooltip,
@@ -18,22 +19,18 @@ import {
   Modal,
   Row,
   Col,
-  Input
+  Input,
 } from 'antd';
-import { 
-  ClockCircleOutlined, 
-  PlayCircleOutlined, 
+import {
+  ClockCircleOutlined,
+  PlayCircleOutlined,
   FileTextOutlined,
-  InfoCircleOutlined,
-  DeleteOutlined,
-  ExclamationCircleOutlined,
-  CloudOutlined,
   LoginOutlined,
   LogoutOutlined,
   SyncOutlined,
   CloudUploadOutlined,
   LinkOutlined,
-  ReloadOutlined
+  ReloadOutlined,
 } from '@ant-design/icons';
 import moment from 'moment';
 import { 
@@ -50,7 +47,7 @@ import {
   triggerAliyunpanSync
 } from '@/services/van-blog/api';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 export default function AutoBackup() {
   const [form] = Form.useForm();
@@ -288,21 +285,36 @@ export default function AutoBackup() {
 
   return (
     <div>
-      <Card title="自动备份设置" style={{ marginBottom: 24 }}>
-        <Alert
-          type="info"
-          showIcon
-          icon={<InfoCircleOutlined />}
-          message="自动备份说明"
-          description={
-            <div>
-              <p><strong>备份内容：</strong>与手动导出功能完全一致，包含所有文章、草稿、私密文档库、设置等数据。</p>
-              <p><strong>备份位置：</strong>文件保存在服务端日志目录下的 <code>backups/</code> 子目录，不再通过公网静态目录暴露。</p>
-              <p><strong>文件清理：</strong>系统会自动清理旧备份，只保留最新的指定数量文件。</p>
-            </div>
-          }
-          style={{ marginBottom: 20 }}
-        />
+      <Card
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            自动备份设置
+            <HelpTip
+              title="自动备份说明"
+              maxWidth={460}
+              content={
+                <div>
+                  <p>
+                    <strong>备份内容与命名：</strong>与手动导出完全一致，采用{' '}
+                    <code>vanblog-backup-YYYY-MM-DD-HHmmss.json</code> 格式保存。
+                  </p>
+                  <p>
+                    <strong>存储位置：</strong>文件保存在服务端日志目录下的{' '}
+                    <code>backups/</code> 子目录，不再通过公网静态目录暴露，只能从文件系统或容器内访问。
+                  </p>
+                  <p>
+                    <strong>自动清理与多次备份：</strong>一天内可生成多份备份，系统按修改时间保留最新的指定数量，旧文件自动清理。
+                  </p>
+                  <p>
+                    <strong>即时触发与恢复：</strong>点击“立即备份”可不等待定时任务立刻生成；所有备份均可通过“备份恢复”页导入恢复。
+                  </p>
+                </div>
+              }
+            />
+          </span>
+        }
+        style={{ marginBottom: 24 }}
+      >
 
         <Spin spinning={loading}>
           <Form
@@ -353,10 +365,29 @@ export default function AutoBackup() {
 
             {/* 阿里云盘设置分隔符 */}
             <Divider orientation="left">
-              <Space>
-                <CloudOutlined />
-                <span>阿里云盘备份</span>
-              </Space>
+              <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                阿里云盘备份
+                <HelpTip
+                  title="阿里云盘备份说明"
+                  maxWidth={440}
+                  content={
+                    <div>
+                      <p>
+                        <strong>功能说明：</strong>将本地 <code>static</code> 目录增量同步到阿里云盘的备份盘中。
+                      </p>
+                      <p>
+                        <strong>首次使用：</strong>需先点击“登录阿里云盘”按钮并在浏览器中完成扫码授权。
+                      </p>
+                      <p>
+                        <strong>同步策略：</strong>采用增量同步，只上传新增或修改的文件，不会删除云盘中的现有文件。
+                      </p>
+                      <p>
+                        <strong>存储位置：</strong>文件会保存到阿里云盘的“备份盘”，而非“资源盘”。
+                      </p>
+                    </div>
+                  }
+                />
+              </span>
             </Divider>
 
             {/* 阿里云盘状态显示 */}
@@ -365,7 +396,6 @@ export default function AutoBackup() {
                 <Row gutter={16} align="middle">
                   <Col span={12}>
                     <Space>
-                      <CloudOutlined />
                       <Text strong>状态：</Text>
                       {aliyunpanLoading ? (
                         <Spin size="small" />
@@ -486,21 +516,6 @@ export default function AutoBackup() {
               </Col>
             </Row>
 
-            <Alert
-              message="阿里云盘备份说明"
-              description={
-                <div>
-                  <p><strong>功能说明：</strong>将本地static目录增量同步到阿里云盘的备份盘中。</p>
-                  <p><strong>首次使用：</strong>需要先点击"登录阿里云盘"按钮，在浏览器中完成扫码登录。</p>
-                  <p><strong>同步策略：</strong>采用增量同步，只上传新增或修改的文件，不会删除云盘中的现有文件。</p>
-                  <p><strong>存储位置：</strong>文件会保存到阿里云盘的"备份盘"中，而不是"资源盘"。</p>
-                </div>
-              }
-              type="info"
-              icon={<InfoCircleOutlined />}
-              style={{ marginBottom: 16 }}
-            />
-
             <Form.Item wrapperCol={{ offset: 6, span: 14 }}>
               <Space>
                 <Button 
@@ -532,20 +547,12 @@ export default function AutoBackup() {
         </Spin>
       </Card>
 
-      <Card 
-        title={
-          <Space>
-            <FileTextOutlined />
-            <span>备份文件列表</span>
-            <Button 
-              type="link" 
-              size="small" 
-              onClick={fetchBackupFiles}
-              loading={filesLoading}
-            >
-              刷新
-            </Button>
-          </Space>
+      <Card
+        title="备份文件列表"
+        extra={
+          <Button type="link" size="small" onClick={fetchBackupFiles} loading={filesLoading}>
+            刷新
+          </Button>
         }
       >
         <Spin spinning={filesLoading}>
@@ -592,19 +599,6 @@ export default function AutoBackup() {
           )}
         </Spin>
       </Card>
-
-      <div className="admin-tone-panel admin-tone-panel-neutral" style={{ marginTop: 24, padding: 16, borderRadius: 6 }}>
-        <Title level={5}>💡 使用提示</Title>
-        <ul style={{ margin: 0, paddingLeft: 20 }}>
-          <li><Text strong>自动执行：</Text>启用后系统会在指定时间自动创建备份文件</li>
-          <li><Text strong>文件命名：</Text>备份文件采用 vanblog-backup-YYYY-MM-DD-HHmmss.json 格式命名</li>
-          <li><Text strong>存储位置：</Text>备份文件保存在服务端日志目录下的 backups/ 子目录，只能通过文件系统或容器内部访问</li>
-          <li><Text strong>自动清理：</Text>系统会自动删除旧备份文件，只保留最新的指定数量（按修改时间排序）</li>
-          <li><Text strong>数据恢复：</Text>备份文件可以通过"备份恢复"页面的导入功能进行恢复</li>
-          <li><Text strong>立即备份：</Text>点击"立即备份"可以不等待定时任务，马上创建一个备份</li>
-          <li><Text strong>多次备份：</Text>一天内可以有多个备份文件，系统按文件时间排序保留最新的</li>
-        </ul>
-      </div>
 
       {/* 阿里云盘登录弹窗 */}
       <Modal

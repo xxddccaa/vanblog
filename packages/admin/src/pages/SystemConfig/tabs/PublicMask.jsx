@@ -1,3 +1,4 @@
+import HelpTip from '@/components/HelpTip';
 import {
   getPublicMaskSetting,
   previewPublicMask,
@@ -332,23 +333,26 @@ export default function PublicMaskTab() {
 
   return (
     <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-      <Card title="前台屏蔽">
-        <Alert
-          type="info"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="访客能看到的内容在发出前统一替换，后台始终显示原文"
-          description={
-            <div>
-              <div>
-                覆盖文章、动态、关于页、站点信息、搜索与搜索索引、RSS、sitemap、自定义页面和静态文本文件。
-              </div>
-              <div>
-                评论同样会被打码；不覆盖图片里的文字。已经被抓取或订阅过的旧内容无法收回，真实密钥请直接作废并更换。
-              </div>
-            </div>
-          }
-        />
+      <Card
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            前台屏蔽
+            <HelpTip
+              title="前台屏蔽说明"
+              maxWidth={440}
+              content={
+                <div>
+                  <p>访客能看到的内容在发出前统一替换，后台始终显示原文。</p>
+                  <p>
+                    覆盖文章、动态、关于页、站点信息、搜索与搜索索引、RSS、sitemap、自定义页面和静态文本文件；评论同样会被打码，不覆盖图片里的文字。
+                  </p>
+                  <p>已被抓取或订阅过的旧内容无法收回，若真实密钥泄露请直接作废并更换。</p>
+                </div>
+              }
+            />
+          </span>
+        }
+      >
         {status && !status.ok ? (
           <Alert
             type="error"
@@ -393,11 +397,15 @@ export default function PublicMaskTab() {
             <Switch />
           </Form.Item>
 
-          <Divider orientation="left">自定义屏蔽词</Divider>
-          <Paragraph type="secondary">
-            关键词按子串匹配，默认不区分大小写，例如 intranet 也会命中
-            Intranet-gpu01。正则用于更复杂的格式。
-          </Paragraph>
+          <Divider orientation="left">
+            <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+              自定义屏蔽词
+              <HelpTip
+                title="匹配规则说明"
+                content="关键词按子串匹配，默认不区分大小写，例如 intranet 也会命中 Intranet-gpu01。正则用于更复杂的格式。"
+              />
+            </span>
+          </Divider>
           <Form.List name="rules">
             {(fields, { add, remove }) => (
               <>

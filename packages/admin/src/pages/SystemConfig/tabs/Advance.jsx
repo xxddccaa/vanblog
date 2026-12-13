@@ -1,3 +1,4 @@
+import HelpTip from '@/components/HelpTip';
 import {
   activeISR,
   getISRConfig,
@@ -6,7 +7,7 @@ import {
   updateLoginConfig,
 } from '@/services/van-blog/api';
 import { ProForm, ProFormDigit, ProFormSelect } from '@ant-design/pro-components';
-import { Alert, Button, Card, message, Modal } from 'antd';
+import { Button, Card, message, Modal } from 'antd';
 import { useState } from 'react';
 export default function (props) {
   const [isrLoading, setIsrLoading] = useState(false);
@@ -64,20 +65,15 @@ export default function (props) {
         </ProForm>
       </Card>
 
-      <Card title="静态页面更新策略" style={{ marginTop: 8 }}>
-        <Alert
-          type="info"
-          message={
-            <a
-              rel="noreferrer"
-              target="_blank"
-              href="https://vanblog.mereith.com/feature/advance/isr.html"
-            >
-              帮助文档
-            </a>
-          }
-          style={{ marginBottom: 8 }}
-        />
+      <Card
+        title="静态页面更新策略"
+        extra={
+          <a rel="noreferrer" target="_blank" href="https://vanblog.mereith.com/feature/advance/isr.html">
+            帮助文档
+          </a>
+        }
+        style={{ marginTop: 8 }}
+      >
         <ProForm
           grid={true}
           layout={'horizontal'}
@@ -125,12 +121,18 @@ export default function (props) {
           />
         </ProForm>
       </Card>
-      <Card title="手动触发静态页面更新" style={{ marginTop: 8 }}>
-        <Alert
-          type="info"
-          message="通常来说你不需要这样做，但某些情况下你也可以手动触发增量渲染。这会让后端尝试重新验证/渲染已知所有路由（触发完成后需要一些时间生效）。"
-          style={{ marginBottom: 8 }}
-        />
+      <Card
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            手动触发静态页面更新
+            <HelpTip
+              title="手动触发增量渲染说明"
+              content="通常来说你不需要这样做，但某些情况下你也可以手动触发增量渲染。这会让后端尝试重新验证/渲染已知所有路由（触发完成后需要一些时间生效）。"
+            />
+          </span>
+        }
+        style={{ marginTop: 8 }}
+      >
         <Button
           type="primary"
           onClick={async () => {

@@ -227,7 +227,7 @@ const ImgPage = () => {
                   title: '确定清空所有图片吗？',
                   content: (
                     <div>
-                      <p>⚠️ 此操作将删除所有图片，但会自动保留以下必要图片：</p>
+                      <p>此操作将删除所有图片，但会自动保留以下必要图片：</p>
                       <ul>
                         <li>网站图标 (favicon)</li>
                         <li>用户头像 (authorLogo)</li>

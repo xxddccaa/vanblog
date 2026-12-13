@@ -1,3 +1,4 @@
+import HelpTip from '@/components/HelpTip';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Card,
@@ -13,7 +14,6 @@ import {
   Tag,
   Select,
   Divider,
-  Alert,
   Spin,
   Typography,
 } from 'antd';
@@ -305,7 +305,7 @@ export default function AITagging() {
             className="admin-modal-note admin-modal-note-warning"
             style={{ padding: '12px', borderRadius: '6px', marginTop: '12px' }}
           >
-            <p style={{ margin: 0, fontWeight: 'bold' }}>⚠️ 重要提示：</p>
+            <p style={{ margin: 0, fontWeight: 'bold' }}>重要提示：</p>
             <ul style={{ margin: '8px 0 0 0', paddingLeft: '20px' }}>
               <li>此操作 <strong>无法撤销</strong>，每篇文章打标后立即生效</li>
               <li>如果中途关闭网页，已处理的文章标签会保留，未处理的文章会停止</li>
@@ -492,21 +492,29 @@ export default function AITagging() {
 
   return (
     <div>
-      <Alert
-        message="AI打标功能说明"
-        description={
-          <div>
-            <p>配置好AI服务后，可以为文章智能生成标签。生成的标签可以手动编辑修改。请确保API密钥有效且有足够的额度。</p>
-            <p><strong>性能优化：</strong>批量打标过程中不会触发页面渲染，避免性能问题。批量完成后请手动点击"手动触发渲染"按钮更新前台页面。</p>
-          </div>
-        }
-        type="info"
-        showIcon
-        style={{ marginBottom: 16 }}
-      />
-
       {/* 配置区域 */}
-      <Card title="AI配置" style={{ marginBottom: 16 }}>
+      <Card
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            AI 配置
+            <HelpTip
+              title="AI 打标说明"
+              maxWidth={440}
+              content={
+                <div>
+                  <p>
+                    配置好 AI 服务后，可为文章智能生成标签并手动微调；请确保 API 密钥有效且额度充足。
+                  </p>
+                  <p>
+                    <strong>性能优化：</strong>批量打标过程中不会触发页面渲染，以避免性能开销；批量完成后请点击“手动触发渲染”更新前台页面。
+                  </p>
+                </div>
+              }
+            />
+          </span>
+        }
+        style={{ marginBottom: 16 }}
+      >
         <ProForm
           form={form}
           layout="vertical"

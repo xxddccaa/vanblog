@@ -37,6 +37,7 @@ import {
   type VisitorSwitchMode,
 } from '@vanblog/style-engine';
 import PreviewPanel, { SwatchStrip } from './PreviewPanel';
+import HelpTip from '../HelpTip';
 
 const { Text, Paragraph } = Typography;
 
@@ -296,12 +297,6 @@ export default function StyleWorkbench(props: {
       label: '风格预设',
       children: (
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            选择一套完整风格组合（包含昼夜配色、圆角材质、排版字体与页面布局）。当前激活：
-            <Tag color="blue" style={{ marginLeft: 6 }}>
-              {config.presetId}
-            </Tag>
-          </Paragraph>
           <Row gutter={[12, 12]}>
             {STYLE_PRESETS.map((preset) => {
               const selected = config.presetId === preset.id;
@@ -726,9 +721,10 @@ export default function StyleWorkbench(props: {
           <Space size={8} wrap>
             <Text strong>当前方案</Text>
             <Tag color="blue">{config.presetId}</Tag>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              切换后可在右侧即时预览，保存后生效到前台
-            </Text>
+            <HelpTip
+              title="风格引擎说明"
+              content="选择一套完整风格组合（包含昼夜配色、圆角材质、排版字体与页面布局）；切换后右侧即时预览，点击“保存配置”生效到前台。"
+            />
           </Space>
           <Space size={8}>
             {props.onReset ? (

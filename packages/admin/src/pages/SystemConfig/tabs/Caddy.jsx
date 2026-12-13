@@ -1,3 +1,4 @@
+import HelpTip from '@/components/HelpTip';
 import {
   clearCaddyLog,
   getCaddyConfig,
@@ -6,7 +7,7 @@ import {
   setHttpsConfig,
 } from '@/services/van-blog/api';
 import ProForm, { ProFormSwitch } from '@ant-design/pro-form';
-import { Alert, Button, Card, Input, message, Modal, Row, Space, Spin } from 'antd';
+import { Button, Card, Input, message, Modal, Row, Space, Spin } from 'antd';
 import lodash from 'lodash';
 import { useMemo, useState } from 'react';
 import { useModel } from '@umijs/max';
@@ -59,59 +60,37 @@ export default function (props) {
       setLoading(false);
     }
   };
-  return (
-    <Card title="HTTPS 相关配置">
-      <Alert
-        type="info"
-        message={
-          <div>
-            <p>
-              当前版本内置 Caddy 默认只负责反向代理，不主动接管 HTTPS/TLS。
-            </p>
-            <p>
-              如需证书、Cloudflare DNS、自动跳转等能力，推荐在外层自行编写{' '}
-              <code>Caddyfile</code> 或使用你自己的 Caddy 实例。
-            </p>
-            <p>
-              如果你明确要让 VanBlog 内置 Caddy 接管 HTTPS，可额外开启环境变量{' '}
-              <code>VAN_BLOG_CADDY_MANAGE_HTTPS=true</code>。
-            </p>
-            <p>
-              运行日志与当前配置仍可在这里查看。底层代理仍然基于{' '}
-              <a target={'_blank'} rel="noreferrer" href="https://caddyserver.com/">
-                Caddy
-              </a>{' '}
-              。
-              <a
-                target={'_blank'}
-                rel="noreferrer"
-                href="https://vanblog.mereith.com/guide/https.html"
-              >
-                相关文档
-              </a>
-            </p>
-            <p>高级玩家可点击按钮查看 Caddy 运行日志或配置排查错误。</p>
-            <p>access 日志可进入容器 /var/log/vanblog-access.log 查看</p>
-          </div>
-        }
-        style={{ marginBottom: 20 }}
-      />
-      <Alert
-        type="warning"
-        message={
-          <div>
-            <p>默认情况下，此页面的 HTTPS 开关不会生效，除非显式启用内置 HTTPS 管理。</p>
-            <p>
-              如果你在外部又套了一层反向代理，请直接在外部代理里处理证书和 80/443 跳转。
-            </p>
-            <p>
-              只有当你显式打开 <code>VAN_BLOG_CADDY_MANAGE_HTTPS=true</code> 时，下面的重定向配置才会实际写入内置 Caddy。
-            </p>
-          </div>
-        }
-        style={{ marginBottom: 20 }}
-      />
+  const caddyHelpContent = (
+    <div>
+      <p>
+        当前版本内置 Caddy 默认只负责反向代理，不主动接管 HTTPS/TLS；默认情况下本页的 HTTPS 开关不会生效。
+      </p>
+      <p>
+        如需证书、Cloudflare DNS 或外层反向代理跳转，推荐在外层自行编写 <code>Caddyfile</code>{' '}
+        或直接在外部代理配置。
+      </p>
+      <p>
+        仅当你显式开启环境变量 <code>VAN_BLOG_CADDY_MANAGE_HTTPS=true</code>{' '}
+        时，内置 Caddy 才会接管 HTTPS 与下面的重定向配置。
+      </p>
+      <p>
+        运行日志与当前配置可通过下方按钮排查，access 日志位于容器 <code>/var/log/vanblog-access.log</code>。{' '}
+        <a target={'_blank'} rel="noreferrer" href="https://vanblog.mereith.com/guide/https.html">
+          查看 HTTPS 配置文档
+        </a>
+      </p>
+    </div>
+  );
 
+  return (
+    <Card
+      title={
+        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+          HTTPS 相关配置
+          <HelpTip title="HTTPS 与内置 Caddy 说明" maxWidth={480} content={caddyHelpContent} />
+        </span>
+      }
+    >
       <Spin spinning={loading}>
         <ProForm
           form={form}

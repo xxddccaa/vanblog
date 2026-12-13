@@ -1,7 +1,7 @@
+import HelpTip from '@/components/HelpTip';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
-  BgColorsOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
   ReloadOutlined,
@@ -334,7 +334,15 @@ export default function AdminLayout() {
   return (
     <div>
       <Card
-        title="后台主题色"
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            后台主题色
+            <HelpTip
+              title="后台主题色说明"
+              content="后台暗色默认采用更克制的炭黑系，收掉多余边框与层次。推荐先选择预设方案，仅在需要时微调高级颜色。"
+            />
+          </span>
+        }
         extra={
           <Space>
             <Button onClick={fetchThemeData} loading={loading || themeSubmitting}>
@@ -343,21 +351,13 @@ export default function AdminLayout() {
             <Button icon={<ReloadOutlined />} onClick={handleResetTheme} loading={themeSubmitting}>
               恢复默认配色
             </Button>
-            <Button
-              type="primary"
-              icon={<BgColorsOutlined />}
-              onClick={handleThemeSave}
-              loading={themeSubmitting}
-            >
+            <Button type="primary" onClick={handleThemeSave} loading={themeSubmitting}>
               保存配色
             </Button>
           </Space>
         }
         style={{ marginBottom: 24 }}
       >
-        <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-          后台暗色默认改成更克制的炭黑系，并收掉多余的边框和深浅层次。推荐先选预设，只有需要时再微调下面的高级颜色。
-        </Typography.Paragraph>
         <Form form={themeForm} layout="vertical" initialValues={initialState?.adminThemeConfig}>
           <Form.Item label="暗色预设方案" style={{ maxWidth: 420, marginBottom: 16 }}>
             <Select
@@ -408,7 +408,24 @@ export default function AdminLayout() {
       </Card>
 
       <Card
-        title="后台布局管理"
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            后台布局管理
+            <HelpTip
+              title="布局操作说明"
+              maxWidth={400}
+              content={
+                <ul>
+                  <li>点击上移/下移按钮可以调整菜单顺序</li>
+                  <li>点击眼睛图标可以切换菜单显示/隐藏</li>
+                  <li>点击“编辑名称”可以修改菜单显示名称</li>
+                  <li>点击“恢复系统默认设置”只恢复菜单布局，不影响后台主题色</li>
+                  <li>修改菜单布局后需要刷新页面才能看到完整菜单变化</li>
+                </ul>
+              }
+            />
+          </span>
+        }
         extra={
           <Space>
             <Button onClick={fetchLayoutData} loading={loading}>
@@ -428,17 +445,6 @@ export default function AdminLayout() {
           </Space>
         }
       >
-        <div style={{ marginBottom: 16, color: 'var(--admin-auth-text-secondary)', fontSize: 14 }}>
-          • 点击上移/下移按钮可以调整菜单顺序
-          <br />
-          • 点击眼睛图标可以切换菜单显示/隐藏
-          <br />
-          • 点击“编辑名称”可以修改菜单显示名称
-          <br />
-          • 点击“恢复系统默认设置”只恢复菜单布局，不影响后台主题色
-          <br />• 修改菜单布局后需要刷新页面才能看到完整菜单变化
-        </div>
-
         <Table
           dataSource={menuItems}
           columns={columns}

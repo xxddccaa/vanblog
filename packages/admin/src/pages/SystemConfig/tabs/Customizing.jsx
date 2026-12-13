@@ -6,7 +6,6 @@ import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
 import { DEFAULT_STYLE_CONFIG, normalizeStyleConfig, validateStyleConfigStrict } from '@vanblog/style-engine';
 import { Button, Card, message, Modal, Spin } from 'antd';
-import { BgColorsOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 const CodeEditor = lazy(() => import('@/components/CodeEditor'));
@@ -125,22 +124,12 @@ export default function () {
   const tabList = [
     {
       key: 'mdTheme',
-      label: (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <BgColorsOutlined />
-          风格引擎
-        </span>
-      ),
+      label: '风格引擎',
       shortLabel: '风格引擎',
     },
     {
       key: 'animations',
-      label: (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <ThunderboltOutlined />
-          动画效果
-        </span>
-      ),
+      label: '动画效果',
       shortLabel: '动画',
     },
     {

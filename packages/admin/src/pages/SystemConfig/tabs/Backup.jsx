@@ -1,10 +1,10 @@
+import HelpTip from '@/components/HelpTip';
 import { exportAll, clearAllData, getBackupImportStatus } from '@/services/van-blog/api';
 import {
   Alert,
   Button,
   Card,
   Divider,
-  List,
   Modal,
   Progress,
   Space,
@@ -19,11 +19,10 @@ import {
   DeleteOutlined,
   DownloadOutlined,
   ExclamationCircleOutlined,
-  InfoCircleOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
 
-const { Text, Title } = Typography;
+const { Text } = Typography;
 
 export default function BackupTab() {
   const [loading, setLoading] = useState(false);
@@ -139,7 +138,7 @@ export default function BackupTab() {
 
   const handleClearAll = () => {
     Modal.confirm({
-      title: '⚠️ 危险操作确认',
+      title: '危险操作确认',
       icon: <ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />,
       content: (
         <div>
@@ -239,169 +238,134 @@ export default function BackupTab() {
 
   const exportDataTypes = [
     {
-      name: '✅ 文章数据 (articles)',
+      name: '文章数据 (articles)',
       desc: '所有已发布的文章：标题、内容、标签、分类、置顶、隐私设置、浏览量等完整信息',
     },
     {
-      name: '✅ 草稿数据 (drafts)',
+      name: '草稿数据 (drafts)',
       desc: '所有草稿：标题、内容、标签、分类等，用于恢复未发布的文章',
     },
-    { name: '✅ 动态数据 (moments)', desc: '所有动态/时刻：内容、发布时间、删除状态等' },
-    { name: '✅ 分类管理 (categories)', desc: '文章分类列表：分类名称、隐私设置、密码保护等' },
-    { name: '✅ 标签数据 (tags)', desc: '所有文章标签：自动从文章中提取和同步' },
-    { name: '✅ 自定义页面 (customPages)', desc: '自定义HTML页面：路径、内容、模板等' },
-    { name: '✅ 导航管理 (navTools/navCategories)', desc: '导航页面的工具链接、分类、图标等配置' },
-    { name: '✅ 图标数据 (icons)', desc: '自定义上传的图标文件记录和使用信息' },
+    { name: '动态数据 (moments)', desc: '所有动态/时刻：内容、发布时间、删除状态等' },
+    { name: '分类管理 (categories)', desc: '文章分类列表：分类名称、隐私设置、密码保护等' },
+    { name: '标签数据 (tags)', desc: '所有文章标签：自动从文章中提取和同步' },
+    { name: '自定义页面 (customPages)', desc: '自定义HTML页面：路径、内容、模板等' },
+    { name: '导航管理 (navTools/navCategories)', desc: '导航页面的工具链接、分类、图标等配置' },
+    { name: '图标数据 (icons)', desc: '自定义上传的图标文件记录和使用信息' },
     {
-      name: '✅ 静态文件记录 (static)',
+      name: '静态文件记录 (static)',
       desc: '图床文件索引：文件路径、元数据、签名等（不含实际文件）',
     },
-    { name: '✅ 流水线配置 (pipelines)', desc: '自动化脚本：触发条件、执行代码、配置参数' },
-    { name: '✅ 访问统计 (viewer/visit)', desc: '网站访问记录：每日访客数、页面浏览量统计' },
+    { name: '流水线配置 (pipelines)', desc: '自动化脚本：触发条件、执行代码、配置参数' },
+    { name: '访问统计 (viewer/visit)', desc: '网站访问记录：每日访客数、页面浏览量统计' },
     {
-      name: '✅ 网站元数据 (meta)',
+      name: '网站元数据 (meta)',
       desc: '关于页面、菜单、链接、社交账号、打赏、站点信息等完整元数据',
     },
-    { name: '✅ 用户与协作者 (users)', desc: '管理员账号、协作者账号、密码哈希、权限相关字段' },
+    { name: '用户与协作者 (users)', desc: '管理员账号、协作者账号、密码哈希、权限相关字段' },
     {
-      name: '✅ 系统设置 (setting/settings)',
+      name: '系统设置 (setting/settings)',
       desc: '完整设置集合：图床、登录、菜单、ISR、音乐、自动备份、后台布局等',
     },
-    { name: '✅ 定制化设置 (layoutSetting)', desc: '自定义CSS、JavaScript、HTML代码' },
-    { name: '✅ AI标签配置 (aiTaggingConfig)', desc: 'AI自动打标：API密钥、模型参数、对话模板等' },
+    { name: '定制化设置 (layoutSetting)', desc: '自定义CSS、JavaScript、HTML代码' },
+    { name: 'AI标签配置 (aiTaggingConfig)', desc: 'AI自动打标：API密钥、模型参数、对话模板等' },
     {
-      name: '✅ 私密文档库 (documents)',
+      name: '私密文档库 (documents)',
       desc: '所有私密文档库和文档：文档库、文档、内容、层级关系等',
     },
-    { name: '✅ 脑图数据 (mindMaps)', desc: '脑图标题、内容、描述、浏览量等完整记录' },
+    { name: '脑图数据 (mindMaps)', desc: '脑图标题、内容、描述、浏览量等完整记录' },
   ];
 
   const importDataTypes = [
     {
-      name: '✅ 内容数据',
+      name: '内容数据',
       desc: '文章、草稿、动态：按备份内容整站恢复，导入前会先清空当前内容数据',
     },
-    { name: '✅ 分类和标签', desc: '按备份完整恢复，导入完成后会自动重建标签统计' },
-    { name: '✅ 导航配置', desc: '导航工具和分类会按备份完整恢复' },
-    { name: '✅ 自定义页面和流水线', desc: '按备份完整恢复当前页面和脚本配置' },
-    { name: '✅ 静态文件记录', desc: '静态文件索引会按备份恢复（不包含真实文件）' },
-    { name: '✅ 定制化设置', desc: '自定义布局、CSS、JS、后台布局等会按备份覆盖恢复' },
-    { name: '✅ AI标签配置', desc: '按备份覆盖恢复当前 AI 配置参数' },
-    { name: '✅ 私密文档库', desc: '文档库、文档内容、层级关系按备份原样恢复' },
-    { name: '✅ 脑图数据', desc: '思维导图数据按备份原样恢复' },
+    { name: '分类和标签', desc: '按备份完整恢复，导入完成后会自动重建标签统计' },
+    { name: '导航配置', desc: '导航工具和分类会按备份完整恢复' },
+    { name: '自定义页面和流水线', desc: '按备份完整恢复当前页面和脚本配置' },
+    { name: '静态文件记录', desc: '静态文件索引会按备份恢复（不包含真实文件）' },
+    { name: '定制化设置', desc: '自定义布局、CSS、JS、后台布局等会按备份覆盖恢复' },
+    { name: 'AI标签配置', desc: '按备份覆盖恢复当前 AI 配置参数' },
+    { name: '私密文档库', desc: '文档库、文档内容、层级关系按备份原样恢复' },
+    { name: '脑图数据', desc: '思维导图数据按备份原样恢复' },
     {
-      name: '⚠️ 登录信息保护',
+      name: '登录信息保护',
+      tone: 'warning',
       desc: '导入时只保留当前管理员的登录名和密码；站点信息、动态、文档、脑图等其余站点数据都按备份恢复',
     },
     {
-      name: 'ℹ️ 访问统计默认跳过',
+      name: '访问统计默认跳过',
+      tone: 'muted',
       desc: '不会导入 viewer/visit 这类按日期和页面路径累计的历史访问记录，因为数据量大、恢复意义低，还会显著拖慢导入速度',
     },
   ];
 
-  return (
-    <Card title="数据备份与恢复">
-      <Alert
-        type="info"
-        showIcon
-        icon={<InfoCircleOutlined />}
-        message="备份说明"
-        description={
+  const backupSummaryContent = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <p>
+        <strong>完整迁移：</strong>导出的 JSON 面向整站迁移，包含用户、站点信息、完整设置、脑图等数据库内容，同时附带兼容字段。
+      </p>
+      <p>
+        <strong>整站恢复：</strong>导入时如果目标站点已有内容，会先清空现有数据后覆盖恢复；上传成功后转入后台异步执行并实时展示进度。
+      </p>
+      <p>
+        <strong>登录保护：</strong>导入仅保留当前管理员账号的登录名和密码，其余站点设置与内容随备份恢复。
+      </p>
+      <p>
+        <strong>图片文件：</strong>备份仅包含图片索引记录，不含实际图片文件；本地图床请在“图床设置”中单独导出。
+      </p>
+      <p>
+        <strong>原样恢复与统计跳过：</strong>动态、私密文档、思维导图会尽量保持原始结构和 ID 关系；默认跳过 viewer/visit 历史访问统计以加快导入。
+      </p>
+    </div>
+  );
+
+  const renderDataTypeList = (items) => (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {items.map((item) => (
+        <div key={item.name}>
+          <Text
+            strong
+            type={item.tone === 'warning' ? 'warning' : item.tone === 'muted' ? 'secondary' : undefined}
+          >
+            {item.name}
+          </Text>
           <div>
-            <p>
-              <strong>完整迁移：</strong>导出的 JSON
-              现在面向整站迁移，包含用户、站点信息、完整设置、脑图等数据库内容。
-            </p>
-            <p>
-              <strong>整站恢复：</strong>
-              导入 JSON 时会按备份内容恢复整个站点；如果目标站点已经有内容，会先清空现有站点数据。
-            </p>
-            <p>
-              <strong>登录保护：</strong>
-              当前站点只保留管理员登录名和密码，其他站点信息会随备份一起恢复。
-            </p>
-            <p>
-              <strong>图片文件：</strong>
-              备份仅包含图片记录索引，不包含实际图片文件。本地图床请在"图床设置"中单独导出。
-            </p>
-            <p>
-              <strong>原样恢复：</strong>
-              动态、私密文档、思维导图等数据会尽量按备份中的原始结构和 ID 关系恢复。
-            </p>
-            <p>
-              <strong>统计默认跳过：</strong>
-              导入时不会恢复 viewer/visit 访问统计，这类按日期和页面路径累计的历史数据体积大、意义低，会严重拖慢导入。
-            </p>
-            <p>
-              <strong>后台导入进度：</strong>
-              备份文件上传成功后会转入后台异步恢复，页面会显示当前恢复阶段和进度。
-            </p>
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {item.desc}
+            </Text>
           </div>
-        }
-        style={{ marginBottom: 20 }}
-      />
+        </div>
+      ))}
+    </div>
+  );
 
-      <div style={{ marginBottom: 24 }}>
-        <Title level={5}>📤 导出数据范围</Title>
-        <List
-          className="admin-tone-panel admin-tone-panel-success"
-          size="small"
-          dataSource={exportDataTypes}
-          renderItem={(item) => (
-            <List.Item>
-              <List.Item.Meta
-                title={
-                  <Text strong style={{ color: '#52c41a' }}>
-                    {item.name}
-                  </Text>
-                }
-                description={item.desc}
-              />
-            </List.Item>
-          )}
-          style={{
-            padding: '16px',
-            borderRadius: '6px',
-            maxHeight: '200px',
-            overflowY: 'auto',
-          }}
-        />
-      </div>
+  const clearWarningContent = (
+    <div>
+      <p>
+        <strong>清空所有数据</strong> 将永久删除文章、草稿、动态、思维导图、分类、导航、私密文档等全部内容，操作不可撤销。
+      </p>
+      <p>主要适用场景：</p>
+      <ul>
+        <li>重置博客到初始状态</li>
+        <li>测试环境数据清理</li>
+        <li>迁移前的数据清空</li>
+      </ul>
+      <p>执行前请务必先导出 JSON 备份。</p>
+    </div>
+  );
 
-      <div style={{ marginBottom: 24 }}>
-        <Title level={5}>📥 导入处理策略</Title>
-        <List
-          className="admin-tone-panel admin-tone-panel-info"
-          size="small"
-          dataSource={importDataTypes}
-          renderItem={(item) => (
-            <List.Item>
-              <List.Item.Meta
-                title={
-                  <Text
-                    strong
-                    style={{ color: item.name.startsWith('⚠️') ? '#fa8c16' : '#1890ff' }}
-                  >
-                    {item.name}
-                  </Text>
-                }
-                description={item.desc}
-              />
-            </List.Item>
-          )}
-          style={{
-            padding: '16px',
-            borderRadius: '6px',
-            maxHeight: '220px',
-            overflowY: 'auto',
-          }}
-        />
-      </div>
-
-      <Divider />
-
+  return (
+    <Card
+      title={
+        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+          数据备份与恢复
+          <HelpTip title="备份与恢复说明" maxWidth={460} content={backupSummaryContent} />
+        </span>
+      }
+    >
       <Spin spinning={loading || uploadLoading || clearLoading}>
-        <Space size="large" style={{ width: '100%', justifyContent: 'center' }}>
+        <Space size="middle" wrap>
           <Upload
             showUploadList={false}
             name="file"
@@ -473,6 +437,31 @@ export default function BackupTab() {
         </Space>
       </Spin>
 
+      <Divider style={{ margin: '20px 0 14px' }} />
+
+      <Space size={24} wrap>
+        <Text type="secondary" style={{ display: 'inline-flex', alignItems: 'center' }}>
+          {`导出数据范围（${exportDataTypes.length} 项）`}
+          <HelpTip
+            title="导出数据范围"
+            maxWidth={480}
+            content={renderDataTypeList(exportDataTypes)}
+          />
+        </Text>
+        <Text type="secondary" style={{ display: 'inline-flex', alignItems: 'center' }}>
+          {`导入处理策略（${importDataTypes.length} 项）`}
+          <HelpTip
+            title="导入处理策略"
+            maxWidth={480}
+            content={renderDataTypeList(importDataTypes)}
+          />
+        </Text>
+        <Text type="secondary" style={{ display: 'inline-flex', alignItems: 'center' }}>
+          清空数据须知
+          <HelpTip title="危险操作须知" maxWidth={420} content={clearWarningContent} />
+        </Text>
+      </Space>
+
       <Modal
         title="正在后台恢复备份"
         open={importProgressVisible}
@@ -526,60 +515,6 @@ export default function BackupTab() {
           </div>
         )}
       </Modal>
-
-      <div style={{ marginTop: 24 }}>
-        <Alert
-          type="error"
-          showIcon
-          icon={<ExclamationCircleOutlined />}
-          message="危险操作警告"
-          description={
-            <div>
-              <p>
-                <Text strong>"清空所有数据"</Text>{' '}
-                将永久删除博客中的所有内容，包括文章、草稿、动态、思维导图、分类、导航等，此操作不可逆转！
-              </p>
-              <p>执行前请务必先导出备份数据。此功能主要用于：</p>
-              <ul style={{ marginTop: 8, paddingLeft: 20 }}>
-                <li>重置博客到初始状态</li>
-                <li>测试环境数据清理</li>
-                <li>迁移前的数据清空</li>
-              </ul>
-            </div>
-          }
-          style={{ marginBottom: 16 }}
-        />
-      </div>
-
-      <div className="admin-tone-panel admin-tone-panel-neutral" style={{ marginTop: 24, padding: 16, borderRadius: 6 }}>
-        <Title level={5}>💡 使用提示</Title>
-        <ul style={{ margin: 0, paddingLeft: 20 }}>
-          <li>
-            <Text strong>导出范围：</Text>
-            备份文件包含完整站点 JSON；同时会附带一份原始集合兼容数据，方便导入旧版本或迁移校验
-          </li>
-          <li>
-            <Text strong>导入规则：</Text>
-            导入时会恢复整个站点；如果当前站点已有内容，会先清空旧数据，仅保留当前管理员的登录名和密码
-          </li>
-          <li>
-            <Text strong>原样恢复：</Text>站点信息、动态、私密文档、思维导图等都会按备份覆盖恢复
-          </li>
-          <li>
-            <Text strong>统计跳过：</Text>不会导入 viewer/visit 这类按日期与路径累计的历史访问统计
-          </li>
-          <li>
-            <Text strong>图片处理：</Text>仅备份图片索引，实际图片文件需要单独备份文件系统
-          </li>
-          <li>
-            <Text strong>进度可见：</Text>上传完成后会转入后台异步导入，页面实时展示恢复进度
-          </li>
-          <li>
-            <Text strong style={{ color: '#ff4d4f' }}>危险操作：</Text>
-            清空数据无法撤销，执行前务必备份！
-          </li>
-        </ul>
-      </div>
     </Card>
   );
 }

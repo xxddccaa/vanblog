@@ -1,3 +1,4 @@
+import HelpTip from '@/components/HelpTip';
 import { deleteSocial, getSocial, getSocialTypes, updateSocial } from '@/services/van-blog/api';
 import { EditableProTable } from '@ant-design/pro-components';
 import {
@@ -346,8 +347,28 @@ export default function () {
       <IconManagement onIconsChange={handleIconsChange} />
 
       {/* 联系方式管理区域 */}
-      <Card 
-        title="联系方式管理"
+      <Card
+        title={
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            联系方式管理
+            <HelpTip
+              title="图标资源说明"
+              content={
+                <span>
+                  可以去{' '}
+                  <a
+                    href="https://www.iconfont.cn/collections/index?spm=a313x.collections_index.i1.da2e3581b.48613a8157EhHm&type=1"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    iconfont.cn
+                  </a>{' '}
+                  下载 SVG 图标，支持上传 PNG、JPEG、JPG、SVG 格式的图标文件。
+                </span>
+              }
+            />
+          </span>
+        }
         extra={
           <div style={{ fontSize: '12px', color: '#666' }}>
             每页显示10条数据，点击下方按钮添加新联系方式
@@ -672,22 +693,6 @@ export default function () {
         </div>
           </Card>
         )}
-
-        {/* 图标资源说明 */}
-        <Card style={{ marginTop: 16 }} size="small">
-          <div style={{ textAlign: 'center', color: '#666', fontSize: '14px' }}>
-            <span>💡 提示：可以去 </span>
-            <a 
-              href="https://www.iconfont.cn/collections/index?spm=a313x.collections_index.i1.da2e3581b.48613a8157EhHm&type=1" 
-              target="_blank" 
-              rel="noopener noreferrer"
-              style={{ color: '#1890ff' }}
-            >
-              iconfont.cn
-            </a>
-            <span> 下载SVG图标，支持上传PNG、JPEG、JPG、SVG格式的图标文件</span>
-          </div>
-        </Card>
 
       </Card>
     </>

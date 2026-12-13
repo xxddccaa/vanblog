@@ -1,3 +1,4 @@
+import HelpTip from '@/components/HelpTip';
 import React, { useState, useEffect } from 'react';
 import {
   Table,
@@ -17,7 +18,7 @@ import {
 } from 'antd';
 import { PlusOutlined, DeleteOutlined, UploadOutlined, EditOutlined } from '@ant-design/icons';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
 const NavIcon = () => {
   const [icons, setIcons] = useState([]);
@@ -249,30 +250,34 @@ const NavIcon = () => {
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <Space>
+        <Space align="center">
           <Upload {...uploadProps}>
-            <Button
-              type="primary"
-              icon={<UploadOutlined />}
-              loading={uploading}
-            >
+            <Button type="primary" icon={<UploadOutlined />} loading={uploading}>
               上传导航图标
             </Button>
           </Upload>
-          <Text type="secondary">支持 JPG、PNG、SVG 等格式，大小不超过 2MB</Text>
+          <HelpTip
+            title="导航图标说明"
+            maxWidth={440}
+            content={
+              <div>
+                <p>支持 JPG、PNG、SVG 等格式，文件大小不超过 2MB。</p>
+                <p>这里的图标专用于导航工具管理，与社交链接的图标管理相互独立。</p>
+                <p>
+                  可以去{' '}
+                  <a
+                    href="https://www.iconfont.cn/collections/index?spm=a313x.collections_index.i1.da2e3581b.48613a8157EhHm&type=1"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    iconfont.cn
+                  </a>{' '}
+                  下载 SVG 图标并上传使用。
+                </p>
+              </div>
+            }
+          />
         </Space>
-      </div>
-
-      <div style={{ 
-        padding: 16, 
-        background: '#f5f5f5', 
-        borderRadius: 8,
-        marginBottom: 16,
-        textAlign: 'center'
-      }}>
-        <Text type="secondary">
-          这里的图标专用于导航工具管理，与社交链接的图标管理是独立的
-        </Text>
       </div>
 
       <Row gutter={[16, 16]}>
@@ -419,28 +424,6 @@ const NavIcon = () => {
           </Form.Item>
         </Form>
       </Modal>
-
-      {/* 图标资源说明 */}
-      <div style={{ 
-        marginTop: 16,
-        padding: 16, 
-        background: '#f5f5f5', 
-        borderRadius: 8,
-        textAlign: 'center',
-        color: '#666',
-        fontSize: '14px'
-      }}>
-        <span>💡 提示：可以去 </span>
-        <a 
-          href="https://www.iconfont.cn/collections/index?spm=a313x.collections_index.i1.da2e3581b.48613a8157EhHm&type=1" 
-          target="_blank" 
-          rel="noopener noreferrer"
-          style={{ color: '#1890ff' }}
-        >
-          iconfont.cn
-        </a>
-        <span> 下载SVG图标，支持上传PNG、JPEG、JPG、SVG格式的图标文件</span>
-      </div>
     </div>
   );
 };

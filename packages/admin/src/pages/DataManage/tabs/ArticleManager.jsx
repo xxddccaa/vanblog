@@ -1,3 +1,4 @@
+import HelpTip from '@/components/HelpTip';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Card,
@@ -50,7 +51,7 @@ export default function ArticleManager() {
 
   const handleReorderArticles = async () => {
     Modal.confirm({
-      title: '⚠️ 危险操作确认',
+      title: '危险操作确认',
       icon: <ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />,
       width: 600,
       content: (
@@ -362,24 +363,33 @@ export default function ArticleManager() {
   stats.duplicatePathnameArticleCount = duplicatePathnames.reduce((sum, [_, articles]) => sum + articles.length, 0);
 
   return (
-    <Card title="文章序号重排">
-      <Alert
-        type="info"
-        showIcon
-        message="功能说明"
-        description={
-          <div>
-            <p><strong>文章序号重排：</strong>将所有文章按创建时间顺序重新分配ID，从1开始连续排列。</p>
-            <p><strong>智能引用更新：</strong>自动检测和更新文章内容中的相互引用链接（如/post/123格式）。</p>
-            <p><strong>兼容性保证：</strong>自定义路径文章参与ID重排但保持其自定义路径可访问性。</p>
-            <p><strong>全量渲染：</strong>重排完成后自动触发全量静态页面重新生成，确保所有链接正确。</p>
-          </div>
-        }
-        style={{ marginBottom: 20 }}
-      />
-
+    <Card
+      title={
+        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+          文章序号重排
+          <HelpTip
+            title="重排说明与注意事项"
+            maxWidth={460}
+            content={
+              <div>
+                <p>
+                  <strong>文章序号重排：</strong>将所有文章按创建时间顺序重新分配 ID，从 1 开始连续排列。
+                </p>
+                <p>
+                  <strong>引用更新与兼容性：</strong>自动更新文章内相互引用链接（如{' '}
+                  <code>/post/123</code>）；自定义路径文章参与 ID 重排但仍保留其自定义路径可访问性。
+                </p>
+                <p>
+                  <strong>全量渲染与影响：</strong>重排会改变既有数字 ID（可能影响外部链接或书签与搜索引擎索引），完成后自动触发全量静态页面重建，执行前建议先备份数据库。
+                </p>
+              </div>
+            }
+          />
+        </span>
+      }
+    >
       <div style={{ marginBottom: 24 }}>
-        <Title level={5}>📊 文章统计</Title>
+        <Title level={5}>文章统计</Title>
         <Space size="large">
           <div>
             <Text strong>总文章数：</Text>
@@ -513,18 +523,6 @@ export default function ArticleManager() {
           scroll={{ x: 800 }}
         />
       </Spin>
-
-      <div className="admin-tone-panel admin-tone-panel-neutral" style={{ marginTop: 24, padding: 16, borderRadius: 6 }}>
-        <Title level={5}>⚠️ 重要提醒</Title>
-        <ul style={{ margin: 0, paddingLeft: 20 }}>
-          <li><Text strong>数据安全：</Text>执行重排前建议先备份数据库</li>
-          <li><Text strong>外部影响：</Text>重排会改变文章ID，可能影响外部链接和书签</li>
-          <li><Text strong>SEO影响：</Text>搜索引擎已索引的链接可能需要重新索引</li>
-          <li><Text strong>自定义路径：</Text>自定义路径文章参与重排但保持路径可访问性</li>
-          <li><Text strong>引用更新：</Text>系统会自动更新文章内的相互引用链接</li>
-          <li><Text strong>全量渲染：</Text>重排后会自动触发全量静态页面重新生成</li>
-        </ul>
-      </div>
     </Card>
   );
 } 
