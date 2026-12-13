@@ -380,7 +380,7 @@ test('normalizeAdminStyleConfig migrates legacy 4-color payloads cleanly and han
       },
     },
   });
-  assert.equal(normalizedMalicious.presetId, 'macos-studio');
+  assert.equal(normalizedMalicious.presetId, 'custom');
   assert.equal(normalizedMalicious.lightPaletteId, 'macos-studio-light');
   assert.equal(normalizedMalicious.chrome.radius, 'balanced');
   assert.equal(normalizedMalicious.chrome.elevation, 'bordered');
@@ -452,4 +452,88 @@ test('compileAdminStyleConfig derives accentInk/surfaces on custom overrides and
   const darkCodeTokens = getAdaptiveSyntaxTokens('#14171f');
   assert.equal(lightCodeTokens.keyword, '#cf222e');
   assert.equal(darkCodeTokens.keyword, '#7dd3fc');
+});
+
+test('enforces strict WCAG AA checks on muted/accent pairs, strict enum typing, mid-tone code syntax contrast, and custom presetId consistency', () => {
+  const {
+    DEFAULT_ADMIN_STYLE_CONFIG,
+    ADMIN_CODE_THEMES,
+    ADMIN_LIGHT_PALETTES,
+    auditAdminPaletteContrast,
+    getAdaptiveSyntaxTokens,
+    getRawContrastRatio,
+    normalizeAdminStyleConfig,
+    validateAdminStyleConfigStrict,
+  } = esmEngine;
+
+  // R1-A8: unreadable white accent on white surface & sub-4.5 muted text both fail audit.
+  const baseLight = ADMIN_LIGHT_PALETTES[0].tokens;
+  const whiteAccentAudit = auditAdminPaletteContrast(
+    { ...baseLight, surface: '#ffffff', accent: '#ffffff' },
+    'light',
+  );
+  assert.equal(whiteAccentAudit.pass, false);
+  assert.equal(whiteAccentAudit.checks.find((c) => c.id === 'accent-on-surface')?.pass, false);
+
+  const subMutedAudit = auditAdminPaletteContrast(
+    { ...baseLight, surface: '#ffffff', inkMuted: '#7c7c7c' },
+    'light',
+  );
+  assert.equal(subMutedAudit.pass, false);
+  assert.equal(subMutedAudit.checks.find((c) => c.id === 'muted-on-surface')?.pass, false);
+
+  // R1-A9: non-string arrays/objects for enums must be rejected by strict validation.
+  const arrayEnumRes = validateAdminStyleConfigStrict({
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    chrome: { ...DEFAULT_ADMIN_STYLE_CONFIG.chrome, radius: ['sharp'] },
+    editor: { ...DEFAULT_ADMIN_STYLE_CONFIG.editor, previewMode: ['match-site'] },
+  });
+  assert.equal(arrayEnumRes.valid, false);
+  assert.ok(arrayEnumRes.errors.some((err) => err.includes('chrome.radius')));
+  assert.ok(arrayEnumRes.errors.some((err) => err.includes('editor.previewMode')));
+
+  // R1-A10: intermediate mid-tone code backgrounds achieve >= 4.5 contrast across all syntax tokens.
+  const midToneSyntax = getAdaptiveSyntaxTokens('#999999', '#111111');
+  for (const key of [
+    'bodyText',
+    'mutedText',
+    'comment',
+    'keyword',
+    'string',
+    'number',
+    'title',
+    'attr',
+    'variable',
+    'addition',
+    'deletion',
+    'meta',
+  ]) {
+    assert.ok(
+      getRawContrastRatio(midToneSyntax[key], midToneSyntax.panelBg) >= 4.5,
+      `Mid-tone syntax token ${key}=${midToneSyntax[key]} failed >= 4.5 on #999999`,
+    );
+  }
+
+  // Also verify built-in code themes keep bodyText & title legible for language tags.
+  for (const codeTheme of ADMIN_CODE_THEMES) {
+    for (const mode of ['light', 'dark']) {
+      const t = codeTheme[mode];
+      assert.ok(
+        getRawContrastRatio(t.title, t.panelBg) >= 4.5,
+        `${codeTheme.id}.${mode} title contrast < 4.5`,
+      );
+      assert.ok(
+        getRawContrastRatio(t.bodyText, t.panelBg) >= 4.5,
+        `${codeTheme.id}.${mode} bodyText contrast < 4.5`,
+      );
+    }
+  }
+
+  // R1-B11: imported/normalized config deviating from its declared preset automatically normalizes presetId to custom.
+  const importedWithOverrides = normalizeAdminStyleConfig({
+    ...DEFAULT_ADMIN_STYLE_CONFIG,
+    customTokens: { light: { accent: '#ff0000' } },
+  });
+  assert.equal(importedWithOverrides.presetId, 'custom');
+  assert.equal(importedWithOverrides.lightPrimaryColor, '#ff0000');
 });

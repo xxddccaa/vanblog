@@ -1,0 +1,212 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { message } from 'antd';
+import type React from 'react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_ADMIN_STYLE_CONFIG } from '@vanblog/style-engine';
+import { readStoredAdminThemeConfig, storeAdminThemeConfig } from '@/utils/adminTheme';
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const mockState = {
+  search: '?type=article&id=101',
+  theme: 'light',
+  adminThemeConfig: DEFAULT_ADMIN_STYLE_CONFIG,
+  siteInfo: { styleConfig: undefined },
+  updateThemeCalls: [] as Array<{
+    payload: any;
+    deferred: ReturnType<typeof createDeferred<any>>;
+  }>,
+  latestPreviewModeRendered: '' as string,
+  setInitialStateCalls: [] as any[],
+  messageErrorCalls: [] as string[],
+};
+
+vi.mock('@umijs/max', () => ({
+  __esModule: true,
+  request: vi.fn(),
+  useLocation: () => ({ search: mockState.search }),
+  history: {
+    push: vi.fn(),
+    replace: vi.fn(),
+    listen: () => () => {},
+    block: () => () => {},
+  },
+  useModel: (namespace: string) => {
+    if (namespace !== '@@initialState') {
+      return {};
+    }
+    return {
+      initialState: {
+        theme: mockState.theme,
+        adminThemeConfig: mockState.adminThemeConfig,
+        siteInfo: mockState.siteInfo,
+      },
+      setInitialState: (updater: any) => {
+        const prev = {
+          theme: mockState.theme,
+          adminThemeConfig: mockState.adminThemeConfig,
+          siteInfo: mockState.siteInfo,
+        };
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        mockState.setInitialStateCalls.push(next);
+        if (next?.adminThemeConfig) {
+          mockState.adminThemeConfig = next.adminThemeConfig;
+        }
+      },
+    };
+  },
+}));
+
+vi.mock('@ant-design/pro-layout', () => ({
+  PageContainer: ({ header, children }: any) => (
+    <div>
+      <div data-testid="editor-header-extra">{header?.extra}</div>
+      <div>{children}</div>
+    </div>
+  ),
+}));
+
+vi.mock('@/components/MarkdownEditor', () => ({
+  default: ({ previewMode }: any) => {
+    mockState.latestPreviewModeRendered = previewMode || '';
+    return <div data-testid="mock-markdown-editor">{previewMode}</div>;
+  },
+}));
+
+vi.mock('@/components/ArticleRevisionsDrawer', () => ({ default: () => null }));
+vi.mock('@/components/EditorProfileModal', () => ({ default: () => null }));
+vi.mock('@/components/PublishDraftModal', () => ({ default: () => null }));
+vi.mock('@/components/Tags', () => ({ default: () => null }));
+vi.mock('@/components/UpdateModal', () => ({ default: () => null }));
+vi.mock('@/components/SaveTip', () => ({ SaveTip: () => 'Save' }));
+
+vi.mock('@/services/van-blog/api', () => ({
+  getArticleById: async () => ({
+    statusCode: 200,
+    data: {
+      id: 101,
+      title: 'Test Article',
+      content: '# Hello',
+      category: 'Tech',
+      tags: [],
+    },
+  }),
+  getDraftById: async () => ({ statusCode: 200, data: null }),
+  getAbout: async () => ({ statusCode: 200, data: { content: '' } }),
+  getMomentById: async () => ({ statusCode: 200, data: null }),
+  updateMoment: async () => ({ statusCode: 200 }),
+  createMoment: async () => ({ statusCode: 200 }),
+  deleteMoment: async () => ({ statusCode: 200 }),
+  getDocumentById: async () => ({ statusCode: 200, data: null }),
+  updateDocument: async () => ({ statusCode: 200 }),
+  deleteDocument: async () => ({ statusCode: 200 }),
+  getSiteInfo: async () => ({ statusCode: 200, data: {} }),
+  updateArticle: async () => ({ statusCode: 200 }),
+  updateDraft: async () => ({ statusCode: 200 }),
+  updateAbout: async () => ({ statusCode: 200 }),
+  deleteArticle: async () => ({ statusCode: 200 }),
+  deleteDraft: async () => ({ statusCode: 200 }),
+  getAllCategories: async () => ({ statusCode: 200, data: ['Tech'] }),
+  getTags: async () => ({ statusCode: 200, data: [] }),
+  updateAdminThemeConfig: (payload: any) => {
+    const deferred = createDeferred<any>();
+    mockState.updateThemeCalls.push({ payload, deferred });
+    return deferred.promise;
+  },
+}));
+
+let EditorPage: React.ComponentType;
+
+beforeAll(async () => {
+  if (typeof window.ResizeObserver === 'undefined') {
+    class MockResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    (window as any).ResizeObserver = MockResizeObserver;
+  }
+  EditorPage = (await import('./index')).default;
+}, 60000);
+
+beforeEach(() => {
+  window.localStorage.clear();
+  mockState.search = '?type=article&id=101';
+  mockState.theme = 'light';
+  mockState.adminThemeConfig = DEFAULT_ADMIN_STYLE_CONFIG;
+  mockState.siteInfo = { styleConfig: undefined };
+  mockState.updateThemeCalls = [];
+  mockState.latestPreviewModeRendered = '';
+  mockState.setInitialStateCalls = [];
+  mockState.messageErrorCalls = [];
+  storeAdminThemeConfig(DEFAULT_ADMIN_STYLE_CONFIG);
+
+  vi.spyOn(message, 'error').mockImplementation(((content: any) => {
+    mockState.messageErrorCalls.push(String(content));
+    return () => {};
+  }) as any);
+  vi.spyOn(message, 'success').mockImplementation((() => () => {}) as any);
+  vi.spyOn(message, 'warning').mockImplementation((() => () => {}) as any);
+});
+
+afterEach(() => {
+  cleanup();
+  window.localStorage.clear();
+});
+
+describe('Editor preview mode serialization (R1-A5)', () => {
+  it('serializes rapid preview switches so intermediate responses never overwrite newer clicks', async () => {
+    render(<EditorPage />);
+
+    const switcher = await screen.findByTestId('editor-preview-mode-switch');
+    expect(switcher).toBeTruthy();
+
+    // First click dispatches writing-paper immediately.
+    fireEvent.click(screen.getByText('专注纸感'));
+    expect(mockState.updateThemeCalls).toHaveLength(1);
+    expect(mockState.updateThemeCalls[0].payload.editor.previewMode).toBe('writing-paper');
+
+    // Second click while first request is still pending queues match-site instead of racing.
+    fireEvent.click(screen.getByText('前台实景'));
+    expect(mockState.updateThemeCalls).toHaveLength(1);
+    expect(mockState.latestPreviewModeRendered).toBe('match-site');
+
+    // Resolving the first request preserves the queued match-site state and starts request #2.
+    await act(async () => {
+      mockState.updateThemeCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockState.updateThemeCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(mockState.updateThemeCalls).toHaveLength(2);
+    });
+    expect(mockState.updateThemeCalls[1].payload.editor.previewMode).toBe('match-site');
+    // Intermediate resolution must NOT regress localStorage back to writing-paper while match-site is queued.
+    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('match-site');
+
+    await act(async () => {
+      mockState.updateThemeCalls[1].deferred.resolve({
+        statusCode: 200,
+        data: mockState.updateThemeCalls[1].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('match-site');
+    expect(mockState.adminThemeConfig.editor.previewMode).toBe('match-site');
+    expect(mockState.latestPreviewModeRendered).toBe('match-site');
+  });
+});

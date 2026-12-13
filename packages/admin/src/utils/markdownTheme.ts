@@ -45,8 +45,7 @@ function scopedRule(selectors: readonly string[], body: string): string {
 function buildCodeSyntaxRules(
   scopes: readonly string[],
   syntax: AdminCodeThemeSyntaxTokens,
-  accentColor: string,
-  options?: { useSitePanelVars?: boolean },
+  options?: { useSitePanelVars?: boolean; languageTagColor?: string },
 ): string {
   const panelBgDecl = options?.useSitePanelVars
     ? 'var(--vb-color-code-bg)'
@@ -54,6 +53,7 @@ function buildCodeSyntaxRules(
   const panelBorderDecl = options?.useSitePanelVars
     ? 'var(--vb-color-code-border)'
     : syntax.panelBorder;
+  const languageTagDecl = options?.languageTagColor ?? syntax.title;
 
   const scopeVars = options?.useSitePanelVars
     ? ''
@@ -67,7 +67,7 @@ function buildCodeSyntaxRules(
           `  --vb-md-code-header-border: ${syntax.panelBorder};`,
           `  --vb-md-code-header-text: ${syntax.mutedText};`,
           '  --vb-md-code-language-bg: transparent;',
-          `  --vb-md-code-language-text: ${accentColor};`,
+          `  --vb-md-code-language-text: ${languageTagDecl};`,
           '  --vb-md-code-btn-bg: transparent;',
           `  --vb-md-code-btn-border: ${syntax.panelBorder};`,
           `  --vb-md-code-btn-text: ${syntax.mutedText};`,
@@ -87,11 +87,17 @@ function buildCodeSyntaxRules(
   const codeWrapperRule = scopedRule(
     scopes.map((scope) => `${scope} .markdown-body pre .code-block-wrapper`),
     [
+      `  --vb-md-code-language-text: ${languageTagDecl};`,
       `  background: ${panelBgDecl} !important;`,
       `  border: 1px solid ${panelBorderDecl} !important;`,
       '  border-radius: var(--admin-radius-lg, 12px) !important;',
       '  box-shadow: none !important;',
     ].join('\n'),
+  );
+
+  const languageTagRule = scopedRule(
+    scopes.map((scope) => `${scope} .markdown-body .language-tag`),
+    `  color: ${languageTagDecl} !important;`,
   );
 
   const plainPreRule = scopedRule(
@@ -183,7 +189,14 @@ function buildCodeSyntaxRules(
     ),
   ];
 
-  return [scopeVars, codeWrapperRule, plainPreRule, standalonePreSurface, ...tokenRules]
+  return [
+    scopeVars,
+    codeWrapperRule,
+    languageTagRule,
+    plainPreRule,
+    standalonePreSurface,
+    ...tokenRules,
+  ]
     .filter(Boolean)
     .join('\n\n');
 }
@@ -363,11 +376,13 @@ export function buildAdminMarkdownTokenCss(
 .bytemd-preview .markdown-body pre code {
   font-family: var(--vb-font-mono);
 }`,
-      buildCodeSyntaxRules(lightScopes, lightCodeSyntax, compiledSite.lightTokens.accent, {
+      buildCodeSyntaxRules(lightScopes, lightCodeSyntax, {
         useSitePanelVars: true,
+        languageTagColor: lightCodeSyntax.title,
       }),
-      buildCodeSyntaxRules(darkScopes, darkCodeSyntax, compiledSite.darkTokens.accent, {
+      buildCodeSyntaxRules(darkScopes, darkCodeSyntax, {
         useSitePanelVars: true,
+        languageTagColor: darkCodeSyntax.title,
       }),
     ].join('\n\n');
   }
@@ -492,8 +507,12 @@ export function buildAdminMarkdownTokenCss(
 .bytemd-preview .markdown-body pre code {
   font-family: var(--admin-font-mono);
 }`,
-    buildCodeSyntaxRules(lightScopes, lightEditor.code, lightEditor.accent),
-    buildCodeSyntaxRules(darkScopes, darkEditor.code, darkEditor.accent),
+    buildCodeSyntaxRules(lightScopes, lightEditor.code, {
+      languageTagColor: lightEditor.code.title,
+    }),
+    buildCodeSyntaxRules(darkScopes, darkEditor.code, {
+      languageTagColor: darkEditor.code.title,
+    }),
   ]
     .filter(Boolean)
     .join('\n\n');

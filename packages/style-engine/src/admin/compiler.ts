@@ -161,7 +161,21 @@ const ADMIN_CONTRAST_PAIRS: ReadonlyArray<{
     label: 'Muted metadata on card surface',
     fgKey: 'inkMuted',
     bgKey: 'surface',
-    minRatio: 4.0,
+    minRatio: 4.5,
+  },
+  {
+    id: 'accent-on-surface',
+    label: 'Accent link text on card surface',
+    fgKey: 'accent',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'accent-on-soft',
+    label: 'Selected label on soft accent pill',
+    fgKey: 'accent',
+    bgKey: 'accentSoft',
+    minRatio: 4.5,
   },
   {
     id: 'accent-ink-on-accent',

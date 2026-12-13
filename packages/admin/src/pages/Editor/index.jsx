@@ -59,12 +59,61 @@ export default function () {
   ).editor.previewMode;
   const [previewMode, setPreviewMode] = useState(remotePreviewMode);
   const prevRemotePreviewModeRef = useRef(remotePreviewMode);
+  const setInitialStateRef = useRef(setInitialState);
+  const previewSaveInFlightRef = useRef(false);
+  const pendingPreviewThemeRef = useRef(null);
+  const editorMountedRef = useRef(true);
+
+  useEffect(() => {
+    setInitialStateRef.current = setInitialState;
+  }, [setInitialState]);
+
+  useEffect(() => {
+    editorMountedRef.current = true;
+    return () => {
+      editorMountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     if (remotePreviewMode !== prevRemotePreviewModeRef.current) {
       prevRemotePreviewModeRef.current = remotePreviewMode;
       setPreviewMode(remotePreviewMode);
     }
   }, [remotePreviewMode]);
+
+  const flushPreviewThemeQueue = useCallback(async () => {
+    if (previewSaveInFlightRef.current) {
+      return;
+    }
+    previewSaveInFlightRef.current = true;
+    try {
+      while (pendingPreviewThemeRef.current) {
+        const nextPayload = pendingPreviewThemeRef.current;
+        pendingPreviewThemeRef.current = null;
+        try {
+          const res = await updateAdminThemeConfig(nextPayload);
+          if (
+            editorMountedRef.current &&
+            res?.statusCode === 200 &&
+            res?.data &&
+            !pendingPreviewThemeRef.current
+          ) {
+            const persisted = storeAdminThemeConfig(res.data);
+            setInitialStateRef.current?.((state) => ({
+              ...state,
+              adminThemeConfig: persisted,
+            }));
+          }
+        } catch {
+          // Keep the local selection when the caller lacks permission or is offline.
+        }
+      }
+    } finally {
+      previewSaveInFlightRef.current = false;
+    }
+  }, []);
+
   const handlePreviewModeChange = useCallback(
     (nextMode) => {
       setPreviewMode(nextMode);
@@ -80,14 +129,15 @@ export default function () {
         },
       });
       storeAdminThemeConfig(nextAdminTheme);
-      applyThemeToDocument(currentTheme, nextAdminTheme);
-      setInitialState?.((state) => ({
+      applyThemeToDocument(currentTheme, nextAdminTheme, { persist: true });
+      setInitialStateRef.current?.((state) => ({
         ...state,
         adminThemeConfig: nextAdminTheme,
       }));
-      updateAdminThemeConfig(nextAdminTheme).catch(() => {});
+      pendingPreviewThemeRef.current = nextAdminTheme;
+      void flushPreviewThemeQueue();
     },
-    [initialState?.adminThemeConfig, initialState?.theme, setInitialState],
+    [flushPreviewThemeQueue, initialState?.adminThemeConfig, initialState?.theme],
   );
   const [value, setValue] = useState('');
   const [currObj, setCurrObj] = useState({});

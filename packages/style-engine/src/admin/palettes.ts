@@ -156,7 +156,7 @@ export const ADMIN_LIGHT_PALETTES: readonly AdminPaletteDefinition[] = [
       accent: '#15803d',
       accentHover: '#116932',
       accentInk: '#ffffff',
-      accentSoft: '#e6f5eb',
+      accentSoft: '#eefaf2',
       success: '#15803d',
       warning: '#a16207',
       danger: '#dc2626',

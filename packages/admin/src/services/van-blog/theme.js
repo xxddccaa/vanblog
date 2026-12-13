@@ -35,7 +35,7 @@ export const mapTheme = (theme) => {
   return 'realDark';
 };
 
-export const applyThemeToDocument = (theme, adminThemeConfig) => {
+export const applyThemeToDocument = (theme, adminThemeConfig, options) => {
   if (typeof document === 'undefined') {
     return mapTheme(theme);
   }
@@ -55,8 +55,11 @@ export const applyThemeToDocument = (theme, adminThemeConfig) => {
     body.classList.toggle('dark', isDark);
   }
 
+  const shouldPersist =
+    typeof options?.persist === 'boolean' ? options.persist : adminThemeConfig !== undefined;
+
   applyAdminTheme(documentTheme, adminThemeConfig, {
-    persist: adminThemeConfig !== undefined,
+    persist: shouldPersist,
   });
 
   return resolvedTheme;

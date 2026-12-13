@@ -1,9 +1,52 @@
-import { getRelativeLuminance, normalizeHexColor } from '../contrast.js';
+import { getRawContrastRatio, normalizeHexColor } from '../contrast.js';
 import type {
   AdminCodeThemeDefinition,
   AdminCodeThemeId,
   AdminCodeThemeSyntaxTokens,
 } from './types.js';
+
+function parseHexChannels(hex: string): [number, number, number] {
+  const clean = normalizeHexColor(hex) ?? '#000000';
+  const num = Number.parseInt(clean.slice(1), 16);
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+}
+
+function mixHexChannels(baseHex: string, targetHex: string, weight: number): string {
+  const [r1, g1, b1] = parseHexChannels(baseHex);
+  const [r2, g2, b2] = parseHexChannels(targetHex);
+  const t = Math.min(1, Math.max(0, weight));
+  const channels = [r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t];
+  return `#${channels
+    .map((c) => Math.min(255, Math.max(0, Math.round(c))).toString(16).padStart(2, '0'))
+    .join('')}`;
+}
+
+function ensureSyntaxTokenContrast(
+  tokenHex: string,
+  backgroundHex: string,
+  anchorInkHex: string,
+  minRatio = 4.5,
+): string {
+  const cleanToken = normalizeHexColor(tokenHex) ?? anchorInkHex;
+  if (getRawContrastRatio(cleanToken, backgroundHex) >= minRatio) {
+    return cleanToken;
+  }
+
+  let low = 0;
+  let high = 1;
+  let best = anchorInkHex;
+  for (let i = 0; i < 10; i += 1) {
+    const mid = (low + high) / 2;
+    const candidate = mixHexChannels(cleanToken, anchorInkHex, mid);
+    if (getRawContrastRatio(candidate, backgroundHex) >= minRatio) {
+      best = candidate;
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+  return best;
+}
 
 const DARK_SYNTAX_DEFAULTS: Omit<AdminCodeThemeSyntaxTokens, 'panelBg' | 'panelBorder' | 'headerBg'> =
   {
@@ -197,7 +240,7 @@ export function getAdminCodeThemeIds(): AdminCodeThemeId[] {
 
 /**
  * Picks high-contrast syntax highlight tokens automatically for any code block
- * background color, preventing low-contrast pastel tokens on light panels.
+ * background color, including intermediate mid-tone surfaces.
  */
 export function getAdaptiveSyntaxTokens(
   codeBgHex: string,
@@ -205,25 +248,31 @@ export function getAdaptiveSyntaxTokens(
   codeBorderHex?: string,
 ): AdminCodeThemeSyntaxTokens {
   const cleanBg = normalizeHexColor(codeBgHex) ?? '#1e293b';
-  const isLightPanel = getRelativeLuminance(cleanBg) > 0.35;
+  const darkAnchor = '#090d14';
+  const lightAnchor = '#f8fafc';
+  const useDarkText =
+    getRawContrastRatio(darkAnchor, cleanBg) >= getRawContrastRatio(lightAnchor, cleanBg);
+  const anchorInk = useDarkText ? darkAnchor : lightAnchor;
+  const baseSyntax = useDarkText ? LIGHT_SYNTAX_DEFAULTS : DARK_SYNTAX_DEFAULTS;
   const cleanInk = normalizeHexColor(codeInkHex);
   const cleanBorder = normalizeHexColor(codeBorderHex);
-
-  if (isLightPanel) {
-    return {
-      panelBg: cleanBg,
-      panelBorder: cleanBorder ?? '#d8dee4',
-      headerBg: '#eef2f6',
-      ...LIGHT_SYNTAX_DEFAULTS,
-      bodyText: cleanInk ?? LIGHT_SYNTAX_DEFAULTS.bodyText,
-    };
-  }
+  const bodyCandidate = cleanInk ?? baseSyntax.bodyText;
 
   return {
     panelBg: cleanBg,
-    panelBorder: cleanBorder ?? '#334155',
-    headerBg: '#141a24',
-    ...DARK_SYNTAX_DEFAULTS,
-    bodyText: cleanInk ?? DARK_SYNTAX_DEFAULTS.bodyText,
+    panelBorder: cleanBorder ?? (useDarkText ? '#cbd5e1' : '#334155'),
+    headerBg: mixHexChannels(cleanBg, useDarkText ? '#0f172a' : '#000000', 0.08),
+    bodyText: ensureSyntaxTokenContrast(bodyCandidate, cleanBg, anchorInk, 4.5),
+    mutedText: ensureSyntaxTokenContrast(baseSyntax.mutedText, cleanBg, anchorInk, 4.5),
+    comment: ensureSyntaxTokenContrast(baseSyntax.comment, cleanBg, anchorInk, 4.5),
+    keyword: ensureSyntaxTokenContrast(baseSyntax.keyword, cleanBg, anchorInk, 4.5),
+    string: ensureSyntaxTokenContrast(baseSyntax.string, cleanBg, anchorInk, 4.5),
+    number: ensureSyntaxTokenContrast(baseSyntax.number, cleanBg, anchorInk, 4.5),
+    title: ensureSyntaxTokenContrast(baseSyntax.title, cleanBg, anchorInk, 4.5),
+    attr: ensureSyntaxTokenContrast(baseSyntax.attr, cleanBg, anchorInk, 4.5),
+    variable: ensureSyntaxTokenContrast(baseSyntax.variable, cleanBg, anchorInk, 4.5),
+    addition: ensureSyntaxTokenContrast(baseSyntax.addition, cleanBg, anchorInk, 4.5),
+    deletion: ensureSyntaxTokenContrast(baseSyntax.deletion, cleanBg, anchorInk, 4.5),
+    meta: ensureSyntaxTokenContrast(baseSyntax.meta, cleanBg, anchorInk, 4.5),
   };
 }

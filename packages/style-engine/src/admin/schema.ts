@@ -241,12 +241,6 @@ export function normalizeAdminStyleConfig(input?: unknown): AdminStyleConfigV1 {
     typeof input.presetId === 'string' ? getAdminStylePresetById(input.presetId) : undefined;
   const base = matchedPreset?.config ?? DEFAULT_ADMIN_STYLE_CONFIG;
 
-  const presetId: AdminStyleConfigV1['presetId'] = matchedPreset
-    ? matchedPreset.id
-    : input.presetId === 'custom'
-      ? 'custom'
-      : base.presetId;
-
   const lightPaletteId =
     typeof input.lightPaletteId === 'string' && getAdminPaletteById(input.lightPaletteId, 'light')
       ? input.lightPaletteId
@@ -291,6 +285,23 @@ export function normalizeAdminStyleConfig(input?: unknown): AdminStyleConfigV1 {
   };
 
   const customTokens = sanitizeCustomTokens(input.customTokens);
+
+  const deviatesFromPreset =
+    Boolean(customTokens) ||
+    lightPaletteId !== base.lightPaletteId ||
+    darkPaletteId !== base.darkPaletteId ||
+    chrome.radius !== base.chrome.radius ||
+    chrome.elevation !== base.chrome.elevation ||
+    chrome.density !== base.chrome.density ||
+    chrome.typography !== base.chrome.typography;
+
+  const presetId: AdminStyleConfigV1['presetId'] = deviatesFromPreset
+    ? 'custom'
+    : matchedPreset
+      ? matchedPreset.id
+      : input.presetId === 'custom'
+        ? 'custom'
+        : base.presetId;
 
   return syncMirrorColors({
     version: 1,
@@ -369,16 +380,22 @@ export function validateAdminStyleConfigStrict(input: unknown): AdminStrictValid
   if (!isPlainRecord(input.chrome)) {
     errors.push('chrome: must be an object');
   } else {
-    if (!RADIUS_SET.has(String(input.chrome.radius))) {
+    if (typeof input.chrome.radius !== 'string' || !RADIUS_SET.has(input.chrome.radius)) {
       errors.push('chrome.radius: must be "sharp", "balanced", or "soft"');
     }
-    if (!ELEVATION_SET.has(String(input.chrome.elevation))) {
+    if (
+      typeof input.chrome.elevation !== 'string' ||
+      !ELEVATION_SET.has(input.chrome.elevation)
+    ) {
       errors.push('chrome.elevation: must be "bordered", "elevated", or "translucent"');
     }
-    if (!DENSITY_SET.has(String(input.chrome.density))) {
+    if (typeof input.chrome.density !== 'string' || !DENSITY_SET.has(input.chrome.density)) {
       errors.push('chrome.density: must be "compact", "comfortable", or "relaxed"');
     }
-    if (!TYPOGRAPHY_SET.has(String(input.chrome.typography))) {
+    if (
+      typeof input.chrome.typography !== 'string' ||
+      !TYPOGRAPHY_SET.has(input.chrome.typography)
+    ) {
       errors.push('chrome.typography: must be "sans-studio", "mono-accent", or "editorial-writing"');
     }
   }
@@ -386,10 +403,13 @@ export function validateAdminStyleConfigStrict(input: unknown): AdminStrictValid
   if (!isPlainRecord(input.editor)) {
     errors.push('editor: must be an object');
   } else {
-    if (!PREVIEW_MODE_SET.has(String(input.editor.previewMode))) {
+    if (
+      typeof input.editor.previewMode !== 'string' ||
+      !PREVIEW_MODE_SET.has(input.editor.previewMode)
+    ) {
       errors.push('editor.previewMode: must be "follow-admin", "writing-paper", or "match-site"');
     }
-    if (!CODE_THEME_SET.has(String(input.editor.codeTheme))) {
+    if (typeof input.editor.codeTheme !== 'string' || !CODE_THEME_SET.has(input.editor.codeTheme)) {
       errors.push(
         'editor.codeTheme: must be "github-clean", "one-dark-pro", "nord-frost", or "warm-ink"',
       );

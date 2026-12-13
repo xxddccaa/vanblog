@@ -4,7 +4,9 @@ import {
   ADMIN_STYLE_PRESETS,
   compileAdminStyleConfig,
   compileStyleConfig,
+  DEFAULT_ADMIN_STYLE_CONFIG,
   getAdaptiveSyntaxTokens,
+  getContrastRatio,
   STYLE_PRESETS,
   type AdminEditorPreviewMode,
   type AdminStyleConfigV1,
@@ -56,6 +58,9 @@ function Harness({
                 <p>editor preview text</p>
                 <pre>
                   <div className="code-block-wrapper" data-testid="bytemd-code-wrapper">
+                    <span className="language-tag" data-testid="bytemd-lang-tag">
+                      ts
+                    </span>
                     <code className="hljs">
                       <span className="hljs-keyword" data-testid="bytemd-hljs-keyword">
                         const
@@ -281,5 +286,69 @@ describe('admin markdownTheme style-engine bridge', () => {
     expect(
       resolveCssValue(darkBytemdPreview, window.getComputedStyle(darkBytemdPreview).backgroundColor),
     ).toBe(compiledGeek.darkTokens.surface);
+  });
+
+  it('keeps code-block language tag readable on dark syntax panels under light admin chrome', () => {
+    for (const cssText of [
+      githubMarkdownCss,
+      codeLightCss,
+      codeDarkCss,
+      editorLessCss,
+      documentViewerLessCss,
+    ]) {
+      const el = document.createElement('style');
+      el.textContent = cssText;
+      document.head.appendChild(el);
+    }
+
+    const siteNordic = STYLE_PRESETS.find((item) => item.id === 'nordic-citron')!;
+    const compiledDefaultAdmin = compileAdminStyleConfig(DEFAULT_ADMIN_STYLE_CONFIG);
+
+    const view = render(
+      <Harness
+        mode="light"
+        config={{ styleConfig: siteNordic.config }}
+        adminStyleConfig={DEFAULT_ADMIN_STYLE_CONFIG}
+        previewModeOverride="follow-admin"
+      />,
+    );
+
+    const codeWrapper = view.getByTestId('bytemd-code-wrapper');
+    const langTagEl = view.getByTestId('bytemd-lang-tag');
+    const expectedTagColor = compiledDefaultAdmin.editorTheme.light.code.title;
+
+    expect(resolveCssValue(codeWrapper, '--vb-md-code-language-text')).toBe(expectedTagColor);
+    expect(resolveCssValue(codeWrapper, '--vb-md-code-language-text')).not.toBe(
+      compiledDefaultAdmin.lightTokens.accent,
+    );
+    expect(resolveCssValue(langTagEl, window.getComputedStyle(langTagEl).color)).toBe(
+      expectedTagColor,
+    );
+    expect(
+      getContrastRatio(expectedTagColor, compiledDefaultAdmin.editorTheme.light.code.panelBg),
+    ).toBeGreaterThanOrEqual(4.5);
+
+    view.rerender(
+      <Harness
+        mode="light"
+        config={{
+          styleConfig: {
+            ...siteNordic.config,
+            customTokens: {
+              light: { codeBg: '#f6f8fa', codeInk: '#24292f', codeBorder: '#d0d7de' },
+            },
+          },
+        }}
+        adminStyleConfig={DEFAULT_ADMIN_STYLE_CONFIG}
+        previewModeOverride="match-site"
+      />,
+    );
+
+    const adaptiveTagColor = getAdaptiveSyntaxTokens('#f6f8fa').title;
+    expect(resolveCssValue(codeWrapper, '--vb-md-code-language-text')).toBe(adaptiveTagColor);
+    expect(resolveCssValue(langTagEl, window.getComputedStyle(langTagEl).color)).toBe(
+      adaptiveTagColor,
+    );
+    expect(getContrastRatio(adaptiveTagColor, '#f6f8fa')).toBeGreaterThanOrEqual(4.5);
   });
 });

@@ -75,9 +75,9 @@ const ThemeSync = ({ theme, navTheme, adminThemeConfig }) => {
   useEffect(() => {
     const nextTheme = theme || getInitTheme() || (navTheme === 'realDark' ? 'dark' : 'light');
 
-    // ProLayout may briefly stamp light-theme markers during mount, so re-apply
-    // the stored theme once the layout and async children have settled.
-    const syncTheme = () => applyThemeToDocument(nextTheme, adminThemeConfig);
+    // Sync DOM styling whenever layout or theme state changes without writing unsaved
+    // preview drafts into localStorage.
+    const syncTheme = () => applyThemeToDocument(nextTheme, adminThemeConfig, { persist: false });
     syncTheme();
 
     let frameId = null;
@@ -484,8 +484,11 @@ export async function getInitialState() {
     }
 
     try {
-      const { data } = await getAdminThemeConfig();
-      return storeAdminThemeConfig(data);
+      const res = await getAdminThemeConfig();
+      if (res?.statusCode === 200 && res?.data) {
+        return storeAdminThemeConfig(res.data);
+      }
+      return fallbackThemeConfig;
     } catch (error) {
       return fallbackThemeConfig;
     }
@@ -671,37 +674,49 @@ const AdminCommandHost = ({ initialState, setInitialState, sessionUser }) => {
       }
 
       const activeTheme = initialState?.theme || getInitTheme();
-      const applied = storeAdminThemeConfig(matched.config);
-      applyThemeToDocument(activeTheme, applied);
-      setInitialState((state) => ({
-        ...state,
-        adminThemeConfig: applied,
-        settings: {
-          ...state?.settings,
-          primaryColor: getAdminPrimaryColor(activeTheme, applied),
-        },
-      }));
 
       if (isAdmin) {
+        const applied = normalizeAdminThemeConfig(matched.config);
+        applyThemeToDocument(activeTheme, applied, { persist: false });
+        setInitialState((state) => ({
+          ...state,
+          adminThemeConfig: applied,
+          settings: {
+            ...state?.settings,
+            primaryColor: getAdminPrimaryColor(activeTheme, applied),
+          },
+        }));
         try {
-          const { data } = await updateAdminThemeConfig(applied);
-          if (data) {
-            const persisted = storeAdminThemeConfig(data);
-            applyThemeToDocument(activeTheme, persisted);
-            setInitialState((state) => ({
-              ...state,
-              adminThemeConfig: persisted,
-              settings: {
-                ...state?.settings,
-                primaryColor: getAdminPrimaryColor(activeTheme, persisted),
-              },
-            }));
+          const res = await updateAdminThemeConfig(applied);
+          if (res?.statusCode !== 200) {
+            message.warning(`已本地预览 ${matched.label}，服务端拒绝写入`);
+            return;
           }
+          const persisted = storeAdminThemeConfig(res?.data || applied);
+          applyThemeToDocument(activeTheme, persisted, { persist: true });
+          setInitialState((state) => ({
+            ...state,
+            adminThemeConfig: persisted,
+            settings: {
+              ...state?.settings,
+              primaryColor: getAdminPrimaryColor(activeTheme, persisted),
+            },
+          }));
           message.success(`已切换后台风格为 ${matched.label}`);
         } catch (error) {
           message.warning(`已本地应用 ${matched.label}，服务端保存失败`);
         }
       } else {
+        const persisted = storeAdminThemeConfig(matched.config);
+        applyThemeToDocument(activeTheme, persisted, { persist: true });
+        setInitialState((state) => ({
+          ...state,
+          adminThemeConfig: persisted,
+          settings: {
+            ...state?.settings,
+            primaryColor: getAdminPrimaryColor(activeTheme, persisted),
+          },
+        }));
         message.success(`已在当前会话切换为 ${matched.label}`);
       }
     },
