@@ -851,6 +851,93 @@ async function assertBorderlessSurfaceGeometry(page, baseUrl) {
   assert.equal(adminMetrics.borderedCardBorder, '1px', 'bordered elevation must restore 1px card border');
   assert.equal(adminMetrics.brutalCardBorder, '2px', 'brutal elevation must keep 2px hard outline');
 
+  for (const route of ['/welcome', '/draft', '/site/setting', '/nav']) {
+    await openAdminRoute(page, route, baseUrl);
+    await page.waitForSelector('.ant-pro-page-container', { timeout: 15000 });
+    const darkBg = await page.evaluate(() => {
+      const html = document.documentElement;
+      const prevTheme = html.getAttribute('data-theme');
+      const prevShell = html.getAttribute('data-admin-shell');
+      const prevVars = {
+        '--admin-canvas-bg': html.style.getPropertyValue('--admin-canvas-bg'),
+        '--admin-surface-bg': html.style.getPropertyValue('--admin-surface-bg'),
+        '--admin-modal-bg': html.style.getPropertyValue('--admin-modal-bg'),
+      };
+      const restore = () => {
+        if (prevTheme === null) html.removeAttribute('data-theme');
+        else html.setAttribute('data-theme', prevTheme);
+        if (prevShell === null) html.removeAttribute('data-admin-shell');
+        else html.setAttribute('data-admin-shell', prevShell);
+        for (const [k, v] of Object.entries(prevVars)) {
+          if (v) html.style.setProperty(k, v);
+          else html.style.removeProperty(k);
+        }
+      };
+
+      try {
+        html.setAttribute('data-theme', 'dark');
+        html.style.setProperty('--admin-canvas-bg', 'rgb(15, 17, 21)');
+        html.style.setProperty('--admin-surface-bg', 'rgb(23, 27, 34)');
+        html.style.setProperty('--admin-modal-bg', 'rgb(35, 41, 52)');
+
+        const readWrappers = (shellMode) => {
+          html.setAttribute('data-admin-shell', shellMode);
+          const pickBg = (sel) => {
+            const el = document.querySelector(sel);
+            return el ? getComputedStyle(el).backgroundColor : null;
+          };
+          return {
+            pageContainer: pickBg('.ant-pro-page-container'),
+            gridContent: pickBg('.ant-pro-grid-content'),
+            childrenContainer: pickBg('.ant-pro-page-container-children-container'),
+            card: pickBg('.ant-pro-layout-content .ant-card, .ant-pro-layout-content .ant-pro-card'),
+            body: getComputedStyle(document.body).backgroundColor,
+          };
+        };
+
+        return {
+          classic: readWrappers('classic'),
+          floating: readWrappers('floating'),
+        };
+      } finally {
+        restore();
+      }
+    });
+
+    for (const shellMode of ['classic', 'floating']) {
+      const m = darkBg[shellMode];
+      assert.equal(
+        m.pageContainer,
+        'rgba(0, 0, 0, 0)',
+        `dark ${shellMode} .ant-pro-page-container must stay transparent on ${route}: ${JSON.stringify(m)}`,
+      );
+      assert.equal(
+        m.gridContent,
+        'rgba(0, 0, 0, 0)',
+        `dark ${shellMode} .ant-pro-grid-content must stay transparent on ${route}: ${JSON.stringify(m)}`,
+      );
+      assert.equal(
+        m.childrenContainer,
+        'rgba(0, 0, 0, 0)',
+        `dark ${shellMode} .ant-pro-page-container-children-container must stay transparent on ${route}: ${JSON.stringify(m)}`,
+      );
+      if (m.card !== null) {
+        assert.notEqual(
+          m.card,
+          'rgb(35, 41, 52)',
+          `dark ${shellMode} card must not use --admin-modal-bg on ${route}: ${JSON.stringify(m)}`,
+        );
+      }
+    }
+    if (darkBg.classic.card !== null) {
+      assert.notEqual(
+        darkBg.classic.card,
+        darkBg.classic.body,
+        `dark classic card must contrast with canvas on ${route}`,
+      );
+    }
+  }
+
   await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForSelector('#nav', { timeout: 15000 });
   await page.waitForSelector('.vb-surface-card', { timeout: 15000 });

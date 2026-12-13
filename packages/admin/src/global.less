@@ -970,18 +970,24 @@ html[data-theme='dark'] {
   body,
   #root,
   .ant-pro-layout,
-  .ant-pro-layout-container,
   .ant-layout,
+  .ant-pro-layout-bg-list {
+    background: var(--admin-canvas-bg, var(--admin-app-background)) !important;
+  }
+
+  .ant-pro-layout-container,
   .ant-layout-content,
   .ant-pro-basicLayout-content,
   .ant-pro-page-container-warp,
+  .ant-pro-page-container-warp-page-header,
+  .ant-page-header,
   .ant-pro-page-container-children-container,
   .ant-pro-grid-content,
   .ant-pro-grid-content-children,
   .ant-pro-page-container,
   .ant-pro-page-container-children-content,
-  .ant-pro-layout-bg-list {
-    background: var(--admin-app-background) !important;
+  .ant-tabs-content-holder {
+    background: transparent !important;
   }
 
   body,
@@ -1086,12 +1092,6 @@ html[data-theme='dark'] {
   .ant-picker,
   .ant-select-selector,
   .ant-mentions,
-  .ant-pro-page-container,
-  .ant-pro-page-container-children-container,
-  .ant-pro-page-container-children-content,
-  .ant-pro-grid-content,
-  .ant-card,
-  .ant-pro-card,
   .ant-modal-content,
   .ant-modal-header,
   .ant-modal-body,
@@ -1911,7 +1911,10 @@ html[data-theme='dark'] {
   .ant-card-head,
   .ant-card-body,
   .ant-pro-card-head,
-  .ant-pro-card-body,
+  .ant-pro-card-body {
+    background: transparent;
+  }
+
   .ant-table-wrapper,
   .ant-table,
   .ant-table-container,
@@ -1926,8 +1929,7 @@ html[data-theme='dark'] {
   .ant-pagination-next .ant-pagination-item-link,
   .ant-alert,
   .ant-result,
-  .ant-empty,
-  .ant-tabs-content-holder {
+  .ant-empty {
     background: var(--admin-surface-bg) !important;
     border-color: var(--admin-surface-border) !important;
   }
