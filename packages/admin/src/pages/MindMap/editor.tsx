@@ -41,6 +41,8 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './editor.less';
 import {
+  applyImportedMindMapToInstance,
+  applyThemeToMindElixirInstance,
   buildAdminMindElixirTheme,
   exportMindMapToMarkdown,
   parseMindMapContent,
@@ -92,7 +94,7 @@ const triggerFileDownload = (content: string, mimeType: string, filename: string
 export default function MindMapEditor() {
   const { mobile } = useAdminResponsive();
   const [searchQuery, setSearchQuery] = useState(() =>
-    typeof window !== 'undefined' ? history.location?.search || window.location.search : '',
+    typeof window !== 'undefined' ? history?.location?.search || window.location.search : '',
   );
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -109,6 +111,11 @@ export default function MindMapEditor() {
   const [description, setDescription] = useState('');
   const [showEditModal, setShowEditModal] = useState(false);
 
+  const currentMindMapId = useMemo(() => {
+    const params = new URLSearchParams(searchQuery);
+    return params.get('id');
+  }, [searchQuery]);
+
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const mindRef = useRef<MindElixir | null>(null);
@@ -117,24 +124,25 @@ export default function MindMapEditor() {
   const titleRef = useRef(title);
   const descriptionRef = useRef(description);
   const mindMapDataRef = useRef<MindMapRecord | null>(mindMapData);
+  const currentMindMapIdRef = useRef<string | null>(currentMindMapId);
+  const saveSeqRef = useRef(0);
   const lastSavedContentRef = useRef('');
   const preserveUnsavedOnInitRef = useRef(false);
   const showEditModalRef = useRef(showEditModal);
   const saveHandlerRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    const unlisten = history.listen(({ location: nextLocation }) => {
+    currentMindMapIdRef.current = currentMindMapId;
+  }, [currentMindMapId]);
+
+  useEffect(() => {
+    const unlisten = history?.listen?.(({ location: nextLocation }) => {
       setSearchQuery(nextLocation?.search || '');
     });
     return () => {
       unlisten?.();
     };
   }, []);
-
-  const currentMindMapId = useMemo(() => {
-    const params = new URLSearchParams(searchQuery);
-    return params.get('id');
-  }, [searchQuery]);
 
   useEffect(() => {
     isDarkRef.current = isDark;
@@ -186,11 +194,15 @@ export default function MindMapEditor() {
     if (!mindRef.current) {
       return;
     }
-    mindRef.current.changeTheme(buildAdminMindElixirTheme(isDark), false);
+    applyThemeToMindElixirInstance(mindRef.current, buildAdminMindElixirTheme(isDark));
   }, [isDark]);
 
   useEffect(() => {
     let cancelled = false;
+    saveSeqRef.current += 1;
+    savingRef.current = false;
+    setSaving(false);
+    lastSavedContentRef.current = '';
 
     const loadRecord = async () => {
       if (!currentMindMapId) {
@@ -347,6 +359,13 @@ export default function MindMapEditor() {
         unsubscribeHistory = mind.historyStack?.subscribe(() => {
           syncDirtyAndHistoryState(mind);
         });
+      })
+      .catch((error) => {
+        if (disposed) {
+          return;
+        }
+        console.error('Failed to initialize mind map canvas:', error);
+        message.error('初始化思维导图画布失败');
       });
 
     return () => {
@@ -379,6 +398,10 @@ export default function MindMapEditor() {
       return;
     }
 
+    const targetId = currentMindMapId;
+    const targetMind = mindRef.current;
+    const saveToken = ++saveSeqRef.current;
+
     savingRef.current = true;
     setSaving(true);
     try {
@@ -390,18 +413,32 @@ export default function MindMapEditor() {
           ? descriptionRef.current.trim()
           : mindMapDataRef.current?.description || '';
 
-      await updateMindMap(currentMindMapId, {
+      await updateMindMap(targetId, {
         title: currentTitle,
         description: currentDescription,
         content: serialized,
       });
 
+      // Ignore responses belonging to an unmounted canvas or previously navigated mind map record.
+      if (
+        currentMindMapIdRef.current !== targetId ||
+        mindRef.current !== targetMind ||
+        saveSeqRef.current !== saveToken
+      ) {
+        return;
+      }
+
       lastSavedContentRef.current = serialized;
       preserveUnsavedOnInitRef.current = false;
-      setHasUnsavedChanges(false);
+
+      const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
+      const latestSnapshot = targetMind
+        ? serializeMindMapContent(targetMind.getData())
+        : serialized;
+      setHasUnsavedChanges(isInlineEditing || latestSnapshot !== serialized);
 
       const updatedRecord: MindMapRecord = {
-        ...(mindMapDataRef.current || { _id: currentMindMapId, title: currentTitle }),
+        ...(mindMapDataRef.current || { _id: targetId, title: currentTitle }),
         title: currentTitle,
         description: currentDescription,
         content: serialized,
@@ -411,11 +448,15 @@ export default function MindMapEditor() {
 
       message.success('保存成功');
     } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : '未知错误';
-      message.error(`保存失败: ${errorMsg}`);
+      if (currentMindMapIdRef.current === targetId && mindRef.current === targetMind) {
+        const errorMsg = error instanceof Error ? error.message : '未知错误';
+        message.error(`保存失败: ${errorMsg}`);
+      }
     } finally {
-      savingRef.current = false;
-      setSaving(false);
+      if (saveSeqRef.current === saveToken) {
+        savingRef.current = false;
+        setSaving(false);
+      }
     }
   }, [currentMindMapId, readCurrentMindData]);
 
@@ -425,18 +466,20 @@ export default function MindMapEditor() {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (showEditModalRef.current) {
+      if (showEditModalRef.current || event.altKey) {
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
+        event.stopPropagation();
         void saveHandlerRef.current();
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
+    // Capture phase is required because mind-elixir calls stopPropagation() on #input-box keydowns.
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, []);
 
@@ -541,17 +584,17 @@ export default function MindMapEditor() {
 
       const mind = mindRef.current;
       if (mind) {
-        mind.refresh({
-          ...parsed.data,
-          theme: buildAdminMindElixirTheme(isDarkRef.current),
-        });
-        mind.clearHistory?.();
-        mind.toCenter();
-        setDirection((parsed.data.direction as MindMapDirection) ?? SIDE);
+        const nextDirection = applyImportedMindMapToInstance(
+          mind,
+          parsed.data,
+          buildAdminMindElixirTheme(isDarkRef.current),
+        );
+        setDirection(nextDirection);
         setHasUnsavedChanges(true);
         setCanUndo(Boolean(mind.historyStack?.canUndo));
         setCanRedo(Boolean(mind.historyStack?.canRedo));
       } else {
+        setDirection((parsed.data.direction as MindMapDirection) ?? SIDE);
         setInitialMapData(parsed.data);
         setMapVersion((prev) => prev + 1);
       }
@@ -650,20 +693,32 @@ export default function MindMapEditor() {
       return;
     }
 
+    const targetId = currentMindMapId;
+    const targetMind = mindRef.current;
+    const updateToken = ++saveSeqRef.current;
+
     try {
       const currentData = readCurrentMindData();
       const serialized = currentData
         ? serializeMindMapContent(currentData)
         : mindMapData?.content || '';
 
-      await updateMindMap(currentMindMapId, {
+      await updateMindMap(targetId, {
         title: trimmedTitle,
         description: trimmedDesc,
         content: serialized,
       });
 
+      if (
+        currentMindMapIdRef.current !== targetId ||
+        mindRef.current !== targetMind ||
+        saveSeqRef.current !== updateToken
+      ) {
+        return;
+      }
+
       const updatedRecord: MindMapRecord = {
-        ...(mindMapData || { _id: currentMindMapId, title: trimmedTitle }),
+        ...(mindMapDataRef.current || { _id: targetId, title: trimmedTitle }),
         title: trimmedTitle,
         description: trimmedDesc,
         content: serialized,
@@ -672,13 +727,19 @@ export default function MindMapEditor() {
       mindMapDataRef.current = updatedRecord;
       if (serialized) {
         lastSavedContentRef.current = serialized;
-        setHasUnsavedChanges(false);
+        const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
+        const latestSnapshot = targetMind
+          ? serializeMindMapContent(targetMind.getData())
+          : serialized;
+        setHasUnsavedChanges(isInlineEditing || latestSnapshot !== serialized);
       }
 
       message.success('更新成功');
       setShowEditModal(false);
     } catch {
-      message.error('更新失败');
+      if (currentMindMapIdRef.current === targetId && mindRef.current === targetMind) {
+        message.error('更新失败');
+      }
     }
   };
 
@@ -876,12 +937,13 @@ export default function MindMapEditor() {
 
           <div className="mindmap-canvas-wrapper">
             {loading ? (
-              <div className="mindmap-loading-state">
+              <div key="mindmap-loading" className="mindmap-loading-state">
                 <Spin size="large" />
                 <span className="mindmap-loading-text">加载中...</span>
               </div>
             ) : (
               <div
+                key={`mindmap-canvas-${currentMindMapId || 'empty'}-${mapVersion}`}
                 ref={canvasRef}
                 className="mindmap-canvas-host"
                 data-testid="mindmap-canvas-host"

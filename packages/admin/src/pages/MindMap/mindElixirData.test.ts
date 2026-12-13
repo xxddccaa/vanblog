@@ -1,6 +1,10 @@
-import { LEFT, SIDE } from 'mind-elixir';
-import { describe, expect, it } from 'vitest';
+import { DOWN, LEFT, SIDE } from 'mind-elixir';
+import type MindElixir from 'mind-elixir';
+import type { MindElixirData } from 'mind-elixir';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  applyImportedMindMapToInstance,
+  applyThemeToMindElixirInstance,
   buildAdminMindElixirTheme,
   createDefaultMindElixirData,
   DEFAULT_ROOT_TOPIC,
@@ -32,7 +36,16 @@ describe('mindElixirData helpers', () => {
       },
       direction: LEFT,
       theme: { name: 'OldDark', type: 'dark', palette: ['#000000'] },
-      arrows: [{ id: 'a-1', label: 'depends', from: 'root-1', to: 'child-1', delta1: { x: 0, y: 0 }, delta2: { x: 0, y: 0 } }],
+      arrows: [
+        {
+          id: 'a-1',
+          label: 'depends',
+          from: 'root-1',
+          to: 'child-1',
+          delta1: { x: 0, y: 0 },
+          delta2: { x: 0, y: 0 },
+        },
+      ],
     };
 
     const fromString = parseMindMapContent(JSON.stringify(rawPayload), 'Fallback');
@@ -75,6 +88,65 @@ describe('mindElixirData helpers', () => {
     expect(nullPayload.data.nodeData.topic).toBe('Null Title');
   });
 
+  it('strips dangerouslySetInnerHTML and unsafe hyperlinks recursively across parse and serialize', () => {
+    const malicious = {
+      nodeData: {
+        id: 'root-sec',
+        topic: 'Safe Root',
+        dangerouslySetInnerHTML: '<style>.ant-pro-sider{display:none!important}</style>',
+        hyperLink: 'javascript:alert(1)',
+        children: [
+          {
+            id: 'child-sec',
+            topic: 'Safe Child',
+            dangerouslySetInnerHTML: '<img src=x onerror=alert(1)>',
+            hyperLink: 'https://example.com/docs',
+            children: [],
+          },
+        ],
+      },
+      direction: SIDE,
+    };
+
+    const parsed = parseMindMapContent(JSON.stringify(malicious), 'Fallback');
+    expect(parsed.wasReset).toBe(false);
+    expect((parsed.data.nodeData as any).dangerouslySetInnerHTML).toBeUndefined();
+    expect(parsed.data.nodeData.hyperLink).toBeUndefined();
+    expect((parsed.data.nodeData.children?.[0] as any).dangerouslySetInnerHTML).toBeUndefined();
+    expect(parsed.data.nodeData.children?.[0].hyperLink).toBe('https://example.com/docs');
+
+    const serialized = serializeMindMapContent(malicious as any);
+    expect(serialized).not.toContain('dangerouslySetInnerHTML');
+    expect(serialized).not.toContain('<style>');
+    expect(serialized).not.toContain('javascript:');
+  });
+
+  it('rejects and resets malformed optional node fields, arrows, summaries, and root options', () => {
+    const invalidCases = [
+      { nodeData: { id: 'r1', topic: 'Bad icons', icons: [1] }, direction: SIDE },
+      { nodeData: { id: 'r1', topic: 'Bad tags', tags: [123] }, direction: SIDE },
+      { nodeData: { id: 'r1', topic: 'Bad style', style: ['bad'] }, direction: SIDE },
+      { nodeData: { id: 'r1', topic: 'Bad image', image: { url: 42, width: 10, height: 10 } }, direction: SIDE },
+      { nodeData: { id: 'r1', topic: 'Bad direction', direction: 3 }, direction: SIDE },
+      { nodeData: { id: 'r1', topic: 'Bad arrow null' }, arrows: [null], direction: SIDE },
+      { nodeData: { id: 'r1', topic: 'Bad arrow missing fields' }, arrows: [{ id: 'a1' }], direction: SIDE },
+      {
+        nodeData: { id: 'r1', topic: 'Bad summary range' },
+        summaries: [{ id: 's1', parent: 'r1', label: 'S', start: 2, end: 1 }],
+        direction: SIDE,
+      },
+      { nodeData: { id: 'r1', topic: 'Bad root direction' }, direction: 99 },
+      { nodeData: { id: 'r1', topic: 'Bad compact' }, direction: SIDE, compact: 'yes' },
+    ];
+
+    for (const payload of invalidCases) {
+      const res = parseMindMapContent(JSON.stringify(payload), 'Recovered');
+      expect(res.wasReset).toBe(true);
+      expect(res.data.nodeData.topic).toBe('Recovered');
+      expect(res.data.direction).toBe(SIDE);
+    }
+  });
+
   it('serializes mind-elixir data without theme and safely drops circular parent links', () => {
     const root: any = {
       id: 'root',
@@ -101,6 +173,70 @@ describe('mindElixirData helpers', () => {
     expect(reparsed.direction).toBe(SIDE);
     expect(reparsed.summaries).toHaveLength(1);
     expect(reparsed.nodeData.children[0].parent).toBeUndefined();
+  });
+
+  it('applies imported direction and compact settings explicitly before refresh', () => {
+    const callOrder: string[] = [];
+    const fakeMind = {
+      direction: SIDE,
+      compact: false,
+      changeTheme: vi.fn((_theme, shouldRefresh) => {
+        callOrder.push(`changeTheme:${String(shouldRefresh)}:${String(fakeMind.compact)}`);
+      }),
+      refresh: vi.fn((data) => {
+        callOrder.push(`refresh:${data.direction}:${String(data.compact)}:${String(fakeMind.direction)}`);
+      }),
+      clearHistory: vi.fn(() => {
+        callOrder.push('clearHistory');
+      }),
+      toCenter: vi.fn(() => {
+        callOrder.push('toCenter');
+      }),
+    } as unknown as MindElixir;
+
+    const imported: MindElixirData = {
+      nodeData: { id: 'r1', topic: 'Imported', children: [] },
+      direction: DOWN,
+      compact: true,
+    };
+    const nextDir = applyImportedMindMapToInstance(
+      fakeMind,
+      imported,
+      buildAdminMindElixirTheme(false),
+    );
+
+    expect(nextDir).toBe(DOWN);
+    expect(fakeMind.direction).toBe(DOWN);
+    expect(fakeMind.compact).toBe(true);
+    expect(callOrder).toEqual([
+      'changeTheme:false:true',
+      'refresh:3:true:3',
+      'clearHistory',
+      'toCenter',
+    ]);
+  });
+
+  it('re-renders summaries on theme toggle while preserving active summary selection', () => {
+    const matchedSummaryGroup = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    matchedSummaryGroup.id = 's-sum-1';
+    const nodesContainer = document.createElement('div');
+    nodesContainer.appendChild(matchedSummaryGroup);
+
+    const fakeMind = {
+      nodes: nodesContainer,
+      summaries: [{ id: 'sum-1', parent: 'root', start: 0, end: 0, label: 'Group Summary' }],
+      currentSummary: { summaryObj: { id: 'sum-1' } },
+      changeTheme: vi.fn(),
+      renderSummary: vi.fn(),
+      selectSummary: vi.fn(),
+    } as unknown as MindElixir;
+
+    const darkTheme = buildAdminMindElixirTheme(true);
+    applyThemeToMindElixirInstance(fakeMind, darkTheme);
+
+    expect(fakeMind.changeTheme).toHaveBeenCalledWith(darkTheme, false);
+    expect(fakeMind.renderSummary).toHaveBeenCalledTimes(1);
+    expect(fakeMind.selectSummary).toHaveBeenCalledWith(matchedSummaryGroup);
   });
 
   it('builds distinct light and dark themes with valid CSS color variables', () => {
