@@ -1976,81 +1976,6 @@ html[data-theme='dark'] {
   margin-bottom: 0;
 }
 
-/* Sidebar command trigger above the primary menu. */
-.admin-sider-command-wrap {
-  display: flex;
-  padding: 2px 12px 10px;
-}
-
-.admin-sider-command-trigger {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 34px;
-  padding: 6px 10px;
-  border: 1px solid var(--admin-border, rgba(128, 128, 128, 0.24));
-  border-radius: var(--admin-radius-md, 8px);
-  background: var(--admin-surface-bg, transparent);
-  color: var(--admin-ink-secondary, inherit);
-  font-size: 13px;
-  line-height: 1.2;
-  cursor: pointer;
-  transition:
-    border-color 0.16s ease,
-    color 0.16s ease,
-    background-color 0.16s ease;
-}
-
-.admin-sider-command-trigger:hover,
-.admin-sider-command-trigger:focus-visible {
-  border-color: var(--admin-primary, #0b66d4);
-  color: var(--admin-ink, inherit);
-  background: var(--admin-surface-bg-subtle, transparent);
-}
-
-.admin-sider-command-icon {
-  flex: none;
-  font-size: 14px;
-}
-
-.admin-sider-command-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.admin-sider-command-kbd {
-  flex: none;
-  padding: 0 7px;
-  border: 1px solid var(--admin-border, rgba(128, 128, 128, 0.24));
-  border-radius: 999px;
-  background: var(--admin-surface-bg-subtle, transparent);
-  color: var(--admin-ink-muted, inherit);
-  font-family: var(--admin-font-mono);
-  font-size: 11px;
-  line-height: 18px;
-}
-
-.ant-pro-sider-collapsed .admin-sider-command-wrap,
-.ant-layout-sider-collapsed .admin-sider-command-wrap {
-  justify-content: center;
-  padding: 2px 0 10px;
-}
-
-.ant-pro-sider-collapsed .admin-sider-command-trigger,
-.ant-layout-sider-collapsed .admin-sider-command-trigger {
-  justify-content: center;
-  width: 36px;
-  min-height: 36px;
-  padding: 0;
-  gap: 0;
-  margin: 0 auto;
-}
-
 /* Floating canvas shell: transparent sider with a rounded content card. */
 @media (min-width: 768px) {
   html[data-admin-shell='floating'] {
@@ -2109,7 +2034,6 @@ html[data-admin-elevation='brutal'] {
   .ant-card,
   .ant-pro-card,
   .ant-btn-primary,
-  .admin-sider-command-trigger,
   .ant-segmented-item-selected,
   .admin-command-palette-modal .ant-modal-content {
     border: var(--admin-card-border-width, 2px) solid var(--admin-border-strong) !important;
