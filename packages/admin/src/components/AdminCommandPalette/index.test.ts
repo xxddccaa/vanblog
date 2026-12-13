@@ -138,4 +138,39 @@ describe('AdminCommandPalette helpers', () => {
     });
     expect(scrollIntoViewMock).toHaveBeenCalledWith({ block: 'nearest' });
   });
+
+  it('exposes admin style workbench route and invokes onSelectPreset for quick style switches', async () => {
+    const onSelectPreset = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      React.createElement(AdminCommandPalette, {
+        open: true,
+        onClose,
+        onToggleOpen: vi.fn(),
+        onToggleTheme: vi.fn(),
+        onSelectPreset,
+        isAdmin: true,
+        isSuperAdmin: true,
+        theme: 'light',
+      }),
+    );
+
+    const items = buildCommandPaletteItems({
+      isAdmin: true,
+      isSuperAdmin: true,
+      theme: 'light',
+    });
+    expect(items.some((i) => i.id === 'nav-admin-style')).toBe(true);
+    expect(items.some((i) => i.id === 'action-admin-preset-linear-graphite')).toBe(true);
+
+    const presetBtn = document.body.querySelector(
+      '#admin-command-palette-option-action-admin-preset-linear-graphite',
+    ) as HTMLButtonElement;
+    expect(presetBtn).toBeTruthy();
+    fireEvent.click(presetBtn);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onSelectPreset).toHaveBeenCalledWith('linear-graphite');
+  });
 });

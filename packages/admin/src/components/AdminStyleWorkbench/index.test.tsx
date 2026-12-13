@@ -1,0 +1,129 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import {
+  ADMIN_STYLE_PRESETS,
+  DEFAULT_ADMIN_STYLE_CONFIG,
+} from '@vanblog/style-engine';
+import AdminStyleWorkbench from './index';
+
+beforeAll(() => {
+  if (typeof window.ResizeObserver === 'undefined') {
+    class MockResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    (window as any).ResizeObserver = MockResizeObserver;
+  }
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('AdminStyleWorkbench', () => {
+  it('renders all 6 presets and emits updated config on click', () => {
+    const onChange = vi.fn();
+    render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
+
+    ADMIN_STYLE_PRESETS.forEach((preset) => {
+      expect(screen.getByTestId(`admin-preset-card-${preset.id}`)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByTestId('admin-preset-card-linear-graphite'));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const nextConfig = onChange.mock.calls[0][0];
+    expect(nextConfig.presetId).toBe('linear-graphite');
+    expect(nextConfig.chrome.elevation).toBe('bordered');
+    expect(nextConfig.chrome.density).toBe('compact');
+    expect(nextConfig.editor.codeTheme).toBe('github-clean');
+  });
+
+  it('rejects invalid JSON payloads and accepts valid JSON config import', () => {
+    const onChange = vi.fn();
+    render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'JSON 导入导出' }));
+
+    const textarea = screen.getByTestId('admin-style-json-textarea') as HTMLTextAreaElement;
+    const applyBtn = screen.getByTestId('apply-admin-style-json-btn');
+
+    fireEvent.change(textarea, {
+      target: {
+        value: JSON.stringify({
+          ...DEFAULT_ADMIN_STYLE_CONFIG,
+          customTokens: {
+            light: { accent: '#fff; background: url(bad)' },
+          },
+        }),
+      },
+    });
+    fireEvent.click(applyBtn);
+
+    expect(screen.getByTestId('admin-json-validation-error')).toBeTruthy();
+    expect(onChange).not.toHaveBeenCalled();
+
+    const warmPreset = ADMIN_STYLE_PRESETS.find((item) => item.id === 'warm-paper')!;
+    fireEvent.change(textarea, {
+      target: { value: JSON.stringify(warmPreset.config, null, 2) },
+    });
+    fireEvent.click(applyBtn);
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].presetId).toBe('warm-paper');
+  });
+
+  it('displays WCAG contrast warning for unreadable overrides and wires save/revert/reset controls', () => {
+    const onSave = vi.fn();
+    const onRevert = vi.fn();
+    const onResetDefault = vi.fn();
+
+    render(
+      <AdminStyleWorkbench
+        value={{
+          ...DEFAULT_ADMIN_STYLE_CONFIG,
+          presetId: 'custom',
+          customTokens: {
+            light: {
+              surface: '#ffffff',
+              ink: '#fefefe',
+            },
+          },
+        }}
+        onChange={vi.fn()}
+        isDirty
+        onSave={onSave}
+        onRevert={onRevert}
+        onResetDefault={onResetDefault}
+      />,
+    );
+
+    expect(screen.getByTestId('admin-contrast-audit-warning')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('admin-style-save-btn'));
+    fireEvent.click(screen.getByTestId('admin-style-revert-btn'));
+    fireEvent.click(screen.getByTestId('admin-style-reset-default-btn'));
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onRevert).toHaveBeenCalledTimes(1);
+    expect(onResetDefault).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates editor preview mode and chrome settings cleanly', () => {
+    const onChange = vi.fn();
+    render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('tab', { name: '写作与预览' }));
+    fireEvent.click(screen.getByTestId('admin-editor-preview-writing-paper'));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].editor.previewMode).toBe('writing-paper');
+
+    fireEvent.click(screen.getByRole('tab', { name: '材质与密度' }));
+    fireEvent.click(screen.getByTestId('admin-chrome-radius-sharp'));
+
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange.mock.calls[1][0].chrome.radius).toBe('sharp');
+  });
+});

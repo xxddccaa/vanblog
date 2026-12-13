@@ -29,9 +29,10 @@ import {
   ToolOutlined,
   FolderOutlined,
 } from '@ant-design/icons';
-import { Menu, message, Modal, notification } from 'antd';
+import { ConfigProvider, Menu, message, Modal, notification } from 'antd';
 import dayjs from 'dayjs';
-import { history, Link } from '@umijs/max';
+import { history, Link, useModel } from '@umijs/max';
+import { ADMIN_STYLE_PRESETS } from '@vanblog/style-engine';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import defaultSettings from '../config/defaultSettings';
 import {
@@ -39,10 +40,12 @@ import {
   fetchInitStatus,
   getAdminLayoutConfig,
   getAdminThemeConfig,
+  updateAdminThemeConfig,
 } from './services/van-blog/api';
 import { checkUrl } from './services/van-blog/checkUrl';
 import { applyThemeToDocument, beforeSwitchTheme, getInitTheme } from './services/van-blog/theme';
 import {
+  buildAntdThemeConfig,
   getAdminLayoutToken,
   getAdminPrimaryColor,
   readStoredAdminThemeConfig,
@@ -618,6 +621,28 @@ const handleSizeChange = () => {
   }
 };
 
+const AdminThemeConfigProvider = ({ children, themeMode: propThemeMode, adminThemeConfig: propConfig }) => {
+  const modelState = useModel('@@initialState') || {};
+  const initialState = modelState.initialState;
+  const resolvedMode =
+    propThemeMode ||
+    resolveAdminThemeMode(initialState?.settings?.navTheme || initialState?.theme || getInitTheme());
+  const effectiveConfig =
+    propConfig ?? initialState?.adminThemeConfig ?? readStoredAdminThemeConfig();
+  const configKey = JSON.stringify(effectiveConfig ?? null);
+  const antdThemeConfig = useMemo(
+    () => buildAntdThemeConfig(resolvedMode, effectiveConfig),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [resolvedMode, configKey],
+  );
+
+  return <ConfigProvider theme={antdThemeConfig}>{children}</ConfigProvider>;
+};
+
+export function innerProvider(container) {
+  return <AdminThemeConfigProvider>{container}</AdminThemeConfigProvider>;
+}
+
 const AdminCommandHost = ({ initialState, setInitialState, sessionUser }) => {
   const [open, setOpen] = useState(false);
   const theme = initialState?.theme || 'light';
@@ -638,12 +663,58 @@ const AdminCommandHost = ({ initialState, setInitialState, sessionUser }) => {
     }));
   }, [setInitialState, theme]);
 
+  const handleSelectPreset = useCallback(
+    async (presetId) => {
+      const matched = ADMIN_STYLE_PRESETS.find((item) => item.id === presetId);
+      if (!matched) {
+        return;
+      }
+
+      const activeTheme = initialState?.theme || getInitTheme();
+      const applied = storeAdminThemeConfig(matched.config);
+      applyThemeToDocument(activeTheme, applied);
+      setInitialState((state) => ({
+        ...state,
+        adminThemeConfig: applied,
+        settings: {
+          ...state?.settings,
+          primaryColor: getAdminPrimaryColor(activeTheme, applied),
+        },
+      }));
+
+      if (isAdmin) {
+        try {
+          const { data } = await updateAdminThemeConfig(applied);
+          if (data) {
+            const persisted = storeAdminThemeConfig(data);
+            applyThemeToDocument(activeTheme, persisted);
+            setInitialState((state) => ({
+              ...state,
+              adminThemeConfig: persisted,
+              settings: {
+                ...state?.settings,
+                primaryColor: getAdminPrimaryColor(activeTheme, persisted),
+              },
+            }));
+          }
+          message.success(`已切换后台风格为 ${matched.label}`);
+        } catch (error) {
+          message.warning(`已本地应用 ${matched.label}，服务端保存失败`);
+        }
+      } else {
+        message.success(`已在当前会话切换为 ${matched.label}`);
+      }
+    },
+    [initialState?.theme, isAdmin, setInitialState],
+  );
+
   return (
     <AdminCommandPalette
       open={open}
       onClose={() => setOpen(false)}
       onToggleOpen={() => setOpen((prev) => !prev)}
       onToggleTheme={handleToggleTheme}
+      onSelectPreset={handleSelectPreset}
       isAdmin={isAdmin}
       isSuperAdmin={isSuperAdmin}
       theme={theme === 'dark' ? 'dark' : 'light'}
@@ -655,7 +726,7 @@ export const layout = ({ initialState, setInitialState }) => {
   const sessionUser = initialState?.user || getStoredUser();
   const themeMode = getResolvedThemeMode(initialState);
   const adminLogo = resolveAdminBrandLogo(initialState);
-  const siderHeaderColor = themeMode === 'dark' ? '#f8fafc' : 'rgba(0, 0, 0, 0.88)';
+  const siderHeaderColor = 'var(--admin-sider-strong-text)';
   const siderWidth = getInitialSiderWidth(initialState?.adminSiderWidth);
   const handleSiderWidthChange = (width) => {
     setInitialState((state) =>
@@ -760,7 +831,10 @@ export const layout = ({ initialState, setInitialState }) => {
     childrenRender: (children, props) => {
       // if (initialState?.loading) return <PageLoading />;
       return (
-        <>
+        <AdminThemeConfigProvider
+          themeMode={themeMode}
+          adminThemeConfig={initialState?.adminThemeConfig}
+        >
           <ThemeSync
             theme={initialState?.theme}
             navTheme={initialState?.settings?.navTheme}
@@ -779,7 +853,7 @@ export const layout = ({ initialState, setInitialState }) => {
           <CommentPendingSync enabled={sessionUser?.id == 0} />
           <FontSync />
           {children}
-        </>
+        </AdminThemeConfigProvider>
       );
     },
     token: getAdminLayoutToken(themeMode, initialState?.adminThemeConfig),

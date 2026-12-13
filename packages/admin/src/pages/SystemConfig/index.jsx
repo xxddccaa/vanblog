@@ -18,6 +18,7 @@ const CommentTab = lazy(() => import('./tabs/CommentTab'));
 const PublicMask = lazy(() => import('./tabs/PublicMask'));
 const Advance = lazy(() => import('./tabs/Advance'));
 const Token = lazy(() => import('./tabs/Token'));
+const AdminStyle = lazy(() => import('./tabs/AdminStyle'));
 const AdminLayout = lazy(() => import('./tabs/AdminLayout'));
 
 const tabComponentMap = {
@@ -32,6 +33,7 @@ const tabComponentMap = {
   publicMask: PublicMask,
   advance: Advance,
   token: Token,
+  adminStyle: AdminStyle,
   adminLayout: AdminLayout,
 };
 
@@ -104,6 +106,11 @@ export default function () {
       label: 'Token 管理',
       shortLabel: 'Token',
       key: 'token',
+    },
+    {
+      label: '后台风格',
+      shortLabel: '风格',
+      key: 'adminStyle',
     },
     {
       label: '后台布局',

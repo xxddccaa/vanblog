@@ -41,13 +41,17 @@ const sanitize = (schema) => {
 };
 
 export default function DocumentViewer(props) {
-  const { value, codeMaxLines = 15, themeConfig, scrollContainer = 'self' } = props;
+  const { value, codeMaxLines = 15, themeConfig, scrollContainer = 'self', previewMode } = props;
   const { initialState } = useModel('@@initialState');
   const navTheme = initialState.settings.navTheme;
   const themeClass = navTheme.toLowerCase().includes('dark') ? 'dark' : 'light';
   const mermaidThemeMode = normalizeMermaidThemeMode(themeClass);
   const viewerRef = useRef(null);
-  const resolvedThemeConfig = useAdminMarkdownTheme(themeConfig);
+  const resolvedThemeConfig = useAdminMarkdownTheme(
+    themeConfig,
+    initialState?.adminThemeConfig ?? null,
+    previewMode,
+  );
   const lightThemeId = getMarkdownThemeId(resolvedThemeConfig.markdownLightThemeUrl);
   const darkThemeId = getMarkdownThemeId(resolvedThemeConfig.markdownDarkThemeUrl);
   const layout = useMemo(() => resolveDocumentViewerLayout(scrollContainer), [scrollContainer]);
@@ -127,6 +131,7 @@ export default function DocumentViewer(props) {
     <div
       ref={viewerRef}
       className={`document-viewer ${themeClass} ${layout.className}`.trim()}
+      data-admin-preview-mode={resolvedThemeConfig.previewMode}
       data-vb-markdown-light-theme-id={lightThemeId || undefined}
       data-vb-markdown-dark-theme-id={darkThemeId || undefined}
       style={layout.style}

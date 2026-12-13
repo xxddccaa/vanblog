@@ -1,6 +1,12 @@
 import { useEffect, useMemo } from 'react';
 import {
+  compileAdminStyleConfig,
   compileStyleConfig,
+  getAdaptiveSyntaxTokens,
+  type AdminCodeThemeSyntaxTokens,
+  type AdminEditorPreviewMode,
+  type AdminStyleConfigV1,
+  type CompiledAdminStyleBundle,
   type CompiledStyleBundle,
   type StyleConfigV1,
 } from '@vanblog/style-engine';
@@ -32,8 +38,215 @@ function formatDeclarations(declarations: Record<string, string>): string {
     .join('\n');
 }
 
-export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): string {
-  const adminScopes = [
+function scopedRule(selectors: readonly string[], body: string): string {
+  return `${selectors.join(',\n')} {\n${body}\n}`;
+}
+
+function buildCodeSyntaxRules(
+  scopes: readonly string[],
+  syntax: AdminCodeThemeSyntaxTokens,
+  accentColor: string,
+  options?: { useSitePanelVars?: boolean },
+): string {
+  const panelBgDecl = options?.useSitePanelVars
+    ? 'var(--vb-color-code-bg)'
+    : syntax.panelBg;
+  const panelBorderDecl = options?.useSitePanelVars
+    ? 'var(--vb-color-code-border)'
+    : syntax.panelBorder;
+
+  const scopeVars = options?.useSitePanelVars
+    ? ''
+    : scopedRule(
+        scopes,
+        [
+          `  --vb-md-code-panel-bg: ${syntax.panelBg};`,
+          `  --vb-md-code-panel-border: ${syntax.panelBorder};`,
+          '  --vb-md-code-panel-shadow: var(--admin-card-shadow, none);',
+          `  --vb-md-code-header-bg: ${syntax.headerBg};`,
+          `  --vb-md-code-header-border: ${syntax.panelBorder};`,
+          `  --vb-md-code-header-text: ${syntax.mutedText};`,
+          '  --vb-md-code-language-bg: transparent;',
+          `  --vb-md-code-language-text: ${accentColor};`,
+          '  --vb-md-code-btn-bg: transparent;',
+          `  --vb-md-code-btn-border: ${syntax.panelBorder};`,
+          `  --vb-md-code-btn-text: ${syntax.mutedText};`,
+          '  --vb-md-code-btn-hover: rgba(128, 128, 128, 0.14);',
+          '  --vb-md-code-btn-active: rgba(128, 128, 128, 0.22);',
+          `  --vb-md-code-btn-active-text: ${syntax.bodyText};`,
+          `  --vb-md-code-body-text: ${syntax.bodyText};`,
+          `  --vb-md-code-muted-text: ${syntax.mutedText};`,
+          `  --vb-md-code-fade: ${syntax.panelBg};`,
+          '  --vb-md-code-added-shadow: rgba(134, 239, 172, 0.32);',
+          `  --vb-md-code-added-text: ${syntax.addition};`,
+          '  --vb-md-code-deleted-shadow: rgba(253, 164, 175, 0.32);',
+          `  --vb-md-code-deleted-text: ${syntax.deletion};`,
+        ].join('\n'),
+      );
+
+  const codeWrapperRule = scopedRule(
+    scopes.map((scope) => `${scope} .markdown-body pre .code-block-wrapper`),
+    [
+      `  background: ${panelBgDecl} !important;`,
+      `  border: 1px solid ${panelBorderDecl} !important;`,
+      '  border-radius: var(--admin-radius-lg, 12px) !important;',
+      '  box-shadow: none !important;',
+    ].join('\n'),
+  );
+
+  const plainPreRule = scopedRule(
+    scopes.flatMap((scope) => [
+      `${scope} .markdown-body pre:not(:has(.code-block-wrapper))`,
+      `${scope} .markdown-body pre code`,
+      `${scope} .hljs`,
+    ]),
+    `  color: ${options?.useSitePanelVars ? 'var(--vb-color-code-ink)' : syntax.bodyText} !important;`,
+  );
+
+  const standalonePreSurface = scopedRule(
+    scopes.map((scope) => `${scope} .markdown-body pre:not(:has(.code-block-wrapper))`),
+    [
+      `  background: ${panelBgDecl} !important;`,
+      `  border: 1px solid ${panelBorderDecl} !important;`,
+      '  border-radius: var(--admin-radius-lg, 12px) !important;',
+    ].join('\n'),
+  );
+
+  const tokenRules = [
+    scopedRule(
+      scopes.flatMap((scope) => [`${scope} .hljs-comment`, `${scope} .hljs-quote`]),
+      `  color: ${syntax.comment} !important;\n  font-style: italic;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [
+        `${scope} .hljs-built_in`,
+        `${scope} .hljs-keyword`,
+        `${scope} .hljs-name`,
+        `${scope} .hljs-selector-tag`,
+        `${scope} .hljs-tag`,
+      ]),
+      `  color: ${syntax.keyword} !important;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [
+        `${scope} .hljs.language-markdown .hljs-code`,
+        `${scope} .hljs.language-md .hljs-code`,
+        `${scope} .hljs-addition`,
+        `${scope} .hljs-attribute`,
+        `${scope} .hljs-literal`,
+        `${scope} .hljs-section`,
+        `${scope} .hljs-string`,
+        `${scope} .hljs-template-tag`,
+        `${scope} .hljs-template-variable`,
+        `${scope} .hljs-type`,
+      ]),
+      `  color: ${syntax.string} !important;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [
+        `${scope} .hljs-number`,
+        `${scope} .hljs-variable`,
+        `${scope} .hljs-class`,
+      ]),
+      `  color: ${syntax.number} !important;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [
+        `${scope} .hljs-title`,
+        `${scope} .hljs-function`,
+        `${scope} .hljs-params`,
+      ]),
+      `  color: ${syntax.title} !important;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [`${scope} .hljs-attr`]),
+      `  color: ${syntax.attr} !important;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [`${scope} .hljs-deletion`]),
+      `  color: ${syntax.deletion} !important;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [`${scope} .hljs-doctag`]),
+      `  color: ${syntax.mutedText} !important;`,
+    ),
+    scopedRule(
+      scopes.flatMap((scope) => [
+        `${scope} .hljs-bullet`,
+        `${scope} .hljs-link`,
+        `${scope} .hljs-symbol`,
+        `${scope} .hljs-meta`,
+        `${scope} .hljs-selector-attr`,
+        `${scope} .hljs-selector-pseudo`,
+      ]),
+      `  color: ${syntax.meta} !important;`,
+    ),
+  ];
+
+  return [scopeVars, codeWrapperRule, plainPreRule, standalonePreSurface, ...tokenRules]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function buildCodeMirrorTokenCss(compiledAdmin: CompiledAdminStyleBundle): string {
+  const lightCm = compiledAdmin.editorTheme.light;
+  const darkCm = compiledAdmin.editorTheme.dark;
+
+  return [
+    scopedRule(
+      [':root', '.light .editor-wrapper'],
+      [
+        `  --admin-cm-bg: ${lightCm.cmBg};`,
+        `  --admin-cm-gutter: ${lightCm.cmGutter};`,
+        `  --admin-cm-text: ${lightCm.cmText};`,
+        `  --admin-cm-muted: ${lightCm.cmMuted};`,
+        `  --admin-cm-header: ${lightCm.cmHeader};`,
+        `  --admin-cm-link: ${lightCm.cmLink};`,
+        `  --admin-cm-quote: ${lightCm.cmQuote};`,
+        `  --admin-cm-comment: ${lightCm.cmComment};`,
+        `  --admin-cm-string: ${lightCm.cmString};`,
+        `  --admin-cm-keyword: ${lightCm.cmKeyword};`,
+      ].join('\n'),
+    ),
+    scopedRule(
+      ['html.dark', 'html[data-theme="dark"]', '.dark .editor-wrapper'],
+      [
+        `  --admin-cm-bg: ${darkCm.cmBg};`,
+        `  --admin-cm-gutter: ${darkCm.cmGutter};`,
+        `  --admin-cm-text: ${darkCm.cmText};`,
+        `  --admin-cm-muted: ${darkCm.cmMuted};`,
+        `  --admin-cm-header: ${darkCm.cmHeader};`,
+        `  --admin-cm-link: ${darkCm.cmLink};`,
+        `  --admin-cm-quote: ${darkCm.cmQuote};`,
+        `  --admin-cm-comment: ${darkCm.cmComment};`,
+        `  --admin-cm-string: ${darkCm.cmString};`,
+        `  --admin-cm-keyword: ${darkCm.cmKeyword};`,
+      ].join('\n'),
+    ),
+  ].join('\n\n');
+}
+
+export function buildAdminMarkdownTokenCss(
+  compiledSite: CompiledStyleBundle,
+  compiledAdmin?: CompiledAdminStyleBundle,
+  previewModeOverride?: AdminEditorPreviewMode,
+): string {
+  const effectivePreviewMode: AdminEditorPreviewMode =
+    previewModeOverride ?? compiledAdmin?.config.editor.previewMode ?? 'match-site';
+  const resolvedAdmin = compiledAdmin ?? compileAdminStyleConfig(undefined);
+
+  const lightScopes = [
+    '.document-viewer.light',
+    '.light .editor-wrapper',
+    '.light .bytemd-preview',
+  ];
+  const darkScopes = [
+    '.document-viewer.dark',
+    '.dark .editor-wrapper',
+    '.dark .bytemd-preview',
+    'html.dark .bytemd-preview',
+  ];
+  const adminMarkdownScopes = [
     '.document-viewer .markdown-body',
     '.document-viewer.light .markdown-body',
     '.document-viewer.dark .markdown-body',
@@ -48,24 +261,33 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
     '.dark .bytemd-preview .markdown-body.markdown-body',
   ].join(',\n');
 
-  const lightCodeScopes = [
-    '.document-viewer.light',
-    '.light .editor-wrapper',
-    '.light .bytemd-preview',
-  ];
+  const codeMirrorCss = buildCodeMirrorTokenCss(resolvedAdmin);
 
-  const scopedRule = (selectors: string[], body: string) => `${selectors.join(',\n')} {\n${body}\n}`;
+  if (effectivePreviewMode === 'match-site') {
+    const lightCodeSyntax = getAdaptiveSyntaxTokens(
+      compiledSite.lightTokens.codeBg,
+      compiledSite.lightTokens.codeInk,
+      compiledSite.lightTokens.codeBorder,
+    );
+    const darkCodeSyntax = getAdaptiveSyntaxTokens(
+      compiledSite.darkTokens.codeBg,
+      compiledSite.darkTokens.codeInk,
+      compiledSite.darkTokens.codeBorder,
+    );
 
-  return [
-    `:root,\n.document-viewer.light,\n.light .editor-wrapper,\n.light .bytemd-preview {\n  color-scheme: light;\n${formatDeclarations({
-      ...compiled.surfaceVars,
-      ...compiled.lightVars,
-    })}\n}`,
-    `html.dark,\n.document-viewer.dark,\n.dark .editor-wrapper,\n.dark .bytemd-preview {\n  color-scheme: dark;\n${formatDeclarations(
-      compiled.darkVars,
-    )}\n}`,
-    `.light .bytemd-preview,\n.dark .bytemd-preview,\nhtml.dark .bytemd-preview {\n  background: var(--vb-color-surface) !important;\n  background-color: var(--vb-color-surface) !important;\n}`,
-    `${adminScopes} {
+    return [
+      codeMirrorCss,
+      `:root,\n.document-viewer.light,\n.light .editor-wrapper,\n.light .bytemd-preview {\n  color-scheme: light;\n${formatDeclarations(
+        {
+          ...compiledSite.surfaceVars,
+          ...compiledSite.lightVars,
+        },
+      )}\n}`,
+      `html.dark,\n.document-viewer.dark,\n.dark .editor-wrapper,\n.dark .bytemd-preview {\n  color-scheme: dark;\n${formatDeclarations(
+        compiledSite.darkVars,
+      )}\n}`,
+      `.light .bytemd-preview,\n.dark .bytemd-preview,\nhtml.dark .bytemd-preview {\n  background: var(--vb-color-surface) !important;\n  background-color: var(--vb-color-surface) !important;\n}`,
+      `${adminMarkdownScopes} {
   --color-fg-default: var(--vb-color-ink) !important;
   --color-fg-muted: var(--vb-color-ink-secondary) !important;
   --color-fg-subtle: var(--vb-color-ink-muted) !important;
@@ -103,7 +325,7 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
   font-family: var(--vb-font-body) !important;
   line-height: var(--vb-prose-line-height, 1.78);
 }`,
-    `.document-viewer .markdown-body h1,
+      `.document-viewer .markdown-body h1,
 .document-viewer .markdown-body h2,
 .document-viewer .markdown-body h3,
 .document-viewer .markdown-body h4,
@@ -119,11 +341,11 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
   color: var(--vb-color-ink);
   border-bottom-color: var(--vb-color-border);
 }`,
-    `.document-viewer .markdown-body a,
+      `.document-viewer .markdown-body a,
 .bytemd-preview .markdown-body a {
   color: var(--vb-color-accent) !important;
 }`,
-    `.document-viewer .markdown-body blockquote,
+      `.document-viewer .markdown-body blockquote,
 .bytemd-preview .markdown-body blockquote {
   background-color: var(--vb-color-quote-bg);
   border-left: 3px solid var(--vb-color-quote-border);
@@ -131,76 +353,150 @@ export function buildAdminMarkdownTokenCss(compiled: CompiledStyleBundle): strin
   border-radius: var(--vb-radius-sm, 4px);
   padding: 0.75em 1em;
 }`,
-    `.document-viewer .markdown-body :not(pre) > :is(code, tt),
+      `.document-viewer .markdown-body :not(pre) > :is(code, tt),
 .bytemd-preview .markdown-body :not(pre) > :is(code, tt) {
   background-color: var(--vb-color-inline-code-bg);
   color: var(--vb-color-inline-code-ink);
   font-family: var(--vb-font-mono);
 }`,
-    `.document-viewer .markdown-body pre code,
+      `.document-viewer .markdown-body pre code,
 .bytemd-preview .markdown-body pre code {
   font-family: var(--vb-font-mono);
-  color: var(--vb-color-code-ink);
 }`,
-    scopedRule(
-      lightCodeScopes.flatMap((scope) => [
-        `${scope} .hljs-comment`,
-        `${scope} .hljs-quote`,
-      ]),
-      '  color: #86efac;\n  font-style: italic;',
-    ),
-    scopedRule(
-      lightCodeScopes.flatMap((scope) => [
-        `${scope} .hljs-built_in`,
-        `${scope} .hljs-keyword`,
-        `${scope} .hljs-name`,
-        `${scope} .hljs-selector-tag`,
-        `${scope} .hljs-tag`,
-      ]),
-      '  color: #7dd3fc;',
-    ),
-    scopedRule(
-      lightCodeScopes.flatMap((scope) => [
-        `${scope} .hljs.language-markdown .hljs-code`,
-        `${scope} .hljs.language-md .hljs-code`,
-        `${scope} .hljs-addition`,
-        `${scope} .hljs-attribute`,
-        `${scope} .hljs-literal`,
-        `${scope} .hljs-section`,
-        `${scope} .hljs-string`,
-        `${scope} .hljs-template-tag`,
-        `${scope} .hljs-template-variable`,
-        `${scope} .hljs-title`,
-        `${scope} .hljs-type`,
-      ]),
-      '  color: #fde68a;',
-    ),
-    scopedRule(
-      lightCodeScopes.flatMap((scope) => [
-        `${scope} .hljs-attr`,
-        `${scope} .hljs-deletion`,
-        `${scope} .hljs-variable`,
-      ]),
-      '  color: #fda4af;',
-    ),
-    scopedRule(
-      lightCodeScopes.flatMap((scope) => [
-        `${scope} .hljs-doctag`,
-      ]),
-      '  color: #cbd5e1;',
-    ),
-    scopedRule(
-      lightCodeScopes.flatMap((scope) => [
-        `${scope} .hljs-bullet`,
-        `${scope} .hljs-link`,
-        `${scope} .hljs-symbol`,
-        `${scope} .hljs-meta`,
-        `${scope} .hljs-selector-attr`,
-        `${scope} .hljs-selector-pseudo`,
-      ]),
-      '  color: #5eead4;',
-    ),
-  ].join('\n\n');
+      buildCodeSyntaxRules(lightScopes, lightCodeSyntax, compiledSite.lightTokens.accent, {
+        useSitePanelVars: true,
+      }),
+      buildCodeSyntaxRules(darkScopes, darkCodeSyntax, compiledSite.darkTokens.accent, {
+        useSitePanelVars: true,
+      }),
+    ].join('\n\n');
+  }
+
+  const isPaperMode = effectivePreviewMode === 'writing-paper';
+  const lightEditor = resolvedAdmin.editorTheme.light;
+  const darkEditor = resolvedAdmin.editorTheme.dark;
+  const lightSurface = isPaperMode ? lightEditor.writingSurface : lightEditor.surface;
+  const darkSurface = isPaperMode ? darkEditor.writingSurface : darkEditor.surface;
+  const bodyFont = isPaperMode ? 'var(--admin-font-writing)' : 'var(--admin-font-sans)';
+  const lineHeight = isPaperMode ? '1.84' : '1.75';
+
+  const makeAdminModeVars = (editor: typeof lightEditor, surface: string) => ({
+    '--vb-color-bg': surface,
+    '--vb-color-surface': surface,
+    '--vb-color-surface-muted': editor.tableHeaderBg,
+    '--vb-color-ink': editor.ink,
+    '--vb-color-ink-secondary': editor.inkSecondary,
+    '--vb-color-ink-muted': editor.inkMuted,
+    '--vb-color-border': editor.border,
+    '--vb-color-accent': editor.accent,
+    '--vb-color-accent-soft': editor.accentSoft,
+    '--vb-color-quote-bg': editor.quoteBg,
+    '--vb-color-quote-border': editor.quoteBorder,
+    '--vb-color-quote-ink': editor.quoteInk,
+    '--vb-color-inline-code-bg': editor.inlineCodeBg,
+    '--vb-color-inline-code-ink': editor.inlineCodeInk,
+    '--vb-table-stripe-bg': editor.tableStripeBg,
+    '--vb-font-body': bodyFont,
+    '--vb-font-heading': bodyFont,
+    '--vb-font-mono': 'var(--admin-font-mono)',
+    '--vb-prose-line-height': lineHeight,
+  });
+
+  const paperLayoutRule = isPaperMode
+    ? `.editor-wrapper .bytemd-preview .markdown-body,\n.document-viewer .markdown-body {\n  max-width: ${resolvedAdmin.config.editor.maxWidthCh}ch !important;\n  margin: 0 auto !important;\n  padding: 28px 24px 48px !important;\n}`
+    : '';
+
+  return [
+    codeMirrorCss,
+    `${lightScopes.join(',\n')} {\n  color-scheme: light;\n${formatDeclarations(
+      makeAdminModeVars(lightEditor, lightSurface),
+    )}\n}`,
+    `${darkScopes.join(',\n')} {\n  color-scheme: dark;\n${formatDeclarations(
+      makeAdminModeVars(darkEditor, darkSurface),
+    )}\n}`,
+    `.light .bytemd-preview,\n.document-viewer.light {\n  background: ${lightSurface} !important;\n  background-color: ${lightSurface} !important;\n}`,
+    `.dark .bytemd-preview,\nhtml.dark .bytemd-preview,\n.document-viewer.dark {\n  background: ${darkSurface} !important;\n  background-color: ${darkSurface} !important;\n}`,
+    `${adminMarkdownScopes} {
+  --color-fg-default: var(--vb-color-ink) !important;
+  --color-fg-muted: var(--vb-color-ink-secondary) !important;
+  --color-fg-subtle: var(--vb-color-ink-muted) !important;
+  --color-canvas-default: var(--vb-color-surface) !important;
+  --color-canvas-subtle: var(--vb-color-surface-muted) !important;
+  --color-border-default: var(--vb-color-border) !important;
+  --color-border-muted: var(--vb-color-border) !important;
+  --color-neutral-muted: var(--vb-color-surface-muted) !important;
+  --color-accent-fg: var(--vb-color-accent) !important;
+  --color-accent-emphasis: var(--vb-color-accent) !important;
+  color: var(--vb-color-ink) !important;
+  font-family: var(--vb-font-body) !important;
+  line-height: var(--vb-prose-line-height, 1.75) !important;
+}`,
+    paperLayoutRule,
+    `.document-viewer .markdown-body h1,
+.document-viewer .markdown-body h2,
+.document-viewer .markdown-body h3,
+.document-viewer .markdown-body h4,
+.document-viewer .markdown-body h5,
+.document-viewer .markdown-body h6,
+.bytemd-preview .markdown-body h1,
+.bytemd-preview .markdown-body h2,
+.bytemd-preview .markdown-body h3,
+.bytemd-preview .markdown-body h4,
+.bytemd-preview .markdown-body h5,
+.bytemd-preview .markdown-body h6 {
+  font-family: var(--vb-font-heading) !important;
+  color: var(--vb-color-ink) !important;
+  border-bottom-color: var(--vb-color-border) !important;
+  letter-spacing: -0.015em;
+}`,
+    `.document-viewer .markdown-body a,
+.bytemd-preview .markdown-body a {
+  color: var(--vb-color-accent) !important;
+}`,
+    `.document-viewer .markdown-body blockquote,
+.bytemd-preview .markdown-body blockquote {
+  background-color: var(--vb-color-quote-bg) !important;
+  border-left: 3px solid var(--vb-color-quote-border) !important;
+  color: var(--vb-color-quote-ink) !important;
+  border-radius: var(--admin-radius-sm, 6px);
+  padding: 0.75em 1em;
+}`,
+    `.document-viewer .markdown-body :not(pre) > :is(code, tt),
+.bytemd-preview .markdown-body :not(pre) > :is(code, tt) {
+  background-color: var(--vb-color-inline-code-bg) !important;
+  color: var(--vb-color-inline-code-ink) !important;
+  border-radius: var(--admin-radius-sm, 6px);
+  padding: 0.16em 0.42em;
+  font-family: var(--admin-font-mono);
+}`,
+    `.document-viewer .markdown-body table tr,
+.bytemd-preview .markdown-body table tr {
+  background-color: var(--vb-color-surface) !important;
+  border-top-color: var(--vb-color-border) !important;
+}
+.document-viewer .markdown-body table tr:nth-child(2n),
+.bytemd-preview .markdown-body table tr:nth-child(2n) {
+  background-color: var(--vb-table-stripe-bg) !important;
+}
+.document-viewer .markdown-body table th,
+.bytemd-preview .markdown-body table th {
+  background-color: var(--vb-color-surface-muted) !important;
+}
+.document-viewer .markdown-body table th,
+.document-viewer .markdown-body table td,
+.bytemd-preview .markdown-body table th,
+.bytemd-preview .markdown-body table td {
+  border-color: var(--vb-color-border) !important;
+}`,
+    `.document-viewer .markdown-body pre code,
+.bytemd-preview .markdown-body pre code {
+  font-family: var(--admin-font-mono);
+}`,
+    buildCodeSyntaxRules(lightScopes, lightEditor.code, lightEditor.accent),
+    buildCodeSyntaxRules(darkScopes, darkEditor.code, darkEditor.accent),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }
 
 export const resolveMarkdownThemeUrl = (
@@ -247,14 +543,31 @@ const syncAdminStyleTokens = (cssText: string) => {
   }
 };
 
-export const useAdminMarkdownTheme = (config?: MarkdownThemeConfig) => {
+export const useAdminMarkdownTheme = (
+  config?: MarkdownThemeConfig,
+  adminStyleConfig?: Partial<AdminStyleConfigV1> | null,
+  previewModeOverride?: AdminEditorPreviewMode,
+) => {
   const styleSignature = JSON.stringify(config?.styleConfig ?? null);
+  const adminStyleSignature = JSON.stringify(adminStyleConfig ?? null);
+
   const compiled = useMemo(
     () => compileStyleConfig(config?.styleConfig),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [styleSignature],
   );
-  const tokenCss = useMemo(() => buildAdminMarkdownTokenCss(compiled), [compiled]);
+  const compiledAdmin = useMemo(
+    () => (adminStyleConfig === undefined ? undefined : compileAdminStyleConfig(adminStyleConfig)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [adminStyleSignature],
+  );
+  const effectivePreviewMode: AdminEditorPreviewMode =
+    previewModeOverride ?? compiledAdmin?.config.editor.previewMode ?? 'match-site';
+
+  const tokenCss = useMemo(
+    () => buildAdminMarkdownTokenCss(compiled, compiledAdmin, previewModeOverride),
+    [compiled, compiledAdmin, previewModeOverride],
+  );
 
   useEffect(() => {
     syncAdminStyleTokens(tokenCss);
@@ -263,6 +576,8 @@ export const useAdminMarkdownTheme = (config?: MarkdownThemeConfig) => {
   return {
     markdownLightThemeUrl: compiled.lightPalette.id,
     markdownDarkThemeUrl: compiled.darkPalette.id,
+    previewMode: effectivePreviewMode,
     compiled,
+    compiledAdmin,
   };
 };

@@ -427,7 +427,12 @@ export default function MilkdownEngine(props: MarkdownEditorProps) {
           </div>
 
           <div className="vb-milkdown-editor__pane vb-milkdown-editor__pane--preview">
-            <DocumentViewer value={value} codeMaxLines={codeMaxLines} themeConfig={themeConfig} />
+            <DocumentViewer
+              value={value}
+              codeMaxLines={codeMaxLines}
+              themeConfig={themeConfig}
+              previewMode={props.previewMode}
+            />
           </div>
         </div>
       </Spin>

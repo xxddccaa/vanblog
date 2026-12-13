@@ -1,3 +1,4 @@
+import type { AdminEditorPreviewMode } from '@vanblog/style-engine';
 import type { MarkdownThemeConfig } from '@/utils/markdownTheme';
 
 export type MarkdownEditorProps = {
@@ -7,8 +8,10 @@ export type MarkdownEditorProps = {
   setLoading: (loading: boolean) => void;
   themeConfig?: MarkdownThemeConfig;
   codeMaxLines?: number;
-  /** 预览联动高亮开关，默认开启 */
+  /** Live source hover sync toggle (enabled by default). */
   sourceHover?: boolean;
+  /** Optional override for right-hand preview styling mode. */
+  previewMode?: AdminEditorPreviewMode;
 };
 
 export type EditorEngine = 'milkdown' | 'bytemd';

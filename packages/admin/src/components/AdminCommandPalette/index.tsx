@@ -1,5 +1,6 @@
 import {
   ApartmentOutlined,
+  BgColorsOutlined,
   CompassOutlined,
   ContainerOutlined,
   DatabaseOutlined,
@@ -17,6 +18,7 @@ import {
   SunOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
+import { ADMIN_STYLE_PRESETS } from '@vanblog/style-engine';
 import { history } from '@umijs/max';
 import { Input, Modal } from 'antd';
 import pinyin from 'pinyin-match';
@@ -28,6 +30,7 @@ export interface CommandPaletteItem {
   group: '导航' | '快捷操作';
   keywords: string;
   path?: string;
+  presetId?: string;
   shortcut?: string;
   requiresAdmin?: boolean;
   requiresSuperAdmin?: boolean;
@@ -115,6 +118,15 @@ export const buildCommandPaletteItems = (options: {
       icon: <SettingOutlined />,
     },
     {
+      id: 'nav-admin-style',
+      label: '后台风格工作台',
+      group: '导航',
+      keywords: 'admin style theme preset 后台 风格 工作台 配色 主题',
+      path: '/site/setting?tab=adminStyle',
+      requiresAdmin: true,
+      icon: <BgColorsOutlined />,
+    },
+    {
       id: 'nav-site-comment',
       label: '评论管理',
       group: '导航',
@@ -182,6 +194,14 @@ export const buildCommandPaletteItems = (options: {
       keywords: 'home website 主站 前台',
       icon: <HomeOutlined />,
     },
+    ...ADMIN_STYLE_PRESETS.map((preset) => ({
+      id: `action-admin-preset-${preset.id}`,
+      label: `后台风格：${preset.label}`,
+      group: '快捷操作' as const,
+      keywords: `admin style theme preset ${preset.id} ${preset.label} 风格 主题 配色`,
+      presetId: preset.id,
+      icon: <BgColorsOutlined />,
+    })),
   ];
 
   return allItems.filter((item) => {
@@ -214,11 +234,21 @@ export default function AdminCommandPalette(props: {
   onClose: () => void;
   onToggleOpen: () => void;
   onToggleTheme: () => void;
+  onSelectPreset?: (presetId: string) => void;
   isAdmin: boolean;
   isSuperAdmin: boolean;
   theme: 'light' | 'dark';
 }) {
-  const { open, onClose, onToggleOpen, onToggleTheme, isAdmin, isSuperAdmin, theme } = props;
+  const {
+    open,
+    onClose,
+    onToggleOpen,
+    onToggleTheme,
+    onSelectPreset,
+    isAdmin,
+    isSuperAdmin,
+    theme,
+  } = props;
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<any>(null);
@@ -275,6 +305,10 @@ export default function AdminCommandPalette(props: {
     onClose();
     if (item.path) {
       history.push(item.path);
+      return;
+    }
+    if (item.presetId) {
+      onSelectPreset?.(item.presetId);
       return;
     }
     if (item.id === 'action-toggle-theme') {

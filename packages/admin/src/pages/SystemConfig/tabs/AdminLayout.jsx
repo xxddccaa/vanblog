@@ -12,7 +12,6 @@ import {
   Form,
   Input,
   Modal,
-  Select,
   Space,
   Table,
   Tooltip,
@@ -20,51 +19,19 @@ import {
   message,
 } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
-import { useModel } from '@umijs/max';
+import { history } from '@umijs/max';
 import {
   getAdminLayoutConfig,
-  getAdminThemeConfig,
   resetAdminLayoutToDefault,
-  resetAdminThemeToDefault,
   updateAdminLayoutConfig,
-  updateAdminThemeConfig,
 } from '@/services/van-blog/api';
-import ColorValueInput, { optionalHexRule } from '@/components/ColorValueInput';
-import { applyThemeToDocument, getInitTheme } from '@/services/van-blog/theme';
-import {
-  getAdminDarkThemePresetConfig,
-  getAdminDarkThemePresetOptions,
-  getAdminDarkThemePresetValue,
-  getAdminPrimaryColor,
-  normalizeAdminThemeConfig,
-  storeAdminThemeConfig,
-} from '@/utils/adminTheme';
-
-const themeFieldRules = [{ required: true, message: '请输入十六进制颜色值' }, optionalHexRule];
-const isPersistedThemeConfig = (value) =>
-  typeof value?.lightPrimaryColor === 'string' &&
-  typeof value?.darkPrimaryColor === 'string' &&
-  typeof value?.lightBackgroundColor === 'string' &&
-  typeof value?.darkBackgroundColor === 'string';
 
 export default function AdminLayout() {
-  const { initialState, setInitialState } = useModel('@@initialState');
   const [loading, setLoading] = useState(false);
-  const [themeSubmitting, setThemeSubmitting] = useState(false);
   const [menuItems, setMenuItems] = useState([]);
   const [modalVisible, setModalVisible] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [form] = Form.useForm();
-  const [themeForm] = Form.useForm();
-  const darkBackgroundColor = Form.useWatch('darkBackgroundColor', themeForm);
-  const darkPrimaryColor = Form.useWatch('darkPrimaryColor', themeForm);
-  const darkPresetOptions = getAdminDarkThemePresetOptions();
-  const darkPresetValue = getAdminDarkThemePresetValue({
-    darkBackgroundColor,
-    darkPrimaryColor,
-  });
-  const activeDarkPresetLabel =
-    darkPresetOptions.find((item) => item.value === darkPresetValue)?.label || '高级自定义';
 
   const fetchLayoutData = useCallback(async () => {
     const { data } = await getAdminLayoutConfig();
@@ -74,94 +41,16 @@ export default function AdminLayout() {
     }
   }, []);
 
-  const fetchThemeData = useCallback(async () => {
-    const { data } = await getAdminThemeConfig();
-    const normalizedConfig = normalizeAdminThemeConfig(data);
-    themeForm.setFieldsValue(normalizedConfig);
-    return normalizedConfig;
-  }, [themeForm]);
-
   const fetchData = useCallback(async () => {
     setLoading(true);
     try {
-      await Promise.all([fetchLayoutData(), fetchThemeData()]);
+      await fetchLayoutData();
     } catch (error) {
       message.error('获取后台布局配置失败');
     } finally {
       setLoading(false);
     }
-  }, [fetchLayoutData, fetchThemeData]);
-
-  const applyThemeImmediately = useCallback(
-    (nextConfig) => {
-      const normalizedConfig = storeAdminThemeConfig(nextConfig);
-      const currentTheme = initialState?.theme || getInitTheme();
-      applyThemeToDocument(currentTheme, normalizedConfig);
-      setInitialState((state) => ({
-        ...state,
-        adminThemeConfig: normalizedConfig,
-        settings: {
-          ...state?.settings,
-          primaryColor: getAdminPrimaryColor(currentTheme, normalizedConfig),
-        },
-      }));
-    },
-    [initialState?.theme, setInitialState],
-  );
-
-  const handleThemeSave = async () => {
-    try {
-      const values = await themeForm.validateFields();
-      const normalizedConfig = normalizeAdminThemeConfig(values);
-      setThemeSubmitting(true);
-      const { data } = await updateAdminThemeConfig(normalizedConfig);
-      const persistedConfig = isPersistedThemeConfig(data)
-        ? normalizeAdminThemeConfig(data)
-        : await fetchThemeData();
-      applyThemeImmediately(persistedConfig);
-      themeForm.setFieldsValue(persistedConfig);
-      message.success('后台主题色已保存并即时生效');
-    } catch (error) {
-      if (error?.errorFields) {
-        return;
-      }
-      message.error('保存后台主题色失败，请稍后重试');
-    } finally {
-      setThemeSubmitting(false);
-    }
-  };
-
-  const handleDarkPresetChange = (presetKey) => {
-    const presetConfig = getAdminDarkThemePresetConfig(presetKey);
-    if (!presetConfig) {
-      return;
-    }
-
-    themeForm.setFieldsValue(presetConfig);
-  };
-
-  const handleResetTheme = () => {
-    Modal.confirm({
-      title: '恢复默认后台配色',
-      content: '确定恢复默认的亮色/暗色主色吗？这不会影响菜单顺序和显隐配置。',
-      onOk: async () => {
-        try {
-          setThemeSubmitting(true);
-          const { data } = await resetAdminThemeToDefault();
-          const fallbackConfig = isPersistedThemeConfig(data)
-            ? normalizeAdminThemeConfig(data)
-            : await fetchThemeData();
-          applyThemeImmediately(fallbackConfig);
-          themeForm.setFieldsValue(fallbackConfig);
-          message.success('后台主题色已恢复为默认配色');
-        } catch (error) {
-          message.error('恢复默认后台配色失败，请重试');
-        } finally {
-          setThemeSubmitting(false);
-        }
-      },
-    });
-  };
+  }, [fetchLayoutData]);
 
   const handleResetToDefault = () => {
     Modal.confirm({
@@ -333,78 +222,29 @@ export default function AdminLayout() {
 
   return (
     <div>
-      <Card
-        title={
-          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-            后台主题色
-            <HelpTip
-              title="后台主题色说明"
-              content="后台暗色默认采用更克制的炭黑系，收掉多余边框与层次。推荐先选择预设方案，仅在需要时微调高级颜色。"
-            />
-          </span>
-        }
-        extra={
-          <Space>
-            <Button onClick={fetchThemeData} loading={loading || themeSubmitting}>
-              刷新颜色
-            </Button>
-            <Button icon={<ReloadOutlined />} onClick={handleResetTheme} loading={themeSubmitting}>
-              恢复默认配色
-            </Button>
-            <Button type="primary" onClick={handleThemeSave} loading={themeSubmitting}>
-              保存配色
-            </Button>
-          </Space>
-        }
-        style={{ marginBottom: 24 }}
-      >
-        <Form form={themeForm} layout="vertical" initialValues={initialState?.adminThemeConfig}>
-          <Form.Item label="暗色预设方案" style={{ maxWidth: 420, marginBottom: 16 }}>
-            <Select
-              value={darkPresetValue}
-              options={darkPresetOptions}
-              optionFilterProp="label"
-              onChange={handleDarkPresetChange}
-            />
-          </Form.Item>
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 16 }}>
-            当前暗色预设：{activeDarkPresetLabel}
-          </Typography.Paragraph>
-          <Space size={16} wrap style={{ width: '100%' }}>
-            <Form.Item
-              label="亮色背景色"
-              name="lightBackgroundColor"
-              rules={themeFieldRules}
-              style={{ minWidth: 240, marginBottom: 0 }}
-            >
-              <ColorValueInput placeholder="#f4f8fb" defaultValue="#f4f8fb" />
-            </Form.Item>
-            <Form.Item
-              label="暗色背景色"
-              name="darkBackgroundColor"
-              rules={themeFieldRules}
-              style={{ minWidth: 240, marginBottom: 0 }}
-            >
-              <ColorValueInput placeholder="#111315" defaultValue="#111315" />
-            </Form.Item>
-            <Form.Item
-              label="亮色按钮/强调色"
-              name="lightPrimaryColor"
-              rules={themeFieldRules}
-              style={{ minWidth: 240, marginBottom: 0 }}
-            >
-              <ColorValueInput placeholder="#1772b4" defaultValue="#1772b4" />
-            </Form.Item>
-            <Form.Item
-              label="暗色按钮/强调色"
-              name="darkPrimaryColor"
-              rules={themeFieldRules}
-              style={{ minWidth: 240, marginBottom: 0 }}
-            >
-              <ColorValueInput placeholder="#8d9bb0" defaultValue="#8d9bb0" />
-            </Form.Item>
-          </Space>
-        </Form>
+      <Card size="small" style={{ marginBottom: 16 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div>
+            <Typography.Text strong>后台视觉配色与编辑器预览</Typography.Text>
+            <div style={{ fontSize: 12, opacity: 0.72, marginTop: 2 }}>
+              已升级为独立的后台风格引擎（含 6 套工作台预设、圆角材质、密度及编辑器三模式预览）。
+            </div>
+          </div>
+          <Button
+            type="primary"
+            onClick={() => history.push('/site/setting?tab=adminStyle')}
+          >
+            前往「后台风格」工作台
+          </Button>
+        </div>
       </Card>
 
       <Card

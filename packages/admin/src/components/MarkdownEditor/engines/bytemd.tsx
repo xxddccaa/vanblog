@@ -37,12 +37,16 @@ import { sourceHoverPlugin } from '../plugins/sourceHover';
 import { configureMarkdownSanitizeSchema } from '../../Editor/sanitize';
 
 export default function BytemdEngine(props: MarkdownEditorProps) {
-  const { loading, setLoading, themeConfig, codeMaxLines, sourceHover = true } = props;
+  const { loading, setLoading, themeConfig, codeMaxLines, sourceHover = true, previewMode } = props;
   const { initialState } = useModel('@@initialState');
   const navTheme = initialState.settings.navTheme;
   const themeClass = navTheme.toLowerCase().includes('dark') ? 'dark' : 'light';
   const mermaidThemeMode = normalizeMermaidThemeMode(themeClass);
-  const resolvedThemeConfig = useAdminMarkdownTheme(themeConfig);
+  const resolvedThemeConfig = useAdminMarkdownTheme(
+    themeConfig,
+    initialState?.adminThemeConfig ?? null,
+    previewMode,
+  );
   const lightThemeId = getMarkdownThemeId(resolvedThemeConfig.markdownLightThemeUrl);
   const darkThemeId = getMarkdownThemeId(resolvedThemeConfig.markdownDarkThemeUrl);
   const editorCodeMaxLines = Math.max(codeMaxLines || 15, 5);
@@ -109,6 +113,7 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
     <div style={{ height: '100%' }} className={themeClass}>
       <div
         className="editor-wrapper"
+        data-admin-preview-mode={resolvedThemeConfig.previewMode}
         data-vb-markdown-light-theme-id={lightThemeId || undefined}
         data-vb-markdown-dark-theme-id={darkThemeId || undefined}
       >

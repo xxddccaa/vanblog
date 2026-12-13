@@ -20,21 +20,75 @@ import {
   deleteMoment,
   getDocumentById,
   getSiteInfo,
+  updateAdminThemeConfig,
   updateDocument,
   deleteDocument,
 } from '@/services/van-blog/api';
 import { getPathname } from '@/services/van-blog/getPathname';
 import { parseMarkdownFile, parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
+import { applyThemeToDocument, getInitTheme } from '@/services/van-blog/theme';
+import {
+  normalizeAdminThemeConfig,
+  readStoredAdminThemeConfig,
+  storeAdminThemeConfig,
+} from '@/utils/adminTheme';
 import { useCacheState } from './useCacheState';
 import { DownOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-layout';
-import { Button, Dropdown, Input, Menu, message, Modal, Space, Tag, Upload } from 'antd';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { history, useLocation } from '@umijs/max';
+import {
+  Button,
+  Dropdown,
+  Input,
+  Menu,
+  message,
+  Modal,
+  Segmented,
+  Space,
+  Tag,
+  Upload,
+} from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { history, useLocation, useModel } from '@umijs/max';
 import moment from 'moment';
 
 export default function () {
   const location = useLocation();
+  const { initialState, setInitialState } = useModel('@@initialState') || {};
+  const remotePreviewMode = normalizeAdminThemeConfig(
+    initialState?.adminThemeConfig ?? readStoredAdminThemeConfig(),
+  ).editor.previewMode;
+  const [previewMode, setPreviewMode] = useState(remotePreviewMode);
+  const prevRemotePreviewModeRef = useRef(remotePreviewMode);
+  useEffect(() => {
+    if (remotePreviewMode !== prevRemotePreviewModeRef.current) {
+      prevRemotePreviewModeRef.current = remotePreviewMode;
+      setPreviewMode(remotePreviewMode);
+    }
+  }, [remotePreviewMode]);
+  const handlePreviewModeChange = useCallback(
+    (nextMode) => {
+      setPreviewMode(nextMode);
+      const currentTheme = initialState?.theme || getInitTheme();
+      const baseConfig = normalizeAdminThemeConfig(
+        initialState?.adminThemeConfig ?? readStoredAdminThemeConfig(),
+      );
+      const nextAdminTheme = normalizeAdminThemeConfig({
+        ...baseConfig,
+        editor: {
+          ...baseConfig.editor,
+          previewMode: nextMode,
+        },
+      });
+      storeAdminThemeConfig(nextAdminTheme);
+      applyThemeToDocument(currentTheme, nextAdminTheme);
+      setInitialState?.((state) => ({
+        ...state,
+        adminThemeConfig: nextAdminTheme,
+      }));
+      updateAdminThemeConfig(nextAdminTheme).catch(() => {});
+    },
+    [initialState?.adminThemeConfig, initialState?.theme, setInitialState],
+  );
   const [value, setValue] = useState('');
   const [currObj, setCurrObj] = useState({});
   const [loading, setLoading] = useState(true);
@@ -643,6 +697,18 @@ export default function () {
           </Space>
         ),
         extra: [
+          <Segmented
+            key="previewModeSwitch"
+            size="small"
+            data-testid="editor-preview-mode-switch"
+            value={previewMode}
+            onChange={(nextMode) => handlePreviewModeChange(nextMode)}
+            options={[
+              { label: '跟随后台', value: 'follow-admin' },
+              { label: '专注纸感', value: 'writing-paper' },
+              { label: '前台实景', value: 'match-site' },
+            ]}
+          />,
           <Button key="extraSaveBtn" type="primary" onClick={handleSave}>
             {<SaveTip />}
           </Button>,
@@ -704,6 +770,7 @@ export default function () {
           themeConfig={siteInfo}
           codeMaxLines={siteInfo?.codeMaxLines || 15}
           sourceHover={editorConfig?.sourceHover !== 'close'}
+          previewMode={previewMode}
           value={value}
           onChange={(val) => {
             setValue(val);

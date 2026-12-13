@@ -1,8 +1,20 @@
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { compileStyleConfig, STYLE_PRESETS } from '@vanblog/style-engine';
+import {
+  ADMIN_STYLE_PRESETS,
+  compileAdminStyleConfig,
+  compileStyleConfig,
+  getAdaptiveSyntaxTokens,
+  STYLE_PRESETS,
+  type AdminEditorPreviewMode,
+  type AdminStyleConfigV1,
+} from '@vanblog/style-engine';
 // @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
 import githubMarkdownCss from '../style/github-markdown.css?inline';
+// @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
+import codeLightCss from '../style/code-light.css?inline';
+// @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
+import codeDarkCss from '../style/code-dark.css?inline';
 // @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
 import editorLessCss from '../components/Editor/index.less?inline';
 // @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
@@ -11,12 +23,16 @@ import { buildAdminMarkdownTokenCss, useAdminMarkdownTheme } from './markdownThe
 
 function Harness({
   config,
+  adminStyleConfig,
+  previewModeOverride,
   mode,
 }: {
   config?: Parameters<typeof useAdminMarkdownTheme>[0];
+  adminStyleConfig?: Partial<AdminStyleConfigV1> | null;
+  previewModeOverride?: AdminEditorPreviewMode;
   mode: 'light' | 'dark';
 }) {
-  useAdminMarkdownTheme(config);
+  useAdminMarkdownTheme(config, adminStyleConfig, previewModeOverride);
   return (
     <div>
       <div className={`document-viewer ${mode}`}>
@@ -38,6 +54,15 @@ function Harness({
                   link
                 </a>
                 <p>editor preview text</p>
+                <pre>
+                  <div className="code-block-wrapper" data-testid="bytemd-code-wrapper">
+                    <code className="hljs">
+                      <span className="hljs-keyword" data-testid="bytemd-hljs-keyword">
+                        const
+                      </span>
+                    </code>
+                  </div>
+                </pre>
               </div>
             </div>
           </div>
@@ -104,6 +129,102 @@ describe('admin markdownTheme style-engine bridge', () => {
     expect(css).toContain('font-family: var(--vb-font-body) !important;');
     expect(css).toContain(compiled.darkVars['--vb-color-accent']);
     expect(css).toContain(compiled.surfaceVars['--vb-font-body']);
+  });
+
+  it('switches cleanly between follow-admin, writing-paper, and match-site preview modes across CSS cascade', () => {
+    for (const cssText of [
+      githubMarkdownCss,
+      codeLightCss,
+      codeDarkCss,
+      editorLessCss,
+      documentViewerLessCss,
+    ]) {
+      const el = document.createElement('style');
+      el.textContent = cssText;
+      document.head.appendChild(el);
+    }
+
+    const warmAdminPreset = ADMIN_STYLE_PRESETS.find((item) => item.id === 'warm-paper')!;
+    const macosAdminPreset = ADMIN_STYLE_PRESETS.find((item) => item.id === 'macos-studio')!;
+    const siteNordic = STYLE_PRESETS.find((item) => item.id === 'nordic-citron')!;
+    const compiledWarmAdmin = compileAdminStyleConfig(warmAdminPreset.config);
+    const compiledMacosAdmin = compileAdminStyleConfig({
+      ...macosAdminPreset.config,
+      editor: { previewMode: 'follow-admin', codeTheme: 'github-clean', maxWidthCh: 74 },
+    });
+    const compiledSiteNordic = compileStyleConfig(siteNordic.config);
+
+    // 1. follow-admin mode uses admin surface & codeTheme (github-clean light background)
+    const view = render(
+      <Harness
+        mode="light"
+        config={{ styleConfig: siteNordic.config }}
+        adminStyleConfig={compiledMacosAdmin.config}
+        previewModeOverride="follow-admin"
+      />,
+    );
+
+    const preview = view.getByTestId('bytemd-preview');
+    const codeWrapper = view.getByTestId('bytemd-code-wrapper');
+    const keywordEl = view.getByTestId('bytemd-hljs-keyword');
+    expect(resolveCssValue(preview, window.getComputedStyle(preview).backgroundColor)).toBe(
+      compiledMacosAdmin.editorTheme.light.surface,
+    );
+    expect(resolveCssValue(codeWrapper, window.getComputedStyle(codeWrapper).backgroundColor)).toBe(
+      '#f6f8fa',
+    );
+    expect(resolveCssValue(keywordEl, window.getComputedStyle(keywordEl).color)).toBe('#cf222e');
+
+    // 2. writing-paper mode applies paper surface & maxWidth measure
+    view.rerender(
+      <Harness
+        mode="light"
+        config={{ styleConfig: siteNordic.config }}
+        adminStyleConfig={compiledWarmAdmin.config}
+        previewModeOverride="writing-paper"
+      />,
+    );
+    const mdBody = view.getByTestId('bytemd-md');
+    expect(resolveCssValue(preview, window.getComputedStyle(preview).backgroundColor)).toBe(
+      compiledWarmAdmin.editorTheme.light.writingSurface,
+    );
+    expect(window.getComputedStyle(mdBody).maxWidth).toBe(
+      `${compiledWarmAdmin.config.editor.maxWidthCh}ch`,
+    );
+
+    // 3. match-site mode switches to reader surface and picks adaptive syntax contrast for site codeBg
+    view.rerender(
+      <Harness
+        mode="light"
+        config={{ styleConfig: siteNordic.config }}
+        adminStyleConfig={compiledMacosAdmin.config}
+        previewModeOverride="match-site"
+      />,
+    );
+    expect(resolveCssValue(preview, window.getComputedStyle(preview).backgroundColor)).toBe(
+      compiledSiteNordic.lightTokens.surface,
+    );
+    expect(resolveCssValue(keywordEl, window.getComputedStyle(keywordEl).color)).toBe(
+      getAdaptiveSyntaxTokens(compiledSiteNordic.lightTokens.codeBg).keyword,
+    );
+
+    // 4. match-site with a light-panel site style picks dark high-contrast syntax colors automatically
+    view.rerender(
+      <Harness
+        mode="light"
+        config={{
+          styleConfig: {
+            ...siteNordic.config,
+            customTokens: {
+              light: { codeBg: '#f6f8fa', codeInk: '#24292f', codeBorder: '#d0d7de' },
+            },
+          },
+        }}
+        adminStyleConfig={compiledMacosAdmin.config}
+        previewModeOverride="match-site"
+      />,
+    );
+    expect(resolveCssValue(keywordEl, window.getComputedStyle(keywordEl).color)).toBe('#cf222e');
   });
 
   it('wins real CSS and LESS cascade across both light and dark modes in DocumentViewer and Bytemd', () => {

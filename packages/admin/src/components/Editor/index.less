@@ -208,13 +208,85 @@ body[data-theme='dark'] .vb-text-color-panel__preview,
   margin-right: 4px;
 }
 
-/* 编辑器预览区域背景色 - 与前台一致 */
 body .bytemd-preview {
-  background: var(--admin-editor-preview-bg, #f8fafc);
+  background: var(--vb-color-surface, var(--admin-editor-preview-bg));
 }
 
 body .bytemd-preview .markdown-body {
   background: transparent;
+}
+
+.editor-wrapper .bytemd {
+  border: 1px solid var(--admin-editor-border) !important;
+  border-radius: var(--admin-radius-lg, 12px);
+  overflow: hidden;
+  background: var(--admin-editor-bg);
+  box-shadow: var(--admin-editor-shadow, none);
+}
+
+.editor-wrapper .bytemd-toolbar,
+.editor-wrapper .bytemd-status {
+  background: var(--admin-editor-panel-bg) !important;
+  border-color: var(--admin-editor-border) !important;
+  color: var(--admin-editor-muted) !important;
+}
+
+.editor-wrapper .bytemd-toolbar-icon {
+  color: var(--admin-editor-muted);
+  border-radius: var(--admin-radius-sm, 6px);
+}
+
+.editor-wrapper .bytemd-toolbar-icon:hover,
+.editor-wrapper .bytemd-toolbar-icon.bytemd-toolbar-active {
+  background: var(--admin-editor-hover) !important;
+  color: var(--admin-editor-accent) !important;
+}
+
+.editor-wrapper .CodeMirror {
+  background: var(--admin-cm-bg, var(--admin-editor-bg));
+  color: var(--admin-cm-text, var(--admin-editor-text));
+  font-family: var(--admin-font-mono);
+}
+
+.editor-wrapper .CodeMirror-gutters {
+  background: var(--admin-cm-gutter, var(--admin-editor-panel-bg));
+  border-right-color: var(--admin-editor-border);
+}
+
+.editor-wrapper .CodeMirror-linenumber {
+  color: var(--admin-cm-muted, var(--admin-editor-subtle));
+}
+
+.editor-wrapper .CodeMirror-selected {
+  background: var(--admin-editor-selection);
+}
+
+.editor-wrapper .CodeMirror .cm-header {
+  color: var(--admin-cm-header, var(--admin-editor-accent));
+  font-weight: 600;
+}
+
+.editor-wrapper .CodeMirror .cm-link,
+.editor-wrapper .CodeMirror .cm-url {
+  color: var(--admin-cm-link, var(--admin-editor-accent));
+}
+
+.editor-wrapper .CodeMirror .cm-comment,
+.editor-wrapper .CodeMirror .cm-quote {
+  color: var(--admin-cm-quote, var(--admin-editor-muted));
+}
+
+.editor-wrapper .CodeMirror .cm-string {
+  color: var(--admin-cm-string, #15803d);
+}
+
+.editor-wrapper .CodeMirror .cm-keyword {
+  color: var(--admin-cm-keyword, #6d28d9);
+}
+
+.editor-wrapper .CodeMirror .cm-variable-2,
+.editor-wrapper .CodeMirror .cm-strong {
+  color: var(--admin-cm-text, var(--admin-editor-text));
 }
 
 .editor-wrapper .bytemd-preview {
@@ -242,7 +314,7 @@ body .bytemd-preview .markdown-body {
   }
 }
 
-/* 后台编辑器暗色模式：统一到同一块炭黑石墨面板，不再出现蓝青/深浅割裂。 */
+/* Dark-mode editor variables inherited from the active admin style palette. */
 html[data-theme='dark'],
 html[data-theme='dark'] body,
 body[data-theme='dark'],
@@ -250,54 +322,21 @@ html.dark,
 html.dark body,
 body.dark,
 .dark {
-  --vb-editor-dark-canvas: var(--admin-editor-canvas-bg, #111315);
-  --vb-editor-dark-bg: var(--admin-editor-bg, #111315);
-  --vb-editor-dark-panel: var(--admin-editor-panel-bg, #111315);
-  --vb-editor-dark-panel-2: var(--admin-editor-panel-bg-alt, #111315);
-  --vb-editor-dark-preview: var(--admin-editor-preview-bg, #111315);
-  --vb-editor-dark-border: var(--admin-editor-border, transparent);
-  --vb-editor-dark-border-strong: var(--admin-editor-border-strong, transparent);
-  --vb-editor-dark-text: var(--admin-editor-text, #eceff4);
-  --vb-editor-dark-muted: var(--admin-editor-muted, #bcc4cd);
-  --vb-editor-dark-subtle: var(--admin-editor-subtle, #9098a2);
-  --vb-editor-dark-accent: var(--admin-editor-accent, #8d9bb0);
-  --vb-editor-dark-accent-strong: var(--admin-editor-accent-strong, #a4b1c4);
+  --vb-editor-dark-canvas: var(--admin-editor-canvas-bg, #111316);
+  --vb-editor-dark-bg: var(--admin-editor-bg, #1a1e24);
+  --vb-editor-dark-panel: var(--admin-editor-panel-bg, #21262e);
+  --vb-editor-dark-panel-2: var(--admin-editor-panel-bg-alt, #1a1e24);
+  --vb-editor-dark-preview: var(--admin-editor-preview-bg, #1a1e24);
+  --vb-editor-dark-border: var(--admin-editor-border, rgba(255, 255, 255, 0.08));
+  --vb-editor-dark-border-strong: var(--admin-editor-border-strong, rgba(255, 255, 255, 0.14));
+  --vb-editor-dark-text: var(--admin-editor-text, #f1f5f9);
+  --vb-editor-dark-muted: var(--admin-editor-muted, #b8c2d0);
+  --vb-editor-dark-subtle: var(--admin-editor-subtle, #8e9aab);
+  --vb-editor-dark-accent: var(--admin-editor-accent, #58a6ff);
+  --vb-editor-dark-accent-strong: var(--admin-editor-accent-strong, #79b8ff);
   --vb-editor-dark-hover: var(--admin-editor-hover, transparent);
   --vb-editor-dark-active: var(--admin-editor-active, transparent);
   --vb-editor-dark-shadow: var(--admin-editor-shadow, none);
-}
-
-html.dark body .bytemd-preview.bytemd-preview,
-html.dark body .bytemd-preview,
-html.dark .editor-wrapper .bytemd-preview,
-html[data-theme='dark'] body .bytemd-preview,
-html[data-theme='dark'] .editor-wrapper .bytemd-preview,
-body[data-theme='dark'] .editor-wrapper .bytemd-preview,
-body.dark .bytemd-preview,
-.dark .editor-wrapper .bytemd-preview,
-.dark .bytemd-preview {
-  background: var(--vb-color-surface, var(--vb-editor-dark-preview)) !important;
-  background-color: var(--vb-color-surface, var(--vb-editor-dark-preview)) !important;
-}
-
-html.dark body .bytemd-preview .markdown-body.markdown-body,
-html.dark .bytemd-preview .markdown-body,
-html[data-theme='dark'] .bytemd-preview .markdown-body,
-body[data-theme='dark'] .bytemd-preview .markdown-body,
-.dark .editor-wrapper .bytemd-preview .markdown-body,
-.dark .bytemd-preview .markdown-body {
-  background: transparent !important;
-  background-color: transparent !important;
-  color: var(--vb-color-ink, var(--vb-editor-dark-text)) !important;
-  --color-fg-default: var(--vb-color-ink, var(--vb-editor-dark-text)) !important;
-  --color-fg-muted: var(--vb-color-ink-secondary, var(--vb-editor-dark-muted)) !important;
-  --color-fg-subtle: var(--vb-color-ink-muted, var(--vb-editor-dark-subtle)) !important;
-  --color-canvas-default: var(--vb-color-surface, var(--vb-editor-dark-preview)) !important;
-  --color-canvas-subtle: var(--vb-color-surface-muted, var(--vb-editor-dark-panel-2)) !important;
-  --color-border-default: var(--vb-color-border, var(--vb-editor-dark-border-strong)) !important;
-  --color-border-muted: var(--vb-color-border, var(--vb-editor-dark-border)) !important;
-  --color-accent-fg: var(--vb-color-accent, var(--vb-editor-dark-accent)) !important;
-  --color-accent-emphasis: var(--vb-color-accent, var(--vb-editor-dark-accent-strong)) !important;
 }
 
 html.dark body .bytemd.bytemd,
@@ -309,11 +348,7 @@ html[data-theme='dark'] .bytemd,
 body[data-theme='dark'] .editor-wrapper .bytemd,
 .dark .editor-wrapper .bytemd,
 .dark .bytemd {
-  background: linear-gradient(
-    180deg,
-    var(--vb-editor-dark-bg),
-    var(--vb-editor-dark-canvas)
-  ) !important;
+  background: var(--vb-editor-dark-bg) !important;
   background-color: var(--vb-editor-dark-bg) !important;
   border-color: var(--vb-editor-dark-border) !important;
 }
@@ -327,11 +362,7 @@ html[data-theme='dark'] .bytemd-body,
 body[data-theme='dark'] .editor-wrapper .bytemd-body,
 .dark .editor-wrapper .bytemd-body,
 .dark .bytemd-body {
-  background: linear-gradient(
-    180deg,
-    var(--vb-editor-dark-bg),
-    var(--vb-editor-dark-canvas)
-  ) !important;
+  background: var(--vb-editor-dark-bg) !important;
   background-color: var(--vb-editor-dark-bg) !important;
 }
 
@@ -343,11 +374,7 @@ body[data-theme='dark'] .editor-wrapper .bytemd-toolbar,
 body[data-theme='dark'] .editor-wrapper .bytemd-status,
 .dark .editor-wrapper .bytemd-toolbar,
 .dark .editor-wrapper .bytemd-status {
-  background: linear-gradient(
-    180deg,
-    var(--vb-editor-dark-panel),
-    var(--vb-editor-dark-panel-2)
-  ) !important;
+  background: var(--vb-editor-dark-panel) !important;
   background-color: var(--vb-editor-dark-panel) !important;
   border-color: var(--vb-editor-dark-border) !important;
   color: var(--vb-editor-dark-text) !important;
@@ -558,7 +585,7 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-comment,
 body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-quote,
 .dark .editor-wrapper .CodeMirror .cm-comment,
 .dark .editor-wrapper .CodeMirror .cm-quote {
-  color: #fbcf72 !important;
+  color: var(--admin-cm-quote, var(--vb-editor-dark-muted)) !important;
 }
 
 html.dark .editor-wrapper .CodeMirror .cm-variable-2,
@@ -591,7 +618,7 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
 
       .bytemd-toolbar {
         flex-shrink: 0;
-        border-bottom: 1px solid #e8e8e8;
+        border-bottom: 1px solid var(--admin-editor-border);
         overflow: visible;
         display: flow-root;
         /* 工具栏内的表情 / 文字颜色面板是 position:absolute 浮层，必须盖在编辑区之上。
@@ -610,7 +637,7 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
         .bytemd-editor {
           flex: 1;
           min-width: 0;
-          border-right: 1px solid #e8e8e8;
+          border-right: 1px solid var(--admin-editor-border);
           display: flex;
           flex-direction: column;
 
@@ -623,27 +650,28 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
               overflow-y: auto;
               overflow-x: auto;
 
-              /* 统一滚动条样式 */
+              /* Unified themed scrollbar */
               &::-webkit-scrollbar {
                 width: 8px;
               }
 
               &::-webkit-scrollbar-track {
-                background: #f1f1f1;
+                background: var(--admin-document-scroll-track, transparent);
                 border-radius: 4px;
               }
 
               &::-webkit-scrollbar-thumb {
-                background: #c1c1c1;
+                background: var(--admin-document-scroll-thumb, #c1c9d4);
                 border-radius: 4px;
 
                 &:hover {
-                  background: #a8a8a8;
+                  background: var(--admin-editor-accent-strong);
                 }
               }
 
               scrollbar-width: thin;
-              scrollbar-color: #c1c1c1 #f1f1f1;
+              scrollbar-color: var(--admin-document-scroll-thumb, #c1c9d4)
+                var(--admin-document-scroll-track, transparent);
             }
           }
         }
@@ -654,58 +682,49 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
           overflow-y: auto;
           padding: 24px 20px;
 
-          /* 统一滚动条样式 */
+          /* Unified themed scrollbar */
           &::-webkit-scrollbar {
             width: 8px;
           }
 
           &::-webkit-scrollbar-track {
-            background: #f1f1f1;
+            background: var(--admin-document-scroll-track, transparent);
             border-radius: 4px;
           }
 
           &::-webkit-scrollbar-thumb {
-            background: #c1c1c1;
+            background: var(--admin-document-scroll-thumb, #c1c9d4);
             border-radius: 4px;
 
             &:hover {
-              background: #a8a8a8;
+              background: var(--admin-editor-accent-strong);
             }
           }
 
           scrollbar-width: thin;
-          scrollbar-color: #c1c1c1 #f1f1f1;
+          scrollbar-color: var(--admin-document-scroll-thumb, #c1c9d4)
+            var(--admin-document-scroll-track, transparent);
         }
       }
 
       .bytemd-status {
         flex-shrink: 0;
-        border-top: 1px solid #e8e8e8;
+        border-top: 1px solid var(--admin-editor-border);
       }
     }
   }
 }
 
-/* 确保暗色模式滚动条也保持同一块石墨底色。 */
 .dark .editor-wrapper {
   .bytemd {
     border: 1px solid var(--vb-editor-dark-border) !important;
-    border-radius: 18px;
+    border-radius: var(--admin-radius-lg, 12px);
     overflow: hidden;
     box-shadow: var(--vb-editor-dark-shadow);
   }
 
-  .bytemd-toolbar,
-  .bytemd-status {
-    backdrop-filter: blur(18px);
-  }
-
   .bytemd-body {
-    background: linear-gradient(
-      180deg,
-      var(--vb-editor-dark-bg),
-      var(--vb-editor-dark-canvas)
-    ) !important;
+    background: var(--vb-editor-dark-bg) !important;
   }
 
   .bytemd-editor {
@@ -770,7 +789,7 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
 
       .bytemd-body .bytemd-editor {
         border-right: none;
-        border-bottom: 1px solid #e8e8e8;
+        border-bottom: 1px solid var(--admin-editor-border);
       }
 
       .bytemd-body .bytemd-preview {
