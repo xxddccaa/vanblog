@@ -751,4 +751,198 @@ describe('MindMapEditor behavior', () => {
     });
     expect(persistedRecord.title).toBe('Updated Modal Title');
   });
+
+  it('recomputes unsaved status when an earlier write succeeds during undo and a queued update subsequently fails', async () => {
+    mockState.getMindMapById = async () => ({
+      data: {
+        _id: 'map-1',
+        title: 'Baseline Title',
+        description: '',
+        content: JSON.stringify({
+          nodeData: { id: 'root-1', topic: 'Content A', children: [] },
+          direction: 2,
+        }),
+      },
+    });
+
+    const saveDeferred = createDeferred<any>();
+    const infoDeferred = createDeferred<any>();
+    let callIdx = 0;
+    mockState.updateMindMap = () => {
+      callIdx += 1;
+      return callIdx === 1 ? saveDeferred.promise : infoDeferred.promise;
+    };
+
+    render(<MindMapEditor />);
+
+    await waitFor(() => {
+      expect(mockState.instances).toHaveLength(1);
+      expect(screen.getByText('已保存')).toBeTruthy();
+    });
+
+    const mind = mockState.instances[0];
+    act(() => {
+      mind.nodeData.topic = 'Content B';
+      mind.bus.fire('operation', { name: 'finishEdit', target: mind.nodeData });
+    });
+    expect(screen.getByText('未保存')).toBeTruthy();
+
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /保存 \(Ctrl\+S\)/ }));
+    });
+    await waitFor(() => {
+      expect(apiCalls.updateMindMap).toHaveLength(1);
+    });
+
+    // While saving Content B is pending, undo canvas back to Content A and queue a failing info update.
+    act(() => {
+      mind.nodeData.topic = 'Content A';
+      mind.bus.fire('operation', { name: 'finishEdit', target: mind.nodeData });
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: '编辑信息' }));
+    });
+    await waitFor(() => {
+      expect(screen.getByText('编辑思维导图信息')).toBeTruthy();
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /^确\s*定$|^确定$/ }));
+    });
+
+    await act(async () => {
+      saveDeferred.resolve({ statusCode: 200 });
+      await saveDeferred.promise;
+    });
+
+    // Content B is now the server baseline while canvas holds Content A, so dirty state must stay true.
+    await waitFor(() => {
+      expect(apiCalls.updateMindMap).toHaveLength(2);
+      expect(screen.getByText('未保存')).toBeTruthy();
+    });
+
+    await act(async () => {
+      infoDeferred.reject(new Error('network failure'));
+      await infoDeferred.promise.catch(() => {});
+    });
+
+    await waitFor(() => {
+      expect(apiCalls.messageError).toContain('更新失败');
+      expect(screen.getByText('未保存')).toBeTruthy();
+    });
+  });
+
+  it('queues reopened writes for the same record id behind an in-flight save across A -> B -> A navigation', async () => {
+    const records: Record<string, any> = {
+      'map-a': {
+        _id: 'map-a',
+        title: 'Map A',
+        description: '',
+        content: JSON.stringify({
+          nodeData: { id: 'root-a', topic: 'Initial A', children: [] },
+          direction: 2,
+        }),
+      },
+      'map-b': {
+        _id: 'map-b',
+        title: 'Map B',
+        description: '',
+        content: JSON.stringify({
+          nodeData: { id: 'root-b', topic: 'Initial B', children: [] },
+          direction: 2,
+        }),
+      },
+    };
+    let persistedAContent = records['map-a'].content;
+
+    mockState.getMindMapById = async (id: string) => ({ data: { ...records[id] } });
+    const deferreds: Array<ReturnType<typeof createDeferred<any>>> = [];
+    mockState.updateMindMap = (id: string, payload: any) => {
+      const deferred = createDeferred<any>();
+      deferreds.push(deferred);
+      const originalResolve = deferred.resolve;
+      deferred.resolve = (val: any) => {
+        if (id === 'map-a') {
+          persistedAContent = payload.content;
+        }
+        originalResolve(val);
+      };
+      return deferred.promise;
+    };
+
+    mockState.currentSearch = '?id=map-a';
+    render(<MindMapEditor />);
+
+    await waitFor(() => {
+      expect(mockState.instances).toHaveLength(1);
+      expect(screen.getByText('Map A')).toBeTruthy();
+    });
+
+    // Edit Map A to Old Epoch and trigger save while server keeps it pending.
+    const mindA1 = mockState.instances[0];
+    act(() => {
+      mindA1.nodeData.topic = 'Old Epoch';
+      mindA1.bus.fire('operation', { name: 'finishEdit', target: mindA1.nodeData });
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /保存 \(Ctrl\+S\)/ }));
+    });
+    await waitFor(() => {
+      expect(apiCalls.updateMindMap).toHaveLength(1);
+    });
+
+    // Navigate A -> B -> A while Old Epoch save is still in flight.
+    act(() => {
+      mockState.currentSearch = '?id=map-b';
+      Array.from(mockState.listeners).forEach((listener) =>
+        listener({ location: { search: '?id=map-b' } }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Map B')).toBeTruthy();
+    });
+
+    act(() => {
+      mockState.currentSearch = '?id=map-a';
+      Array.from(mockState.listeners).forEach((listener) =>
+        listener({ location: { search: '?id=map-a' } }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Map A')).toBeTruthy();
+      expect(mockState.instances).toHaveLength(3);
+    });
+
+    const mindA2 = mockState.instances[2];
+    act(() => {
+      mindA2.nodeData.topic = 'New Epoch';
+      mindA2.bus.fire('operation', { name: 'finishEdit', target: mindA2.nodeData });
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole('button', { name: /保存 \(Ctrl\+S\)/ }));
+    });
+
+    // Reopened write for map-a must wait behind the in-flight Old Epoch request.
+    await Promise.resolve();
+    expect(apiCalls.updateMindMap).toHaveLength(1);
+
+    await act(async () => {
+      deferreds[0].resolve({ statusCode: 200 });
+      await deferreds[0].promise;
+    });
+
+    await waitFor(() => {
+      expect(apiCalls.updateMindMap).toHaveLength(2);
+    });
+    expect(JSON.parse(apiCalls.updateMindMap[1][1].content).nodeData.topic).toBe('New Epoch');
+
+    await act(async () => {
+      deferreds[1].resolve({ statusCode: 200 });
+      await deferreds[1].promise;
+    });
+
+    expect(JSON.parse(persistedAContent).nodeData.topic).toBe('New Epoch');
+    await waitFor(() => {
+      expect(screen.getByText('已保存')).toBeTruthy();
+    });
+  });
 });

@@ -69,6 +69,9 @@ const DIRECTION_OPTIONS: Array<{ label: string; value: MindMapDirection }> = [
   { label: '向下', value: DOWN },
 ];
 
+// Keep per-record write serialization across navigation/remount cycles so reopened edits never race older in-flight writes.
+const recordWriteQueues = new Map<string, Promise<void>>();
+
 const readDocumentIsDark = (): boolean => {
   if (typeof document === 'undefined') {
     return false;
@@ -129,8 +132,6 @@ export default function MindMapEditor() {
   const currentMindMapIdRef = useRef<string | null>(currentMindMapId);
   const writeEpochRef = useRef({
     cancelled: false,
-    queue: Promise.resolve(),
-    latestWriteSeq: 0,
     saveInFlightCount: 0,
   });
   const lastSavedContentRef = useRef('');
@@ -209,8 +210,6 @@ export default function MindMapEditor() {
     writeEpochRef.current.cancelled = true;
     writeEpochRef.current = {
       cancelled: false,
-      queue: Promise.resolve(),
-      latestWriteSeq: 0,
       saveInFlightCount: 0,
     };
     savingRef.current = false;
@@ -399,6 +398,21 @@ export default function MindMapEditor() {
     };
   }, [initialMapData, loading, mapVersion, syncDirtyAndHistoryState]);
 
+  const recomputeDirtyFromSavedBaseline = useCallback((mind: MindElixir | null) => {
+    const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
+    const baseline = lastSavedContentRef.current;
+    if (!baseline) {
+      setHasUnsavedChanges(preserveUnsavedOnInitRef.current || isInlineEditing);
+      return;
+    }
+    try {
+      const liveSnapshot = mind ? serializeMindMapContent(mind.getData()) : baseline;
+      setHasUnsavedChanges(isInlineEditing || liveSnapshot !== baseline);
+    } catch {
+      setHasUnsavedChanges(true);
+    }
+  }, []);
+
   const handleSave = useCallback(async () => {
     if (!currentMindMapId) {
       message.error('缺少思维导图ID');
@@ -419,13 +433,14 @@ export default function MindMapEditor() {
     const epoch = writeEpochRef.current;
     const targetId = currentMindMapId;
     const targetMind = mindRef.current;
-    const writeSeq = ++epoch.latestWriteSeq;
+    const prevQueue = recordWriteQueues.get(targetId) ?? Promise.resolve();
 
     epoch.saveInFlightCount += 1;
     savingRef.current = true;
     setSaving(true);
 
-    const queuedSave = epoch.queue
+    let queuedSave!: Promise<void>;
+    queuedSave = prevQueue
       .catch(() => {})
       .then(async () => {
         if (epoch.cancelled || currentMindMapIdRef.current !== targetId) {
@@ -471,14 +486,7 @@ export default function MindMapEditor() {
         };
         setMindMapData(updatedRecord);
         mindMapDataRef.current = updatedRecord;
-
-        if (epoch.latestWriteSeq === writeSeq) {
-          const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
-          const liveSnapshot = targetMind
-            ? serializeMindMapContent(targetMind.getData())
-            : serialized;
-          setHasUnsavedChanges(isInlineEditing || liveSnapshot !== serialized);
-        }
+        recomputeDirtyFromSavedBaseline(targetMind);
 
         message.success('保存成功');
       })
@@ -488,11 +496,15 @@ export default function MindMapEditor() {
           currentMindMapIdRef.current === targetId &&
           mindRef.current === targetMind
         ) {
+          recomputeDirtyFromSavedBaseline(targetMind);
           const errorMsg = error instanceof Error ? error.message : '未知错误';
           message.error(`保存失败: ${errorMsg}`);
         }
       })
       .finally(() => {
+        if (recordWriteQueues.get(targetId) === queuedSave) {
+          recordWriteQueues.delete(targetId);
+        }
         epoch.saveInFlightCount = Math.max(0, epoch.saveInFlightCount - 1);
         if (!epoch.cancelled && epoch.saveInFlightCount === 0) {
           savingRef.current = false;
@@ -500,9 +512,9 @@ export default function MindMapEditor() {
         }
       });
 
-    epoch.queue = queuedSave;
+    recordWriteQueues.set(targetId, queuedSave);
     await queuedSave;
-  }, [currentMindMapId, readCurrentMindData]);
+  }, [currentMindMapId, readCurrentMindData, recomputeDirtyFromSavedBaseline]);
 
   useEffect(() => {
     saveHandlerRef.current = handleSave;
@@ -744,12 +756,13 @@ export default function MindMapEditor() {
     const epoch = writeEpochRef.current;
     const targetId = currentMindMapId;
     const targetMind = mindRef.current;
-    const writeSeq = ++epoch.latestWriteSeq;
+    const prevQueue = recordWriteQueues.get(targetId) ?? Promise.resolve();
 
     updatingInfoRef.current = true;
     setUpdatingInfo(true);
 
-    const queuedUpdate = epoch.queue
+    let queuedUpdate!: Promise<void>;
+    queuedUpdate = prevQueue
       .catch(() => {})
       .then(async () => {
         if (epoch.cancelled || currentMindMapIdRef.current !== targetId) {
@@ -786,14 +799,8 @@ export default function MindMapEditor() {
         if (serialized) {
           lastSavedContentRef.current = serialized;
           preserveUnsavedOnInitRef.current = false;
-          if (epoch.latestWriteSeq === writeSeq) {
-            const isInlineEditing = Boolean(canvasRef.current?.querySelector('#input-box'));
-            const latestSnapshot = targetMind
-              ? serializeMindMapContent(targetMind.getData())
-              : serialized;
-            setHasUnsavedChanges(isInlineEditing || latestSnapshot !== serialized);
-          }
         }
+        recomputeDirtyFromSavedBaseline(targetMind);
 
         message.success('更新成功');
         setShowEditModal(false);
@@ -804,17 +811,21 @@ export default function MindMapEditor() {
           currentMindMapIdRef.current === targetId &&
           mindRef.current === targetMind
         ) {
+          recomputeDirtyFromSavedBaseline(targetMind);
           message.error('更新失败');
         }
       })
       .finally(() => {
+        if (recordWriteQueues.get(targetId) === queuedUpdate) {
+          recordWriteQueues.delete(targetId);
+        }
         if (!epoch.cancelled) {
           updatingInfoRef.current = false;
           setUpdatingInfo(false);
         }
       });
 
-    epoch.queue = queuedUpdate;
+    recordWriteQueues.set(targetId, queuedUpdate);
     await queuedUpdate;
   };
 
