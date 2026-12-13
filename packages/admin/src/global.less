@@ -1992,7 +1992,7 @@ html[data-theme='dark'] {
     }
 
     .ant-pro-layout-content {
-      margin: 10px 10px 10px 0;
+      margin: 12px 12px 12px 6px;
       border: 1px solid var(--admin-border);
       border-radius: var(--admin-shell-canvas-radius, 16px);
       background: var(--admin-surface-bg) !important;
@@ -2017,9 +2017,25 @@ html[data-theme='dark'] {
 
       .ant-pro-page-container-warp-page-header,
       .ant-page-header {
-        padding-block: 8px 4px !important;
-        padding-inline: 20px 16px !important;
+        padding-block: 18px 12px !important;
+        padding-inline: 28px 24px !important;
         border-bottom: 0 !important;
+      }
+
+      .ant-pro-page-container-children-container {
+        padding-block: 16px 24px !important;
+        padding-inline: 28px 24px !important;
+      }
+
+      // Cancel legacy classic-mode upward shifts once breadcrumbs are removed.
+      .ant-pro-page-container-warp,
+      .ant-pro-grid-content,
+      .ant-pro-grid-content.wide {
+        transform: none !important;
+      }
+
+      > div[class*='modern-welcome'] {
+        padding: 4px 0 24px !important;
       }
     }
 

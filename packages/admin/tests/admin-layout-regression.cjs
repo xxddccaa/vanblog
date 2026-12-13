@@ -708,6 +708,81 @@ async function assertEditorPreviewAndCodeContrast(page, baseUrl, token) {
   await page.waitForTimeout(150);
 }
 
+/**
+ * Verifies that floating shell pages give the top title/tabs clear breathing room
+ * inside the rounded content canvas, clear the sider collapse button, and never
+ * pull grid content up over the page header.
+ */
+async function assertFloatingShellHeaderSpacing(page, baseUrl) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const route of ['/welcome', '/site/setting', '/nav', '/article']) {
+    await openAdminRoute(page, route, baseUrl);
+    await page.waitForSelector('.ant-pro-layout-content', { timeout: 15000 });
+    const previousShell = await page.evaluate(() => {
+      const prev = document.documentElement.getAttribute('data-admin-shell');
+      document.documentElement.setAttribute('data-admin-shell', 'floating');
+      return prev;
+    });
+    await page.waitForTimeout(100);
+    const metrics = await page.evaluate(() => {
+      const shell = document.documentElement.getAttribute('data-admin-shell');
+      const content = document.querySelector('.ant-pro-layout-content');
+      const header = document.querySelector('.ant-pro-page-container-warp-page-header, .ant-page-header');
+      const heading =
+        document.querySelector('.ant-page-header-heading-title') ||
+        document.querySelector('.ant-page-header-heading') ||
+        document.querySelector('.ant-pro-page-container-warp-page-header .ant-tabs-nav, .ant-page-header .ant-tabs-nav');
+      const grid = document.querySelector('.ant-pro-grid-content');
+      const collapseBtn = document.querySelector('.ant-pro-sider-collapsed-button');
+      const box = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+      };
+      return {
+        shell,
+        content: box(content),
+        header: box(header),
+        heading: box(heading),
+        grid: box(grid),
+        collapseBtn: box(collapseBtn),
+      };
+    });
+    await page.evaluate((prev) => {
+      if (prev === null) {
+        document.documentElement.removeAttribute('data-admin-shell');
+      } else {
+        document.documentElement.setAttribute('data-admin-shell', prev);
+      }
+    }, previousShell);
+
+    assert.equal(metrics.shell, 'floating', `expected floating shell active during spacing check on ${route}`);
+    assert.ok(metrics.content && metrics.grid, `missing content/grid boxes on ${route}: ${JSON.stringify(metrics)}`);
+    if (!metrics.header) {
+      assert.ok(
+        metrics.grid.top - metrics.content.top >= 20,
+        `floating headerless grid too close to canvas top on ${route}: ${JSON.stringify(metrics)}`,
+      );
+      continue;
+    }
+    assert.ok(metrics.heading, `missing heading box on ${route}: ${JSON.stringify(metrics)}`);
+    assert.ok(
+      metrics.heading.top - metrics.content.top >= 16,
+      `floating top text too close to canvas top on ${route}: ${JSON.stringify(metrics)}`,
+    );
+    assert.ok(
+      metrics.grid.top >= metrics.header.bottom - 1,
+      `floating grid overlaps page header on ${route}: ${JSON.stringify(metrics)}`,
+    );
+    if (metrics.collapseBtn) {
+      assert.ok(
+        metrics.heading.left >= metrics.collapseBtn.right + 4,
+        `floating heading too close to sider collapse button on ${route}: ${JSON.stringify(metrics)}`,
+      );
+    }
+  }
+}
+
 async function main() {
   const baseUrl = DEFAULT_BASE_URL;
   const { token, user } = await fetchDebugAuth(baseUrl);
@@ -735,6 +810,7 @@ async function main() {
 
   try {
     await assertCollapsedAndExpandedSiderGeometry(page, baseUrl);
+    await assertFloatingShellHeaderSpacing(page, baseUrl);
     await assertAdminStyleWorkbenchLayout(page, baseUrl);
     await assertEditorPreviewAndCodeContrast(page, baseUrl, token);
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('\n')}`);
@@ -754,6 +830,7 @@ if (require.main === module) {
 module.exports = {
   resolveChromiumExecutablePath,
   assertCollapsedAndExpandedSiderGeometry,
+  assertFloatingShellHeaderSpacing,
   assertAdminStyleWorkbenchLayout,
   assertEditorPreviewAndCodeContrast,
 };
