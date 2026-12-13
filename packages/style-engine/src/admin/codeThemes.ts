@@ -27,17 +27,23 @@ function ensureSyntaxTokenContrast(
   anchorInkHex: string,
   minRatio = 4.5,
 ): string {
-  const cleanToken = normalizeHexColor(tokenHex) ?? anchorInkHex;
+  const pureFallback =
+    getRawContrastRatio('#000000', backgroundHex) >= getRawContrastRatio('#ffffff', backgroundHex)
+      ? '#000000'
+      : '#ffffff';
+  const effectiveAnchor =
+    getRawContrastRatio(anchorInkHex, backgroundHex) >= minRatio ? anchorInkHex : pureFallback;
+  const cleanToken = normalizeHexColor(tokenHex) ?? effectiveAnchor;
   if (getRawContrastRatio(cleanToken, backgroundHex) >= minRatio) {
     return cleanToken;
   }
 
   let low = 0;
   let high = 1;
-  let best = anchorInkHex;
-  for (let i = 0; i < 10; i += 1) {
+  let best = effectiveAnchor;
+  for (let i = 0; i < 12; i += 1) {
     const mid = (low + high) / 2;
-    const candidate = mixHexChannels(cleanToken, anchorInkHex, mid);
+    const candidate = mixHexChannels(cleanToken, effectiveAnchor, mid);
     if (getRawContrastRatio(candidate, backgroundHex) >= minRatio) {
       best = candidate;
       high = mid;
@@ -45,7 +51,7 @@ function ensureSyntaxTokenContrast(
       low = mid;
     }
   }
-  return best;
+  return getRawContrastRatio(best, backgroundHex) >= minRatio ? best : pureFallback;
 }
 
 const DARK_SYNTAX_DEFAULTS: Omit<AdminCodeThemeSyntaxTokens, 'panelBg' | 'panelBorder' | 'headerBg'> =
@@ -248,8 +254,8 @@ export function getAdaptiveSyntaxTokens(
   codeBorderHex?: string,
 ): AdminCodeThemeSyntaxTokens {
   const cleanBg = normalizeHexColor(codeBgHex) ?? '#1e293b';
-  const darkAnchor = '#090d14';
-  const lightAnchor = '#f8fafc';
+  const darkAnchor = getRawContrastRatio('#090d14', cleanBg) >= 4.5 ? '#090d14' : '#000000';
+  const lightAnchor = getRawContrastRatio('#f8fafc', cleanBg) >= 4.5 ? '#f8fafc' : '#ffffff';
   const useDarkText =
     getRawContrastRatio(darkAnchor, cleanBg) >= getRawContrastRatio(lightAnchor, cleanBg);
   const anchorInk = useDarkText ? darkAnchor : lightAnchor;

@@ -28,6 +28,9 @@ import { getPathname } from '@/services/van-blog/getPathname';
 import { parseMarkdownFile, parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import { applyThemeToDocument, getInitTheme } from '@/services/van-blog/theme';
 import {
+  bumpAdminThemeRuntimeVersion,
+  getAdminThemeSyncVersions,
+  markAdminThemePersisted,
   normalizeAdminThemeConfig,
   readStoredAdminThemeConfig,
   storeAdminThemeConfig,
@@ -60,8 +63,9 @@ export default function () {
   const [previewMode, setPreviewMode] = useState(remotePreviewMode);
   const prevRemotePreviewModeRef = useRef(remotePreviewMode);
   const setInitialStateRef = useRef(setInitialState);
+  const themeRef = useRef(initialState?.theme || getInitTheme());
   const previewSaveInFlightRef = useRef(false);
-  const pendingPreviewThemeRef = useRef(null);
+  const pendingPreviewTaskRef = useRef(null);
   const editorMountedRef = useRef(true);
 
   useEffect(() => {
@@ -69,9 +73,14 @@ export default function () {
   }, [setInitialState]);
 
   useEffect(() => {
+    themeRef.current = initialState?.theme || getInitTheme();
+  }, [initialState?.theme]);
+
+  useEffect(() => {
     editorMountedRef.current = true;
     return () => {
       editorMountedRef.current = false;
+      pendingPreviewTaskRef.current = null;
     };
   }, []);
 
@@ -88,21 +97,40 @@ export default function () {
     }
     previewSaveInFlightRef.current = true;
     try {
-      while (pendingPreviewThemeRef.current) {
-        const nextPayload = pendingPreviewThemeRef.current;
-        pendingPreviewThemeRef.current = null;
+      while (editorMountedRef.current && pendingPreviewTaskRef.current) {
+        const task = pendingPreviewTaskRef.current;
+        pendingPreviewTaskRef.current = null;
+        const currentVersions = getAdminThemeSyncVersions();
+        if (
+          !editorMountedRef.current ||
+          currentVersions.persistedVersion !== task.persistedVersion ||
+          currentVersions.runtimeVersion !== task.runtimeVersion
+        ) {
+          break;
+        }
         try {
-          const res = await updateAdminThemeConfig(nextPayload);
+          const res = await updateAdminThemeConfig(task.payload);
+          const afterVersions = getAdminThemeSyncVersions();
           if (
             editorMountedRef.current &&
             res?.statusCode === 200 &&
             res?.data &&
-            !pendingPreviewThemeRef.current
+            !pendingPreviewTaskRef.current &&
+            afterVersions.persistedVersion === task.persistedVersion &&
+            afterVersions.runtimeVersion === task.runtimeVersion
           ) {
+            const versions = markAdminThemePersisted();
             const persisted = storeAdminThemeConfig(res.data);
+            applyThemeToDocument(themeRef.current, persisted, { persist: true });
             setInitialStateRef.current?.((state) => ({
               ...state,
               adminThemeConfig: persisted,
+              adminThemeSavedConfig: persisted,
+              adminThemeSyncMeta: {
+                source: 'editor',
+                persisted: true,
+                ...versions,
+              },
             }));
           }
         } catch {
@@ -128,13 +156,25 @@ export default function () {
           previewMode: nextMode,
         },
       });
-      storeAdminThemeConfig(nextAdminTheme);
-      applyThemeToDocument(currentTheme, nextAdminTheme, { persist: true });
+      const runtimeVersion = bumpAdminThemeRuntimeVersion();
+      const persistedVersion = getAdminThemeSyncVersions().persistedVersion;
+      applyThemeToDocument(currentTheme, nextAdminTheme, { persist: false });
       setInitialStateRef.current?.((state) => ({
         ...state,
         adminThemeConfig: nextAdminTheme,
+        adminThemeSavedConfig: state?.adminThemeSavedConfig ?? readStoredAdminThemeConfig(),
+        adminThemeSyncMeta: {
+          source: 'editor',
+          persisted: false,
+          runtimeVersion,
+          persistedVersion,
+        },
       }));
-      pendingPreviewThemeRef.current = nextAdminTheme;
+      pendingPreviewTaskRef.current = {
+        payload: nextAdminTheme,
+        runtimeVersion,
+        persistedVersion,
+      };
       void flushPreviewThemeQueue();
     },
     [flushPreviewThemeQueue, initialState?.adminThemeConfig, initialState?.theme],

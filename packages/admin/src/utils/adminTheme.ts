@@ -8,9 +8,43 @@ import {
 
 export type AdminThemeConfig = AdminStyleConfigV1;
 
+export interface AdminThemeSyncMeta {
+  source: 'workbench' | 'command-palette' | 'editor' | 'init' | 'external';
+  persisted: boolean;
+  runtimeVersion: number;
+  persistedVersion: number;
+}
+
 export const ADMIN_THEME_STORAGE_KEY = 'vanblog.admin.theme.config';
 
 export const DEFAULT_ADMIN_THEME_CONFIG: AdminThemeConfig = DEFAULT_ADMIN_STYLE_CONFIG;
+
+let adminThemeRuntimeVersion = 0;
+let adminThemePersistedVersion = 0;
+
+export const getAdminThemeSyncVersions = () => ({
+  runtimeVersion: adminThemeRuntimeVersion,
+  persistedVersion: adminThemePersistedVersion,
+});
+
+export const bumpAdminThemeRuntimeVersion = (): number => {
+  adminThemeRuntimeVersion += 1;
+  return adminThemeRuntimeVersion;
+};
+
+export const markAdminThemePersisted = () => {
+  adminThemeRuntimeVersion += 1;
+  adminThemePersistedVersion += 1;
+  return {
+    runtimeVersion: adminThemeRuntimeVersion,
+    persistedVersion: adminThemePersistedVersion,
+  };
+};
+
+export const resetAdminThemeSyncVersions = () => {
+  adminThemeRuntimeVersion = 0;
+  adminThemePersistedVersion = 0;
+};
 
 export const resolveAdminThemeMode = (theme?: string | null): 'light' | 'dark' =>
   theme === 'dark' || theme === 'realDark' ? 'dark' : 'light';

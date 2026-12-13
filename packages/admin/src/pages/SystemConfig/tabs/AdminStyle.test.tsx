@@ -5,8 +5,13 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ADMIN_STYLE_PRESETS, DEFAULT_ADMIN_STYLE_CONFIG } from '@vanblog/style-engine';
 import {
   ADMIN_THEME_STORAGE_KEY,
+  bumpAdminThemeRuntimeVersion,
+  getAdminThemeSyncVersions,
+  markAdminThemePersisted,
   readStoredAdminThemeConfig,
+  resetAdminThemeSyncVersions,
   storeAdminThemeConfig,
+  type AdminThemeSyncMeta,
 } from '@/utils/adminTheme';
 
 function createDeferred<T>() {
@@ -30,6 +35,8 @@ const getPresetConfig = (presetId: string) => {
 const mockState = {
   theme: 'light',
   adminThemeConfig: DEFAULT_ADMIN_STYLE_CONFIG,
+  adminThemeSavedConfig: DEFAULT_ADMIN_STYLE_CONFIG,
+  adminThemeSyncMeta: undefined as AdminThemeSyncMeta | undefined,
   siteInfo: { styleConfig: undefined },
   setInitialStateCalls: [] as any[],
   messageErrorCalls: [] as string[],
@@ -60,18 +67,28 @@ vi.mock('@umijs/max', () => ({
       initialState: {
         theme: mockState.theme,
         adminThemeConfig: mockState.adminThemeConfig,
+        adminThemeSavedConfig: mockState.adminThemeSavedConfig,
+        adminThemeSyncMeta: mockState.adminThemeSyncMeta,
         siteInfo: mockState.siteInfo,
       },
       setInitialState: (updater: any) => {
         const prev = {
           theme: mockState.theme,
           adminThemeConfig: mockState.adminThemeConfig,
+          adminThemeSavedConfig: mockState.adminThemeSavedConfig,
+          adminThemeSyncMeta: mockState.adminThemeSyncMeta,
           siteInfo: mockState.siteInfo,
         };
         const next = typeof updater === 'function' ? updater(prev) : updater;
         mockState.setInitialStateCalls.push(next);
         if (next?.adminThemeConfig) {
           mockState.adminThemeConfig = next.adminThemeConfig;
+        }
+        if (next?.adminThemeSavedConfig) {
+          mockState.adminThemeSavedConfig = next.adminThemeSavedConfig;
+        }
+        if ('adminThemeSyncMeta' in (next || {})) {
+          mockState.adminThemeSyncMeta = next.adminThemeSyncMeta;
         }
         if (next?.theme) {
           mockState.theme = next.theme;
@@ -110,9 +127,12 @@ beforeAll(async () => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  resetAdminThemeSyncVersions();
   document.documentElement.removeAttribute('data-admin-preset');
   mockState.theme = 'light';
   mockState.adminThemeConfig = DEFAULT_ADMIN_STYLE_CONFIG;
+  mockState.adminThemeSavedConfig = DEFAULT_ADMIN_STYLE_CONFIG;
+  mockState.adminThemeSyncMeta = undefined;
   mockState.siteInfo = { styleConfig: undefined };
   mockState.setInitialStateCalls = [];
   mockState.messageErrorCalls = [];
@@ -212,7 +232,7 @@ describe('AdminStyleTab state synchronization and safety', () => {
     ownedView.unmount();
     expect(document.documentElement.getAttribute('data-admin-preset')).toBe('macos-studio');
 
-    // 2. External update after mounting should take ownership and remain after unmount.
+    // 2. External confirmed update after mounting should take ownership and remain after unmount.
     mockState.setInitialStateCalls = [];
     const externalView = render(<AdminStyleTab />);
     await waitFor(() => {
@@ -220,7 +240,14 @@ describe('AdminStyleTab state synchronization and safety', () => {
     });
 
     fireEvent.click(screen.getByTestId('admin-preset-card-warm-paper'));
+    const versions = markAdminThemePersisted();
     mockState.adminThemeConfig = highContrast;
+    mockState.adminThemeSavedConfig = highContrast;
+    mockState.adminThemeSyncMeta = {
+      source: 'command-palette',
+      persisted: true,
+      ...versions,
+    };
     externalView.rerender(<AdminStyleTab />);
 
     await waitFor(() => {
@@ -240,6 +267,7 @@ describe('AdminStyleTab state synchronization and safety', () => {
     const warmPaper = getPresetConfig('warm-paper');
     mockState.getAdminThemeConfig = async () => ({ statusCode: 200, data: warmPaper });
     mockState.adminThemeConfig = warmPaper;
+    mockState.adminThemeSavedConfig = warmPaper;
     storeAdminThemeConfig(warmPaper);
 
     mockState.updateAdminThemeConfig = async () => ({ statusCode: 401, message: 'unauthorized' });
@@ -272,7 +300,6 @@ describe('AdminStyleTab state synchronization and safety', () => {
   });
 
   it('does not leak live workbench previews or ThemeSync calls into localStorage (R1-A6)', async () => {
-    const warmPaper = getPresetConfig('warm-paper');
     const linearGraphite = getPresetConfig('linear-graphite');
     storeAdminThemeConfig(DEFAULT_ADMIN_STYLE_CONFIG);
 
@@ -302,5 +329,118 @@ describe('AdminStyleTab state synchronization and safety', () => {
         'warm-paper',
       );
     });
+  });
+
+  it('does not overwrite newer external confirmed saves with a stale initial GET response (R2-A2)', async () => {
+    const highContrast = getPresetConfig('high-contrast-mono');
+    const warmPaper = getPresetConfig('warm-paper');
+    const loadDeferred = createDeferred<any>();
+    mockState.getAdminThemeConfig = () => loadDeferred.promise;
+
+    const view = render(<AdminStyleTab />);
+
+    // Case 1: External actor saves high-contrast-mono while initial GET is still pending (even with a local draft too).
+    fireEvent.click(screen.getByTestId('admin-preset-card-warm-paper'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('warm-paper');
+
+    const versions = markAdminThemePersisted();
+    storeAdminThemeConfig(highContrast);
+    mockState.adminThemeConfig = highContrast;
+    mockState.adminThemeSavedConfig = highContrast;
+    mockState.adminThemeSyncMeta = {
+      source: 'command-palette',
+      persisted: true,
+      ...versions,
+    };
+    view.rerender(<AdminStyleTab />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe(
+        'high-contrast-mono',
+      );
+    });
+
+    // Late GET resolves old macos-studio -> must be ignored so saved baseline & localStorage stay high-contrast-mono.
+    await act(async () => {
+      loadDeferred.resolve({ statusCode: 200, data: DEFAULT_ADMIN_STYLE_CONFIG });
+      await Promise.resolve();
+    });
+
+    expect(readStoredAdminThemeConfig().presetId).toBe('high-contrast-mono');
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('high-contrast-mono');
+    expect((screen.getByTestId('admin-style-revert-btn') as HTMLButtonElement).disabled).toBe(true);
+
+    // Switching draft and reverting must fall back to high-contrast-mono, never old macos-studio.
+    fireEvent.click(screen.getByTestId('admin-preset-card-warm-paper'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe(warmPaper.presetId);
+    fireEvent.click(screen.getByTestId('admin-style-revert-btn'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('high-contrast-mono');
+  });
+
+  it('treats external unpersisted previews as dirty drafts until explicitly confirmed as saved (R2-A3)', async () => {
+    const linearGraphite = getPresetConfig('linear-graphite');
+    const warmPaper = getPresetConfig('warm-paper');
+    storeAdminThemeConfig(DEFAULT_ADMIN_STYLE_CONFIG);
+
+    const view = render(<AdminStyleTab />);
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    });
+
+    // Simulate external optimistic preview (e.g. Command Palette before server confirmation).
+    const previewRuntimeVersion = bumpAdminThemeRuntimeVersion();
+    mockState.adminThemeConfig = linearGraphite;
+    mockState.adminThemeSavedConfig = DEFAULT_ADMIN_STYLE_CONFIG;
+    mockState.adminThemeSyncMeta = {
+      source: 'command-palette',
+      persisted: false,
+      runtimeVersion: previewRuntimeVersion,
+      persistedVersion: getAdminThemeSyncVersions().persistedVersion,
+    };
+    view.rerender(<AdminStyleTab />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('linear-graphite');
+    });
+    expect((screen.getByTestId('admin-style-revert-btn') as HTMLButtonElement).disabled).toBe(false);
+    expect(readStoredAdminThemeConfig().presetId).toBe('macos-studio');
+
+    // Modifying & reverting after unconfirmed external preview must restore original macos-studio and NOT leak preview into localStorage.
+    fireEvent.click(screen.getByTestId('admin-preset-card-warm-paper'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe(warmPaper.presetId);
+    fireEvent.click(screen.getByTestId('admin-style-revert-btn'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    expect(readStoredAdminThemeConfig().presetId).toBe('macos-studio');
+
+    // Now simulate an external preview followed by confirmed save for linear-graphite.
+    const nextPreviewVersion = bumpAdminThemeRuntimeVersion();
+    mockState.adminThemeConfig = linearGraphite;
+    mockState.adminThemeSavedConfig = DEFAULT_ADMIN_STYLE_CONFIG;
+    mockState.adminThemeSyncMeta = {
+      source: 'command-palette',
+      persisted: false,
+      runtimeVersion: nextPreviewVersion,
+      persistedVersion: getAdminThemeSyncVersions().persistedVersion,
+    };
+    view.rerender(<AdminStyleTab />);
+    expect((screen.getByTestId('admin-style-revert-btn') as HTMLButtonElement).disabled).toBe(false);
+
+    const committedVersions = markAdminThemePersisted();
+    storeAdminThemeConfig(linearGraphite);
+    mockState.adminThemeConfig = linearGraphite;
+    mockState.adminThemeSavedConfig = linearGraphite;
+    mockState.adminThemeSyncMeta = {
+      source: 'command-palette',
+      persisted: true,
+      ...committedVersions,
+    };
+    view.rerender(<AdminStyleTab />);
+
+    await waitFor(() => {
+      expect((screen.getByTestId('admin-style-revert-btn') as HTMLButtonElement).disabled).toBe(
+        true,
+      );
+    });
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('linear-graphite');
   });
 });

@@ -492,9 +492,8 @@ test('enforces strict WCAG AA checks on muted/accent pairs, strict enum typing, 
   assert.ok(arrayEnumRes.errors.some((err) => err.includes('chrome.radius')));
   assert.ok(arrayEnumRes.errors.some((err) => err.includes('editor.previewMode')));
 
-  // R1-A10: intermediate mid-tone code backgrounds achieve >= 4.5 contrast across all syntax tokens.
-  const midToneSyntax = getAdaptiveSyntaxTokens('#999999', '#111111');
-  for (const key of [
+  // R1-A10 & R2-A5: intermediate mid-tone, grayscale, and full 12-bit RGB code backgrounds keep >= 4.5 contrast.
+  const syntaxTextKeys = [
     'bodyText',
     'mutedText',
     'comment',
@@ -507,11 +506,40 @@ test('enforces strict WCAG AA checks on muted/accent pairs, strict enum typing, 
     'addition',
     'deletion',
     'meta',
-  ]) {
-    assert.ok(
-      getRawContrastRatio(midToneSyntax[key], midToneSyntax.panelBg) >= 4.5,
-      `Mid-tone syntax token ${key}=${midToneSyntax[key]} failed >= 4.5 on #999999`,
-    );
+  ];
+  for (const bgHex of ['#999999', '#777777', '#0077dd']) {
+    const syntax = getAdaptiveSyntaxTokens(bgHex, '#111111');
+    for (const key of syntaxTextKeys) {
+      assert.ok(
+        getRawContrastRatio(syntax[key], syntax.panelBg) >= 4.5,
+        `Adaptive syntax token ${key}=${syntax[key]} failed >= 4.5 on ${bgHex}`,
+      );
+    }
+  }
+  for (let gray = 0; gray <= 255; gray += 1) {
+    const ch = gray.toString(16).padStart(2, '0');
+    const bgHex = `#${ch}${ch}${ch}`;
+    const syntax = getAdaptiveSyntaxTokens(bgHex);
+    for (const key of syntaxTextKeys) {
+      assert.ok(
+        getRawContrastRatio(syntax[key], syntax.panelBg) >= 4.5,
+        `Grayscale syntax token ${key}=${syntax[key]} failed >= 4.5 on ${bgHex}`,
+      );
+    }
+  }
+  for (let r = 0; r < 16; r += 1) {
+    for (let g = 0; g < 16; g += 1) {
+      for (let b = 0; b < 16; b += 1) {
+        const bgHex = `#${r.toString(16)}${r.toString(16)}${g.toString(16)}${g.toString(16)}${b.toString(16)}${b.toString(16)}`;
+        const syntax = getAdaptiveSyntaxTokens(bgHex);
+        for (const key of syntaxTextKeys) {
+          assert.ok(
+            getRawContrastRatio(syntax[key], syntax.panelBg) >= 4.5,
+            `12-bit RGB syntax token ${key}=${syntax[key]} failed >= 4.5 on ${bgHex}`,
+          );
+        }
+      }
+    }
   }
 
   // Also verify built-in code themes keep bodyText & title legible for language tags.

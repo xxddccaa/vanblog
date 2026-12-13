@@ -2,8 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { message } from 'antd';
 import type React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ADMIN_STYLE_CONFIG } from '@vanblog/style-engine';
-import { readStoredAdminThemeConfig, storeAdminThemeConfig } from '@/utils/adminTheme';
+import { ADMIN_STYLE_PRESETS, DEFAULT_ADMIN_STYLE_CONFIG } from '@vanblog/style-engine';
+import {
+  markAdminThemePersisted,
+  readStoredAdminThemeConfig,
+  resetAdminThemeSyncVersions,
+  storeAdminThemeConfig,
+} from '@/utils/adminTheme';
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -19,7 +24,7 @@ const mockState = {
   search: '?type=article&id=101',
   theme: 'light',
   adminThemeConfig: DEFAULT_ADMIN_STYLE_CONFIG,
-  siteInfo: { styleConfig: undefined },
+  adminThemeSavedConfig: DEFAULT_ADMIN_STYLE_CONFIG,
   updateThemeCalls: [] as Array<{
     payload: any;
     deferred: ReturnType<typeof createDeferred<any>>;
@@ -47,18 +52,21 @@ vi.mock('@umijs/max', () => ({
       initialState: {
         theme: mockState.theme,
         adminThemeConfig: mockState.adminThemeConfig,
-        siteInfo: mockState.siteInfo,
+        adminThemeSavedConfig: mockState.adminThemeSavedConfig,
       },
       setInitialState: (updater: any) => {
         const prev = {
           theme: mockState.theme,
           adminThemeConfig: mockState.adminThemeConfig,
-          siteInfo: mockState.siteInfo,
+          adminThemeSavedConfig: mockState.adminThemeSavedConfig,
         };
         const next = typeof updater === 'function' ? updater(prev) : updater;
         mockState.setInitialStateCalls.push(next);
         if (next?.adminThemeConfig) {
           mockState.adminThemeConfig = next.adminThemeConfig;
+        }
+        if (next?.adminThemeSavedConfig) {
+          mockState.adminThemeSavedConfig = next.adminThemeSavedConfig;
         }
       },
     };
@@ -139,10 +147,11 @@ beforeAll(async () => {
 
 beforeEach(() => {
   window.localStorage.clear();
+  resetAdminThemeSyncVersions();
   mockState.search = '?type=article&id=101';
   mockState.theme = 'light';
   mockState.adminThemeConfig = DEFAULT_ADMIN_STYLE_CONFIG;
-  mockState.siteInfo = { styleConfig: undefined };
+  mockState.adminThemeSavedConfig = DEFAULT_ADMIN_STYLE_CONFIG;
   mockState.updateThemeCalls = [];
   mockState.latestPreviewModeRendered = '';
   mockState.setInitialStateCalls = [];
@@ -162,7 +171,7 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
-describe('Editor preview mode serialization (R1-A5)', () => {
+describe('Editor preview mode serialization (R1-A5, R2-A4)', () => {
   it('serializes rapid preview switches so intermediate responses never overwrite newer clicks', async () => {
     render(<EditorPage />);
 
@@ -178,8 +187,10 @@ describe('Editor preview mode serialization (R1-A5)', () => {
     fireEvent.click(screen.getByText('前台实景'));
     expect(mockState.updateThemeCalls).toHaveLength(1);
     expect(mockState.latestPreviewModeRendered).toBe('match-site');
+    // Unconfirmed optimistic click must not persist to localStorage until server confirms 200.
+    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('follow-admin');
 
-    // Resolving the first request preserves the queued match-site state and starts request #2.
+    // Resolving request #1 does not persist writing-paper when match-site is queued and starts PUT #2.
     await act(async () => {
       mockState.updateThemeCalls[0].deferred.resolve({
         statusCode: 200,
@@ -193,8 +204,7 @@ describe('Editor preview mode serialization (R1-A5)', () => {
       expect(mockState.updateThemeCalls).toHaveLength(2);
     });
     expect(mockState.updateThemeCalls[1].payload.editor.previewMode).toBe('match-site');
-    // Intermediate resolution must NOT regress localStorage back to writing-paper while match-site is queued.
-    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('match-site');
+    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('follow-admin');
 
     await act(async () => {
       mockState.updateThemeCalls[1].deferred.resolve({
@@ -208,5 +218,59 @@ describe('Editor preview mode serialization (R1-A5)', () => {
     expect(readStoredAdminThemeConfig().editor.previewMode).toBe('match-site');
     expect(mockState.adminThemeConfig.editor.previewMode).toBe('match-site');
     expect(mockState.latestPreviewModeRendered).toBe('match-site');
+  });
+
+  it('drops queued stale theme writes after unmount or external theme saves (R2-A4)', async () => {
+    const highContrast = ADMIN_STYLE_PRESETS.find((item) => item.id === 'high-contrast-mono')!.config;
+
+    // 1. Navigating away after queuing a second click cancels the queued PUT and avoids overwriting a newer page save.
+    const view1 = render(<EditorPage />);
+    await screen.findByTestId('editor-preview-mode-switch');
+
+    fireEvent.click(screen.getByText('专注纸感'));
+    fireEvent.click(screen.getByText('前台实景'));
+    expect(mockState.updateThemeCalls).toHaveLength(1);
+
+    view1.unmount();
+
+    // User saves high-contrast-mono on the destination page before PUT #1 settles.
+    storeAdminThemeConfig(highContrast);
+    markAdminThemePersisted();
+
+    await act(async () => {
+      mockState.updateThemeCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockState.updateThemeCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockState.updateThemeCalls).toHaveLength(1);
+    expect(readStoredAdminThemeConfig().presetId).toBe('high-contrast-mono');
+
+    // 2. Even while still mounted, an external persisted theme save invalidates queued stale payloads.
+    mockState.updateThemeCalls = [];
+    render(<EditorPage />);
+    await screen.findByTestId('editor-preview-mode-switch');
+
+    fireEvent.click(screen.getByText('专注纸感'));
+    fireEvent.click(screen.getByText('前台实景'));
+    expect(mockState.updateThemeCalls).toHaveLength(1);
+
+    storeAdminThemeConfig(highContrast);
+    markAdminThemePersisted();
+
+    await act(async () => {
+      mockState.updateThemeCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockState.updateThemeCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockState.updateThemeCalls).toHaveLength(1);
+    expect(readStoredAdminThemeConfig().presetId).toBe('high-contrast-mono');
   });
 });
