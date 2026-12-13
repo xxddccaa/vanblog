@@ -334,4 +334,119 @@ describe('Cross-entry AdminTheme write coordination (R3-A1, R3-A2, R3-A3)', () =
     expect(readStoredAdminThemeConfig().presetId).toBe('high-contrast-mono');
     expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('high-contrast-mono');
   });
+
+  it('preserves user revert over an in-flight command save while updating saved baseline (R4-A1)', async () => {
+    render(
+      <>
+        <ConnectedCommandHost />
+        <AdminStyleTab />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    });
+
+    openCommandPalette();
+    fireEvent.click(await screen.findByText('后台风格：Warm Paper'));
+    expect(mockServer.putCalls).toHaveLength(1);
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('warm-paper');
+
+    // Revert in workbench while Command Palette Warm Paper save is still in flight.
+    fireEvent.click(screen.getByTestId('admin-style-revert-btn'));
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+
+    await act(async () => {
+      mockServer.persistedConfig = mockServer.putCalls[0].payload;
+      mockServer.putCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockServer.putCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Runtime preview must remain reverted macos-studio while saved baseline advances to warm-paper.
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    expect(sharedState.adminThemeConfig.presetId).toBe('macos-studio');
+    expect(sharedState.adminThemeSavedConfig.presetId).toBe('warm-paper');
+    expect((screen.getByTestId('admin-style-revert-btn') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('publishes global adminThemeSavedConfig when workbench save completes after unmount (R4-A2)', async () => {
+    const view = render(<AdminStyleTab />);
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    });
+
+    fireEvent.click(screen.getByTestId('admin-preset-card-warm-paper'));
+    fireEvent.click(screen.getByTestId('admin-style-save-btn'));
+    expect(mockServer.putCalls).toHaveLength(1);
+
+    // Navigate away while workbench save request is still in flight.
+    view.unmount();
+
+    await act(async () => {
+      mockServer.persistedConfig = mockServer.putCalls[0].payload;
+      mockServer.putCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockServer.putCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(readStoredAdminThemeConfig().presetId).toBe('warm-paper');
+    expect(sharedState.adminThemeSavedConfig.presetId).toBe('warm-paper');
+    expect(sharedState.adminThemeSyncMeta.savedBaselineUpdated).toBe(true);
+  });
+
+  it('keeps earlier queued command save active after a newer editor task is cancelled on unmount (R4-A3)', async () => {
+    const editorView = render(<EditorPage />);
+    render(<ConnectedCommandHost />);
+    await screen.findByTestId('editor-preview-mode-switch');
+
+    // A: Command Palette starts Warm Paper; B: Command Palette queues Linear Graphite.
+    openCommandPalette();
+    fireEvent.click(await screen.findByText('后台风格：Warm Paper'));
+    openCommandPalette();
+    fireEvent.click(await screen.findByText('后台风格：Linear Graphite'));
+
+    // C: Editor queues a preview write after B, then unmounts (cancelling C).
+    fireEvent.click(screen.getByText('专注纸感'));
+    editorView.unmount();
+
+    expect(mockServer.putCalls).toHaveLength(1);
+    expect(mockServer.putCalls[0].payload.presetId).toBe('warm-paper');
+
+    await act(async () => {
+      mockServer.persistedConfig = mockServer.putCalls[0].payload;
+      mockServer.putCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockServer.putCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Cancelling C must NOT cancel still-valid B (Linear Graphite).
+    await waitFor(() => {
+      expect(mockServer.putCalls).toHaveLength(2);
+    });
+    expect(mockServer.putCalls[1].payload.presetId).toBe('linear-graphite');
+
+    await act(async () => {
+      mockServer.persistedConfig = mockServer.putCalls[1].payload;
+      mockServer.putCalls[1].deferred.resolve({
+        statusCode: 200,
+        data: mockServer.putCalls[1].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(sharedState.adminThemeConfig.presetId).toBe('linear-graphite');
+    expect(sharedState.adminThemeSavedConfig.presetId).toBe('linear-graphite');
+    expect(readStoredAdminThemeConfig().presetId).toBe('linear-graphite');
+  });
 });

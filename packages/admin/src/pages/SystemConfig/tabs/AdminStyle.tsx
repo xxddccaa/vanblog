@@ -96,6 +96,7 @@ export default function AdminStyleTab() {
       options: {
         persist: boolean;
         isWrite?: boolean;
+        bumpRuntime?: boolean;
         committedVersions?: { runtimeVersion: number; persistedVersion: number };
       },
     ) => {
@@ -103,13 +104,21 @@ export default function AdminStyleTab() {
         ? storeAdminThemeConfig(nextConfig)
         : normalizeAdminThemeConfig(nextConfig);
       const serialized = JSON.stringify(normalized);
-      const versions = options.persist
-        ? options.committedVersions ??
-          (options.isWrite ? commitAdminThemePersistedVersion() : getAdminThemeSyncVersions())
-        : {
-            runtimeVersion: bumpAdminThemeRuntimeVersion(),
-            persistedVersion: getAdminThemeSyncVersions().persistedVersion,
-          };
+      const versions = options.committedVersions
+        ? options.committedVersions
+        : options.persist
+          ? options.isWrite
+            ? commitAdminThemePersistedVersion()
+            : {
+                runtimeVersion: options.bumpRuntime
+                  ? bumpAdminThemeRuntimeVersion()
+                  : getAdminThemeSyncVersions().runtimeVersion,
+                persistedVersion: getAdminThemeSyncVersions().persistedVersion,
+              }
+          : {
+              runtimeVersion: bumpAdminThemeRuntimeVersion(),
+              persistedVersion: getAdminThemeSyncVersions().persistedVersion,
+            };
 
       lastWorkbenchSyncedRef.current = serialized;
       latestSyncSourceRef.current = 'workbench';
@@ -282,7 +291,11 @@ export default function AdminStyleTab() {
         runtimeSerialized === lastWorkbenchSyncedRef.current;
 
       if (isDirtyRef.current && workbenchOwnsPreview) {
-        syncRuntimeTheme(savedBaselineRef.current, { persist: true, isWrite: false });
+        syncRuntimeTheme(savedBaselineRef.current, {
+          persist: true,
+          isWrite: false,
+          bumpRuntime: true,
+        });
       }
     };
   }, [fetchData, syncRuntimeTheme]);
@@ -331,6 +344,17 @@ export default function AdminStyleTab() {
         },
         onCommittedSync: ({ persisted, runtimeVersion, persistedVersion, hasNewerRuntime }) => {
           if (!mountedRef.current || writeSeq !== writeSeqRef.current) {
+            setInitialStateRef.current?.((state: any) => ({
+              ...state,
+              adminThemeSavedConfig: persisted,
+              adminThemeSyncMeta: {
+                source: 'workbench',
+                persisted: !hasNewerRuntime,
+                savedBaselineUpdated: true,
+                runtimeVersion,
+                persistedVersion,
+              },
+            }));
             return;
           }
           savedBaselineRef.current = persisted;
@@ -405,7 +429,11 @@ export default function AdminStyleTab() {
 
   const handleRevert = () => {
     draftRevisionRef.current += 1;
-    const reverted = syncRuntimeTheme(savedBaselineRef.current, { persist: true, isWrite: false });
+    const reverted = syncRuntimeTheme(savedBaselineRef.current, {
+      persist: true,
+      isWrite: false,
+      bumpRuntime: true,
+    });
     draftConfigRef.current = reverted;
     setDraftConfig(reverted);
     isDirtyRef.current = false;

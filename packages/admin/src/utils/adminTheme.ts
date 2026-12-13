@@ -115,6 +115,12 @@ export const resetAdminThemeSyncVersions = () => {
   adminThemeWriteSeq = 0;
 };
 
+const isAdminThemeWriteEligible = (entry: QueuedAdminThemeWrite<any>): boolean =>
+  entry.epoch === adminThemeQueueEpoch &&
+  entry.task.shouldExecute?.() !== false &&
+  (!entry.task.supersedeOnNewerRuntime ||
+    adminThemeRuntimeVersion <= entry.task.targetRuntimeVersion);
+
 const drainAdminThemeWriteQueue = async (epochAtStart: number) => {
   if (adminThemeQueueDraining) {
     return;
@@ -124,11 +130,8 @@ const drainAdminThemeWriteQueue = async (epochAtStart: number) => {
     while (epochAtStart === adminThemeQueueEpoch && adminThemeWriteQueue.length > 0) {
       const entry = adminThemeWriteQueue.shift()!;
       if (
-        entry.epoch !== adminThemeQueueEpoch ||
-        entry.writeSeq < adminThemeWriteSeq ||
-        entry.task.shouldExecute?.() === false ||
-        (entry.task.supersedeOnNewerRuntime &&
-          adminThemeRuntimeVersion > entry.task.targetRuntimeVersion)
+        !isAdminThemeWriteEligible(entry) ||
+        adminThemeWriteQueue.some((newer) => isAdminThemeWriteEligible(newer))
       ) {
         entry.resolve({ status: 'cancelled' });
         continue;
