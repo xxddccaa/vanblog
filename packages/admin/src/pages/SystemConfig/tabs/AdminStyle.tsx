@@ -9,9 +9,11 @@ import { getInitTheme } from '@/services/van-blog/theme';
 import {
   applyAdminTheme,
   bumpAdminThemeRuntimeVersion,
+  cancelQueuedAdminThemeWrites,
+  commitAdminThemePersistedVersion,
+  enqueueAdminThemeWrite,
   getAdminPrimaryColor,
   getAdminThemeSyncVersions,
-  markAdminThemePersisted,
   normalizeAdminThemeConfig,
   storeAdminThemeConfig,
   type AdminThemeSyncMeta,
@@ -50,10 +52,12 @@ export default function AdminStyleTab() {
   );
 
   const mountedRef = useRef(true);
+  const ownerTokenRef = useRef(Symbol('admin-style-workbench'));
   const loadSeqRef = useRef(0);
   const writeSeqRef = useRef(0);
   const draftRevisionRef = useRef(0);
   const externalSavedCounterRef = useRef(0);
+  const legacyExternalSavedSeqRef = useRef(0);
   const latestSyncSourceRef = useRef<'workbench' | 'external'>('external');
   const lastWorkbenchRuntimeVersionRef = useRef<number | null>(null);
   const lastAppliedExternalSavedSigRef = useRef<string | null>(null);
@@ -87,15 +91,21 @@ export default function AdminStyleTab() {
   }, [isDirty]);
 
   const syncRuntimeTheme = useCallback(
-    (nextConfig: AdminStyleConfigV1, options: { persist: boolean; isWrite?: boolean }) => {
+    (
+      nextConfig: AdminStyleConfigV1,
+      options: {
+        persist: boolean;
+        isWrite?: boolean;
+        committedVersions?: { runtimeVersion: number; persistedVersion: number };
+      },
+    ) => {
       const normalized = options.persist
         ? storeAdminThemeConfig(nextConfig)
         : normalizeAdminThemeConfig(nextConfig);
       const serialized = JSON.stringify(normalized);
       const versions = options.persist
-        ? options.isWrite
-          ? markAdminThemePersisted()
-          : getAdminThemeSyncVersions()
+        ? options.committedVersions ??
+          (options.isWrite ? commitAdminThemePersistedVersion() : getAdminThemeSyncVersions())
         : {
             runtimeVersion: bumpAdminThemeRuntimeVersion(),
             persistedVersion: getAdminThemeSyncVersions().persistedVersion,
@@ -117,6 +127,7 @@ export default function AdminStyleTab() {
         adminThemeSyncMeta: {
           source: 'workbench',
           persisted: options.persist,
+          savedBaselineUpdated: options.persist,
           ...versions,
         },
         settings: {
@@ -129,7 +140,7 @@ export default function AdminStyleTab() {
     [],
   );
 
-  // Differentiate external previews (draft-only) from confirmed saves (advance saved baseline).
+  // Sync saved baseline (Axis 1) and live preview/draft (Axis 2) independently.
   useEffect(() => {
     if (!initialState?.adminThemeConfig) {
       return;
@@ -137,59 +148,64 @@ export default function AdminStyleTab() {
     const externalNormalized = normalizeAdminThemeConfig(initialState.adminThemeConfig);
     const externalSerialized = JSON.stringify(externalNormalized);
     const syncMeta = initialState?.adminThemeSyncMeta as AdminThemeSyncMeta | undefined;
-
-    if (
-      syncMeta?.source === 'workbench' &&
-      syncMeta.runtimeVersion === lastWorkbenchRuntimeVersionRef.current &&
-      externalSerialized === lastWorkbenchSyncedRef.current
-    ) {
-      return;
-    }
-
     const savedCandidate = initialState?.adminThemeSavedConfig
       ? normalizeAdminThemeConfig(initialState.adminThemeSavedConfig)
       : null;
     const savedCandidateSerialized = savedCandidate ? JSON.stringify(savedCandidate) : null;
-    const externalMeta = syncMeta && syncMeta.source !== 'workbench' ? syncMeta : undefined;
-    const isExternalPreview = externalMeta
-      ? !externalMeta.persisted
-      : savedCandidateSerialized !== null && savedCandidateSerialized !== externalSerialized;
 
-    if (isExternalPreview) {
-      if (externalSerialized !== lastWorkbenchSyncedRef.current) {
-        lastWorkbenchSyncedRef.current = externalSerialized;
-        latestSyncSourceRef.current = 'external';
-        draftConfigRef.current = externalNormalized;
-        draftRevisionRef.current += 1;
-        setDraftConfig(externalNormalized);
-        isDirtyRef.current =
-          externalSerialized !== JSON.stringify(savedBaselineRef.current);
-      }
+    const isSelfWorkbenchEvent =
+      syncMeta?.source === 'workbench' &&
+      syncMeta.runtimeVersion === lastWorkbenchRuntimeVersionRef.current &&
+      externalSerialized === lastWorkbenchSyncedRef.current &&
+      (!syncMeta.savedBaselineUpdated ||
+        savedCandidateSerialized === JSON.stringify(savedBaselineRef.current));
+
+    if (isSelfWorkbenchEvent) {
       return;
     }
 
-    const confirmedSaved = savedCandidate ?? externalNormalized;
-    const confirmedSavedSerialized = JSON.stringify(confirmedSaved);
-    const confirmedSig = externalMeta
-      ? `${externalMeta.persistedVersion}:${confirmedSavedSerialized}`
-      : confirmedSavedSerialized;
+    const externalMeta = syncMeta && syncMeta.source !== 'workbench' ? syncMeta : undefined;
+    const isExplicitBaselineOnly = Boolean(externalMeta?.savedBaselineUpdated && !externalMeta.persisted);
+    const isExternalPreview = externalMeta
+      ? !externalMeta.persisted && !externalMeta.savedBaselineUpdated
+      : savedCandidateSerialized !== null && savedCandidateSerialized !== externalSerialized;
 
+    // Axis 1: Advance confirmed saved baseline whenever an external save commits.
     if (
-      confirmedSig !== lastAppliedExternalSavedSigRef.current &&
-      (Boolean(externalMeta?.persisted) ||
-        confirmedSavedSerialized !== JSON.stringify(savedBaselineRef.current) ||
-        externalSerialized !== lastWorkbenchSyncedRef.current)
+      externalMeta?.persisted ||
+      externalMeta?.savedBaselineUpdated ||
+      (!externalMeta &&
+        !isExternalPreview &&
+        (savedCandidateSerialized ?? externalSerialized) !== JSON.stringify(savedBaselineRef.current))
     ) {
-      lastAppliedExternalSavedSigRef.current = confirmedSig;
-      externalSavedCounterRef.current += 1;
-      latestSyncSourceRef.current = 'external';
-      savedBaselineRef.current = confirmedSaved;
-      setSavedConfig(confirmedSaved);
+      const confirmedSaved = savedCandidate ?? externalNormalized;
+      const confirmedSavedSerialized = JSON.stringify(confirmedSaved);
+      const confirmedSig = externalMeta
+        ? `${externalMeta.persistedVersion}:${confirmedSavedSerialized}`
+        : confirmedSavedSerialized;
+
+      if (confirmedSig !== lastAppliedExternalSavedSigRef.current) {
+        lastAppliedExternalSavedSigRef.current = confirmedSig;
+        externalSavedCounterRef.current += 1;
+        if (!externalMeta) {
+          legacyExternalSavedSeqRef.current += 1;
+        }
+        savedBaselineRef.current = confirmedSaved;
+        setSavedConfig(confirmedSaved);
+        isDirtyRef.current =
+          JSON.stringify(draftConfigRef.current) !== confirmedSavedSerialized;
+      }
+    }
+
+    // Axis 2: Update live draft only when live runtime config changed externally (never clobbering newer drafts on baseline-only updates).
+    if (!isExplicitBaselineOnly && externalSerialized !== lastWorkbenchSyncedRef.current) {
       lastWorkbenchSyncedRef.current = externalSerialized;
+      latestSyncSourceRef.current = 'external';
       draftConfigRef.current = externalNormalized;
       draftRevisionRef.current += 1;
       setDraftConfig(externalNormalized);
-      isDirtyRef.current = externalSerialized !== confirmedSavedSerialized;
+      isDirtyRef.current =
+        externalSerialized !== JSON.stringify(savedBaselineRef.current);
     }
   }, [
     initialState?.adminThemeConfig,
@@ -251,10 +267,12 @@ export default function AdminStyleTab() {
 
   useEffect(() => {
     mountedRef.current = true;
+    const ownerToken = ownerTokenRef.current;
     fetchData();
     return () => {
       mountedRef.current = false;
       loadSeqRef.current += 1;
+      cancelQueuedAdminThemeWrites(ownerToken);
       const runtimeNormalized = latestInitialThemeConfigRef.current
         ? normalizeAdminThemeConfig(latestInitialThemeConfigRef.current)
         : null;
@@ -281,53 +299,108 @@ export default function AdminStyleTab() {
     [syncRuntimeTheme],
   );
 
-  const handleSave = async () => {
-    const saveWriteSeq = ++writeSeqRef.current;
-    const saveDraftRevision = draftRevisionRef.current;
-    const payload = normalizeAdminThemeConfig(draftConfigRef.current);
+  const runPersistedWrite = async (options: {
+    request: () => Promise<any>;
+    fallbackConfig: AdminStyleConfigV1;
+    fallbackErrorMessage: string;
+    successMessage: string;
+  }) => {
+    const writeSeq = ++writeSeqRef.current;
+    const draftRevision = draftRevisionRef.current;
+    const targetRuntimeVersion = getAdminThemeSyncVersions().runtimeVersion;
+    let legacyExternalSavedAtDispatch = legacyExternalSavedSeqRef.current;
     setSaving(true);
     try {
-      const res = await updateAdminThemeConfig(payload);
-      if (!mountedRef.current || saveWriteSeq !== writeSeqRef.current) {
+      const outcome = await enqueueAdminThemeWrite({
+        ownerToken: ownerTokenRef.current,
+        targetRuntimeVersion,
+        supersedeOnNewerRuntime: false,
+        shouldExecute: () => mountedRef.current && writeSeq === writeSeqRef.current,
+        execute: () => {
+          legacyExternalSavedAtDispatch = legacyExternalSavedSeqRef.current;
+          return options.request();
+        },
+        extractPersistedPayload: (res) => {
+          if (res?.statusCode !== 200) {
+            return null;
+          }
+          if (legacyExternalSavedSeqRef.current !== legacyExternalSavedAtDispatch) {
+            return null;
+          }
+          return normalizeAdminThemeConfig(res?.data || options.fallbackConfig);
+        },
+        onCommittedSync: ({ persisted, runtimeVersion, persistedVersion, hasNewerRuntime }) => {
+          if (!mountedRef.current || writeSeq !== writeSeqRef.current) {
+            return;
+          }
+          savedBaselineRef.current = persisted;
+          setSavedConfig(persisted);
+
+          if (draftRevisionRef.current === draftRevision && !hasNewerRuntime) {
+            syncRuntimeTheme(persisted, {
+              persist: true,
+              isWrite: true,
+              committedVersions: { runtimeVersion, persistedVersion },
+            });
+            draftConfigRef.current = persisted;
+            setDraftConfig(persisted);
+            isDirtyRef.current = false;
+          } else {
+            lastWorkbenchRuntimeVersionRef.current = runtimeVersion;
+            setInitialStateRef.current?.((state: any) => ({
+              ...state,
+              adminThemeSavedConfig: persisted,
+              adminThemeSyncMeta: {
+                source: 'workbench',
+                persisted: false,
+                savedBaselineUpdated: true,
+                runtimeVersion,
+                persistedVersion,
+              },
+            }));
+            isDirtyRef.current =
+              JSON.stringify(draftConfigRef.current) !== JSON.stringify(persisted);
+          }
+        },
+      });
+      if (
+        !mountedRef.current ||
+        writeSeq !== writeSeqRef.current ||
+        outcome.status === 'cancelled'
+      ) {
+        return;
+      }
+      if (outcome.status === 'error') {
+        throw outcome.error;
+      }
+      if (
+        outcome.supersededByPersisted ||
+        legacyExternalSavedSeqRef.current !== legacyExternalSavedAtDispatch
+      ) {
         return;
       }
 
-      const savedData = ensureSuccessData(res, '保存后台风格失败，请稍后重试');
-      const persisted = storeAdminThemeConfig(savedData || payload);
-      savedBaselineRef.current = persisted;
-      setSavedConfig(persisted);
-
-      if (draftRevisionRef.current === saveDraftRevision) {
-        syncRuntimeTheme(persisted, { persist: true, isWrite: true });
-        draftConfigRef.current = persisted;
-        setDraftConfig(persisted);
-        isDirtyRef.current = false;
-      } else {
-        const versions = markAdminThemePersisted();
-        lastWorkbenchRuntimeVersionRef.current = versions.runtimeVersion;
-        setInitialStateRef.current?.((state: any) => ({
-          ...state,
-          adminThemeSavedConfig: persisted,
-          adminThemeSyncMeta: {
-            source: 'workbench',
-            persisted: false,
-            ...versions,
-          },
-        }));
-        isDirtyRef.current =
-          JSON.stringify(draftConfigRef.current) !== JSON.stringify(persisted);
-      }
-
-      message.success('后台风格已保存并生效');
+      ensureSuccessData(outcome.response, options.fallbackErrorMessage);
+      message.success(options.successMessage);
     } catch (error) {
-      if (mountedRef.current && saveWriteSeq === writeSeqRef.current) {
-        message.error(error instanceof Error ? error.message : '保存后台风格失败，请稍后重试');
+      if (mountedRef.current && writeSeq === writeSeqRef.current) {
+        message.error(error instanceof Error ? error.message : options.fallbackErrorMessage);
       }
     } finally {
-      if (mountedRef.current && saveWriteSeq === writeSeqRef.current) {
+      if (mountedRef.current && writeSeq === writeSeqRef.current) {
         setSaving(false);
       }
     }
+  };
+
+  const handleSave = async () => {
+    const payload = normalizeAdminThemeConfig(draftConfigRef.current);
+    await runPersistedWrite({
+      request: () => updateAdminThemeConfig(payload),
+      fallbackConfig: payload,
+      fallbackErrorMessage: '保存后台风格失败，请稍后重试',
+      successMessage: '后台风格已保存并生效',
+    });
   };
 
   const handleRevert = () => {
@@ -340,51 +413,12 @@ export default function AdminStyleTab() {
   };
 
   const handleResetDefault = async () => {
-    const resetWriteSeq = ++writeSeqRef.current;
-    const resetDraftRevision = draftRevisionRef.current;
-    setSaving(true);
-    try {
-      const res = await resetAdminThemeToDefault();
-      if (!mountedRef.current || resetWriteSeq !== writeSeqRef.current) {
-        return;
-      }
-
-      const resetData = ensureSuccessData(res, '恢复默认后台风格失败，请重试');
-      const restored = storeAdminThemeConfig(resetData || DEFAULT_ADMIN_STYLE_CONFIG);
-      savedBaselineRef.current = restored;
-      setSavedConfig(restored);
-
-      if (draftRevisionRef.current === resetDraftRevision) {
-        syncRuntimeTheme(restored, { persist: true, isWrite: true });
-        draftConfigRef.current = restored;
-        setDraftConfig(restored);
-        isDirtyRef.current = false;
-      } else {
-        const versions = markAdminThemePersisted();
-        lastWorkbenchRuntimeVersionRef.current = versions.runtimeVersion;
-        setInitialStateRef.current?.((state: any) => ({
-          ...state,
-          adminThemeSavedConfig: restored,
-          adminThemeSyncMeta: {
-            source: 'workbench',
-            persisted: false,
-            ...versions,
-          },
-        }));
-        isDirtyRef.current =
-          JSON.stringify(draftConfigRef.current) !== JSON.stringify(restored);
-      }
-
-      message.success('已恢复为默认 macOS Studio 后台风格');
-    } catch (error) {
-      if (mountedRef.current && resetWriteSeq === writeSeqRef.current) {
-        message.error(error instanceof Error ? error.message : '恢复默认后台风格失败，请重试');
-      }
-    } finally {
-      if (mountedRef.current && resetWriteSeq === writeSeqRef.current) {
-        setSaving(false);
-      }
-    }
+    await runPersistedWrite({
+      request: () => resetAdminThemeToDefault(),
+      fallbackConfig: DEFAULT_ADMIN_STYLE_CONFIG,
+      fallbackErrorMessage: '恢复默认后台风格失败，请重试',
+      successMessage: '已恢复为默认 macOS Studio 后台风格',
+    });
   };
 
   const activeThemeMode =

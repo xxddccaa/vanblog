@@ -29,11 +29,11 @@ import { parseMarkdownFile, parseObjToMarkdown } from '@/services/van-blog/parse
 import { applyThemeToDocument, getInitTheme } from '@/services/van-blog/theme';
 import {
   bumpAdminThemeRuntimeVersion,
+  cancelQueuedAdminThemeWrites,
+  enqueueAdminThemeWrite,
   getAdminThemeSyncVersions,
-  markAdminThemePersisted,
   normalizeAdminThemeConfig,
   readStoredAdminThemeConfig,
-  storeAdminThemeConfig,
 } from '@/utils/adminTheme';
 import { useCacheState } from './useCacheState';
 import { DownOutlined } from '@ant-design/icons';
@@ -64,8 +64,7 @@ export default function () {
   const prevRemotePreviewModeRef = useRef(remotePreviewMode);
   const setInitialStateRef = useRef(setInitialState);
   const themeRef = useRef(initialState?.theme || getInitTheme());
-  const previewSaveInFlightRef = useRef(false);
-  const pendingPreviewTaskRef = useRef(null);
+  const ownerTokenRef = useRef(Symbol('editor-preview'));
   const editorMountedRef = useRef(true);
 
   useEffect(() => {
@@ -78,9 +77,10 @@ export default function () {
 
   useEffect(() => {
     editorMountedRef.current = true;
+    const ownerToken = ownerTokenRef.current;
     return () => {
       editorMountedRef.current = false;
-      pendingPreviewTaskRef.current = null;
+      cancelQueuedAdminThemeWrites(ownerToken);
     };
   }, []);
 
@@ -90,57 +90,6 @@ export default function () {
       setPreviewMode(remotePreviewMode);
     }
   }, [remotePreviewMode]);
-
-  const flushPreviewThemeQueue = useCallback(async () => {
-    if (previewSaveInFlightRef.current) {
-      return;
-    }
-    previewSaveInFlightRef.current = true;
-    try {
-      while (editorMountedRef.current && pendingPreviewTaskRef.current) {
-        const task = pendingPreviewTaskRef.current;
-        pendingPreviewTaskRef.current = null;
-        const currentVersions = getAdminThemeSyncVersions();
-        if (
-          !editorMountedRef.current ||
-          currentVersions.persistedVersion !== task.persistedVersion ||
-          currentVersions.runtimeVersion !== task.runtimeVersion
-        ) {
-          break;
-        }
-        try {
-          const res = await updateAdminThemeConfig(task.payload);
-          const afterVersions = getAdminThemeSyncVersions();
-          if (
-            editorMountedRef.current &&
-            res?.statusCode === 200 &&
-            res?.data &&
-            !pendingPreviewTaskRef.current &&
-            afterVersions.persistedVersion === task.persistedVersion &&
-            afterVersions.runtimeVersion === task.runtimeVersion
-          ) {
-            const versions = markAdminThemePersisted();
-            const persisted = storeAdminThemeConfig(res.data);
-            applyThemeToDocument(themeRef.current, persisted, { persist: true });
-            setInitialStateRef.current?.((state) => ({
-              ...state,
-              adminThemeConfig: persisted,
-              adminThemeSavedConfig: persisted,
-              adminThemeSyncMeta: {
-                source: 'editor',
-                persisted: true,
-                ...versions,
-              },
-            }));
-          }
-        } catch {
-          // Keep the local selection when the caller lacks permission or is offline.
-        }
-      }
-    } finally {
-      previewSaveInFlightRef.current = false;
-    }
-  }, []);
 
   const handlePreviewModeChange = useCallback(
     (nextMode) => {
@@ -166,18 +115,58 @@ export default function () {
         adminThemeSyncMeta: {
           source: 'editor',
           persisted: false,
+          savedBaselineUpdated: false,
           runtimeVersion,
           persistedVersion,
         },
       }));
-      pendingPreviewTaskRef.current = {
-        payload: nextAdminTheme,
-        runtimeVersion,
-        persistedVersion,
-      };
-      void flushPreviewThemeQueue();
+
+      void enqueueAdminThemeWrite({
+        ownerToken: ownerTokenRef.current,
+        targetRuntimeVersion: runtimeVersion,
+        supersedeOnNewerRuntime: true,
+        shouldExecute: () => editorMountedRef.current,
+        execute: () => updateAdminThemeConfig(nextAdminTheme),
+        extractPersistedPayload: (res) =>
+          res?.statusCode === 200 && res?.data ? normalizeAdminThemeConfig(res.data) : null,
+        onCommittedSync: ({
+          persisted,
+          runtimeVersion: nextRv,
+          persistedVersion: nextPv,
+          hasNewerRuntime,
+        }) => {
+          if (!hasNewerRuntime && editorMountedRef.current) {
+            applyThemeToDocument(themeRef.current, persisted, { persist: true });
+            setInitialStateRef.current?.((state) => ({
+              ...state,
+              adminThemeConfig: persisted,
+              adminThemeSavedConfig: persisted,
+              adminThemeSyncMeta: {
+                source: 'editor',
+                persisted: true,
+                savedBaselineUpdated: true,
+                runtimeVersion: nextRv,
+                persistedVersion: nextPv,
+              },
+            }));
+          } else {
+            // Advance persisted baseline even when a newer preview exists or its subsequent write fails.
+            setInitialStateRef.current?.((state) => ({
+              ...state,
+              adminThemeSavedConfig: persisted,
+              adminThemeSyncMeta: {
+                source: 'editor',
+                persisted: false,
+                savedBaselineUpdated: true,
+                runtimeVersion: nextRv,
+                persistedVersion: nextPv,
+              },
+            }));
+          }
+        },
+      });
     },
-    [flushPreviewThemeQueue, initialState?.adminThemeConfig, initialState?.theme],
+    [initialState?.adminThemeConfig, initialState?.theme],
   );
   const [value, setValue] = useState('');
   const [currObj, setCurrObj] = useState({});

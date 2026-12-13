@@ -190,7 +190,7 @@ describe('Editor preview mode serialization (R1-A5, R2-A4)', () => {
     // Unconfirmed optimistic click must not persist to localStorage until server confirms 200.
     expect(readStoredAdminThemeConfig().editor.previewMode).toBe('follow-admin');
 
-    // Resolving request #1 does not persist writing-paper when match-site is queued and starts PUT #2.
+    // PUT #1 (writing-paper) settles 200 -> saved baseline advances to writing-paper while match-site preview stays active.
     await act(async () => {
       mockState.updateThemeCalls[0].deferred.resolve({
         statusCode: 200,
@@ -204,7 +204,8 @@ describe('Editor preview mode serialization (R1-A5, R2-A4)', () => {
       expect(mockState.updateThemeCalls).toHaveLength(2);
     });
     expect(mockState.updateThemeCalls[1].payload.editor.previewMode).toBe('match-site');
-    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('follow-admin');
+    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('writing-paper');
+    expect(mockState.latestPreviewModeRendered).toBe('match-site');
 
     await act(async () => {
       mockState.updateThemeCalls[1].deferred.resolve({
@@ -272,5 +273,46 @@ describe('Editor preview mode serialization (R1-A5, R2-A4)', () => {
 
     expect(mockState.updateThemeCalls).toHaveLength(1);
     expect(readStoredAdminThemeConfig().presetId).toBe('high-contrast-mono');
+  });
+
+  it('commits intermediate 200 baseline when a subsequent queued preview PUT fails (R3-A4)', async () => {
+    render(<EditorPage />);
+    await screen.findByTestId('editor-preview-mode-switch');
+
+    fireEvent.click(screen.getByText('专注纸感'));
+    fireEvent.click(screen.getByText('前台实景'));
+    expect(mockState.updateThemeCalls).toHaveLength(1);
+
+    // PUT #1 (writing-paper) succeeds 200 while match-site is queued next.
+    await act(async () => {
+      mockState.updateThemeCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockState.updateThemeCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(mockState.updateThemeCalls).toHaveLength(2);
+    });
+    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('writing-paper');
+    expect(mockState.adminThemeSavedConfig.editor.previewMode).toBe('writing-paper');
+    expect(mockState.latestPreviewModeRendered).toBe('match-site');
+
+    // PUT #2 (match-site) fails -> saved baseline & localStorage must remain writing-paper, never follow-admin.
+    await act(async () => {
+      mockState.updateThemeCalls[1].deferred.resolve({
+        statusCode: 403,
+        message: 'forbidden',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(readStoredAdminThemeConfig().editor.previewMode).toBe('writing-paper');
+    expect(mockState.adminThemeSavedConfig.editor.previewMode).toBe('writing-paper');
+    expect(mockState.adminThemeConfig.editor.previewMode).toBe('match-site');
+    expect(mockState.latestPreviewModeRendered).toBe('match-site');
   });
 });

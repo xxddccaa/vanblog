@@ -177,4 +177,62 @@ describe('AdminCommandHost preset switching (R2-A1, R2-A3)', () => {
     expect(readStoredAdminThemeConfig().presetId).toBe('macos-studio');
     expect(getAdminThemeSyncVersions().persistedVersion).toBe(0);
   });
+
+  it('serializes consecutive preset writes so the newer selection lands last on the server (R3-A2)', async () => {
+    let runtimeState: Record<string, any> = {
+      theme: 'light',
+      adminThemeConfig: DEFAULT_ADMIN_STYLE_CONFIG,
+      adminThemeSavedConfig: DEFAULT_ADMIN_STYLE_CONFIG,
+      settings: {},
+    };
+    const setInitialState = (updater: any) => {
+      runtimeState = typeof updater === 'function' ? updater(runtimeState) : updater;
+    };
+
+    render(
+      <AdminCommandHost
+        initialState={runtimeState}
+        setInitialState={setInitialState}
+        sessionUser={{ id: 0, permissions: ['all'] }}
+      />,
+    );
+
+    openCommandPalette();
+    fireEvent.click(await screen.findByText('后台风格：Warm Paper'));
+    expect(mockState.updateCalls).toHaveLength(1);
+    expect(mockState.updateCalls[0].payload.presetId).toBe('warm-paper');
+
+    // Second preset click while Warm Paper PUT is in-flight must wait in the serialized queue.
+    openCommandPalette();
+    fireEvent.click(await screen.findByText('后台风格：Linear Graphite'));
+    expect(mockState.updateCalls).toHaveLength(1);
+    expect(runtimeState.adminThemeConfig.presetId).toBe('linear-graphite');
+
+    await act(async () => {
+      mockState.updateCalls[0].deferred.resolve({
+        statusCode: 200,
+        data: mockState.updateCalls[0].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(mockState.updateCalls).toHaveLength(2);
+    });
+    expect(mockState.updateCalls[1].payload.presetId).toBe('linear-graphite');
+
+    await act(async () => {
+      mockState.updateCalls[1].deferred.resolve({
+        statusCode: 200,
+        data: mockState.updateCalls[1].payload,
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(runtimeState.adminThemeConfig.presetId).toBe('linear-graphite');
+    expect(runtimeState.adminThemeSavedConfig.presetId).toBe('linear-graphite');
+    expect(readStoredAdminThemeConfig().presetId).toBe('linear-graphite');
+  });
 });

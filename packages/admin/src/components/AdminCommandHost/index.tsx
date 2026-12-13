@@ -3,6 +3,8 @@ import { updateAdminThemeConfig } from '@/services/van-blog/api';
 import { applyThemeToDocument, beforeSwitchTheme, getInitTheme } from '@/services/van-blog/theme';
 import {
   bumpAdminThemeRuntimeVersion,
+  cancelQueuedAdminThemeWrites,
+  enqueueAdminThemeWrite,
   getAdminPrimaryColor,
   getAdminThemeSyncVersions,
   markAdminThemePersisted,
@@ -27,12 +29,19 @@ export default function AdminCommandHost({
 }: AdminCommandHostProps) {
   const [open, setOpen] = useState(false);
   const mountedRef = useRef(true);
-  const presetRequestSeqRef = useRef(0);
+  const ownerTokenRef = useRef(Symbol('admin-command-host'));
+  const setInitialStateRef = useRef(setInitialState);
+
+  useEffect(() => {
+    setInitialStateRef.current = setInitialState;
+  }, [setInitialState]);
 
   useEffect(() => {
     mountedRef.current = true;
+    const ownerToken = ownerTokenRef.current;
     return () => {
       mountedRef.current = false;
+      cancelQueuedAdminThemeWrites(ownerToken);
     };
   }, []);
 
@@ -43,7 +52,7 @@ export default function AdminCommandHost({
 
   const handleToggleTheme = useCallback(() => {
     const nextTheme = theme === 'light' ? 'dark' : 'light';
-    setInitialState?.((state: any) => ({
+    setInitialStateRef.current?.((state: any) => ({
       ...state,
       theme: nextTheme,
       settings: {
@@ -52,7 +61,7 @@ export default function AdminCommandHost({
         primaryColor: getAdminPrimaryColor(nextTheme, state?.adminThemeConfig),
       },
     }));
-  }, [setInitialState, theme]);
+  }, [theme]);
 
   const handleSelectPreset = useCallback(
     async (presetId: string) => {
@@ -64,21 +73,21 @@ export default function AdminCommandHost({
       const activeTheme = initialState?.theme || getInitTheme();
 
       if (isAdmin) {
-        const reqSeq = ++presetRequestSeqRef.current;
         const applied = normalizeAdminThemeConfig(matched.config);
-        const persistedAtStart = getAdminThemeSyncVersions().persistedVersion;
         const runtimeVersion = bumpAdminThemeRuntimeVersion();
+        const persistedAtQueue = getAdminThemeSyncVersions().persistedVersion;
 
         applyThemeToDocument(activeTheme, applied, { persist: false });
-        setInitialState?.((state: any) => ({
+        setInitialStateRef.current?.((state: any) => ({
           ...state,
           adminThemeConfig: applied,
           adminThemeSavedConfig: state?.adminThemeSavedConfig ?? readStoredAdminThemeConfig(),
           adminThemeSyncMeta: {
             source: 'command-palette',
             persisted: false,
+            savedBaselineUpdated: false,
             runtimeVersion,
-            persistedVersion: persistedAtStart,
+            persistedVersion: persistedAtQueue,
           },
           settings: {
             ...state?.settings,
@@ -86,53 +95,79 @@ export default function AdminCommandHost({
           },
         }));
 
-        try {
-          const res = await updateAdminThemeConfig(applied);
-          if (
-            !mountedRef.current ||
-            reqSeq !== presetRequestSeqRef.current ||
-            getAdminThemeSyncVersions().persistedVersion !== persistedAtStart
-          ) {
-            return;
-          }
-          if (res?.statusCode !== 200) {
-            message.warning(`已本地预览 ${matched.label}，服务端拒绝写入`);
-            return;
-          }
-          const persisted = storeAdminThemeConfig(res?.data || applied);
-          const versions = markAdminThemePersisted();
-          applyThemeToDocument(activeTheme, persisted, { persist: true });
-          setInitialState?.((state: any) => ({
-            ...state,
-            adminThemeConfig: persisted,
-            adminThemeSavedConfig: persisted,
-            adminThemeSyncMeta: {
-              source: 'command-palette',
-              persisted: true,
-              ...versions,
-            },
-            settings: {
-              ...state?.settings,
-              primaryColor: getAdminPrimaryColor(activeTheme, persisted),
-            },
-          }));
-          message.success(`已切换后台风格为 ${matched.label}`);
-        } catch {
-          if (mountedRef.current && reqSeq === presetRequestSeqRef.current) {
+        const outcome = await enqueueAdminThemeWrite({
+          ownerToken: ownerTokenRef.current,
+          targetRuntimeVersion: runtimeVersion,
+          shouldExecute: () => mountedRef.current,
+          execute: () => updateAdminThemeConfig(applied),
+          extractPersistedPayload: (res) =>
+            res?.statusCode === 200 ? normalizeAdminThemeConfig(res?.data || applied) : null,
+          onCommittedSync: ({ persisted, runtimeVersion: nextRv, persistedVersion: nextPv, hasNewerRuntime }) => {
+            if (hasNewerRuntime || !mountedRef.current) {
+              setInitialStateRef.current?.((state: any) => ({
+                ...state,
+                adminThemeSavedConfig: persisted,
+                adminThemeSyncMeta: {
+                  source: 'command-palette',
+                  persisted: false,
+                  savedBaselineUpdated: true,
+                  runtimeVersion: nextRv,
+                  persistedVersion: nextPv,
+                },
+              }));
+              return;
+            }
+            applyThemeToDocument(activeTheme, persisted, { persist: true });
+            setInitialStateRef.current?.((state: any) => ({
+              ...state,
+              adminThemeConfig: persisted,
+              adminThemeSavedConfig: persisted,
+              adminThemeSyncMeta: {
+                source: 'command-palette',
+                persisted: true,
+                savedBaselineUpdated: true,
+                runtimeVersion: nextRv,
+                persistedVersion: nextPv,
+              },
+              settings: {
+                ...state?.settings,
+                primaryColor: getAdminPrimaryColor(activeTheme, persisted),
+              },
+            }));
+          },
+        });
+
+        if (outcome.status === 'cancelled' || outcome.status === 'error') {
+          if (outcome.status === 'error' && mountedRef.current && !outcome.hasNewerRuntime) {
             message.warning(`已本地应用 ${matched.label}，服务端保存失败`);
           }
+          return;
+        }
+
+        if (outcome.supersededByPersisted) {
+          return;
+        }
+        if (outcome.response?.statusCode !== 200) {
+          if (mountedRef.current && !outcome.hasNewerRuntime) {
+            message.warning(`已本地预览 ${matched.label}，服务端拒绝写入`);
+          }
+          return;
+        }
+        if (mountedRef.current && !outcome.hasNewerRuntime) {
+          message.success(`已切换后台风格为 ${matched.label}`);
         }
       } else {
         const persisted = storeAdminThemeConfig(matched.config);
         const versions = markAdminThemePersisted();
         applyThemeToDocument(activeTheme, persisted, { persist: true });
-        setInitialState?.((state: any) => ({
+        setInitialStateRef.current?.((state: any) => ({
           ...state,
           adminThemeConfig: persisted,
           adminThemeSavedConfig: persisted,
           adminThemeSyncMeta: {
             source: 'command-palette',
             persisted: true,
+            savedBaselineUpdated: true,
             ...versions,
           },
           settings: {
@@ -143,7 +178,7 @@ export default function AdminCommandHost({
         message.success(`已在当前会话切换为 ${matched.label}`);
       }
     },
-    [initialState?.theme, isAdmin, setInitialState],
+    [initialState?.theme, isAdmin],
   );
 
   return (

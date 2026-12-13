@@ -13,6 +13,7 @@ export interface AdminThemeSyncMeta {
   persisted: boolean;
   runtimeVersion: number;
   persistedVersion: number;
+  savedBaselineUpdated?: boolean;
 }
 
 export const ADMIN_THEME_STORAGE_KEY = 'vanblog.admin.theme.config';
@@ -21,6 +22,52 @@ export const DEFAULT_ADMIN_THEME_CONFIG: AdminThemeConfig = DEFAULT_ADMIN_STYLE_
 
 let adminThemeRuntimeVersion = 0;
 let adminThemePersistedVersion = 0;
+let adminThemeWriteSeq = 0;
+let adminThemeQueueEpoch = 0;
+let adminThemeQueueDraining = false;
+
+export interface AdminThemeWriteTask<TRes = any> {
+  ownerToken?: symbol;
+  targetRuntimeVersion: number;
+  supersedeOnNewerRuntime?: boolean;
+  shouldExecute?: () => boolean;
+  execute: () => Promise<TRes>;
+  extractPersistedPayload?: (response: TRes) => AdminThemeConfig | null;
+  onCommittedSync?: (info: {
+    persisted: AdminThemeConfig;
+    runtimeVersion: number;
+    persistedVersion: number;
+    hasNewerRuntime: boolean;
+    response: TRes;
+  }) => void;
+}
+
+export type AdminThemeWriteOutcome<TRes = any> =
+  | { status: 'cancelled' }
+  | {
+      status: 'completed';
+      response: TRes;
+      persistedAtDispatch: number;
+      persisted?: AdminThemeConfig;
+      committedVersions?: { runtimeVersion: number; persistedVersion: number };
+      supersededByPersisted: boolean;
+      hasNewerRuntime: boolean;
+    }
+  | {
+      status: 'error';
+      error: unknown;
+      persistedAtDispatch: number;
+      hasNewerRuntime: boolean;
+    };
+
+interface QueuedAdminThemeWrite<TRes = any> {
+  writeSeq: number;
+  epoch: number;
+  task: AdminThemeWriteTask<TRes>;
+  resolve: (outcome: AdminThemeWriteOutcome<TRes>) => void;
+}
+
+const adminThemeWriteQueue: Array<QueuedAdminThemeWrite<any>> = [];
 
 export const getAdminThemeSyncVersions = () => ({
   runtimeVersion: adminThemeRuntimeVersion,
@@ -32,6 +79,14 @@ export const bumpAdminThemeRuntimeVersion = (): number => {
   return adminThemeRuntimeVersion;
 };
 
+export const commitAdminThemePersistedVersion = () => {
+  adminThemePersistedVersion += 1;
+  return {
+    runtimeVersion: adminThemeRuntimeVersion,
+    persistedVersion: adminThemePersistedVersion,
+  };
+};
+
 export const markAdminThemePersisted = () => {
   adminThemeRuntimeVersion += 1;
   adminThemePersistedVersion += 1;
@@ -41,10 +96,120 @@ export const markAdminThemePersisted = () => {
   };
 };
 
+export const cancelQueuedAdminThemeWrites = (ownerToken?: symbol): void => {
+  for (let i = adminThemeWriteQueue.length - 1; i >= 0; i -= 1) {
+    const entry = adminThemeWriteQueue[i];
+    if (ownerToken === undefined || entry.task.ownerToken === ownerToken) {
+      adminThemeWriteQueue.splice(i, 1);
+      entry.resolve({ status: 'cancelled' });
+    }
+  }
+};
+
 export const resetAdminThemeSyncVersions = () => {
+  adminThemeQueueEpoch += 1;
+  adminThemeQueueDraining = false;
+  cancelQueuedAdminThemeWrites();
   adminThemeRuntimeVersion = 0;
   adminThemePersistedVersion = 0;
+  adminThemeWriteSeq = 0;
 };
+
+const drainAdminThemeWriteQueue = async (epochAtStart: number) => {
+  if (adminThemeQueueDraining) {
+    return;
+  }
+  adminThemeQueueDraining = true;
+  try {
+    while (epochAtStart === adminThemeQueueEpoch && adminThemeWriteQueue.length > 0) {
+      const entry = adminThemeWriteQueue.shift()!;
+      if (
+        entry.epoch !== adminThemeQueueEpoch ||
+        entry.writeSeq < adminThemeWriteSeq ||
+        entry.task.shouldExecute?.() === false ||
+        (entry.task.supersedeOnNewerRuntime &&
+          adminThemeRuntimeVersion > entry.task.targetRuntimeVersion)
+      ) {
+        entry.resolve({ status: 'cancelled' });
+        continue;
+      }
+
+      const persistedAtDispatch = adminThemePersistedVersion;
+      try {
+        const response = await entry.task.execute();
+        if (entry.epoch !== adminThemeQueueEpoch) {
+          entry.resolve({ status: 'cancelled' });
+          continue;
+        }
+        const supersededByPersisted = adminThemePersistedVersion !== persistedAtDispatch;
+        const nextPayload = !supersededByPersisted
+          ? entry.task.extractPersistedPayload?.(response) ?? null
+          : null;
+        if (nextPayload) {
+          const persisted = storeAdminThemeConfig(nextPayload);
+          const committedVersions = commitAdminThemePersistedVersion();
+          const hasNewerRuntime = adminThemeRuntimeVersion !== entry.task.targetRuntimeVersion;
+          entry.task.onCommittedSync?.({
+            persisted,
+            ...committedVersions,
+            hasNewerRuntime,
+            response,
+          });
+          entry.resolve({
+            status: 'completed',
+            response,
+            persistedAtDispatch,
+            persisted,
+            committedVersions,
+            supersededByPersisted: false,
+            hasNewerRuntime,
+          });
+          continue;
+        }
+        entry.resolve({
+          status: 'completed',
+          response,
+          persistedAtDispatch,
+          supersededByPersisted,
+          hasNewerRuntime: adminThemeRuntimeVersion !== entry.task.targetRuntimeVersion,
+        });
+      } catch (error) {
+        if (entry.epoch !== adminThemeQueueEpoch) {
+          entry.resolve({ status: 'cancelled' });
+          continue;
+        }
+        entry.resolve({
+          status: 'error',
+          error,
+          persistedAtDispatch,
+          hasNewerRuntime: adminThemeRuntimeVersion !== entry.task.targetRuntimeVersion,
+        });
+      }
+    }
+  } finally {
+    if (epochAtStart === adminThemeQueueEpoch) {
+      adminThemeQueueDraining = false;
+      if (adminThemeWriteQueue.length > 0) {
+        void drainAdminThemeWriteQueue(adminThemeQueueEpoch);
+      }
+    }
+  }
+};
+
+export const enqueueAdminThemeWrite = <TRes = any>(
+  task: AdminThemeWriteTask<TRes>,
+): Promise<AdminThemeWriteOutcome<TRes>> =>
+  new Promise<AdminThemeWriteOutcome<TRes>>((resolve) => {
+    const writeSeq = ++adminThemeWriteSeq;
+    const epoch = adminThemeQueueEpoch;
+    adminThemeWriteQueue.push({
+      writeSeq,
+      epoch,
+      task,
+      resolve,
+    });
+    void drainAdminThemeWriteQueue(epoch);
+  });
 
 export const resolveAdminThemeMode = (theme?: string | null): 'light' | 'dark' =>
   theme === 'dark' || theme === 'realDark' ? 'dark' : 'light';

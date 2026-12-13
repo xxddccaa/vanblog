@@ -443,4 +443,50 @@ describe('AdminStyleTab state synchronization and safety', () => {
     });
     expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('linear-graphite');
   });
+
+  it('ignores stale workbench save resolution when a newer external save already committed (R3-A3)', async () => {
+    const highContrast = getPresetConfig('high-contrast-mono');
+    const warmPaper = getPresetConfig('warm-paper');
+    const saveDeferred = createDeferred<any>();
+    mockState.updateAdminThemeConfig = () => saveDeferred.promise;
+
+    const view = render(<AdminStyleTab />);
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('macos-studio');
+    });
+
+    fireEvent.click(screen.getByTestId('admin-preset-card-warm-paper'));
+    fireEvent.click(screen.getByTestId('admin-style-save-btn'));
+
+    // While workbench warm-paper save is pending, an external save commits high-contrast-mono.
+    const versions = markAdminThemePersisted();
+    storeAdminThemeConfig(highContrast);
+    mockState.adminThemeConfig = highContrast;
+    mockState.adminThemeSavedConfig = highContrast;
+    mockState.adminThemeSyncMeta = {
+      source: 'command-palette',
+      persisted: true,
+      savedBaselineUpdated: true,
+      ...versions,
+    };
+    view.rerender(<AdminStyleTab />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-style-active-preset').textContent).toBe(
+        'high-contrast-mono',
+      );
+    });
+
+    // Stale warm-paper response arrives later -> must NOT overwrite high-contrast-mono baseline or mark dirty.
+    await act(async () => {
+      saveDeferred.resolve({ statusCode: 200, data: warmPaper });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(readStoredAdminThemeConfig().presetId).toBe('high-contrast-mono');
+    expect(mockState.adminThemeSavedConfig.presetId).toBe('high-contrast-mono');
+    expect(screen.getByTestId('admin-style-active-preset').textContent).toBe('high-contrast-mono');
+    expect((screen.getByTestId('admin-style-revert-btn') as HTMLButtonElement).disabled).toBe(true);
+  });
 });
