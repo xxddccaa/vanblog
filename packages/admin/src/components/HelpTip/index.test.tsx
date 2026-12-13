@@ -146,4 +146,56 @@ describe('HelpTip', () => {
       expect(screen.getByText('Short hint')).toBeTruthy();
     });
   });
+
+  it('keeps popover open across touch mouseenter, focus, and click sequence and closes on outside pointerdown', async () => {
+    render(
+      <div>
+        <HelpTip title="Export scope" content={<div>Touch content</div>} />
+        <button type="button">Outside target</button>
+      </div>,
+    );
+
+    const trigger = screen.getByTestId('admin-help-tip');
+    fireEvent.mouseEnter(trigger);
+    trigger.focus();
+    fireEvent.focus(trigger);
+    fireEvent.click(trigger);
+
+    await waitFor(() => {
+      expect(trigger.getAttribute('aria-expanded')).toBe('true');
+      expect(screen.getByText('Touch content')).toBeTruthy();
+    });
+
+    const outside = screen.getByRole('button', { name: 'Outside target' });
+    fireEvent.pointerDown(outside);
+
+    await waitFor(() => {
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    });
+  });
+
+  it('keeps popover open when moving mouse onto popover title without keyboard focus', async () => {
+    render(<HelpTip title="Popover title bar" content={<div>Body copy</div>} />);
+
+    const trigger = screen.getByTestId('admin-help-tip');
+    fireEvent.mouseEnter(trigger);
+
+    const titleEl = await waitFor(() => screen.getByText('Popover title bar'));
+    const popoverRoot = titleEl.closest('.ant-popover') as HTMLElement;
+    expect(popoverRoot).toBeTruthy();
+
+    fireEvent.mouseLeave(trigger);
+    fireEvent.mouseEnter(titleEl);
+
+    await new Promise((resolve) => setTimeout(resolve, 260));
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.mouseLeave(popoverRoot);
+    await waitFor(
+      () => {
+        expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      },
+      { timeout: 1000 },
+    );
+  });
 });

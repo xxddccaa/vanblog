@@ -39,7 +39,9 @@ export default function HelpTip({
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
-  const hoveredRef = useRef(false);
+  const triggerHoveredRef = useRef(false);
+  const popoverHoveredRef = useRef(false);
+  const popoverHoverCleanupRef = useRef<(() => void) | null>(null);
   const focusContentOnOpenRef = useRef(false);
   // Prevent re-opening the popover immediately when closing restores keyboard focus to the trigger.
   const suppressFocusOpenRef = useRef(false);
@@ -97,7 +99,8 @@ export default function HelpTip({
   const closePopover = useCallback(
     (restoreFocusToTrigger = false) => {
       clearCloseTimer();
-      hoveredRef.current = false;
+      triggerHoveredRef.current = false;
+      popoverHoveredRef.current = false;
       focusContentOnOpenRef.current = false;
       setOpen(false);
       if (restoreFocusToTrigger && triggerRef.current) {
@@ -106,6 +109,11 @@ export default function HelpTip({
       }
     },
     [clearCloseTimer],
+  );
+
+  const isHovered = useCallback(
+    () => triggerHoveredRef.current || popoverHoveredRef.current,
+    [],
   );
 
   const isFocusInside = useCallback(() => {
@@ -123,15 +131,17 @@ export default function HelpTip({
   const scheduleCloseIfIdle = useCallback(() => {
     clearCloseTimer();
     closeTimerRef.current = window.setTimeout(() => {
-      if (!hoveredRef.current && !isFocusInside()) {
+      if (!isHovered() && !isFocusInside()) {
         setOpen(false);
       }
     }, 120);
-  }, [clearCloseTimer, isFocusInside]);
+  }, [clearCloseTimer, isFocusInside, isHovered]);
 
   useEffect(() => {
     return () => {
       clearCloseTimer();
+      popoverHoverCleanupRef.current?.();
+      popoverHoverCleanupRef.current = null;
     };
   }, [clearCloseTimer]);
 
@@ -173,13 +183,42 @@ export default function HelpTip({
     };
   }, [closePopover, computeViewportBounds, open]);
 
-  const handleContentRef = useCallback((node: HTMLDivElement | null) => {
-    contentRef.current = node;
-    if (node && focusContentOnOpenRef.current) {
-      focusContentOnOpenRef.current = false;
-      window.requestAnimationFrame(() => node.focus());
-    }
-  }, []);
+  const handleContentRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      popoverHoverCleanupRef.current?.();
+      popoverHoverCleanupRef.current = null;
+      contentRef.current = node;
+      if (!node) {
+        popoverHoveredRef.current = false;
+        return;
+      }
+
+      // Attach hover listeners to the entire .ant-popover root so title and padding keep hover alive.
+      const hoverTarget = node.closest('.ant-popover') || node;
+      const handlePopoverEnter = () => {
+        popoverHoveredRef.current = true;
+        clearCloseTimer();
+      };
+      const handlePopoverLeave = () => {
+        popoverHoveredRef.current = false;
+        scheduleCloseIfIdle();
+      };
+      hoverTarget.addEventListener('mouseenter', handlePopoverEnter);
+      hoverTarget.addEventListener('mouseover', handlePopoverEnter);
+      hoverTarget.addEventListener('mouseleave', handlePopoverLeave);
+      popoverHoverCleanupRef.current = () => {
+        hoverTarget.removeEventListener('mouseenter', handlePopoverEnter);
+        hoverTarget.removeEventListener('mouseover', handlePopoverEnter);
+        hoverTarget.removeEventListener('mouseleave', handlePopoverLeave);
+      };
+
+      if (focusContentOnOpenRef.current) {
+        focusContentOnOpenRef.current = false;
+        window.requestAnimationFrame(() => node.focus());
+      }
+    },
+    [clearCloseTimer, scheduleCloseIfIdle],
+  );
 
   const scrollContentBy = (delta: number | 'home' | 'end') => {
     const el = contentRef.current;
@@ -198,7 +237,7 @@ export default function HelpTip({
 
   const handleBlurCheck = () => {
     window.setTimeout(() => {
-      if (!hoveredRef.current && !isFocusInside()) {
+      if (!isHovered() && !isFocusInside()) {
         setOpen(false);
       }
     }, 0);
@@ -326,14 +365,6 @@ export default function HelpTip({
           aria-label={resolvedLabel}
           data-testid="admin-help-tip-content"
           className="admin-help-tip-content"
-          onMouseEnter={() => {
-            hoveredRef.current = true;
-            clearCloseTimer();
-          }}
-          onMouseLeave={() => {
-            hoveredRef.current = false;
-            scheduleCloseIfIdle();
-          }}
           onBlur={handleBlurCheck}
           onKeyDown={handleContentKeyDown}
           style={{
@@ -357,11 +388,11 @@ export default function HelpTip({
         data-testid="admin-help-tip"
         className="admin-help-tip-trigger"
         onMouseEnter={() => {
-          hoveredRef.current = true;
+          triggerHoveredRef.current = true;
           openPopover(false);
         }}
         onMouseLeave={() => {
-          hoveredRef.current = false;
+          triggerHoveredRef.current = false;
           scheduleCloseIfIdle();
         }}
         onFocus={() => {
@@ -374,11 +405,7 @@ export default function HelpTip({
         onBlur={handleBlurCheck}
         onKeyDown={handleTriggerKeyDown}
         onClick={() => {
-          if (open) {
-            closePopover(false);
-          } else {
-            openPopover(false);
-          }
+          openPopover(false);
         }}
         style={{
           display: 'inline-flex',
