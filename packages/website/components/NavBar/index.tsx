@@ -117,7 +117,7 @@ export default function (props: {
       >
         {/* Top bar */}
         <div
-          className="flex items-center w-full border-b border-vb-header-border h-14"
+          className="flex items-center w-full h-14"
           style={{ height: 56 }}
         >
           <div className="mx-4 flex items-center">
@@ -226,7 +226,7 @@ export default function (props: {
           </div>
         </div>
         {Boolean(props.categories.length) && props.showSubMenu == "true" && (
-          <div className="min-h-9 items-center hidden md:flex border-b border-vb-header-border/60 py-1 px-4">
+          <div className="min-h-9 items-center hidden md:flex py-1.5 px-4">
             <div
               className="shrink-0"
               style={{ width: Math.max(0, 36 + props.subMenuOffset) }}

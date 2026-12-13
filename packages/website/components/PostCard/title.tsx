@@ -131,7 +131,7 @@ export function SubTitle(props: {
         ? [props.catelog]
         : [];
   return (
-    <div className="text-center text-xs md:text-sm divide-x divide-vb-border text-vb-ink-muted post-card-sub-title">
+    <div className="text-center text-xs md:text-sm flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-vb-ink-muted post-card-sub-title">
       <span className="inline-flex px-2 items-center">
         <span className={iconClass}>
           <svg

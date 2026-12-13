@@ -783,6 +783,137 @@ async function assertFloatingShellHeaderSpacing(page, baseUrl) {
   }
 }
 
+/**
+ * Verify tonal borderless surfaces across Admin floating/tonal modes and the public Website
+ * while preserving explicit outlines in bordered, brutal, and flat modes.
+ */
+async function assertBorderlessSurfaceGeometry(page, baseUrl) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAdminRoute(page, '/site/setting?tab=custom&customTab=theme', baseUrl);
+  await page.waitForSelector('.ant-pro-layout-content', { timeout: 15000 });
+  await page.waitForSelector('.ant-card', { timeout: 15000 });
+
+  const adminMetrics = await page.evaluate(() => {
+    const html = document.documentElement;
+    const prevShell = html.getAttribute('data-admin-shell');
+    const prevElevation = html.getAttribute('data-admin-elevation');
+    const prevCardBorderWidth = html.style.getPropertyValue('--admin-card-border-width');
+    const restore = () => {
+      if (prevShell === null) html.removeAttribute('data-admin-shell');
+      else html.setAttribute('data-admin-shell', prevShell);
+      if (prevElevation === null) html.removeAttribute('data-admin-elevation');
+      else html.setAttribute('data-admin-elevation', prevElevation);
+      if (prevCardBorderWidth) html.style.setProperty('--admin-card-border-width', prevCardBorderWidth);
+      else html.style.removeProperty('--admin-card-border-width');
+    };
+
+    try {
+      html.setAttribute('data-admin-shell', 'floating');
+      html.setAttribute('data-admin-elevation', 'elevated');
+      const footer = document.querySelector('[data-testid="admin-sider-footer-actions"]');
+      const content = document.querySelector('.ant-pro-layout-content');
+      const card = document.querySelector('.ant-pro-layout-content .ant-card');
+      const submenu = document.querySelector('.ant-pro-sider .ant-menu-inline .ant-menu-sub');
+      const tonal = {
+        footerBorderTop: footer ? getComputedStyle(footer).borderTopWidth : null,
+        contentBorderTop: content ? getComputedStyle(content).borderTopWidth : null,
+        cardBorderTop: card ? getComputedStyle(card).borderTopWidth : null,
+        cardBorderColor: card ? getComputedStyle(card).borderTopColor : null,
+        contentBg: content ? getComputedStyle(content).backgroundColor : null,
+        cardBg: card ? getComputedStyle(card).backgroundColor : null,
+        submenuBorderLeft: submenu ? getComputedStyle(submenu).borderLeftWidth : null,
+      };
+
+      html.setAttribute('data-admin-elevation', 'bordered');
+      const borderedCardBorder = card ? getComputedStyle(card).borderTopWidth : null;
+
+      html.setAttribute('data-admin-elevation', 'brutal');
+      html.style.setProperty('--admin-card-border-width', '2px');
+      const brutalCardBorder = card ? getComputedStyle(card).borderTopWidth : null;
+
+      return { tonal, borderedCardBorder, brutalCardBorder };
+    } finally {
+      restore();
+    }
+  });
+
+  assert.equal(adminMetrics.tonal.footerBorderTop, '0px', 'sider footer top divider should be removed');
+  assert.equal(adminMetrics.tonal.contentBorderTop, '0px', 'floating shell content border should be removed in tonal mode');
+  assert.equal(adminMetrics.tonal.cardBorderTop, '0px', 'tonal admin card border should be 0px');
+  assert.notEqual(
+    adminMetrics.tonal.cardBg,
+    adminMetrics.tonal.contentBg,
+    `nested card in floating tonal shell must contrast with canvas: ${JSON.stringify(adminMetrics.tonal)}`,
+  );
+  if (adminMetrics.tonal.submenuBorderLeft !== null) {
+    assert.equal(adminMetrics.tonal.submenuBorderLeft, '0px', 'sider submenu tree guide border should be removed');
+  }
+  assert.equal(adminMetrics.borderedCardBorder, '1px', 'bordered elevation must restore 1px card border');
+  assert.equal(adminMetrics.brutalCardBorder, '2px', 'brutal elevation must keep 2px hard outline');
+
+  await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForSelector('#nav', { timeout: 15000 });
+  await page.waitForSelector('.vb-surface-card', { timeout: 15000 });
+
+  const websiteMetrics = await page.evaluate(() => {
+    const html = document.documentElement;
+    const prevElevation = html.getAttribute('data-vb-elevation');
+    const prevNavbar = html.getAttribute('data-vb-navbar-style');
+    const restore = () => {
+      if (prevElevation === null) html.removeAttribute('data-vb-elevation');
+      else html.setAttribute('data-vb-elevation', prevElevation);
+      if (prevNavbar === null) html.removeAttribute('data-vb-navbar-style');
+      else html.setAttribute('data-vb-navbar-style', prevNavbar);
+    };
+
+    try {
+      html.setAttribute('data-vb-elevation', 'subtle');
+      html.setAttribute('data-vb-navbar-style', 'glass');
+      const navRowBorders = Array.from(document.querySelectorAll('#nav > div')).map(
+        (el) => getComputedStyle(el).borderBottomWidth,
+      );
+      const cards = Array.from(document.querySelectorAll('.post-card-wrapper')).map((el) =>
+        el.getBoundingClientRect(),
+      );
+      const cardGap = cards.length >= 2 ? Math.round(cards[1].top - cards[0].bottom) : null;
+      const card = document.querySelector('.vb-surface-card');
+      const cardBorderSubtle = card ? getComputedStyle(card).borderTopWidth : null;
+      const cardShadowSubtle = card ? getComputedStyle(card).boxShadow : null;
+
+      html.setAttribute('data-vb-elevation', 'flat');
+      const cardBorderFlat = card ? getComputedStyle(card).borderTopWidth : null;
+      const cardShadowFlat = card ? getComputedStyle(card).boxShadow : null;
+      return {
+        navRowBorders,
+        cardGap,
+        cardBorderSubtle,
+        cardShadowSubtle,
+        cardBorderFlat,
+        cardShadowFlat,
+      };
+    } finally {
+      restore();
+    }
+  });
+
+  assert.ok(websiteMetrics.navRowBorders.length > 0, 'expected #nav > div rows on website home page');
+  for (const width of websiteMetrics.navRowBorders) {
+    assert.equal(width, '0px', `expected borderless website navbar row, got ${width}`);
+  }
+  assert.ok(
+    websiteMetrics.cardGap !== null && websiteMetrics.cardGap >= 20,
+    `expected preview card spacing >= 20px on desktop, got ${websiteMetrics.cardGap}`,
+  );
+  assert.equal(websiteMetrics.cardBorderSubtle, '0px', 'default website card should be borderless');
+  assert.notEqual(
+    websiteMetrics.cardShadowSubtle,
+    'none',
+    'default website card must use shadow/ring separation',
+  );
+  assert.equal(websiteMetrics.cardBorderFlat, '1px', 'flat website card must restore 1px border');
+  assert.equal(websiteMetrics.cardShadowFlat, 'none', 'flat website card must disable shadow');
+}
+
 async function main() {
   const baseUrl = DEFAULT_BASE_URL;
   const { token, user } = await fetchDebugAuth(baseUrl);
@@ -811,6 +942,7 @@ async function main() {
   try {
     await assertCollapsedAndExpandedSiderGeometry(page, baseUrl);
     await assertFloatingShellHeaderSpacing(page, baseUrl);
+    await assertBorderlessSurfaceGeometry(page, baseUrl);
     await assertAdminStyleWorkbenchLayout(page, baseUrl);
     await assertEditorPreviewAndCodeContrast(page, baseUrl, token);
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('\n')}`);
@@ -831,6 +963,7 @@ module.exports = {
   resolveChromiumExecutablePath,
   assertCollapsedAndExpandedSiderGeometry,
   assertFloatingShellHeaderSpacing,
+  assertBorderlessSurfaceGeometry,
   assertAdminStyleWorkbenchLayout,
   assertEditorPreviewAndCodeContrast,
 };

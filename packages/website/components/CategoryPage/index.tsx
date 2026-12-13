@@ -108,7 +108,7 @@ export default function CategoryPage(props: CategoryPageProps) {
               </div>
 
               <div className={`transition-all duration-300 ease-in-out ${isExpanded ? "max-h-[600px] opacity-100 overflow-y-auto" : "max-h-0 opacity-0"}`}>
-                <div className="border-t border-gray-200 dark:border-dark-2">
+                <div className="bg-vb-surface-muted/50">
                   <div className="p-4">
                     {isLoading ? (
                       <div className="text-sm text-gray-500 dark:text-dark-light">正在加载文章列表...</div>

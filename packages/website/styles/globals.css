@@ -196,24 +196,37 @@
   }
   .vb-surface-card {
     background-color: var(--vb-color-surface);
-    border: 1px solid var(--vb-color-border);
+    border: 0;
     border-radius: var(--vb-radius-md, 8px);
     color: var(--vb-color-ink);
   }
   .dark .vb-surface-card {
     background-color: var(--vb-color-surface);
-    border-color: var(--vb-color-border);
+    border-color: transparent;
     color: var(--vb-color-ink);
+  }
+  .vb-surface-card.card-shadow {
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, 0.05),
+      0 6px 20px rgba(15, 23, 42, 0.06),
+      0 0 0 1px rgb(var(--vb-color-border-rgb) / 0.45);
+  }
+  .dark .vb-surface-card.card-shadow {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      0 8px 24px rgba(0, 0, 0, 0.42),
+      0 0 0 1px rgb(var(--vb-color-border-rgb) / 0.78);
   }
   .vb-surface-card-subtle {
     background-color: var(--vb-color-surface-muted);
-    border: 1px solid var(--vb-color-border);
+    border: 0;
     border-radius: var(--vb-radius-sm, 4px);
     color: var(--vb-color-ink);
   }
   .dark .vb-surface-card-subtle {
     background-color: var(--vb-color-surface-muted);
-    border-color: var(--vb-color-border);
+    border-color: transparent;
+    box-shadow: 0 0 0 1px rgb(var(--vb-color-border-rgb) / 0.42);
     color: var(--vb-color-ink);
   }
   .vb-surface-card-deep {
@@ -386,6 +399,7 @@ html[data-vb-navbar-style="solid"] #nav,
   background-color: var(--vb-color-header-bg);
   backdrop-filter: none;
   box-shadow: none;
+  border-bottom: 1px solid rgb(var(--vb-color-border-rgb) / 0.45);
 }
 
 html[data-vb-navbar-style="minimal"] #nav,
@@ -396,14 +410,17 @@ html[data-vb-navbar-style="minimal"] #nav,
   box-shadow: none;
 }
 
-html[data-vb-navbar-style="minimal"] #nav > div,
-#nav[data-vb-navbar-style="minimal"] > div {
-  border-bottom-color: transparent;
+html[data-vb-elevation="flat"] .card-shadow,
+html[data-vb-elevation="flat"] .card-shadow-dark,
+html[data-vb-elevation="flat"] .vb-surface-card,
+html[data-vb-elevation="flat"] .vb-surface-card-subtle {
+  box-shadow: none !important;
 }
 
-html[data-vb-elevation="flat"] .card-shadow,
-html[data-vb-elevation="flat"] .card-shadow-dark {
-  box-shadow: none;
+/* Preserve structural borders only when shadows are disabled in flat mode. */
+html[data-vb-elevation="flat"] .vb-surface-card,
+html[data-vb-elevation="flat"] .vb-surface-card-subtle {
+  border: 1px solid rgb(var(--vb-color-border-rgb) / 0.72);
 }
 
 @media (min-width: 768px) {
@@ -435,7 +452,7 @@ html[data-vb-elevation="flat"] .card-shadow-dark {
   .vb-surface-card-subtle,
   html[data-vb-navbar-style] #nav,
   #nav[data-vb-navbar-style] {
-    border-color: var(--vb-color-border-strong);
+    border: 1px solid var(--vb-color-border-strong);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }

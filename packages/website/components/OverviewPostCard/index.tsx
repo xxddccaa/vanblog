@@ -144,7 +144,7 @@ export default function OverviewPostCard(props: {
             </Link>
           </div>
 
-          <div className="post-card-sub-title text-center text-xs text-vb-ink-muted divide-x divide-vb-border md:text-sm">
+          <div className="post-card-sub-title text-center text-xs text-vb-ink-muted flex flex-wrap items-center justify-center gap-x-2 gap-y-1 md:text-sm">
             <span className="inline-flex items-center px-2 tabular-nums">
               {dayjs(props.createdAt).format('YYYY-MM-DD')}
             </span>

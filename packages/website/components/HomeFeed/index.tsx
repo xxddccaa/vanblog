@@ -31,10 +31,10 @@ export default function HomeFeed(props: HomeFeedProps) {
 
   const listClassName =
     homeLayout === 'magazine-grid'
-      ? 'grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5'
+      ? 'grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6'
       : homeLayout === 'minimal-list'
-        ? 'space-y-3'
-        : 'space-y-3 md:space-y-5';
+        ? 'flex flex-col gap-4'
+        : 'flex flex-col gap-5 md:gap-6';
 
   return (
     <Layout

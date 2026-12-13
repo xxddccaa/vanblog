@@ -78,10 +78,10 @@ function SelectionTile(props: {
         padding: '10px 12px',
         borderRadius: 'var(--admin-radius-md, 8px)',
         cursor: 'pointer',
-        background: props.selected ? 'var(--admin-primary-soft-bg, rgba(11, 102, 212, 0.08))' : 'transparent',
-        border: props.selected
-          ? '1.5px solid var(--admin-primary, #0b66d4)'
-          : '1px solid var(--admin-border-strong, rgba(128, 128, 128, 0.28))',
+        background: props.selected
+          ? 'var(--admin-primary-soft-bg, rgba(11, 102, 212, 0.08))'
+          : 'var(--admin-surface-bg-subtle, rgba(15, 23, 42, 0.04))',
+        border: props.selected ? '1.5px solid var(--admin-primary, #0b66d4)' : '1.5px solid transparent',
         color: 'inherit',
         transition: 'border-color 0.15s ease, background-color 0.15s ease',
       }}
@@ -373,6 +373,8 @@ export default function AdminStyleWorkbench(props: {
 
           <Card
             size="small"
+            variant="borderless"
+            style={{ background: 'var(--admin-surface-bg-subtle)' }}
             title={`颜色细节覆盖（当前预览：${previewMode === 'dark' ? '暗色模式' : '亮色模式'}）`}
             extra={
               hasModeOverrides ? (
@@ -580,7 +582,12 @@ export default function AdminStyleWorkbench(props: {
             </Row>
           </div>
 
-          <Card size="small" title={`专注纸感阅读行宽：${config.editor.maxWidthCh} ch`}>
+          <Card
+            size="small"
+            variant="borderless"
+            style={{ background: 'var(--admin-surface-bg-subtle)' }}
+            title={`专注纸感阅读行宽：${config.editor.maxWidthCh} ch`}
+          >
             <div data-testid="admin-editor-width-slider-wrap" style={{ padding: '4px 12px 6px' }}>
               <Slider
                 min={ADMIN_EDITOR_MAX_WIDTH_MIN}

@@ -36,10 +36,10 @@
 .modern-welcome {
   --welcome-bg: var(--admin-canvas-bg, #f3f5f8);
   --welcome-panel-bg: var(--admin-surface-bg, #ffffff);
-  --welcome-panel-border: var(--admin-border, rgba(15, 23, 42, 0.08));
+  --welcome-panel-border: transparent;
   --welcome-panel-shadow: var(--admin-card-shadow, none);
   --welcome-card-bg: var(--admin-surface-bg, #ffffff);
-  --welcome-card-border: var(--admin-border, rgba(15, 23, 42, 0.08));
+  --welcome-card-border: transparent;
   --welcome-card-shadow: var(--admin-card-shadow, none);
   --welcome-text-primary: var(--admin-ink, #141923);
   --welcome-text-secondary: var(--admin-ink-secondary, #4b5565);
@@ -49,10 +49,34 @@
   --welcome-rank-neutral-bg: var(--admin-surface-bg-subtle, #eff3f9);
   --welcome-rank-neutral-text: var(--admin-ink-muted, #6f8194);
   --welcome-tab-shell-bg: var(--admin-surface-bg-subtle, rgba(15, 23, 42, 0.06));
-  --welcome-tab-shell-border: var(--admin-border, rgba(15, 23, 42, 0.08));
+  --welcome-tab-shell-border: transparent;
   --welcome-tab-active-bg: var(--admin-surface-bg, #ffffff);
   --welcome-tab-active-text: var(--admin-ink, #24334b);
   --welcome-tab-text: var(--admin-ink-secondary, #4b5565);
+
+  :global(html[data-admin-elevation='bordered']) &,
+  :global(html[data-admin-elevation='brutal']) & {
+    --welcome-panel-border: var(--admin-border, rgba(15, 23, 42, 0.08));
+    --welcome-card-border: var(--admin-border, rgba(15, 23, 42, 0.08));
+    --welcome-tab-shell-border: var(--admin-border, rgba(15, 23, 42, 0.08));
+  }
+
+  :global(html[data-admin-elevation='brutal']) & {
+    --welcome-panel-border: var(--admin-border-strong, #0f172a);
+    --welcome-card-border: var(--admin-border-strong, #0f172a);
+    --welcome-tab-shell-border: var(--admin-border-strong, #0f172a);
+  }
+
+  :global(html[data-admin-shell='floating']) & {
+    --welcome-bg: transparent;
+  }
+
+  :global(html[data-admin-shell='floating']:not([data-admin-elevation='bordered']):not([data-admin-elevation='brutal'])) & {
+    --welcome-panel-bg: var(--admin-surface-bg-subtle, rgba(15, 23, 42, 0.04));
+    --welcome-card-bg: var(--admin-surface-bg-subtle, rgba(15, 23, 42, 0.04));
+    --welcome-panel-shadow: none;
+    --welcome-card-shadow: none;
+  }
 
   background: var(--welcome-bg);
   min-height: 100vh;
@@ -504,10 +528,15 @@
 .metric-highlight-card,
 .insight-card {
   border-radius: 14px !important;
-  border: 1px solid var(--welcome-highlight-border) !important;
+  border: 1px solid transparent !important;
   background: var(--welcome-highlight-bg) !important;
   box-shadow: none !important;
   color: var(--welcome-text-primary) !important;
+
+  :global(html[data-admin-elevation='bordered']) &,
+  :global(html[data-admin-elevation='brutal']) & {
+    border-color: var(--welcome-highlight-border) !important;
+  }
 
   :global {
     .ant-card-body {
