@@ -600,6 +600,7 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
 }
 
 .editor-wrapper {
+  --vb-editor-font-size: 15px;
   height: 100%;
   width: 100%;
 
@@ -644,6 +645,14 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
           .CodeMirror {
             flex: 1;
             height: auto;
+            font-size: var(--vb-editor-font-size, 15px) !important;
+            line-height: 1.7;
+
+            .CodeMirror-lines {
+              max-width: none !important;
+              margin: 0 !important;
+              padding: 12px 0;
+            }
 
             .CodeMirror-scroll {
               height: 100%;
@@ -680,7 +689,15 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-strong,
           flex: 1;
           min-width: 0;
           overflow-y: auto;
-          padding: 24px 20px;
+          padding: 20px 24px;
+
+          .markdown-body {
+            max-width: none !important;
+            width: 100%;
+            margin: 0 !important;
+            padding: 0 !important;
+            font-size: var(--vb-editor-font-size, 15px) !important;
+          }
 
           /* Unified themed scrollbar */
           &::-webkit-scrollbar {

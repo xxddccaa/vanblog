@@ -1,4 +1,5 @@
 .vb-milkdown-editor {
+  --vb-editor-font-size: 15px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -50,7 +51,7 @@
 
 .vb-milkdown-editor__layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
   flex: 1;
   min-height: 0;
@@ -77,6 +78,13 @@
       var(--admin-editor-panel-bg-alt, #f7fafc),
       var(--admin-editor-preview-bg, #f8fafc)
     );
+
+  .document-viewer .markdown-body {
+    max-width: none !important;
+    width: 100%;
+    margin: 0 !important;
+    font-size: var(--vb-editor-font-size, 15px) !important;
+  }
 }
 
 .vb-milkdown-editor__file-input {
@@ -94,6 +102,7 @@
   padding: 28px 26px 36px;
   overflow: auto;
   color: var(--admin-editor-text, #0f172a);
+  font-size: var(--vb-editor-font-size, 15px);
   line-height: 1.75;
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0))

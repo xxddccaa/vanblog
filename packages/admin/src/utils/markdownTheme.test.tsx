@@ -50,6 +50,11 @@ function Harness({
       <div className={mode}>
         <div className="editor-wrapper">
           <div className="bytemd">
+            <div className="bytemd-editor">
+              <div className="CodeMirror" data-testid="bytemd-cm">
+                markdown source
+              </div>
+            </div>
             <div className="bytemd-preview" data-testid="bytemd-preview">
               <div className="markdown-body" data-testid="bytemd-md">
                 <a href="#top" data-testid="bytemd-link">
@@ -172,6 +177,9 @@ describe('admin markdownTheme style-engine bridge', () => {
     const preview = view.getByTestId('bytemd-preview');
     const codeWrapper = view.getByTestId('bytemd-code-wrapper');
     const keywordEl = view.getByTestId('bytemd-hljs-keyword');
+    const cmEl = view.getByTestId('bytemd-cm');
+    const mdBody = view.getByTestId('bytemd-md');
+    const docViewerMd = view.getByTestId('doc-viewer-md');
     expect(resolveCssValue(preview, window.getComputedStyle(preview).backgroundColor)).toBe(
       compiledMacosAdmin.editorTheme.light.surface,
     );
@@ -179,8 +187,10 @@ describe('admin markdownTheme style-engine bridge', () => {
       '#f6f8fa',
     );
     expect(resolveCssValue(keywordEl, window.getComputedStyle(keywordEl).color)).toBe('#cf222e');
+    expect(window.getComputedStyle(mdBody).fontSize).toBe(window.getComputedStyle(cmEl).fontSize);
+    expect(window.getComputedStyle(mdBody).maxWidth).toBe('none');
 
-    // 2. writing-paper mode applies paper surface & maxWidth measure
+    // 2. writing-paper mode applies paper surface & maxWidth measure on DocumentViewer while keeping split preview full-width
     view.rerender(
       <Harness
         mode="light"
@@ -189,13 +199,14 @@ describe('admin markdownTheme style-engine bridge', () => {
         previewModeOverride="writing-paper"
       />,
     );
-    const mdBody = view.getByTestId('bytemd-md');
     expect(resolveCssValue(preview, window.getComputedStyle(preview).backgroundColor)).toBe(
       compiledWarmAdmin.editorTheme.light.writingSurface,
     );
-    expect(window.getComputedStyle(mdBody).maxWidth).toBe(
+    expect(window.getComputedStyle(docViewerMd).maxWidth).toBe(
       `${compiledWarmAdmin.config.editor.maxWidthCh}ch`,
     );
+    expect(window.getComputedStyle(mdBody).maxWidth).toBe('none');
+    expect(window.getComputedStyle(mdBody).fontSize).toBe(window.getComputedStyle(cmEl).fontSize);
 
     // 3. match-site mode switches to reader surface and picks adaptive syntax contrast for site codeBg
     view.rerender(
@@ -212,6 +223,8 @@ describe('admin markdownTheme style-engine bridge', () => {
     expect(resolveCssValue(keywordEl, window.getComputedStyle(keywordEl).color)).toBe(
       getAdaptiveSyntaxTokens(compiledSiteNordic.lightTokens.codeBg).keyword,
     );
+    expect(window.getComputedStyle(mdBody).maxWidth).toBe('none');
+    expect(window.getComputedStyle(mdBody).fontSize).toBe(window.getComputedStyle(cmEl).fontSize);
 
     // 4. match-site with a light-panel site style picks dark high-contrast syntax colors automatically
     view.rerender(

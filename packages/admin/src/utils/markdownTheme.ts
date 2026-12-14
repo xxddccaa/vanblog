@@ -276,6 +276,27 @@ export function buildAdminMarkdownTokenCss(
 
   const codeMirrorCss = buildCodeMirrorTokenCss(resolvedAdmin);
 
+  const editorSplitAlignmentCss = [
+    `:root {\n  --vb-editor-font-size: 15px;\n}`,
+    `.editor-wrapper .bytemd-editor .CodeMirror,
+.editor-wrapper .bytemd-preview .markdown-body,
+.vb-milkdown-editor .milkdown .editor,
+.vb-milkdown-editor__pane--preview .document-viewer .markdown-body {
+  font-size: var(--vb-editor-font-size, 15px) !important;
+}`,
+    `.editor-wrapper .bytemd-preview .markdown-body {
+  max-width: none !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}`,
+    `.vb-milkdown-editor__pane--preview .document-viewer .markdown-body {
+  max-width: none !important;
+  width: 100% !important;
+  margin: 0 !important;
+}`,
+  ].join('\n\n');
+
   if (effectivePreviewMode === 'match-site') {
     const lightCodeSyntax = getAdaptiveSyntaxTokens(
       compiledSite.lightTokens.codeBg,
@@ -338,6 +359,7 @@ export function buildAdminMarkdownTokenCss(
   font-family: var(--vb-font-body) !important;
   line-height: var(--vb-prose-line-height, 1.78);
 }`,
+      editorSplitAlignmentCss,
       `.document-viewer .markdown-body h1,
 .document-viewer .markdown-body h2,
 .document-viewer .markdown-body h3,
@@ -418,7 +440,7 @@ export function buildAdminMarkdownTokenCss(
   });
 
   const paperLayoutRule = isPaperMode
-    ? `.editor-wrapper .bytemd-preview .markdown-body,\n.document-viewer .markdown-body {\n  max-width: ${resolvedAdmin.config.editor.maxWidthCh}ch !important;\n  margin: 0 auto !important;\n  padding: 28px 24px 48px !important;\n}`
+    ? `.document-viewer .markdown-body {\n  max-width: ${resolvedAdmin.config.editor.maxWidthCh}ch !important;\n  margin: 0 auto !important;\n  padding: 28px 24px 48px !important;\n}`
     : '';
 
   return [
@@ -447,6 +469,7 @@ export function buildAdminMarkdownTokenCss(
   line-height: var(--vb-prose-line-height, 1.75) !important;
 }`,
     paperLayoutRule,
+    editorSplitAlignmentCss,
     `.document-viewer .markdown-body h1,
 .document-viewer .markdown-body h2,
 .document-viewer .markdown-body h3,
