@@ -146,7 +146,7 @@
       "connect.sid",
       "next-auth.session-token"
     ],
-    "worker_fallback": "/root/vanblog/vanblog_git/vanblog/docs/cloudflare-worker-cache-normalize.js"
+    "worker_fallback": "docs/ops/cloudflare/worker-cache-normalize.js"
   },
   "optional_enhancements": [
     "Enable Tiered Cache",

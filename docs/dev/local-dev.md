@@ -9,7 +9,7 @@
 | Docker 源码构建调试 | `http://127.0.0.1:18080` | 验证 Dockerfile、Caddy、`/admin` 子路径构建产物 | `VANBLOG_HTTP_PORT=18080 docker compose up -d --build` | `VANBLOG_HTTP_PORT=18080 docker compose down` |
 | Docker 镜像态调试 | `http://127.0.0.1:18080` | 基于固定发布镜像对照基线行为 | `docker compose -f tests/manual-v1.3.0/docker-compose.yaml -p vanblog-manual-v130 up -d` | `docker compose -f tests/manual-v1.3.0/docker-compose.yaml -p vanblog-manual-v130 down` |
 
-> 若需使用独立 `all-in-one` 容器挂载宿主机编译产物（入口 `8020`），见 [`docs/test-env.md`](./test-env.md) 与速查 [`docs/quick-debug.md`](./quick-debug.md)。
+> 若需使用独立 `all-in-one` 容器挂载宿主机编译产物（入口 `8020`），见 [`docs/dev/test-env-8020.md`](./test-env-8020.md)。
 
 如果这台机器联网需要代理，先导出：
 
@@ -36,7 +36,7 @@ pnpm native:dev:down
 ## 模式选择约定
 
 - 需要“快速修、快速看”且在普通 Linux 环境：优先用 `pnpm native:dev:up` 或 `pnpm host:dev:up`
-- 需要“确认镜像态没问题”时：回到 Docker compose 调试或 `docs/test-env.md`（`8020`）
+- 需要“确认镜像态没问题”时：回到 Docker compose 调试或 [`docs/dev/test-env-8020.md`](./test-env-8020.md)（`8020`）
 - 涉及 `/admin` 子路径、静态资源、Caddy、容器健康检查时，不能只看 dev server 结果，必须再跑生产构建与网关验收
 
 ## Docker compose 调试

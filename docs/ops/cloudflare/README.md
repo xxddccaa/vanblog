@@ -2,7 +2,7 @@
 
 This repo now emits origin cache headers for public HTML, public JSON fragments, and generated artifacts. Cloudflare still needs matching Cache Rules so HTML and JSON can be cached at the edge instead of always falling through to origin.
 
-A machine-readable starter config is also available at [docs/cloudflare-cache-rules.example.json](/root/vanblog/vanblog_git/vanblog/docs/cloudflare-cache-rules.example.json).
+A machine-readable starter config is also available at [`cache-rules.example.json`](./cache-rules.example.json).
 
 ## Status Boundaries
 
@@ -17,6 +17,7 @@ A machine-readable starter config is also available at [docs/cloudflare-cache-ru
 - Public article reads are split into shell and fragments: `/api/public/article/:id`, `/api/public/article/:id/nav`, `/api/public/article/:id/engagement`, `/api/public/article/:id/fragments`, plus `/api/public/site-stats`.
 - Frontend overview pages avoid engagement/comment/viewer fragment reads during SSR, and article detail pages load those fragments asynchronously.
 - Browser-side pageview writes are split away from route rendering: `packages/website/pages/_app.tsx` delegates to `packages/website/utils/pageviewLifecycle.ts`, which records pageviews through `navigator.sendBeacon()` when available and falls back to `fetch(..., { keepalive: true })`.
+- Pageview (`PV`/`UV`) and comment like bursts are buffered in Redis hashes (`HINCRBY` + Lua atomic toggle/drain) via `packages/server/src/provider/stats-buffer/stats-buffer.provider.ts` (falling back safely to process memory when Redis is unavailable) and batch-flushed to PostgreSQL every 30 seconds and on shutdown.
 - Article create, update, and delete flows refresh `search-index`, RSS, sitemap, and targeted Cloudflare purge payloads.
 - `packages/server/src/provider/cloudflare-cache/cloudflare-cache.provider.ts` always prefers tag purge when credentials are configured, and only sends URL purge after it can resolve absolute URLs from `siteInfo.baseUrl`.
 - `docker-compose.yml` and `deploy/docker-compose.image.yml` now pass `VAN_BLOG_CLOUDFLARE_API_TOKEN` and `VAN_BLOG_CLOUDFLARE_ZONE_ID` through to the `server` container so image deployments can actually use the purge integration.
@@ -31,7 +32,6 @@ A machine-readable starter config is also available at [docs/cloudflare-cache-ru
 
 ### Not implemented yet in repo
 
-- Viewer/like writes are not backed by Redis aggregation or queue-based flushing yet; only the browser-side `sendBeacon` split is implemented.
 - Cache HIT verification in a live Cloudflare zone is not covered by repo tests.
 - The public archive model is year/month archives rather than a more advanced multi-bucket strategy; deeper bucket experiments remain future work.
 
@@ -134,11 +134,11 @@ Action:
 - If a Worker fallback is used, strip anonymous cookies before cache lookup, derive `x-vanblog-theme` from the `theme` cookie, normalize legacy `auto` to `dark`, and include that theme variant in the public HTML cache key.
 - If the current Cloudflare plan cannot normalize keys directly, use a Worker or redirect-based URL normalization before cache lookup.
 
-This repo now also includes a Next.js redirect fallback at [packages/website/proxy.ts](/root/vanblog/vanblog_git/vanblog/packages/website/proxy.ts), which strips tracking params from anonymous cacheable public HTML URLs before the request reaches the page renderer, and skips normalization entirely when auth-like headers or authenticated cookies are present.
+This repo now also includes a Next.js redirect fallback at [`packages/website/proxy.ts`](../../../packages/website/proxy.ts), which strips tracking params from anonymous cacheable public HTML URLs before the request reaches the page renderer, and skips normalization entirely when auth-like headers or authenticated cookies are present.
 
 ### Worker Fallback
 
-If the current Cloudflare plan cannot customize the cache key directly, this repo now includes a Worker example at [docs/cloudflare-worker-cache-normalize.js](/root/vanblog/vanblog_git/vanblog/docs/cloudflare-worker-cache-normalize.js).
+If the current Cloudflare plan cannot customize the cache key directly, this repo now includes a Worker example at [`worker-cache-normalize.js`](./worker-cache-normalize.js).
 
 That Worker template:
 

@@ -26,7 +26,7 @@ All code must be written in English. No Chinese characters are allowed in code.
 
 ## Repository Overview
 
-This is the independently maintained VanBlog repository, forked from `Mereithhh/vanblog`. It is a `pnpm` monorepo on Node 22 / pnpm 10. The baseline version is tracked in the root `package.json#version` and in `docs/RELEASE.md`. The default deployment is a multi-container Docker Compose stack routed by Caddy, with an optional non-AI all-in-one single-image entrypoint.
+This is the independently maintained VanBlog repository, forked from `Mereithhh/vanblog`. It is a `pnpm` monorepo on Node 22 / pnpm 10. The baseline version is tracked in the root `package.json#version` and in `docs/ops/release.md`. The default deployment is a multi-container Docker Compose stack routed by Caddy, with an optional non-AI all-in-one single-image entrypoint.
 
 Long-term conventions:
 
@@ -86,12 +86,13 @@ This repository is a `pnpm` monorepo for a customized VanBlog deployment with sp
 - `deploy/docker-compose.all-in-one.yml`: optional source-build single-container entrypoint for the non-AI main stack.
 - `deploy/docker-compose.all-in-one.latest.yml`: optional latest-tag single-container quick-start for the non-AI main stack.
 - `deploy/docker-compose.all-in-one.image.yml`: optional locked single-container deployment entrypoint for the non-AI main stack.
-- `docs/RELEASE.md`: canonical release guide for image naming, manual releases, and rollback.
-- `docs/DEPLOY.md`: production deployment guide for pulling published images with `deploy/.env.release.example`.
+- `docs/README.md`: master documentation hub and intent-based routing table (`docs/` root keeps only `README.md` and `CHANGELOG.md`).
+- `docs/architecture/`: system topology (`overview.md`), core flows (`data-and-flows.md`), security boundaries (`security.md`), and offline interactive diagram (`diagram.html`).
+- `docs/ai/`: blog operations via AI (`README.md`), stdio MCP guide (`mcp.md`), and standardized `SKILL.md` workflows (`skills/vanblog-publish-article/SKILL.md`).
+- `docs/knowledge/`: subsystem knowledge base & L1/L2/L3 risk model (`README.md`) covering Admin Pipeline, collaborators, media storage, private documents/mindmap, custom pages, public mask/privacy, backup/migration, comments/AI tagging, and style/ISR/customization.
+- `docs/ops/`: release (`release.md`), production deployment (`deploy.md`), and Cloudflare edge cache rules/worker (`cloudflare/`).
+- `docs/dev/`: local `18080` workflows (`local-dev.md`) and dedicated `8020` mount testing (`test-env-8020.md`).
 - `docs/CHANGELOG.md`: version changelog maintained via `package.json#standard-version`.
-- `docs/cloudflare-cache.md`: Cloudflare edge cache rules (`docs/cloudflare-cache-rules.example.json`) and URL-normalizing worker (`docs/cloudflare-worker-cache-normalize.js`).
-- `docs/host-debug.md`, `docs/quick-debug.md`, `docs/test-env.md`: local host-debug (`18080`) and dedicated `test-env-vanblog` (`8020`) guides.
-- `docs/skills/vanblog-publish-article.md`: HTTP API publishing guide using a long-lived admin token.
 - `deploy/.env.release.example`: server-side environment template for image deployments.
 - `tests/`: deployment and blog-flow integration tests for the compose stack.
 - `mind-map/`: auxiliary mind-map tooling; treat it as a separate subproject unless your change targets it directly.
@@ -190,8 +191,8 @@ Add or update tests for each behavior change; there is no visible repo-wide cove
 
 Treat release and deployment work as documented workflows, not guesswork.
 
-- For image publishing or versioned rollout tasks, read `docs/RELEASE.md` first; it is the canonical guide for image naming, release commands, and rollback expectations.
-- For production deployment tasks, read `docs/DEPLOY.md`; the default locked release path is `deploy/docker-compose.image.yml` plus `deploy/.env.release.example`, while the optional non-AI all-in-one path uses `deploy/docker-compose.all-in-one.image.yml`.
+- For image publishing or versioned rollout tasks, read `docs/ops/release.md` first; it is the canonical guide for image naming, release commands, and rollback expectations.
+- For production deployment tasks, read `docs/ops/deploy.md`; the default locked release path is `deploy/docker-compose.image.yml` plus `deploy/.env.release.example`, while the optional non-AI all-in-one path uses `deploy/docker-compose.all-in-one.image.yml`.
 - Use `pnpm release:images` for local release builds and `pnpm release:images:push` for publishing; the release flow derives the version from the root `package.json` and the image id from `git rev-parse --short=8 HEAD` unless explicitly overridden.
 - Treat `kevinchina/deeplearning` as the long-term retained image repo / backup repo in docs and release examples unless the user explicitly changes it.
 - `pnpm release:images` only publishes the 4 core VanBlog images (`caddy`, `server`, `website`, `admin`).
@@ -200,7 +201,7 @@ Treat release and deployment work as documented workflows, not guesswork.
 - If a pull of `deploy/docker-compose.all-in-one.latest.yml` fails with `manifest unknown`, assume `vanblog-all-in-one-latest` was not synced yet; do not try to fix it with `pnpm release:latest`, which only applies to the split 4-image release flow.
 - When documenting deployment choices, keep `deploy/docker-compose.latest.yml`, `deploy/docker-compose.image.yml`, and the optional non-AI all-in-one files as supported paths.
 - Do not use GitHub Actions to publish Docker Hub images; release workflows are intentionally handled on this machine via local/manual commands.
-- If release artifacts and compose topology appear different, treat `docs/RELEASE.md` plus `scripts/release-images.sh` as the source of truth for publishable images, and treat the `docker-compose.yml` and `deploy/docker-compose.*.yml` files as the source of truth for the currently wired runtime stack.
+- If release artifacts and compose topology appear different, treat `docs/ops/release.md` plus `scripts/release-images.sh` as the source of truth for publishable images, and treat the `docker-compose.yml` and `deploy/docker-compose.*.yml` files as the source of truth for the currently wired runtime stack.
 - For release or deployment changes, prefer validating with `pnpm test:full`; if you only need a narrower config/routing check, at minimum run `pnpm test:blog-flow`, and also run `pnpm test:deploy` for config- or routing-focused changes.
 - The site-wide shared secret is `VANBLOG_SHARED_SECRET`, persisted to `vanblog-shared.secret` in the log dir when left empty. The legacy `WALINE_JWT_TOKEN` env and an existing `waline.jwt` file are still read as fallbacks so upgrades keep their secret; do not drop those fallbacks.
 - Keep production exposure assumptions intact: public entry is through Caddy on `80/443`, `postgres` and `redis` should not gain host ports, and the Caddy admin API `2019` must stay private.
@@ -208,32 +209,13 @@ Treat release and deployment work as documented workflows, not guesswork.
 
 ## Host Debug Workflow
 
-This machine now has two sanctioned `18080` debug workflows documented in `docs/host-debug.md`.
+This machine now has two sanctioned `18080` debug workflows documented in `docs/dev/local-dev.md`.
 
-- There is also a separate machine-local Docker test environment documented in `docs/test-env.md`; when the task refers to the dedicated `test-env-vanblog` stack, read that doc first for its absolute path, startup commands, and `/api/admin/auth/debug-token` setup.
-
-- The dedicated test-env directory is `/root/vanblog/test-env-vanblog` (entry `http://127.0.0.1:8020`; also see `docs/quick-debug.md`). Its `docker-compose.all-in-one.latest.yml` is a machine-local copy with four extra bind mounts: `packages/server/dist` → `/app/server/dist`, the website standalone `.next` → `/app/website/packages/website/.next`, `packages/website/.next/static` → `/app/website/packages/website/.next/static:ro`, and `packages/admin/dist` → `/usr/share/nginx/html/admin:ro`. Never overwrite it with the repo's original compose file, or the mounts are lost.
-- Typical iteration flow for the test env:
-
-  ```bash
-  cd /root/vanblog/github_repo/vanblog
-  pnpm build:server
-  pnpm build:website
-  rm -rf packages/website/.next/standalone/packages/website/.next/static
-  cp -a packages/website/.next/static \
-    packages/website/.next/standalone/packages/website/.next/static
-  pnpm build:admin
-
-  cd /root/vanblog/test-env-vanblog
-  docker compose -f docker-compose.all-in-one.latest.yml restart vanblog
-  ```
-
-- `pnpm build:server` recreates `dist` with a new inode, so always restart the container after server changes. This flow covers ordinary source changes only; new npm dependencies or changes to the Dockerfile, Caddy config, or entrypoint require rebuilding the image.
-- Deploying to the dedicated `test-env-vanblog` stack (`http://127.0.0.1:8020`, path A in `docs/test-env.md`) has two traps that have already broken the front page once:
-  - `next build` does not put `static` into the standalone output. The test-env compose therefore mounts `packages/website/.next/static` read-only on top of it, so `/_next/static/**` no longer depends on a manual copy. The copy (`rm -rf packages/website/.next/standalone/packages/website/.next/static && cp -a packages/website/.next/static packages/website/.next/standalone/packages/website/.next/static`) is only required for a compose copy without that mount; keeping it in the flow is harmless.
-  - The running Next.js process caches the presence of `.next/static` at startup: adding or replacing that directory without restarting the container leaves `/_next/static/**` returning `404` even though the files exist on disk inside the container. Always `docker compose -f docker-compose.all-in-one.latest.yml restart vanblog` after `.next` changes, then verify a referenced asset returns `200`.
-  - Symptom to recognize: the front page returns `200` HTML but renders unstyled/乱码 because every `/_next/static/**` asset is missing. Confirm with `curl --noproxy '*' -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8020/<asset-from-view-source>` before blaming the page itself.
-- Bind-mounted build outputs (`packages/admin/dist`, `packages/server/dist`, the website `.next`) can silently point at a stale inode after a rebuild: `docker exec test-env-vanblog-vanblog-1 ls /usr/share/nginx/html/admin` showing an empty directory means the mount is stale and `/admin` will return `403`. Restarting the container re-binds the mounts.
+- There is also a separate machine-local Docker test environment documented in `docs/dev/test-env-8020.md`; when the task refers to the dedicated `test-env-vanblog` stack, read that doc first for its exact build/restart commands, mount layout, and `/api/admin/auth/debug-token` setup.
+- Hard constraints for `/root/vanblog/test-env-vanblog` (`http://127.0.0.1:8020`):
+  - Never overwrite its `docker-compose.all-in-one.latest.yml` with the repo's original compose file, or the 4 host-artifact bind mounts are lost.
+  - `pnpm build:server` and `pnpm build:admin` recreate output directories with new inodes, and Next.js caches `.next/static` presence at startup; always restart `vanblog` (`docker compose -f docker-compose.all-in-one.latest.yml restart vanblog`) after server/website rebuilds (or if `/admin` returns `403` due to a stale mount), and confirm front-page `/_next/static/**` assets return `200`.
+  - Ordinary source changes only; new npm dependencies or Dockerfile/Caddy/entrypoint changes require rebuilding the all-in-one image.
 
 - Docker image-style acceptance on `18080`:
   - `docker compose -f tests/manual-v1.3.0/docker-compose.yaml -p vanblog-manual-v130 up -d`

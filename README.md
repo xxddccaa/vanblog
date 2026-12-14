@@ -62,18 +62,18 @@ docker compose -f docker-compose.all-in-one.latest.yml up -d
 - **版本锁定发布**：复制 `deploy/.env.release.example` 为 `.env`，修改 `EMAIL`、`VANBLOG_DOCKER_REPO`、`VANBLOG_RELEASE_SUFFIX`、`POSTGRES_PASSWORD`、`REDIS_PASSWORD` 后使用 `deploy/docker-compose.image.yml` 启动。
 - **共享密钥兼容**：`VANBLOG_SHARED_SECRET` 留空时会自动生成并写入 `log/vanblog-shared.secret`；从旧版本升级时仍兼容读取环境变量 `WALINE_JWT_TOKEN` 与旧文件 `log/waline.jwt`。
 
-更多细节、升级备份与环境变量说明见 [`docs/DEPLOY.md`](./docs/DEPLOY.md)。
+更多细节、升级备份与环境变量说明见 [`docs/ops/deploy.md`](./docs/ops/deploy.md)。
 
 ---
 
-## 安全默认值与 AI MCP 集成
+## 安全默认值与 AI 管控集成
 
-- **安全收口（详见 [`docs/SECURITY.md`](./docs/SECURITY.md)）**：
+- **安全收口（详见 [`docs/architecture/security.md`](./docs/architecture/security.md)）**：
   - `/api/public/article`、`/api/public/article/:id`、`/api/public/meta`、`/api/public/archive/*` 等原始数据接口**默认仅限 Next.js 内部 SSR（携带 `x-vanblog-internal-token`）与已登录管理员访问**，外部匿名请求直接返回 `404`，同时 Caddy 会剥离外部伪造的内部请求头并对凭证日志脱敏；浏览器正常阅读所需的评论、搜索、互动统计与解锁接口仍保持可用。
   - `/feed.json`、`/feed.xml`、`/atom.xml` 与 `/rss/*` 默认在 Caddy 与 Server 双层返回 `404`；`/sitemap.xml` 默认保留。
   - 后台颁发的 API Token 支持按作用域最小授权（默认包含 `content:read`、`content:write`、`media:upload`、`comment:moderate`，默认不授予 `admin:full`），且仅存 SHA-256 哈希。
-- **零依赖 AI MCP Server（详见 [`docs/AI-MCP.md`](./docs/AI-MCP.md)）**：
-  - 仓库提供独立的 `packages/mcp`（`vanblog-mcp`），通过 Node.js 22 原生 stdio JSON-RPC 2.0 暴露 18 个安全内容与评论工具（支持文章/草稿/动态/图床上传/评论审核与回复），配合分级 API Token 使用，不注册任何备份清库或系统配置高危工具。
+- **零依赖 AI MCP Server 与 Skills（详见 [`docs/ai/README.md`](./docs/ai/README.md) 与 [`docs/ai/mcp.md`](./docs/ai/mcp.md)）**：
+  - 仓库提供独立的 `packages/mcp`（`vanblog-mcp`），通过 Node.js 22 原生 stdio JSON-RPC 2.0 暴露安全的内容与评论管理工具（完整清单见 [`docs/ai/mcp.md`](./docs/ai/mcp.md)），配合分级 API Token 使用，不注册任何备份清库或系统配置高危工具。
 
 ---
 
@@ -113,15 +113,23 @@ pnpm test:full
 
 ## 文档索引
 
+完整导航与按任务路由表见 [`docs/README.md`](./docs/README.md)（`docs/` 根目录仅保留 `README.md` 与 `CHANGELOG.md`，其余文档按受众分层收拢）。
+
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/DEPLOY.md`](./docs/DEPLOY.md) | 生产部署指南：拆分多镜像 / all-in-one / HTTPS / 环境变量与备份迁移 |
-| [`docs/SECURITY.md`](./docs/SECURITY.md) | 安全架构说明：公开接口内网化、RSS 默认关闭、分级 API Token 与日志脱敏 |
-| [`docs/AI-MCP.md`](./docs/AI-MCP.md) | 内置 stdio MCP Server 接入指南、配置示例与 18 个工具清单 |
-| [`docs/skills/vanblog-publish-article.md`](./docs/skills/vanblog-publish-article.md) | 使用 HTTP API 与分级 Token 自动化发布文章的协议说明 |
-| [`docs/RELEASE.md`](./docs/RELEASE.md) | 镜像构建、多/单镜像发版流程与回滚手册 |
-| [`docs/cloudflare-cache.md`](./docs/cloudflare-cache.md) | Cloudflare 边缘缓存规则与 URL 规范化 Worker 说明 |
-| [`docs/host-debug.md`](./docs/host-debug.md) | 本地开发调试总览（无容器 `native:dev` / 混合 `host:dev` / Docker 调试） |
-| [`docs/quick-debug.md`](./docs/quick-debug.md) | 宿主机编译产物挂载（8020）快速验证速查 |
-| [`docs/test-env.md`](./docs/test-env.md) | 独立 all-in-one 挂载测试环境（8020）完整搭建与排查说明 |
+| [`docs/README.md`](./docs/README.md) | 文档总导航与「按意图查文档」路由表 |
+| [`docs/architecture/overview.md`](./docs/architecture/overview.md) | 系统架构总览：6 服务拓扑、Caddy 路由表与 Monorepo 包职责 |
+| [`docs/architecture/data-and-flows.md`](./docs/architecture/data-and-flows.md) | 核心数据流：内容发布/ISR 刷新、SSR 内网隔离、私密站与 AI 鉴权链 |
+| [`docs/architecture/security.md`](./docs/architecture/security.md) | 安全架构说明：公开接口内网化、RSS 默认关闭、分级 API Token 与日志脱敏 |
+| [`docs/architecture/diagram.html`](./docs/architecture/diagram.html) | 离线交互式 HTML 架构图（支持 4 个视图切换与节点详情查看） |
+| [`docs/ai/README.md`](./docs/ai/README.md) | AI 管控博客总览：MCP 与 HTTP Skill 选择、Token 最小授权建议 |
+| [`docs/ai/mcp.md`](./docs/ai/mcp.md) | 内置 stdio MCP Server 接入指南、配置示例与安全工具清单 |
+| [`docs/ai/skills/vanblog-publish-article/SKILL.md`](./docs/ai/skills/vanblog-publish-article/SKILL.md) | 标准化文章发布 HTTP API Skill（含 YAML frontmatter） |
+| [`docs/knowledge/README.md`](./docs/knowledge/README.md) | 后台子系统知识库（协作者、图床、私密文档、自定义页、脱敏遮罩、备份、评论、风格、流水线与混合搜索共 10 篇） |
+| [`docs/knowledge/pipeline.md`](./docs/knowledge/pipeline.md) | 后台流水线（Pipeline）事件机制、沙箱限制与下阶段 AI 接入方案 |
+| [`docs/ops/deploy.md`](./docs/ops/deploy.md) | 生产部署指南：拆分多镜像 / all-in-one / HTTPS / 环境变量与备份迁移 |
+| [`docs/ops/release.md`](./docs/ops/release.md) | 镜像构建、多/单镜像发版流程与回滚手册 |
+| [`docs/ops/cloudflare/README.md`](./docs/ops/cloudflare/README.md) | Cloudflare 边缘缓存规则与 URL 规范化 Worker 说明 |
+| [`docs/dev/local-dev.md`](./docs/dev/local-dev.md) | 本地开发调试总览（无容器 `native:dev` / 混合 `host:dev` / Docker 调试） |
+| [`docs/dev/test-env-8020.md`](./docs/dev/test-env-8020.md) | 独立 all-in-one 挂载测试环境（8020）速查、原理与 `debug-token` |
 | [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) | 版本变更记录 |

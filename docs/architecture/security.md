@@ -66,16 +66,20 @@
 | 作用域 | 允许能力 | 默认勾选 |
 | --- | --- | --- |
 | `content:read` | 读取文章、草稿、动态、私密文档、分类、标签与基础站点元数据 | ✅ |
-| `content:write` | 新建/修改/删除文章、草稿、动态与私密文档，及发布草稿 | ✅ |
+| `content:write` | 新建/修改/删除文章、草稿、动态与私密文档，发布草稿，以及无副作用发前脱敏预检（`POST /api/admin/setting/public-mask/preview`） | ✅ |
 | `media:upload` | 上传图片与查看媒体列表 | ✅ |
 | `comment:moderate` | 查看评论列表与统计、审核/批量处理/置顶/编辑/回复评论 | ✅ |
 | `meta:write` | 管理分类、标签、站点信息、导航菜单、友链、打赏与社交配置 | ❌ |
-| `admin:full` | 全部后台接口（含备份导入、清库、改密、Token、系统设置与流水线） | ❌ |
+| `pipeline:read` | 读取流水线列表、系统事件定义、脚本源码与 `runPipeline` 执行日志 | ❌ |
+| `pipeline:draft` | 创建或更新禁用态（`enabled: false`）流水线草稿，禁止直接设为 `enabled: true` | ❌ |
+| `nav:write` | 管理 `/nav` 导航工具箱分类与工具条目 | ❌ |
+| `admin:full` | 全部后台接口（含备份导入、清库、改密、Token、系统设置与启用/触发流水线） | ❌ |
 
 安全约束：
 
-- 默认创建的 API Token **无法**访问 `/api/admin/backup*`、`/api/admin/auto-backup*`、`/api/admin/token`（列表与创建/删除）、`/api/admin/auth*`、`/api/admin/collaborator*`、`/api/admin/setting*`、`/api/admin/caddy*`、`/api/admin/pipeline*`、`/api/admin/log*` 等高危管理接口。
+- 默认创建的 API Token **无法**访问 `/api/admin/backup*`、`/api/admin/auto-backup*`、`/api/admin/token`（列表与创建/删除）、`/api/admin/auth*`、`/api/admin/collaborator*`、`/api/admin/setting*`（仅 `POST /api/admin/setting/public-mask/preview` 对 `content:write` 脱敏放行）、`/api/admin/caddy*`、`/api/admin/pipeline` 启用/删除/触发接口、`/api/admin/log*`（仅 `event=runPipeline` 对 `pipeline:read` 放行）等高危管理接口。
 - 任意有效的 API Token 始终可访问自检端点 `GET /api/admin/token/verify` 查看当前授予的作用域。
+- 所有写操作 API Token 请求都会写入 `apiToken` 审计日志（可在 `/admin` → 日志管理 → Token 审计 查看）并节流更新该 Token 的最近使用时间 `lastUsedAt`。
 - 旧版未记录 `scopes` 字段的历史 Token 在未作废前按 `admin:full` 兼容处理；建议为自动化工具重建最小权限 Token 并作废旧 Token。
 
 ---

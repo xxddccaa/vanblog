@@ -1,0 +1,853 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VanBlog 系统架构交互图</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --surface-alt: #f0f2f5;
+      --border: #d9dee7;
+      --text: #161b22;
+      --muted: #59636e;
+      --accent: #0969da;
+      --accent-soft: #ddf4ff;
+      --green: #1a7f37;
+      --green-soft: #dafbe1;
+      --amber: #9a6700;
+      --amber-soft: #fff8c5;
+      --red: #cf222e;
+      --red-soft: #ffebe9;
+      --purple: #8250df;
+      --purple-soft: #fbefff;
+      --shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-alt: #1f242d;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --accent-soft: #13233a;
+      --green: #3fb950;
+      --green-soft: #132a1d;
+      --amber: #d29922;
+      --amber-soft: #2e2410;
+      --red: #f85149;
+      --red-soft: #36181a;
+      --purple: #bc8cff;
+      --purple-soft: #261b3a;
+      --shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 22px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .title-group p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 500;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+    }
+
+    button.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    [data-theme="dark"] button.active {
+      color: #0d1117;
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      gap: 16px;
+      padding: 16px 22px 24px;
+      max-width: 1520px;
+      margin: 0 auto;
+    }
+
+    @media (max-width: 1080px) {
+      .layout {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .canvas-card,
+    .inspector-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: var(--shadow);
+    }
+
+    .canvas-card {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .canvas-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .canvas-header h2 {
+      margin: 0;
+      font-size: 16px;
+    }
+
+    .canvas-header .subtitle {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+    }
+
+    svg {
+      width: 100%;
+      min-width: 760px;
+      height: auto;
+      display: block;
+    }
+
+    .node-group {
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+
+    .node-group rect.box {
+      stroke-width: 1.5;
+      transition: stroke-width 0.15s ease, filter 0.15s ease;
+    }
+
+    .node-group:hover rect.box {
+      stroke-width: 2.4;
+      filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.12));
+    }
+
+    .node-group.selected rect.box {
+      stroke-width: 2.8;
+    }
+
+    .node-title {
+      font-size: 13px;
+      font-weight: 600;
+      fill: var(--text);
+    }
+
+    .node-sub {
+      font-size: 11px;
+      fill: var(--muted);
+    }
+
+    .node-tag {
+      font-size: 10px;
+      font-weight: 600;
+      font-family: var(--mono);
+    }
+
+    .edge-label {
+      font-size: 11px;
+      fill: var(--muted);
+      font-family: var(--mono);
+    }
+
+    .zone-label {
+      font-size: 11px;
+      font-weight: 600;
+      fill: var(--muted);
+      letter-spacing: 0.03em;
+    }
+
+    .inspector-card {
+      padding: 16px;
+      align-self: start;
+      position: sticky;
+      top: 78px;
+    }
+
+    .inspector-card h3 {
+      margin: 0 0 6px;
+      font-size: 16px;
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .pill-public { background: var(--accent-soft); color: var(--accent); }
+    .pill-internal { background: var(--green-soft); color: var(--green); }
+    .pill-ai { background: var(--amber-soft); color: var(--amber); }
+    .pill-blocked { background: var(--red-soft); color: var(--red); }
+    .pill-planned { background: var(--purple-soft); color: var(--purple); }
+
+    .detail-list {
+      margin: 12px 0 0;
+      padding: 0;
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .detail-item {
+      border-top: 1px solid var(--border);
+      padding-top: 9px;
+    }
+
+    .detail-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      margin-bottom: 3px;
+    }
+
+    .detail-value {
+      font-size: 13px;
+      word-break: break-word;
+    }
+
+    .mono {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--surface-alt);
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+
+    .hint-box {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--surface-alt);
+      border: 1px dashed var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-group">
+      <h1>VanBlog 系统架构交互图</h1>
+      <p>离线单文件交互视图 · 点击任意节点查看端口、源码目录、安全边界与对应文档</p>
+    </div>
+    <div class="controls">
+      <div class="tab-bar" role="tablist" aria-label="架构视图切换">
+        <button type="button" class="tab-btn active" data-view="topology">1. 服务拓扑与网络边界</button>
+        <button type="button" class="tab-btn" data-view="ai-control">2. AI 管控与权限矩阵</button>
+        <button type="button" class="tab-btn" data-view="data-flow">3. 发布与渲染数据流</button>
+        <button type="button" class="tab-btn" data-view="knowledge">4. 后台子系统与知识规划</button>
+      </div>
+      <button type="button" id="theme-toggle" aria-label="切换明暗主题">切换暗色</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="canvas-card">
+      <div class="canvas-header">
+        <div>
+          <h2 id="view-title">1. 服务拓扑与网络边界</h2>
+          <div id="view-subtitle" class="subtitle">仅 Caddy 80/443 对公网开放；数据库、Redis 与 Caddy Admin 2019 严禁绑定 0.0.0.0</div>
+        </div>
+        <div class="legend">
+          <span class="badge"><span class="dot" style="background: var(--accent)"></span>公网入口 / 边缘</span>
+          <span class="badge"><span class="dot" style="background: var(--green)"></span>内网受控服务</span>
+          <span class="badge"><span class="dot" style="background: var(--amber)"></span>AI 管控平面</span>
+          <span class="badge"><span class="dot" style="background: var(--red)"></span>高危拦截 / 404/403</span>
+          <span class="badge"><span class="dot" style="background: var(--purple)"></span>知识库规划位</span>
+        </div>
+      </div>
+      <div class="svg-wrap" id="diagram-stage"></div>
+    </section>
+
+    <aside class="inspector-card" aria-live="polite">
+      <div id="inspector-content"></div>
+      <div class="hint-box">
+        提示：本文件完全离线运行，不依赖外部 CDN。对应文本与 Mermaid 说明位于
+        <span class="mono">docs/architecture/overview.md</span> 与
+        <span class="mono">docs/architecture/data-and-flows.md</span>。
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var NODES = {
+        cloudflare: {
+          title: 'Cloudflare 边缘缓存（可选）',
+          tier: 'public',
+          tierLabel: '公网边缘层',
+          ports: 'HTTPS 443 -> 回源 Caddy',
+          source: 'docs/ops/cloudflare/README.md',
+          doc: 'docs/ops/cloudflare/cache-rules.example.json',
+          summary: '缓存匿名公开 HTML、公共片段 API 与静态产物；通过 x-vanblog-theme 区分明暗主题而不按完整 Cookie 裂变缓存；写操作后由 Server 按 Cache-Tag 主动 Purge。',
+          boundary: '私密站与已登录态强制 no-store；/admin/* 与写接口不缓存。'
+        },
+        caddy: {
+          title: 'Caddy 统一网关 (caddy)',
+          tier: 'public',
+          tierLabel: '唯一公网入口',
+          ports: '80 / 443 (公开) · 2019 (仅内网)',
+          source: 'docker/caddy/Caddyfile',
+          doc: 'docs/architecture/overview.md',
+          summary: '负责全站入口分发、TLS、安全响应头与访问日志脱敏；在 /api/* 转发前强制删除外部伪造的 X-Vanblog-Internal-Token 和 X-Vanblog-Isr-Token。',
+          boundary: '直接拦截 /swagger*、/feed.*、/atom.xml、/rss/* 返回 404；2019 管理端口禁止暴露到 0.0.0.0。'
+        },
+        website: {
+          title: 'Next.js 前台站点 (website)',
+          tier: 'internal',
+          tierLabel: '内网应用服务',
+          ports: '3001 (SSR 页面) · 3011 (内部控制)',
+          source: 'packages/website/',
+          doc: 'docs/architecture/data-and-flows.md',
+          summary: 'App Router 前台阅读站点；utils/loadConfig.ts 在 SSR 取数时自动附带 x-vanblog-internal-token；proxy.ts 注入 CSP nonce、处理私密站重定向与主题缓存归一化。',
+          boundary: '3011 控制端口仅供 server 容器调用；私密站页面响应强制 private, no-store。'
+        },
+        admin: {
+          title: 'Umi 管理后台 (admin)',
+          tier: 'internal',
+          tierLabel: '内网静态产物',
+          ports: '3002 (子路径 /admin/)',
+          source: 'packages/admin/',
+          doc: 'docs/architecture/overview.md',
+          summary: 'Umi + Ant Design Pro 构建的纯静态管理后台，经 Caddy /admin -> 308 -> /admin/ 分发，涵盖文章写作、评论审核、图床、风格工作台、流水线与 Token 管理。',
+          boundary: '必须保证全部静态资产在 /admin/ 子路径下可加载；后台风格预览通过同源 /preview/theme iframe 隔离。'
+        },
+        server: {
+          title: 'NestJS 核心服务 (server)',
+          tier: 'internal',
+          tierLabel: '内网核心 API',
+          ports: '3000 (经 Caddy /api/* 暴露)',
+          source: 'packages/server/',
+          doc: 'docs/architecture/security.md',
+          summary: '承担全部业务逻辑：文章/草稿/动态/图床、原生评论、搜索索引、Sitemap、ISR 刷新调度、Cloudflare Purge、Public API Guard 与 Scoped Token AccessGuard。',
+          boundary: '未开启匿名模式时，/api/public/article* 与 /api/public/meta 等原始导出接口对无内部密钥外部请求返回 404。'
+        },
+        postgres: {
+          title: 'PostgreSQL 主库 (postgres)',
+          tier: 'internal',
+          tierLabel: '严格内网数据层',
+          ports: '5432 (仅 Compose 内网)',
+          source: 'packages/server/src/storage/',
+          doc: 'docs/architecture/overview.md',
+          summary: '主业务关系型存储，持久化文章、历史版本、草稿、评论、站点元数据、API Token SHA-256 摘要与流水线脚本。',
+          boundary: '严禁在任何 docker-compose 文件中映射 5432 到宿主机。'
+        },
+        redis: {
+          title: 'Redis 缓存 (redis)',
+          tier: 'internal',
+          tierLabel: '严格内网缓存层',
+          ports: '6379 (仅 Compose 内网)',
+          source: 'packages/server/src/provider/',
+          doc: 'docs/architecture/overview.md',
+          summary: '缓存公共数据与运行态状态，配合 PublicDataCacheProvider 在内容变更时失效。',
+          boundary: '严禁映射 6379 到宿主机。'
+        },
+        blockedRoutes: {
+          title: '默认封禁面 (404 / 403)',
+          tier: 'blocked',
+          tierLabel: '安全收口面',
+          ports: 'Caddy + Server 双层拦截',
+          source: 'packages/server/src/provider/public-api-guard/',
+          doc: 'docs/architecture/security.md',
+          summary: '公网 /swagger*、/feed.*、/atom.xml、/rss/* 在网关与服务双层默认返回 404；匿名抓取原始 /api/public/article、/meta、/archive/* 默认返回 404。',
+          boundary: '需要调试 Swagger 时仅能在容器内或本机直连 server:3000/swagger。'
+        },
+        mcpClient: {
+          title: 'MCP Server (packages/mcp)',
+          tier: 'ai',
+          tierLabel: 'AI 管控首选入口',
+          ports: 'stdio JSON-RPC 2.0 -> HTTPS /api/admin/*',
+          source: 'packages/mcp/src/tools.mjs',
+          doc: 'docs/ai/mcp.md',
+          summary: 'Node.js 22 零依赖 stdio MCP Server，暴露 22 个内容与评论安全工具（verify_token、文章/修订、草稿/定时、动态、上传图片、分类标签、评论审核/回复）。',
+          boundary: '工具层刻意不注册备份、清库、用户改密、Token 管理、系统设置与流水线执行工具。'
+        },
+        skillsHub: {
+          title: 'HTTP Skills (docs/ai/skills/)',
+          tier: 'ai',
+          tierLabel: 'AI 脚本与协议工作流',
+          ports: 'curl / HTTP API (token: 请求头)',
+          source: 'docs/ai/skills/vanblog-publish-article/SKILL.md',
+          doc: 'docs/ai/README.md',
+          summary: '以标准 SKILL.md（含 YAML frontmatter）组织的可发现工作流，适用于无 MCP 的脚本/终端 Agent 或需要组合多步策略的运营场景。',
+          boundary: '禁止使用 Authorization: Bearer，必须使用全小写 token: 请求头；严禁将 VANBLOG_TOKEN 写入仓库。'
+        },
+        accessGuard: {
+          title: 'AccessGuard + 分级 Token',
+          tier: 'internal',
+          tierLabel: '后端作用域鉴权层',
+          ports: 'packages/server/.../tokenScopes.ts',
+          source: 'packages/server/src/types/access/tokenScopes.ts',
+          doc: 'docs/architecture/security.md',
+          summary: '后台颁发的 API Token 仅存 sha256:<digest>，默认 90 天过期；AccessGuard 按请求方法与归一化路径校验作用域。',
+          boundary: '默认仅勾选 content:read、content:write、media:upload、comment:moderate；meta:write 与 admin:full 需手动显式授予。'
+        },
+        safeScopes: {
+          title: '默认内容与评论能力面',
+          tier: 'ai',
+          tierLabel: 'L1 AI 默认可操作面',
+          ports: 'content:read/write · media:upload · comment:moderate',
+          source: 'packages/server/src/types/access/tokenScopes.ts',
+          doc: 'docs/ai/mcp.md',
+          summary: '支持文章增删改与版本回滚、草稿定时发布、短动态、图片上传以及评论查询/审核/置顶/回复。',
+          boundary: '全部写入均触发服务端校验与 ISR / 搜索索引联动。'
+        },
+        highRiskApi: {
+          title: '高危管理面（需 admin:full）',
+          tier: 'blocked',
+          tierLabel: '默认 403 拒绝',
+          ports: '/backup* · /token* · /auth* · /setting* · /caddy* · /pipeline*',
+          source: 'packages/server/src/types/access/tokenScopes.ts',
+          doc: 'docs/architecture/security.md',
+          summary: '包含全站导入导出、Token 创建吊销、账号改密、系统设置、Caddy 配置与流水线代码管理等高危路径。',
+          boundary: '常规 AI Token 调用即返回 403；若后续要让 AI 辅助其中部分能力，需在 docs/knowledge/ 中定义受控边界。'
+        },
+        pipelineHook: {
+          title: 'Pipeline 钩子与沙箱',
+          tier: 'planned',
+          tierLabel: 'L3 重点规划子系统',
+          ports: 'fork 子进程 · 30s 超时 · 禁网禁用危险模块',
+          source: 'packages/server/src/provider/pipeline/',
+          doc: 'docs/knowledge/pipeline.md',
+          summary: '支持 12 个系统事件（含 beforeUpdateArticle / beforeUpdateDraft 可改写数据，以及 10 个只读旁路事件）；通过 sandbox-preload.cjs 封禁 http/net/child_process/fetch。',
+          boundary: '生产默认关闭执行（需 VAN_BLOG_PIPELINE_EXECUTION_ENABLED=true）；接口目前受 admin:full 保护。'
+        },
+        isrSync: {
+          title: 'ISR + 搜索索引 + Sitemap + Purge',
+          tier: 'internal',
+          tierLabel: '全站更新联动层',
+          ports: 'website:3001/api/revalidate · Cloudflare API',
+          source: 'packages/server/src/provider/isr/isr.provider.ts',
+          doc: 'docs/architecture/data-and-flows.md',
+          summary: '文章或配置变更后清空公共数据缓存、重生成 search-index.json 与 sitemap.xml、触发 Next.js 按需 ISR，并向 Cloudflare 发送 tag/URL purge。',
+          boundary: 'ISR 调用携带 x-vanblog-isr-token；URL purge 依赖后台站点设置中正确配置 baseUrl。'
+        },
+        knowledgeL1: {
+          title: 'L1：MCP 直接操作域',
+          tier: 'ai',
+          tierLabel: '已落地 · 低风险',
+          ports: '文章 · 草稿 · 动态 · 图床 · 评论',
+          source: 'packages/mcp/src/tools.mjs',
+          doc: 'docs/knowledge/README.md',
+          summary: '日常创作与社区审核工作流已全部由 MCP 22 个工具与默认 4 项作用域覆盖，AI 可直接闭环执行。',
+          boundary: '通过 MCP 工具白名单与 Scoped Token 双重收口。'
+        },
+        knowledgeL2: {
+          title: 'L2：Skill + 知识文档操作域',
+          tier: 'planned',
+          tierLabel: '已建知识库 · 低破坏配置',
+          ports: '私密文档 · 导航 · 分类标签 · 风格工作台 · 内置打标',
+          source: 'docs/knowledge/documents-and-mindmap.md',
+          doc: 'docs/knowledge/style-and-customization.md',
+          summary: '已落地文档：documents-and-mindmap.md、style-and-customization.md、comments-and-ai-tagging.md、media-and-storage.md；明确了各模块接口与 meta:write / content:* 可用边界。',
+          boundary: '部分扩展接口当前仍需 meta:write 或后续新增细粒度 scope；更改风格或 ISR 前先读对应文档避坑。'
+        },
+        knowledgeL3: {
+          title: 'L3：高危与偏门子系统（人机协同）',
+          tier: 'blocked',
+          tierLabel: '已建知识库 · 需审批或沙箱',
+          ports: 'Pipeline · 协作者 · 自定义页 · 脱敏遮罩 · 备份迁移',
+          source: 'docs/knowledge/README.md',
+          doc: 'docs/knowledge/pipeline.md',
+          summary: '已落地 5 篇高危模块知识库：pipeline.md、collaborator.md、custom-pages.md、public-mask-and-privacy.md、backup-and-migration.md，全面记录坑点与 AI 安全边界。',
+          boundary: '禁止未经审批授予长期 admin:full；由 AI 诊断或生成草案，人工审阅后在 /admin 执行。'
+        }
+      };
+
+      var VIEWS = {
+        topology: {
+          title: '1. 服务拓扑与网络边界',
+          subtitle: '仅 Caddy 80/443 对公网开放；数据库、Redis 与 Caddy Admin 2019 严禁绑定 0.0.0.0',
+          defaultNode: 'caddy',
+          nodes: [
+            { id: 'cloudflare', x: 30, y: 120, w: 170, h: 78, tier: 'public', label: 'Cloudflare CDN', sub: '缓存规则 + Worker 归一化', tag: 'EDGE (可选)' },
+            { id: 'caddy', x: 250, y: 120, w: 185, h: 90, tier: 'public', label: 'caddy', sub: '唯一对外入口 · 头清洗 · 脱敏', tag: ':80 / :443' },
+            { id: 'blockedRoutes', x: 250, y: 270, w: 185, h: 76, tier: 'blocked', label: '默认封禁面 (404)', sub: '/swagger* · /feed.* · /rss/*', tag: 'PUBLIC BLOCK' },
+            { id: 'website', x: 505, y: 40, w: 205, h: 82, tier: 'internal', label: 'website (Next.js)', sub: '前台 SSR/ISR · 私密站门禁', tag: ':3001 / :3011' },
+            { id: 'admin', x: 505, y: 145, w: 205, h: 76, tier: 'internal', label: 'admin (Umi 静态)', sub: '子路径 /admin/ 管理后台', tag: ':3002' },
+            { id: 'server', x: 505, y: 245, w: 205, h: 92, tier: 'internal', label: 'server (NestJS API)', sub: '鉴权 · 评论 · 图床 · 流水线', tag: ':3000' },
+            { id: 'postgres', x: 785, y: 215, w: 165, h: 66, tier: 'internal', label: 'postgres', sub: '主业务数据库', tag: ':5432 内网' },
+            { id: 'redis', x: 785, y: 300, w: 165, h: 66, tier: 'internal', label: 'redis', sub: '缓存与运行态', tag: ':6379 内网' }
+          ],
+          zones: [
+            { x: 482, y: 18, w: 492, h: 365, label: 'Docker 内网拓扑（postgres / redis / 2019 不得映射 0.0.0.0）' }
+          ],
+          edges: [
+            { from: 'cloudflare', to: 'caddy', label: 'HTTPS 回源' },
+            { from: 'caddy', to: 'website', label: '页面 /*' },
+            { from: 'caddy', to: 'admin', label: '/admin*' },
+            { from: 'caddy', to: 'server', label: '/api/* /static/*' },
+            { from: 'caddy', to: 'blockedRoutes', label: '拦截 404', dashed: true },
+            { from: 'website', to: 'server', label: 'x-vanblog-internal-token', vertical: true },
+            { from: 'server', to: 'postgres', label: 'SQL' },
+            { from: 'server', to: 'redis', label: 'Cache' }
+          ]
+        },
+        'ai-control': {
+          title: '2. AI 管控平面与权限矩阵',
+          subtitle: '通过「MCP 工具裁剪 + 后端 AccessGuard 作用域白名单」实现最小权限闭环',
+          defaultNode: 'mcpClient',
+          nodes: [
+            { id: 'mcpClient', x: 35, y: 70, w: 215, h: 92, tier: 'ai', label: 'MCP Server (packages/mcp)', sub: 'Node 22 stdio · 22 个安全工具', tag: '首选接入' },
+            { id: 'skillsHub', x: 35, y: 210, w: 215, h: 92, tier: 'ai', label: 'HTTP Skills (docs/ai/skills/)', sub: '标准 SKILL.md · token: 请求头', tag: '脚本 / 扩展流' },
+            { id: 'accessGuard', x: 345, y: 135, w: 235, h: 102, tier: 'internal', label: 'Server AccessGuard', sub: 'SHA-256 哈希比对 + Scope 矩阵', tag: 'tokenScopes.ts' },
+            { id: 'safeScopes', x: 665, y: 55, w: 280, h: 96, tier: 'ai', label: '默认允许：内容与评论面', sub: 'content:read/write · media:upload · comment:moderate', tag: '默认 4 项勾选' },
+            { id: 'knowledgeL2', x: 665, y: 170, w: 280, h: 82, tier: 'planned', label: '显式授权：meta:write', sub: '分类 / 标签 / 导航 / 友链 / 站点信息', tag: '按需勾选' },
+            { id: 'highRiskApi', x: 665, y: 272, w: 280, h: 96, tier: 'blocked', label: '默认拒绝 403：高危管理面', sub: '/backup* /token* /auth* /setting* /pipeline*', tag: '需 admin:full' }
+          ],
+          zones: [
+            { x: 20, y: 28, w: 245, h: 315, label: 'AI 客户端入口' },
+            { x: 642, y: 28, w: 325, h: 355, label: 'Server 能力面分级' }
+          ],
+          edges: [
+            { from: 'mcpClient', to: 'accessGuard', label: 'token: <TOKEN>' },
+            { from: 'skillsHub', to: 'accessGuard', label: 'token: <TOKEN>' },
+            { from: 'accessGuard', to: 'safeScopes', label: '200 放行' },
+            { from: 'accessGuard', to: 'knowledgeL2', label: '含 meta:write 放行' },
+            { from: 'accessGuard', to: 'highRiskApi', label: '默认 403 拒绝', dashed: true }
+          ]
+        },
+        'data-flow': {
+          title: '3. 内容发布与渲染数据流',
+          subtitle: '从内容写入到 Pipeline 钩子、PostgreSQL 落库、ISR 刷新与 Cloudflare Purge 的全链路',
+          defaultNode: 'isrSync',
+          nodes: [
+            { id: 'mcpClient', x: 30, y: 55, w: 195, h: 80, tier: 'ai', label: 'Admin / MCP / Skill', sub: 'POST /api/admin/article 等', tag: '内容入口' },
+            { id: 'server', x: 295, y: 55, w: 215, h: 86, tier: 'internal', label: 'Server Article/Draft API', sub: 'AccessGuard + DTO 校验', tag: '写路径' },
+            { id: 'pipelineHook', x: 295, y: 210, w: 215, h: 88, tier: 'planned', label: 'Pipeline 事件沙箱', sub: 'beforeUpdate* (改写) / after* (旁路)', tag: 'fork 隔离' },
+            { id: 'postgres', x: 590, y: 55, w: 175, h: 78, tier: 'internal', label: 'PostgreSQL + 修订历史', sub: '文章 / 草稿 / 快照落盘', tag: '持久化' },
+            { id: 'isrSync', x: 590, y: 205, w: 200, h: 92, tier: 'internal', label: 'ISR + 产物 + Purge', sub: 'search-index · sitemap · revalidate', tag: '全站刷新' },
+            { id: 'website', x: 825, y: 55, w: 140, h: 84, tier: 'internal', label: 'Website SSR', sub: '携带内部密钥读源', tag: ':3001' },
+            { id: 'cloudflare', x: 825, y: 210, w: 140, h: 82, tier: 'public', label: 'Cloudflare', sub: '按 Tag 失效边缘缓存', tag: 'CDN' }
+          ],
+          zones: [
+            { x: 18, y: 22, w: 960, h: 320, label: '内容写入 → 钩子执行 → 数据落库 → 缓存失效与重渲染' }
+          ],
+          edges: [
+            { from: 'mcpClient', to: 'server', label: 'token:' },
+            { from: 'server', to: 'pipelineHook', label: '触发事件', vertical: true },
+            { from: 'server', to: 'postgres', label: '保存' },
+            { from: 'postgres', to: 'isrSync', label: '变更通知', vertical: true },
+            { from: 'isrSync', to: 'website', label: 'x-vanblog-isr-token' },
+            { from: 'isrSync', to: 'cloudflare', label: 'Cache-Tag Purge' }
+          ]
+        },
+        knowledge: {
+          title: '4. 后台子系统与知识库规划',
+          subtitle: '已覆盖全后台 9 篇核心与偏门子系统手册（docs/knowledge/），按风险拆分为 L1 / L2 / L3 三层操作面',
+          defaultNode: 'knowledgeL3',
+          nodes: [
+            { id: 'knowledgeL1', x: 35, y: 65, w: 270, h: 120, tier: 'ai', label: 'L1：MCP 直接操作域（已就绪）', sub: '文章/修订 · 草稿/定时 · 动态 · 图床 · 评论', tag: 'packages/mcp + 默认 4 Scope' },
+            { id: 'knowledgeL2', x: 355, y: 65, w: 280, h: 120, tier: 'planned', label: 'L2：Skill + 知识文档域（已建 4 篇）', sub: '私密文档/导图 · 图床 · 评论/打标 · 风格/扩展', tag: 'docs/knowledge/README.md' },
+            { id: 'knowledgeL3', x: 685, y: 65, w: 270, h: 120, tier: 'blocked', label: 'L3：高危与偏门子系统（已建 5 篇）', sub: 'Pipeline · 协作者 · 自定义页 · 脱敏 · 备份', tag: '仅 AI 诊断/草案 · 人工执行' },
+            { id: 'pipelineHook', x: 355, y: 240, w: 600, h: 108, tier: 'planned', label: '下阶段重点：Pipeline 流水线与 AI 协同设计', sub: '12 个系统事件 + sandbox-preload.cjs 沙箱 · 3 种候选方案（生成待审 / 独立 scope / 触发白名单）', tag: '见 docs/knowledge/pipeline.md' }
+          ],
+          zones: [
+            { x: 20, y: 26, w: 950, h: 185, label: 'AI 管控后台的三层分级模型（docs/knowledge/README.md）' }
+          ],
+          edges: [
+            { from: 'knowledgeL1', to: 'knowledgeL2', label: '低风险扩展' },
+            { from: 'knowledgeL2', to: 'knowledgeL3', label: '边界隔离' },
+            { from: 'knowledgeL3', to: 'pipelineHook', label: '细化设计', vertical: true }
+          ]
+        }
+      };
+
+      var TIER_COLORS = {
+        public: { fill: 'var(--accent-soft)', stroke: 'var(--accent)', text: 'var(--accent)' },
+        internal: { fill: 'var(--green-soft)', stroke: 'var(--green)', text: 'var(--green)' },
+        ai: { fill: 'var(--amber-soft)', stroke: 'var(--amber)', text: 'var(--amber)' },
+        blocked: { fill: 'var(--red-soft)', stroke: 'var(--red)', text: 'var(--red)' },
+        planned: { fill: 'var(--purple-soft)', stroke: 'var(--purple)', text: 'var(--purple)' }
+      };
+
+      var PILL_CLASS = {
+        public: 'pill-public',
+        internal: 'pill-internal',
+        ai: 'pill-ai',
+        blocked: 'pill-blocked',
+        planned: 'pill-planned'
+      };
+
+      var currentView = 'topology';
+      var selectedNodeId = VIEWS.topology.defaultNode;
+
+      var stageEl = document.getElementById('diagram-stage');
+      var titleEl = document.getElementById('view-title');
+      var subtitleEl = document.getElementById('view-subtitle');
+      var inspectorEl = document.getElementById('inspector-content');
+      var themeBtn = document.getElementById('theme-toggle');
+
+      function escapeHtml(text) {
+        return String(text || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function computeEdgeCoords(source, target) {
+        var sx = source.x + source.w / 2;
+        var sy = source.y + source.h / 2;
+        var tx = target.x + target.w / 2;
+        var ty = target.y + target.h / 2;
+        var dx = tx - sx;
+        var dy = ty - sy;
+
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          if (dx >= 0) {
+            return { x1: source.x + source.w, y1: sy, x2: target.x, y2: ty };
+          }
+          return { x1: source.x, y1: sy, x2: target.x + target.w, y2: ty };
+        }
+        if (dy >= 0) {
+          return { x1: sx, y1: source.y + source.h, x2: tx, y2: target.y };
+        }
+        return { x1: sx, y1: source.y, x2: tx, y2: target.y + target.h };
+      }
+
+      function renderInspector(nodeId) {
+        var info = NODES[nodeId];
+        if (!info) return;
+        inspectorEl.innerHTML =
+          '<span class="pill ' + PILL_CLASS[info.tier] + '">' + escapeHtml(info.tierLabel) + '</span>' +
+          '<h3>' + escapeHtml(info.title) + '</h3>' +
+          '<div class="detail-value">' + escapeHtml(info.summary) + '</div>' +
+          '<ul class="detail-list">' +
+            '<li class="detail-item"><div class="detail-label">端口 / 协议</div><div class="detail-value"><span class="mono">' + escapeHtml(info.ports) + '</span></div></li>' +
+            '<li class="detail-item"><div class="detail-label">主要源码路径</div><div class="detail-value"><span class="mono">' + escapeHtml(info.source) + '</span></div></li>' +
+            '<li class="detail-item"><div class="detail-label">安全边界</div><div class="detail-value">' + escapeHtml(info.boundary) + '</div></li>' +
+            '<li class="detail-item"><div class="detail-label">对应文档</div><div class="detail-value"><span class="mono">' + escapeHtml(info.doc) + '</span></div></li>' +
+          '</ul>';
+      }
+
+      function renderView(viewKey) {
+        var view = VIEWS[viewKey];
+        if (!view) return;
+        currentView = viewKey;
+        titleEl.textContent = view.title;
+        subtitleEl.textContent = view.subtitle;
+
+        var nodeMap = {};
+        view.nodes.forEach(function (n) {
+          nodeMap[n.id] = n;
+        });
+
+        if (!nodeMap[selectedNodeId]) {
+          selectedNodeId = view.defaultNode;
+        }
+
+        var svgParts = [];
+        svgParts.push('<svg viewBox="0 0 990 400" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="' + escapeHtml(view.title) + '">');
+        svgParts.push(
+          '<defs>' +
+            '<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
+              '<path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)" />' +
+            '</marker>' +
+          '</defs>'
+        );
+
+        (view.zones || []).forEach(function (z) {
+          svgParts.push(
+            '<rect x="' + z.x + '" y="' + z.y + '" width="' + z.w + '" height="' + z.h + '" rx="12" fill="none" stroke="var(--border)" stroke-dasharray="5 5" stroke-width="1.2" />' +
+            '<text class="zone-label" x="' + (z.x + 12) + '" y="' + (z.y + 18) + '">' + escapeHtml(z.label) + '</text>'
+          );
+        });
+
+        (view.edges || []).forEach(function (edge) {
+          var src = nodeMap[edge.from];
+          var dst = nodeMap[edge.to];
+          if (!src || !dst) return;
+          var pts = computeEdgeCoords(src, dst);
+          var dash = edge.dashed ? ' stroke-dasharray="5 4"' : '';
+          svgParts.push(
+            '<line x1="' + pts.x1 + '" y1="' + pts.y1 + '" x2="' + pts.x2 + '" y2="' + pts.y2 + '" stroke="var(--muted)" stroke-width="1.6"' + dash + ' marker-end="url(#arrow)" />'
+          );
+          if (edge.label) {
+            var lx = (pts.x1 + pts.x2) / 2;
+            var ly = (pts.y1 + pts.y2) / 2 - 6;
+            svgParts.push(
+              '<text class="edge-label" x="' + lx + '" y="' + ly + '" text-anchor="middle">' + escapeHtml(edge.label) + '</text>'
+            );
+          }
+        });
+
+        view.nodes.forEach(function (node) {
+          var palette = TIER_COLORS[node.tier] || TIER_COLORS.internal;
+          var isSelected = node.id === selectedNodeId;
+          svgParts.push(
+            '<g class="node-group' + (isSelected ? ' selected' : '') + '" data-node-id="' + escapeHtml(node.id) + '" tabindex="0" role="button" aria-label="' + escapeHtml(node.label) + '">' +
+              '<rect class="box" x="' + node.x + '" y="' + node.y + '" width="' + node.w + '" height="' + node.h + '" rx="10" fill="' + palette.fill + '" stroke="' + palette.stroke + '" />' +
+              '<text class="node-tag" x="' + (node.x + 12) + '" y="' + (node.y + 20) + '" fill="' + palette.text + '">' + escapeHtml(node.tag) + '</text>' +
+              '<text class="node-title" x="' + (node.x + 12) + '" y="' + (node.y + 42) + '">' + escapeHtml(node.label) + '</text>' +
+              '<text class="node-sub" x="' + (node.x + 12) + '" y="' + (node.y + 62) + '">' + escapeHtml(node.sub) + '</text>' +
+            '</g>'
+          );
+        });
+
+        svgParts.push('</svg>');
+        stageEl.innerHTML = svgParts.join('');
+
+        Array.prototype.forEach.call(stageEl.querySelectorAll('.node-group'), function (el) {
+          function selectCurrent() {
+            selectedNodeId = el.getAttribute('data-node-id');
+            renderView(currentView);
+          }
+          el.addEventListener('click', selectCurrent);
+          el.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              selectCurrent();
+            }
+          });
+        });
+
+        renderInspector(selectedNodeId);
+      }
+
+      Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function (btn) {
+        btn.addEventListener('click', function () {
+          Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function (other) {
+            other.classList.remove('active');
+          });
+          btn.classList.add('active');
+          var viewKey = btn.getAttribute('data-view');
+          selectedNodeId = VIEWS[viewKey].defaultNode;
+          renderView(viewKey);
+        });
+      });
+
+      themeBtn.addEventListener('click', function () {
+        var root = document.documentElement;
+        var isDark = root.getAttribute('data-theme') === 'dark';
+        if (isDark) {
+          root.removeAttribute('data-theme');
+          themeBtn.textContent = '切换暗色';
+        } else {
+          root.setAttribute('data-theme', 'dark');
+          themeBtn.textContent = '切换亮色';
+        }
+      });
+
+      renderView(currentView);
+    })();
+  </script>
+</body>
+</html>

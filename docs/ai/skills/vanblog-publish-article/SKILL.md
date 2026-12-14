@@ -1,6 +1,11 @@
+---
+name: vanblog-publish-article
+description: 通过 VanBlog HTTP API 与分级 API Token（Scoped API Token）自检凭证、上传图片、管理草稿与发布/更新文章。
+---
+
 # SKILL: vanblog-publish-article
 
-> 用途：通过 VanBlog 官方 HTTP API 使用分级 API Token（Scoped API Token）创建、更新、上传图片或发布文章。若使用支持 MCP 协议的客户端，建议优先参考 [`docs/AI-MCP.md`](../AI-MCP.md) 直接接入内置 stdio MCP Server（`packages/mcp`）。
+> 用途：通过 VanBlog 官方 HTTP API 使用[分级 API Token](../../../architecture/security.md#4-分级-api-token-scoped-api-tokens) 创建、更新、上传图片或发布文章。若使用支持 MCP 协议的客户端，建议优先参考 [`docs/ai/mcp.md`](../../mcp.md) 直接接入内置 stdio MCP Server（`packages/mcp`）。
 
 ---
 
@@ -96,7 +101,18 @@ curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/img/upload?withWaterMark=false" \
 
 优先把返回的 `data.src` 相对路径写入 Markdown（`![封面](/static/img/xxxx.webp)`），方便站点迁移域名。
 
-### 步骤 3：创建并发布文章
+### 步骤 3：发前脱敏预检（推荐）并创建/发布文章
+
+若文章包含示例代码、接口配置或命令输出，可在发布前调用 `POST /api/admin/setting/public-mask/preview`（需 `content:write`，MCP 工具为 `preview_public_mask`）用站内已保存的脱敏规则干跑检查，确认 `hasHits` 为 `false` 后再发布：
+
+```bash
+curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/setting/public-mask/preview" \
+  -H "token: $VANBLOG_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"..."}'
+```
+
+确认无误后创建并发布文章：
 
 ```bash
 curl -sS -X POST "$VANBLOG_BASE_URL/api/admin/article" \
