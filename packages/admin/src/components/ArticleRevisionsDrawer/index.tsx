@@ -36,6 +36,7 @@ interface RevisionSummary {
   hidden?: boolean;
   private?: boolean;
   source?: string;
+  contentFormat?: 'markdown' | 'html';
   wordCount?: number;
   createdAt?: string;
   content?: string;
@@ -326,7 +327,14 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
                             size={6}
                             style={{ width: '100%', justifyContent: 'space-between', marginBottom: 4 }}
                           >
-                            <Typography.Text strong>版本 #{item.id}</Typography.Text>
+                            <Space size={4}>
+                              <Typography.Text strong>版本 #{item.id}</Typography.Text>
+                              {item.contentFormat === 'html' ? (
+                                <Tag color="cyan" style={{ marginInlineEnd: 0 }}>
+                                  HTML
+                                </Tag>
+                              ) : null}
+                            </Space>
                             <Tag color={sourceBadge.color} style={{ marginInlineEnd: 0 }}>
                               {sourceBadge.text}
                             </Tag>
@@ -375,6 +383,9 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
                           {selectedDetail.title}
                         </Typography.Text>
                         <Space wrap size={[6, 6]}>
+                          {selectedDetail.contentFormat === 'html' ? (
+                            <Tag color="cyan">单页 HTML</Tag>
+                          ) : null}
                           {selectedDetail.category ? (
                             <Tag color="blue">{selectedDetail.category}</Tag>
                           ) : null}

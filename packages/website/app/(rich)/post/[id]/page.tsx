@@ -67,10 +67,14 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
       ) : null}
       <PostPage
         {...props}
-        initialRenderedHtml={renderMarkdownToHtml(
-          props.article.content.replace('<!-- more -->', ''),
-          props.layoutProps.codeMaxLines,
-        )}
+        initialRenderedHtml={
+          props.article.contentFormat === 'html'
+            ? ''
+            : renderMarkdownToHtml(
+                props.article.content.replace('<!-- more -->', ''),
+                props.layoutProps.codeMaxLines,
+              )
+        }
       />
     </>
   );

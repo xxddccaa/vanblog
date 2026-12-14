@@ -241,7 +241,10 @@ describe('StructuredDataService', () => {
       expect(sql).toContain('categories_text, search_vector');
       expect(sql).toContain(`array_to_string($5::text[], ' ')`);
       expect(sql).toContain(`setweight(to_tsvector('simple', COALESCE($2, '')), 'A')`);
-      expect(sql).toContain(`setweight(to_tsvector('simple', COALESCE($3, '')), 'D')`);
+      expect(sql).toContain(
+        `setweight(to_tsvector('simple', COALESCE(CASE WHEN $20::text = 'html' THEN '' ELSE $3 END, '')), 'D')`,
+      );
+      expect(sql).toContain('content_format');
     }
     expect(articleWrites[0]).toContain('categories_text = EXCLUDED.categories_text');
     expect(articleWrites[0]).toContain('search_vector = EXCLUDED.search_vector');
@@ -654,6 +657,7 @@ describe('StructuredDataService', () => {
       14,
       'Scheduled rebuild draft',
       'Body',
+      'markdown',
       ['sched'],
       null,
       'Engineering',

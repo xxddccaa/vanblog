@@ -49,6 +49,7 @@ const toStableArticleShell = (article: Partial<Article> | null | undefined): Art
         ? [article.category]
         : [],
   content: article?.content || "",
+  contentFormat: article?.contentFormat === "html" ? "html" : "markdown",
   private: Boolean(article?.private),
   tags: Array.isArray(article?.tags) ? article.tags : [],
   author: article?.author,

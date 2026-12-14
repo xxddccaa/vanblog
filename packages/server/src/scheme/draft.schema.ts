@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from 'src/storage/mongoose-compat';
 import { Document } from 'src/storage/mongoose-compat';
+import type { ContentFormat } from 'src/types/content-format';
 
 export type DraftDocument = Draft & Document;
 
@@ -13,6 +14,9 @@ export class Draft extends Document {
 
   @Prop({ default: '' })
   content: string;
+
+  @Prop({ default: 'markdown' })
+  contentFormat: ContentFormat;
 
   @Prop({ default: [], index: true })
   tags: string[];

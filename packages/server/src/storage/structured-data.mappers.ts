@@ -1,3 +1,5 @@
+import { normalizeContentFormat } from 'src/types/content-format';
+
 export function asDate(value: any) {
   if (!value) {
     return new Date().toISOString();
@@ -134,6 +136,7 @@ export function mapArticleRow(row: any) {
     id: Number(row.id),
     title: row.title,
     content: row.content || '',
+    contentFormat: normalizeContentFormat(row.content_format),
     tags: Array.isArray(row.tags) ? row.tags.filter(Boolean) : [],
     category: row.category || undefined,
     categories: normalizeArticleCategories(row.categories, row.category || undefined),
@@ -174,6 +177,7 @@ export function mapDraftRow(row: any) {
     id: Number(row.id),
     title: row.title,
     content: row.content || '',
+    contentFormat: normalizeContentFormat(row.content_format),
     tags: Array.isArray(row.tags) ? row.tags.filter(Boolean) : [],
     author: row.author || undefined,
     category: row.category || undefined,
@@ -403,6 +407,7 @@ export function mapArticleRevisionRow(row: any, includeContent = true) {
     private: Boolean(row.private_flag),
     source: row.source || 'update',
     wordCount: Number(row.word_count || 0),
+    contentFormat: normalizeContentFormat(row.content_format),
     createdAt: row.created_at,
   };
   if (includeContent) {

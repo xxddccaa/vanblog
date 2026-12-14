@@ -1285,3 +1285,64 @@ test('MCP tools support preview_public_mask, pipeline read/draft tools, and nav 
     await mock.close();
   }
 });
+
+test('MCP article and draft tools pass valid contentFormat and reject invalid enum values', async () => {
+  const recordedRequests = [];
+  const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
+    recordedRequests.push({ method: req.method, path: url.pathname, body });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ statusCode: 200, data: { id: 77, ...(body || {}) } }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'fmt-token' });
+    const handle = createJsonRpcHandler({ client });
+    const callRaw = (name, args) =>
+      handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+
+    const createArt = await callRaw('create_article', {
+      title: 'HTML Post',
+      category: 'Demos',
+      content: '<h1>Hello</h1>',
+      contentFormat: 'html',
+    });
+    assert.notEqual(createArt.result.isError, true);
+
+    const updateArt = await callRaw('update_article', {
+      id: 77,
+      content: '<h1>Updated</h1>',
+      contentFormat: 'html',
+    });
+    assert.notEqual(updateArt.result.isError, true);
+
+    const createDraft = await callRaw('create_draft', {
+      title: 'HTML Draft',
+      category: 'Demos',
+      content: '<p>Draft</p>',
+      contentFormat: 'html',
+    });
+    assert.notEqual(createDraft.result.isError, true);
+
+    const updateDraft = await callRaw('update_draft', {
+      id: 77,
+      contentFormat: 'markdown',
+    });
+    assert.notEqual(updateDraft.result.isError, true);
+
+    const invalidFormat = await callRaw('create_article', {
+      title: 'Bad',
+      category: 'Demos',
+      contentFormat: 'richtext',
+    });
+    assert.equal(invalidFormat.result.isError, true);
+    assert.match(invalidFormat.result.content[0].text, /contentFormat must be one of: markdown, html/);
+
+    assert.equal(recordedRequests[0].body.contentFormat, 'html');
+    assert.equal(recordedRequests[1].body.contentFormat, 'html');
+    assert.equal(recordedRequests[2].body.contentFormat, 'html');
+    assert.equal(recordedRequests[3].body.contentFormat, 'markdown');
+  } finally {
+    await mock.close();
+  }
+});

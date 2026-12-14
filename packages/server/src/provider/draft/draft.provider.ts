@@ -10,6 +10,7 @@ import {
   SearchDraftOption,
   UpdateDraftDto,
 } from 'src/types/draft.dto';
+import { assertValidContentFormat, normalizeContentFormat } from 'src/types/content-format';
 import { Draft, DraftDocument } from 'src/scheme/draft.schema';
 import { ArticleProvider } from '../article/article.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
@@ -84,6 +85,7 @@ export class DraftProvider {
   publicView = {
     title: 1,
     content: 1,
+    contentFormat: 1,
     tags: 1,
     category: 1,
     updatedAt: 1,
@@ -99,6 +101,7 @@ export class DraftProvider {
   adminView = {
     title: 1,
     content: 1,
+    contentFormat: 1,
     tags: 1,
     category: 1,
     updatedAt: 1,
@@ -113,6 +116,7 @@ export class DraftProvider {
 
   listView = {
     title: 1,
+    contentFormat: 1,
     tags: 1,
     category: 1,
     updatedAt: 1,
@@ -144,7 +148,10 @@ export class DraftProvider {
     if (!draft) {
       return draft;
     }
-    const payload = { ...(draft?._doc || draft) };
+    const payload = {
+      ...(draft?._doc || draft),
+      contentFormat: normalizeContentFormat((draft?._doc || draft)?.contentFormat),
+    };
     if (view === 'list') {
       delete payload.content;
     }
@@ -280,10 +287,15 @@ export class DraftProvider {
   }
 
   async create(createDraftDto: CreateDraftDto): Promise<Draft> {
-    const normalizedPayload =
+    const validatedFormat = assertValidContentFormat(createDraftDto.contentFormat);
+    const scheduleNormalized =
       createDraftDto.scheduledAt !== undefined || createDraftDto.scheduledOptions !== undefined
         ? await this.normalizeDraftScheduleMutation(createDraftDto as any)
         : createDraftDto;
+    const normalizedPayload = {
+      ...scheduleNormalized,
+      contentFormat: validatedFormat || 'markdown',
+    };
     const createdData = new this.draftModel(normalizedPayload);
     const newId = await this.getNewId();
     createdData.id = newId;
@@ -400,6 +412,7 @@ export class DraftProvider {
       const createArticleDto: CreateArticleDto = {
         title: draft.title,
         content: draft.content,
+        contentFormat: normalizeContentFormat((draft as any).contentFormat),
         tags: draft.tags,
         category: draft.category,
         author: draft.author,
@@ -551,13 +564,18 @@ export class DraftProvider {
   }
 
   async updateById(id: number, updateDraftDto: UpdateDraftDto) {
+    const validatedFormat = assertValidContentFormat(updateDraftDto.contentFormat);
+    const dtoWithFormat =
+      validatedFormat !== undefined
+        ? { ...updateDraftDto, contentFormat: validatedFormat }
+        : updateDraftDto;
     return await this.withDraftLock(id, async () => {
       const needsExistingForSchedule =
-        updateDraftDto.scheduledAt !== undefined || updateDraftDto.scheduledOptions !== undefined;
+        dtoWithFormat.scheduledAt !== undefined || dtoWithFormat.scheduledOptions !== undefined;
       const existingDraft = needsExistingForSchedule ? await this.findById(id) : null;
       const normalizedDto = needsExistingForSchedule
-        ? await this.normalizeDraftScheduleMutation(updateDraftDto as any, existingDraft)
-        : updateDraftDto;
+        ? await this.normalizeDraftScheduleMutation(dtoWithFormat as any, existingDraft)
+        : dtoWithFormat;
 
       return await this.persistDraftUpdate(id, normalizedDto as Record<string, any>);
     });

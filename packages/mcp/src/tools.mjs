@@ -163,6 +163,11 @@ export const TOOL_DEFINITIONS = [
         title: { type: 'string' },
         category: { type: 'string' },
         content: { type: 'string', default: '' },
+        contentFormat: {
+          type: 'string',
+          enum: ['markdown', 'html'],
+          description: 'Content format: "markdown" (default) or "html" (single-file sandboxed HTML)',
+        },
         tags: { type: 'array', items: { type: 'string' } },
         pathname: { type: 'string', description: 'Custom URL slug; cannot be digits-only' },
         top: { type: 'number', default: 0 },
@@ -185,6 +190,11 @@ export const TOOL_DEFINITIONS = [
         title: { type: 'string' },
         category: { type: 'string' },
         content: { type: 'string' },
+        contentFormat: {
+          type: 'string',
+          enum: ['markdown', 'html'],
+          description: 'Content format: "markdown" (default) or "html" (single-file sandboxed HTML)',
+        },
         tags: { type: 'array', items: { type: 'string' } },
         pathname: { type: 'string' },
         top: { type: 'number' },
@@ -285,6 +295,11 @@ export const TOOL_DEFINITIONS = [
         title: { type: 'string' },
         category: { type: 'string' },
         content: { type: 'string', default: '' },
+        contentFormat: {
+          type: 'string',
+          enum: ['markdown', 'html'],
+          description: 'Content format: "markdown" (default) or "html" (single-file sandboxed HTML)',
+        },
         tags: { type: 'array', items: { type: 'string' } },
         scheduledAt: {
           type: ['string', 'null'],
@@ -317,6 +332,11 @@ export const TOOL_DEFINITIONS = [
         title: { type: 'string' },
         category: { type: 'string' },
         content: { type: 'string' },
+        contentFormat: {
+          type: 'string',
+          enum: ['markdown', 'html'],
+          description: 'Content format: "markdown" (default) or "html" (single-file sandboxed HTML)',
+        },
         tags: { type: 'array', items: { type: 'string' } },
         scheduledAt: {
           type: ['string', 'null'],

@@ -17,6 +17,7 @@ import {
   buildArticleWhere,
   buildArticleOrderSql,
 } from './structured-data.sql';
+import { normalizeContentFormat, type ContentFormat } from 'src/types/content-format';
 import type { SearchArticleOption } from 'src/types/article.dto';
 import type { RecordDeduper } from './structured-data.comments';
 
@@ -112,13 +113,14 @@ export class StructuredDataArticlesRepository {
       }
       const categories = normalizeArticleCategories(article.categories, article.category);
       const category = categories[0] || article.category || null;
+      const contentFormat = normalizeContentFormat(article.contentFormat);
       await this.store.query(
         `
           INSERT INTO vanblog_articles (
             id, title, content, category, categories, categories_text, search_vector,
             top_value, hidden, private_flag, deleted,
             viewer, visited, author, password, pathname, copyright,
-            last_visited_time, created_at, updated_at, source_record_id
+            last_visited_time, created_at, updated_at, source_record_id, content_format
           ) VALUES (
             $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
             ${getArticleSearchVectorValueSql({
@@ -126,11 +128,11 @@ export class StructuredDataArticlesRepository {
               categories: '$5::text[]',
               category: '$4',
               author: '$12',
-              content: '$3',
+              content: "CASE WHEN $20::text = 'html' THEN '' ELSE $3 END",
             })},
             $6,$7,$8,$9,
             $10,$11,$12,$13,$14,$15,
-            $16,$17,$18,$19
+            $16,$17,$18,$19,$20
           )
         `,
         [
@@ -153,6 +155,7 @@ export class StructuredDataArticlesRepository {
           asDate(article.createdAt),
           asDate(article.updatedAt),
           article._id || null,
+          contentFormat,
         ],
       );
       for (const tag of article.tags || []) {
@@ -180,13 +183,14 @@ export class StructuredDataArticlesRepository {
     await this.ensureSequenceAtLeast('vanblog_articles_id_seq', article.id);
     const categories = normalizeArticleCategories(article.categories, article.category);
     const category = categories[0] || article.category || null;
+    const contentFormat = normalizeContentFormat(article.contentFormat);
     await this.store.query(
       `
         INSERT INTO vanblog_articles (
           id, title, content, category, categories, categories_text, search_vector,
           top_value, hidden, private_flag, deleted,
           viewer, visited, author, password, pathname, copyright,
-          last_visited_time, created_at, updated_at, source_record_id
+          last_visited_time, created_at, updated_at, source_record_id, content_format
         ) VALUES (
           $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
           ${getArticleSearchVectorValueSql({
@@ -194,11 +198,11 @@ export class StructuredDataArticlesRepository {
             categories: '$5::text[]',
             category: '$4',
             author: '$12',
-            content: '$3',
+            content: "CASE WHEN $20::text = 'html' THEN '' ELSE $3 END",
           })},
           $6,$7,$8,$9,
           $10,$11,$12,$13,$14,$15,
-          $16,$17,$18,$19
+          $16,$17,$18,$19,$20
         )
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
@@ -220,7 +224,8 @@ export class StructuredDataArticlesRepository {
           last_visited_time = EXCLUDED.last_visited_time,
           created_at = EXCLUDED.created_at,
           updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
+          source_record_id = EXCLUDED.source_record_id,
+          content_format = EXCLUDED.content_format
       `,
       [
         article.id,
@@ -242,6 +247,7 @@ export class StructuredDataArticlesRepository {
         asDate(article.createdAt),
         asDate(article.updatedAt),
         article._id || null,
+        contentFormat,
       ],
     );
     await this.runExclusive('tagAggregateQueue', async () => {
@@ -580,6 +586,7 @@ export class StructuredDataArticlesRepository {
             a.id,
             a.title,
             ''::text AS content,
+            a.content_format,
             a.category,
             a.categories,
             a.top_value,
@@ -1157,6 +1164,7 @@ export class StructuredDataArticlesRepository {
             a.id,
             a.title,
             a.content,
+            a.content_format,
             a.category,
             a.categories,
             a.top_value,
@@ -1461,7 +1469,7 @@ export class StructuredDataArticlesRepository {
     const fuzzyScoreSql = `
       GREATEST(
         similarity(COALESCE(a.title, ''), $${keywordParamIndex}),
-        similarity(COALESCE(a.content, ''), $${keywordParamIndex}),
+        similarity(CASE WHEN a.content_format = 'html' THEN '' ELSE COALESCE(a.content, '') END, $${keywordParamIndex}),
         similarity(COALESCE(a.category, ''), $${keywordParamIndex}),
         similarity(COALESCE(a.categories_text, ''), $${keywordParamIndex}),
         similarity(COALESCE(a.author, ''), $${keywordParamIndex})
@@ -1489,7 +1497,8 @@ export class StructuredDataArticlesRepository {
 
           SELECT a.id
           FROM vanblog_articles a
-          WHERE a.content ILIKE '%' || $${keywordParamIndex} || '%'
+          WHERE a.content_format <> 'html'
+            AND a.content ILIKE '%' || $${keywordParamIndex} || '%'
 
           UNION
 
@@ -1740,6 +1749,7 @@ export class StructuredDataArticlesRepository {
       articleId: number;
       title: string;
       content?: string;
+      contentFormat?: ContentFormat;
       category?: string;
       categories?: string[];
       tags?: string[];
@@ -1757,14 +1767,15 @@ export class StructuredDataArticlesRepository {
     const id = await this.nextArticleRevisionId();
     const categories = normalizeArticleCategories(revision.categories, revision.category);
     const primaryCategory = revision.category || categories[0] || null;
+    const contentFormat = normalizeContentFormat(revision.contentFormat);
     const safeLimit = Math.max(1, Math.min(100, Math.floor(maxPerArticle || 30)));
     const inserted = await this.store.query(
       `
         INSERT INTO vanblog_article_revisions (
-          id, article_id, title, content, category, categories, tags,
+          id, article_id, title, content, content_format, category, categories, tags,
           pathname, author, copyright, top_value, hidden, private_flag,
           source, word_count, created_at
-        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7::text[],$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8::text[],$9,$10,$11,$12,$13,$14,$15,$16,$17)
         RETURNING *
       `,
       [
@@ -1772,6 +1783,7 @@ export class StructuredDataArticlesRepository {
         revision.articleId,
         revision.title || '',
         revision.content || '',
+        contentFormat,
         primaryCategory,
         categories,
         Array.isArray(revision.tags) ? revision.tags.filter(Boolean) : [],
@@ -1811,7 +1823,7 @@ export class StructuredDataArticlesRepository {
     const result = await this.store.query(
       `
         SELECT
-          id, article_id, title, category, categories, tags,
+          id, article_id, title, content_format, category, categories, tags,
           pathname, author, copyright, top_value, hidden, private_flag,
           source, word_count, created_at
         FROM vanblog_article_revisions

@@ -7,6 +7,7 @@ export default function (props: {
   id: number | string;
   setLock: (l: boolean) => void;
   setContent: (s: string) => void;
+  onUnlock?: (article: { content: string; contentFormat?: "markdown" | "html" }) => void;
 }) {
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(false);
@@ -46,6 +47,7 @@ export default function (props: {
       setLoading(false);
       if (!article) return;
       onSuccess("Admin自动解锁成功！");
+      props.onUnlock?.(article);
       props.setContent(article.content);
       props.setLock(false);
     });
@@ -82,6 +84,7 @@ export default function (props: {
       return;
     }
     onSuccess("解锁成功！");
+    props.onUnlock?.(article);
     props.setContent(article.content);
     props.setLock(false);
   };

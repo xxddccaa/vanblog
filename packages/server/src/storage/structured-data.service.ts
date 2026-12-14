@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import type { ContentFormat } from 'src/types/content-format';
 import { PostgresStoreService } from './postgres-store.service';
 import { SearchArticleOption } from 'src/types/article.dto';
 import { NUMERIC_ID_SEQUENCES, ensureStructuredDataSchema } from './structured-data.schema';
@@ -887,6 +888,7 @@ export class StructuredDataService implements OnModuleInit {
       articleId: number;
       title: string;
       content?: string;
+      contentFormat?: ContentFormat;
       category?: string;
       categories?: string[];
       tags?: string[];

@@ -1,3 +1,4 @@
+import { ContentFormat } from './content-format';
 import { SortOrder } from './sort';
 
 export class PublishDraftDto {
@@ -14,6 +15,7 @@ export class ScheduleDraftDto extends PublishDraftDto {
 export class CreateDraftDto {
   title: string;
   content?: string;
+  contentFormat?: ContentFormat;
   tags?: string[];
   category: string;
   author?: string;
@@ -24,6 +26,7 @@ export class CreateDraftDto {
 export class UpdateDraftDto {
   title?: string;
   content?: string;
+  contentFormat?: ContentFormat;
   tags?: string[];
   category?: string;
   deleted?: boolean;

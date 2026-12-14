@@ -23,6 +23,11 @@ import { MetaProvider } from '../meta/meta.provider';
 import { VisitProvider } from '../visit/visit.provider';
 import { CategoryDocument } from 'src/scheme/category.schema';
 import { buildArticleMarkdownPreview } from 'src/utils/articlePreview';
+import {
+  assertValidContentFormat,
+  HTML_ARTICLE_PREVIEW_TEXT,
+  normalizeContentFormat,
+} from 'src/types/content-format';
 import type { PublicTextMasker } from 'src/utils/publicMask/types';
 
 export interface PublicArticleOutputOptions {
@@ -78,6 +83,7 @@ export class ArticleProvider {
   publicView = {
     title: 1,
     content: 1,
+    contentFormat: 1,
     tags: 1,
     category: 1,
     categories: 1,
@@ -99,6 +105,7 @@ export class ArticleProvider {
   adminView = {
     title: 1,
     content: 1,
+    contentFormat: 1,
     tags: 1,
     category: 1,
     categories: 1,
@@ -120,6 +127,7 @@ export class ArticleProvider {
 
   listView = {
     title: 1,
+    contentFormat: 1,
     tags: 1,
     category: 1,
     categories: 1,
@@ -148,6 +156,7 @@ export class ArticleProvider {
       return {
         title: item.title,
         content: item.content,
+        contentFormat: normalizeContentFormat((item as any).contentFormat),
         tags: item.tags,
         category: item.category,
         categories: this.getArticleCategories(item),
@@ -220,6 +229,7 @@ export class ArticleProvider {
       ...article,
       category: article.category || categories[0],
       categories,
+      contentFormat: normalizeContentFormat((article as any).contentFormat),
     };
   }
 
@@ -273,9 +283,10 @@ export class ArticleProvider {
       return true;
     }
 
+    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
     const haystacks = [
       article?.title,
-      article?.content,
+      isHtml ? undefined : article?.content,
       article?.category,
       ...this.getArticleCategories(article),
       ...(Array.isArray(article?.tags) ? article.tags : []),
@@ -323,7 +334,11 @@ export class ArticleProvider {
     skipUpdateWordCount?: boolean,
     id?: number,
   ): Promise<Article> {
-    const normalizedDto = this.normalizeArticleCategoryPayload(createArticleDto, true);
+    const validatedFormat = assertValidContentFormat(createArticleDto.contentFormat);
+    const normalizedDto = {
+      ...this.normalizeArticleCategoryPayload(createArticleDto, true),
+      contentFormat: validatedFormat || 'markdown',
+    };
     if (normalizedDto.password && !isArgonPasswordHash(normalizedDto.password)) {
       normalizedDto.password = await hashPasswordCredential(normalizedDto.password);
     }
@@ -659,7 +674,9 @@ export class ArticleProvider {
       })
       .exec();
     articles.forEach((a) => {
-      total = total + wordCount(a?.content);
+      if (normalizeContentFormat((a as any)?.contentFormat) !== 'html') {
+        total = total + wordCount(a?.content);
+      }
     });
     return total;
   }
@@ -1308,10 +1325,13 @@ export class ArticleProvider {
           };
         }
 
+        const isHtml = normalizeContentFormat(article.contentFormat) === 'html';
         return {
           ...article,
           // Mask before truncating so a cut can never leave part of a masked term.
-          content: buildArticleMarkdownPreview(this.maskArticleContent(article, maskText)),
+          content: isHtml
+            ? HTML_ARTICLE_PREVIEW_TEXT
+            : buildArticleMarkdownPreview(this.maskArticleContent(article, maskText)),
         };
       });
     }
@@ -1319,7 +1339,9 @@ export class ArticleProvider {
     if (option.withWordCount) {
       let totalWordCount = 0;
       articles.forEach((a) => {
-        totalWordCount = totalWordCount + wordCount(this.maskArticleContent(a, maskText));
+        if (normalizeContentFormat(a?.contentFormat) !== 'html') {
+          totalWordCount = totalWordCount + wordCount(this.maskArticleContent(a, maskText));
+        }
       });
       resData.totalWordCount = totalWordCount;
     }
@@ -1496,10 +1518,13 @@ export class ArticleProvider {
             content: undefined,
           };
         }
+        const isHtml = normalizeContentFormat(article.contentFormat) === 'html';
         return {
           ...article,
           // Mask before truncating so a cut can never leave part of a masked term.
-          content: buildArticleMarkdownPreview(this.maskArticleContent(article, maskText)),
+          content: isHtml
+            ? HTML_ARTICLE_PREVIEW_TEXT
+            : buildArticleMarkdownPreview(this.maskArticleContent(article, maskText)),
         };
       });
     }
@@ -1507,7 +1532,9 @@ export class ArticleProvider {
     if (option.withWordCount) {
       let totalWordCount = 0;
       articles.forEach((a) => {
-        totalWordCount = totalWordCount + wordCount(this.maskArticleContent(a, maskText));
+        if (normalizeContentFormat(a?.contentFormat) !== 'html') {
+          totalWordCount = totalWordCount + wordCount(this.maskArticleContent(a, maskText));
+        }
       });
       resData.totalWordCount = totalWordCount;
     }
@@ -1960,6 +1987,8 @@ export class ArticleProvider {
     return (
       String(before?.title || '') !== String(after?.title || '') ||
       String(before?.content || '') !== String(after?.content || '') ||
+      normalizeContentFormat(before?.contentFormat) !==
+        normalizeContentFormat(after?.contentFormat) ||
       String(before?.category || beforeCategories[0] || '') !==
         String(after?.category || afterCategories[0] || '') ||
       JSON.stringify(beforeCategories) !== JSON.stringify(afterCategories) ||
@@ -1978,13 +2007,16 @@ export class ArticleProvider {
     skipUpdateWordCount?: boolean,
     revisionOptions?: { source?: string; skipRevision?: boolean },
   ) {
+    const validatedFormat = assertValidContentFormat(updateArticleDto.contentFormat);
     return await this.withIdLock(async () => {
       // 获取原始文章以比较标签变化
       const originalArticle = await this.getById(id, 'admin');
       const originalSnapshot = originalArticle ? { ...(originalArticle?._doc || originalArticle) } : null;
 
       const normalizedUpdateDto = this.normalizeArticleCategoryPayload(
-        updateArticleDto,
+        validatedFormat !== undefined
+          ? { ...updateArticleDto, contentFormat: validatedFormat }
+          : updateArticleDto,
         updateArticleDto.categories !== undefined || updateArticleDto.category !== undefined,
       );
       if (normalizedUpdateDto.password) {
@@ -2012,11 +2044,13 @@ export class ArticleProvider {
         this.hasSubstantiveRevisionChange(originalSnapshot, mergedAfter) &&
         typeof this.structuredDataService?.createArticleRevision === 'function'
       ) {
+        const originalContentFormat = normalizeContentFormat(originalSnapshot.contentFormat);
         // Never persist password credentials inside revision snapshots.
         await this.structuredDataService.createArticleRevision({
           articleId: id,
           title: String(originalSnapshot.title || ''),
           content: String(originalSnapshot.content || ''),
+          contentFormat: originalContentFormat,
           category: originalSnapshot.category,
           categories: this.normalizeCategoryList(originalSnapshot),
           tags: this.normalizeRevisionStringList(originalSnapshot.tags),
@@ -2027,7 +2061,7 @@ export class ArticleProvider {
           hidden: Boolean(originalSnapshot.hidden),
           private: Boolean(originalSnapshot.private),
           source: revisionOptions?.source || 'update',
-          wordCount: wordCount(originalSnapshot.content || ''),
+          wordCount: originalContentFormat === 'html' ? 0 : wordCount(originalSnapshot.content || ''),
         });
       }
 
@@ -2213,6 +2247,7 @@ export class ArticleProvider {
       const restoredPayload: UpdateArticleDto = {
         title: revision.title,
         content: revision.content || '',
+        contentFormat: normalizeContentFormat(revision.contentFormat),
         category: revision.category || categories[0] || '',
         categories,
         tags: Array.isArray(revision.tags) ? revision.tags : [],

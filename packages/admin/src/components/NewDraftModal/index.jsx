@@ -53,7 +53,7 @@ export default function (props) {
       onFinish={async (values) => {
         const washedValues = {};
         for (const [k, v] of Object.entries(values)) {
-          washedValues[k.replace('C', '')] = v;
+          washedValues[k.replace(/C$/, '')] = v;
         }
 
         washedValues.category = normalizeCategory(washedValues.category);
@@ -116,6 +116,17 @@ export default function (props) {
               .includes(input.toLowerCase()),
         }}
         request={loadCategoryOptions}
+      />
+      <ProFormSelect
+        width="md"
+        name="contentFormatC"
+        id="contentFormatC"
+        label="内容格式"
+        initialValue="markdown"
+        options={[
+          { label: 'Markdown（默认）', value: 'markdown' },
+          { label: '单页 HTML（隔离沙箱）', value: 'html' },
+        ]}
       />
       <ProFormDateTimePicker
         width="md"

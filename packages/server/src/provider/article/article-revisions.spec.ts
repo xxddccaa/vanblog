@@ -100,6 +100,7 @@ describe('Article revisions', () => {
       id: 12,
       title: 'Old Title',
       content: 'Old body',
+      contentFormat: 'markdown',
       category: 'Notes',
       categories: ['Notes'],
       pathname: 'old-slug',
@@ -566,5 +567,80 @@ describe('Article revisions', () => {
       expect.objectContaining({ id: 10, articleId: 1, title: 'Old A', content: 'A body rev' }),
     );
     await expect(getOldBOnNewAPromise).rejects.toThrow(NotFoundException);
+  });
+
+  it('snapshots and restores html contentFormat and creates a revision on format-only changes', async () => {
+    const htmlBody = '<!doctype html><html><body><h1>Wave</h1></body></html>';
+    let storedArticle: Record<string, any> = {
+      id: 22,
+      title: 'Demo',
+      content: htmlBody,
+      contentFormat: 'html',
+      category: 'Engineering',
+      categories: ['Engineering'],
+      tags: ['demo'],
+      pathname: 'demo-post',
+      top: 0,
+      hidden: false,
+      private: false,
+    };
+
+    const { provider, structuredDataService } = createProvider({
+      structuredDataService: {
+        getArticleById: jest.fn(async () => ({ ...storedArticle })),
+        upsertArticle: jest.fn(async (next: Record<string, any>) => {
+          storedArticle = { ...next };
+        }),
+        getArticleRevision: jest.fn().mockResolvedValue({
+          id: 501,
+          articleId: 22,
+          title: 'Demo',
+          content: htmlBody,
+          contentFormat: 'html',
+          category: 'Engineering',
+          categories: ['Engineering'],
+          tags: ['demo'],
+          pathname: 'demo-post',
+          top: 0,
+          hidden: false,
+          private: false,
+        }),
+      },
+    });
+
+    // Changing only contentFormat from html -> markdown must create a revision snapshot carrying html.
+    await provider.updateById(22, {
+      title: 'Demo',
+      content: htmlBody,
+      contentFormat: 'markdown',
+    } as any);
+
+    expect(structuredDataService.createArticleRevision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        articleId: 22,
+        contentFormat: 'html',
+        source: 'update',
+      }),
+    );
+    expect(storedArticle.contentFormat).toBe('markdown');
+
+    // Restoring revision 501 must restore contentFormat='html'.
+    const restored = await provider.restoreRevision(22, 501);
+    expect(structuredDataService.upsertArticle).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 22,
+        contentFormat: 'html',
+      }),
+    );
+    expect(restored.article.contentFormat).toBe('html');
+    expect(restored.restoredFromRevisionId).toBe(501);
+  });
+
+  it('rejects invalid contentFormat values on updateById with BadRequestException', async () => {
+    const { provider } = createProvider();
+
+    await expect(
+      provider.updateById(12, { contentFormat: 'asciidoc' } as any),
+    ).rejects.toThrow(BadRequestException);
   });
 });

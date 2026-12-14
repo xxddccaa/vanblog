@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { message } from 'antd';
+import { message, Modal } from 'antd';
 import type React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ADMIN_STYLE_PRESETS, DEFAULT_ADMIN_STYLE_CONFIG } from '@vanblog/style-engine';
@@ -168,6 +168,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   window.localStorage.clear();
 });
 
@@ -314,5 +315,61 @@ describe('Editor preview mode serialization (R1-A5, R2-A4)', () => {
     expect(mockState.adminThemeSavedConfig.editor.previewMode).toBe('writing-paper');
     expect(mockState.adminThemeConfig.editor.previewMode).toBe('match-site');
     expect(mockState.latestPreviewModeRendered).toBe('match-site');
+  });
+});
+
+describe('Editor contentFormat switching (Feature B)', () => {
+  it('switches between Markdown and single-file HTML editors and confirms downgrade back to Markdown', async () => {
+    const confirmSpy = vi
+      .spyOn(Modal, 'confirm')
+      .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
+
+    render(<EditorPage />);
+
+    const formatSwitcher = await screen.findByTestId('editor-content-format-switch');
+    expect(formatSwitcher).toBeTruthy();
+    expect(screen.getByTestId('mock-markdown-editor')).toBeTruthy();
+    expect(screen.getByTestId('editor-preview-mode-switch')).toBeTruthy();
+
+    // Switch to single-file HTML mode: shows HtmlArticleEditor and hides Markdown preview mode switcher.
+    fireEvent.click(screen.getByText('单页 HTML'));
+
+    const htmlTextarea = (await screen.findByTestId(
+      'html-article-textarea',
+    )) as HTMLTextAreaElement;
+    expect(screen.getByTestId('html-article-editor')).toBeTruthy();
+    expect(screen.queryByTestId('editor-preview-mode-switch')).toBeNull();
+
+    const sampleHtml = '<!doctype html><html><body><p>HTML App</p></body></html>';
+    fireEvent.change(htmlTextarea, { target: { value: sampleHtml } });
+    expect(htmlTextarea.value).toBe(sampleHtml);
+
+    // Clicking Markdown when HTML content is non-empty opens a confirmation modal.
+    fireEvent.click(screen.getByText('Markdown'));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: '确认切换为 Markdown 格式？',
+        okText: '确认切换',
+      }),
+    );
+    expect(screen.getByTestId('html-article-editor')).toBeTruthy();
+
+    await act(async () => {
+      confirmSpy.mock.calls[0][0].onOk?.();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('mock-markdown-editor')).toBeTruthy();
+    });
+    expect(screen.getByTestId('editor-preview-mode-switch')).toBeTruthy();
+    const cachedRaw = window.localStorage.getItem('article-101');
+    expect(cachedRaw).toBeTruthy();
+    expect(JSON.parse(cachedRaw!)).toEqual(
+      expect.objectContaining({
+        content: sampleHtml,
+        contentFormat: 'markdown',
+      }),
+    );
   });
 });

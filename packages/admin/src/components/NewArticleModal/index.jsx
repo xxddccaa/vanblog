@@ -57,7 +57,7 @@ export default function (props) {
         }
         const washedValues = {};
         for (const [k, v] of Object.entries(values)) {
-          washedValues[k.replace('C', '')] = v;
+          washedValues[k.replace(/C$/, '')] = v;
         }
 
         washedValues.categories = normalizeCategories(washedValues.categories);
@@ -207,6 +207,17 @@ export default function (props) {
             },
           ];
         }}
+      />
+      <ProFormSelect
+        width="md"
+        name="contentFormatC"
+        id="contentFormatC"
+        label="内容格式"
+        initialValue="markdown"
+        options={[
+          { label: 'Markdown（默认）', value: 'markdown' },
+          { label: '单页 HTML（隔离沙箱）', value: 'html' },
+        ]}
       />
       <ProFormText
         width="md"

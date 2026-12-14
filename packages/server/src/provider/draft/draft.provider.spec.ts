@@ -314,4 +314,99 @@ describe('DraftProvider', () => {
       }),
     );
   });
+
+  it('defaults contentFormat to markdown on create, validates format mutations, and preserves html on publish', async () => {
+    const savedPayloads: any[] = [];
+    function MockDraftModel(this: any, payload: any) {
+      savedPayloads.push(payload);
+      this.id = 0;
+      this.save = async () => ({
+        ...payload,
+        id: this.id,
+        toObject: () => ({ ...payload, id: this.id }),
+      });
+    }
+    MockDraftModel.updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
+    MockDraftModel.findOne = jest.fn().mockReturnValue({
+      lean: jest.fn().mockReturnValue({
+        exec: jest.fn().mockImplementation(async () => ({
+          id: 77,
+          title: 'HTML Draft',
+          content: '<div>demo</div>',
+          contentFormat: 'html',
+        })),
+      }),
+    });
+
+    const articleProvider = {
+      create: jest.fn().mockResolvedValue({ id: 300, title: 'HTML Draft', contentFormat: 'html' }),
+    };
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      upsertDraft: jest.fn().mockResolvedValue(undefined),
+      getDraftById: jest.fn().mockResolvedValue({
+        id: 77,
+        title: 'HTML Draft',
+        content: '<div>demo</div>',
+        contentFormat: 'html',
+        tags: ['canvas'],
+        category: 'Demos',
+        author: 'alice',
+      }),
+    };
+
+    const provider = new DraftProvider(
+      MockDraftModel as any,
+      articleProvider as any,
+      structuredDataService as any,
+    );
+    provider.getNewId = jest.fn().mockResolvedValueOnce(76).mockResolvedValueOnce(77);
+    provider.deleteById = jest.fn().mockResolvedValue(undefined);
+
+    const createdMd = await provider.create({
+      title: 'MD Draft',
+      content: '# hi',
+      category: 'Demos',
+    } as any);
+    expect(savedPayloads[0].contentFormat).toBe('markdown');
+    expect(createdMd).toEqual(expect.objectContaining({ id: 76, contentFormat: 'markdown' }));
+
+    const createdHtml = await provider.create({
+      title: 'HTML Draft',
+      content: '<div>demo</div>',
+      contentFormat: 'html',
+      category: 'Demos',
+    } as any);
+    expect(savedPayloads[1].contentFormat).toBe('html');
+    expect(createdHtml).toEqual(expect.objectContaining({ id: 77, contentFormat: 'html' }));
+
+    await expect(
+      provider.create({
+        title: 'Invalid Draft',
+        content: 'oops',
+        contentFormat: 'mdx',
+        category: 'Demos',
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      provider.updateById(77, { contentFormat: 'plaintext' } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    await provider.updateById(77, { contentFormat: 'html', title: 'Updated HTML Draft' } as any);
+    expect(MockDraftModel.updateOne).toHaveBeenCalledWith(
+      { id: 77 },
+      expect.objectContaining({ contentFormat: 'html', title: 'Updated HTML Draft' }),
+    );
+
+    await provider.publish(77, {});
+    expect(articleProvider.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'HTML Draft',
+        content: '<div>demo</div>',
+        contentFormat: 'html',
+        category: 'Demos',
+      }),
+    );
+  });
 });

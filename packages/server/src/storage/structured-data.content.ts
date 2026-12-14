@@ -1,3 +1,4 @@
+import { normalizeContentFormat } from 'src/types/content-format';
 import { PostgresStoreService } from './postgres-store.service';
 import {
   asDate,
@@ -46,15 +47,16 @@ export class StructuredDataContentRepository {
       await this.store.query(
         `
           INSERT INTO vanblog_drafts (
-            id, title, content, tags, author, category, deleted,
+            id, title, content, content_format, tags, author, category, deleted,
             scheduled_at, scheduled_options, schedule_error,
             created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
+          ) VALUES ($1,$2,$3,$4,$5::text[],$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)
         `,
         [
           draftId,
           draft.title,
           draft.content || '',
+          normalizeContentFormat(draft.contentFormat),
           (draft.tags || []).filter(Boolean),
           draft.author || null,
           draft.category || null,
@@ -83,13 +85,14 @@ export class StructuredDataContentRepository {
     await this.store.query(
       `
         INSERT INTO vanblog_drafts (
-          id, title, content, tags, author, category, deleted,
+          id, title, content, content_format, tags, author, category, deleted,
           scheduled_at, scheduled_options, schedule_error,
           created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
+        ) VALUES ($1,$2,$3,$4,$5::text[],$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           content = EXCLUDED.content,
+          content_format = EXCLUDED.content_format,
           tags = EXCLUDED.tags,
           author = EXCLUDED.author,
           category = EXCLUDED.category,
@@ -105,6 +108,7 @@ export class StructuredDataContentRepository {
         draft.id,
         draft.title,
         draft.content || '',
+        normalizeContentFormat(draft.contentFormat),
         (draft.tags || []).filter(Boolean),
         draft.author || null,
         draft.category || null,
@@ -307,7 +311,7 @@ export class StructuredDataContentRepository {
           AND (
             ${searchVectorSql} @@ ${tsQuerySql}
             OR title ILIKE '%' || $1 || '%'
-            OR content ILIKE '%' || $1 || '%'
+            OR (content_format <> 'html' AND content ILIKE '%' || $1 || '%')
             OR COALESCE(category, '') ILIKE '%' || $1 || '%'
             OR COALESCE(author, '') ILIKE '%' || $1 || '%'
             OR EXISTS (
@@ -320,7 +324,7 @@ export class StructuredDataContentRepository {
           ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
           GREATEST(
             similarity(COALESCE(title, ''), $1),
-            similarity(COALESCE(content, ''), $1),
+            similarity(CASE WHEN content_format = 'html' THEN '' ELSE COALESCE(content, '') END, $1),
             similarity(COALESCE(category, ''), $1),
             similarity(COALESCE(author, ''), $1)
           ) DESC,

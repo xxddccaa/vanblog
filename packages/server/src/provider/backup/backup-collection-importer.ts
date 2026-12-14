@@ -1,3 +1,4 @@
+import { normalizeContentFormat } from 'src/types/content-format';
 import {
   getImportConcurrency,
   runWithConcurrency,
@@ -92,6 +93,7 @@ export class BackupCollectionImporter {
         payloads.push({
           ...createDto,
           id: targetId,
+          contentFormat: normalizeContentFormat(createDto.contentFormat),
           deleted: createDto.deleted ?? false,
           createdAt: createDto.createdAt || new Date(),
           updatedAt: createDto.updatedAt || createDto.createdAt || new Date(),
@@ -143,6 +145,7 @@ export class BackupCollectionImporter {
         payloads.push({
           ...createDto,
           id: targetId,
+          contentFormat: normalizeContentFormat(createDto.contentFormat),
           deleted: createDto.deleted ?? false,
           createdAt: createDto.createdAt || new Date(),
           updatedAt: createDto.updatedAt || createDto.createdAt || new Date(),
@@ -356,6 +359,7 @@ export class BackupCollectionImporter {
         payloads.push({
           ...createDto,
           id: targetId,
+          contentFormat: normalizeContentFormat(createDto.contentFormat),
           deleted: createDto.deleted ?? false,
           pathname: createDto.pathname || '',
           createdAt: createDto.createdAt || new Date(),

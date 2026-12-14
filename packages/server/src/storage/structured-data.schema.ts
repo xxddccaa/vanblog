@@ -286,6 +286,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         id BIGINT PRIMARY KEY,
         title TEXT NOT NULL,
         content TEXT NOT NULL DEFAULT '',
+        content_format TEXT NOT NULL DEFAULT 'markdown',
         category TEXT,
         categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
         categories_text TEXT NOT NULL DEFAULT '',
@@ -321,6 +322,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         article_id BIGINT NOT NULL,
         title TEXT NOT NULL,
         content TEXT NOT NULL DEFAULT '',
+        content_format TEXT NOT NULL DEFAULT 'markdown',
         category TEXT,
         categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
         tags TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
@@ -357,6 +359,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         id BIGINT PRIMARY KEY,
         title TEXT NOT NULL,
         content TEXT NOT NULL DEFAULT '',
+        content_format TEXT NOT NULL DEFAULT 'markdown',
         tags TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
         author TEXT,
         category TEXT,
@@ -545,6 +548,15 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS search_vector TSVECTOR NOT NULL DEFAULT ''::tsvector`,
   );
   await store.query(
+    `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
+  );
+  await store.query(
+    `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
+  );
+  await store.query(
+    `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
+  );
+  await store.query(
     `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS scopes JSONB`,
   );
   await store.query(
@@ -571,7 +583,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
           categories: 'categories',
           category: 'category',
           author: 'author',
-          content: 'content',
+          content: "CASE WHEN content_format = 'html' THEN '' ELSE content END",
         })}
       WHERE
         categories_text IS DISTINCT FROM array_to_string(categories, ' ')
@@ -580,7 +592,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
           categories: 'categories',
           category: 'category',
           author: 'author',
-          content: 'content',
+          content: "CASE WHEN content_format = 'html' THEN '' ELSE content END",
         })}
     `);
   await store.query(

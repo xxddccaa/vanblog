@@ -19,6 +19,7 @@ import {
   SearchVisibility,
 } from 'src/types/search.dto';
 import { buildArticlePreview } from 'src/utils/articlePreview';
+import { HTML_ARTICLE_PREVIEW_TEXT, normalizeContentFormat } from 'src/types/content-format';
 import { INACTIVE_PUBLIC_MASKER, type PublicMasker } from 'src/utils/publicMask';
 import { normalizeStoredSearchSetting } from 'src/utils/searchSetting';
 import { ArticleProvider } from '../article/article.provider';
@@ -226,12 +227,13 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   }
 
   private normalizeArticleResult(article: any): UnifiedSearchResult {
+    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
     return {
       type: 'article',
       id: article.id,
       pathname: article.pathname,
       title: article.title,
-      preview: buildArticlePreview(article.content || '', 280),
+      preview: isHtml ? HTML_ARTICLE_PREVIEW_TEXT : buildArticlePreview(article.content || '', 280),
       category: article.category,
       categories: this.getArticleCategories(article),
       tags: article.tags || [],
@@ -253,11 +255,12 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   }
 
   private normalizeDraftResult(draft: any): UnifiedSearchResult {
+    const isHtml = normalizeContentFormat(draft?.contentFormat) === 'html';
     return {
       type: 'draft',
       id: draft.id,
       title: draft.title,
-      preview: buildArticlePreview(draft.content || '', 240),
+      preview: isHtml ? HTML_ARTICLE_PREVIEW_TEXT : buildArticlePreview(draft.content || '', 240),
       category: draft.category,
       tags: draft.tags || [],
       createdAt: new Date(draft.createdAt).toISOString(),
@@ -354,6 +357,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           : rawPathname
         : undefined;
 
+    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
     return buildSearchChunksForSource({
       visibility: 'public',
       sourceType: 'article',
@@ -364,7 +368,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       categories,
       tags,
       author: article?.author ? maskText(article.author) : null,
-      content: maskedContent,
+      content: isHtml ? '' : maskedContent,
       createdAt: article.createdAt,
       updatedAt: article.updatedAt || article.createdAt,
     });
@@ -372,6 +376,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
 
   private buildAdminArticleChunks(article: any) {
     const categories = this.getArticleCategories(article);
+    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
     return buildSearchChunksForSource({
       visibility: 'admin',
       sourceType: 'article',
@@ -382,7 +387,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       categories,
       tags: Array.isArray(article?.tags) ? article.tags : [],
       author: article?.author || null,
-      content: String(article?.content || ''),
+      content: isHtml ? '' : String(article?.content || ''),
       createdAt: article.createdAt,
       updatedAt: article.updatedAt || article.createdAt,
     });
@@ -418,6 +423,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   }
 
   private buildDraftChunks(draft: any) {
+    const isHtml = normalizeContentFormat(draft?.contentFormat) === 'html';
     return buildSearchChunksForSource({
       visibility: 'admin',
       sourceType: 'draft',
@@ -428,7 +434,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       categories: draft.category ? [draft.category] : [],
       tags: Array.isArray(draft.tags) ? draft.tags : [],
       author: draft.author || null,
-      content: String(draft.content || ''),
+      content: isHtml ? '' : String(draft.content || ''),
       createdAt: draft.createdAt,
       updatedAt: draft.updatedAt || draft.createdAt,
     });
@@ -498,7 +504,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
             article.content || '',
           )
         : article.content || '';
-      const preview = buildArticlePreview(content, 280);
+      const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
+      const preview = isHtml ? HTML_ARTICLE_PREVIEW_TEXT : buildArticlePreview(content, 280);
       const title = masker.active ? mask(article.title) : article.title;
       const category = masker.active && article.category ? mask(article.category) : article.category;
       const tags = (article.tags || []).map((tag: string) => (masker.active ? mask(tag) : tag));

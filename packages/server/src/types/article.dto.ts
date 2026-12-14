@@ -1,8 +1,10 @@
+import { ContentFormat } from './content-format';
 import { SortOrder } from './sort';
 
 export class CreateArticleDto {
   title: string;
   content?: string;
+  contentFormat?: ContentFormat;
   tags?: string[];
   top?: number;
   category: string;
@@ -19,6 +21,7 @@ export class CreateArticleDto {
 export class UpdateArticleDto {
   title?: string;
   content?: string;
+  contentFormat?: ContentFormat;
   tags?: string[];
   category?: string;
   categories?: string[];

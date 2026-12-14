@@ -33,6 +33,7 @@ export default function PostPages(props: PostPagesProps) {
   }
 
   const content = props.article.content || '';
+  const isHtmlArticle = props.article.contentFormat === 'html';
   const articlePath = getArticlePath(props.article);
   const postLayout = effectiveStyle.layout.post;
 
@@ -42,7 +43,7 @@ export default function PostPages(props: PostPagesProps) {
       option={props.layoutProps}
       title={props.article.title}
       sideBar={
-        postLayout !== 'focus' && hasToc(content) ? (
+        postLayout !== 'focus' && !isHtmlArticle && hasToc(content) ? (
           <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />
         ) : null
       }
@@ -69,6 +70,7 @@ export default function PostPages(props: PostPagesProps) {
         catelog={props.article.category}
         categories={props.article.categories}
         initialContent={content}
+        contentFormat={props.article.contentFormat}
         initialRenderedHtml={props.initialRenderedHtml}
         type="article"
         pay={props.pay}

@@ -44,9 +44,19 @@ export function renderMarkdownToHtml(content: string, codeMaxLines = 15) {
   return String(getServerMarkdownProcessor(codeMaxLines).processSync(content || ''));
 }
 
+const HTML_ARTICLE_SUMMARY_TEXT = '单页交互 HTML 作品，点击查看体验';
+const HTML_ARTICLE_SUMMARY_HTML = `<div class="vb-html-preview-summary"><span class="vb-html-preview-summary-badge">HTML 作品</span><span class="vb-html-preview-summary-text">${HTML_ARTICLE_SUMMARY_TEXT}</span></div>`;
+
 export function renderHomeArticles(articles: Article[], codeMaxLines?: number) {
   const processor = getServerMarkdownProcessor(codeMaxLines, true);
   return articles.map((article) => {
+    if (!article.private && article.contentFormat === 'html') {
+      return {
+        ...article,
+        content: HTML_ARTICLE_SUMMARY_TEXT,
+        summaryHtml: HTML_ARTICLE_SUMMARY_HTML,
+      };
+    }
     const content = article.private ? '' : (article.content || '').trim();
     const safeContent = content
       ? stripFencedCodeBlocks(content, { onlyHtmlPreview: true })

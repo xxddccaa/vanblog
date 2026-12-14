@@ -1,4 +1,5 @@
 import MarkdownEditor from '@/components/MarkdownEditor';
+import HtmlArticleEditor from '@/components/HtmlArticleEditor';
 import ArticleRevisionsDrawer from '@/components/ArticleRevisionsDrawer';
 import EditorProfileModal from '@/components/EditorProfileModal';
 import PublishDraftModal from '@/components/PublishDraftModal';
@@ -169,6 +170,7 @@ export default function () {
     [initialState?.adminThemeConfig, initialState?.theme],
   );
   const [value, setValue] = useState('');
+  const [contentFormat, setContentFormat] = useState('markdown');
   const [currObj, setCurrObj] = useState({});
   const [loading, setLoading] = useState(true);
   const [siteInfo, setSiteInfo] = useState(null);
@@ -179,7 +181,27 @@ export default function () {
   const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const type = searchParams.get('type') || 'article';
   const id = searchParams.get('id');
+  const supportsHtmlFormat = type === 'article' || type === 'draft';
   const cacheKey = useMemo(() => `${type}-${id || '0'}`, [type, id]);
+  const normalizeContentFormat = useCallback(
+    (fmt) => (supportsHtmlFormat && fmt === 'html' ? 'html' : 'markdown'),
+    [supportsHtmlFormat],
+  );
+  const persistLocalCache = useCallback(
+    (nextContent, nextFormat) => {
+      if (editorConfig?.useLocalCache && editorConfig?.useLocalCache == 'open') {
+        window.localStorage.setItem(
+          cacheKey,
+          JSON.stringify({
+            content: nextContent,
+            ...(supportsHtmlFormat ? { contentFormat: normalizeContentFormat(nextFormat) } : {}),
+            time: new Date().valueOf(),
+          }),
+        );
+      }
+    },
+    [cacheKey, editorConfig?.useLocalCache, normalizeContentFormat, supportsHtmlFormat],
+  );
   const ensureSuccess = useCallback((result, fallbackMessage) => {
     if (result?.statusCode !== 200) {
       throw new Error(result?.message || fallbackMessage || '保存失败');
@@ -192,7 +214,7 @@ export default function () {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [currObj, value, type]);
+  }, [currObj, value, contentFormat, type]);
   const onKeyDown = (ev) => {
     let save = false;
     if (ev.metaKey == true && ev.key.toLocaleLowerCase() == 's') {
@@ -230,11 +252,25 @@ export default function () {
         const clear = () => {
           window.localStorage.removeItem(cacheKey);
         };
+        const serverFormat = normalizeContentFormat(data?.contentFormat);
+        const resolveCachedEntry = () => ({
+          content: typeof cacheObj?.content === 'string' ? cacheObj.content : data?.content || '',
+          contentFormat:
+            supportsHtmlFormat &&
+            (cacheObj?.contentFormat === 'html' || cacheObj?.contentFormat === 'markdown')
+              ? cacheObj.contentFormat
+              : serverFormat,
+        });
         if (editorConfig?.useLocalCache == 'close') {
           clear();
           return false;
         }
-        if (!cacheObj || !cacheObj?.content) {
+        const hasCachedContent = typeof cacheObj?.content === 'string' && cacheObj.content.length > 0;
+        const hasCachedFormatSwitch =
+          supportsHtmlFormat &&
+          (cacheObj?.contentFormat === 'html' || cacheObj?.contentFormat === 'markdown') &&
+          cacheObj.contentFormat !== serverFormat;
+        if (!cacheObj || (!hasCachedContent && !hasCachedFormatSwitch)) {
           clear();
           return false;
         }
@@ -242,23 +278,25 @@ export default function () {
         if (
           typeof cacheObj?.content === 'string' &&
           cacheObj.content.trim() === '' &&
-          data?.content
+          data?.content &&
+          !hasCachedFormatSwitch
         ) {
           clear();
           return false;
         }
         // 如果服务器没有内容，优先使用本地缓存
-        if (!data || !data?.content) {
-          return cacheObj?.content;
+        if (!data || (!data?.content && !hasCachedFormatSwitch)) {
+          return resolveCachedEntry();
         }
-        if (cacheObj?.content == data?.content) {
+        const candidate = resolveCachedEntry();
+        if (candidate.content == (data?.content || '') && candidate.contentFormat == serverFormat) {
           clear();
           return false;
         }
         const updatedAt = data?.updatedAt;
         // 如果服务器没有更新时间，优先使用本地缓存
         if (!updatedAt) {
-          return cacheObj?.content;
+          return candidate;
         }
         const cacheTime = cacheObj?.time;
         const serverTime = moment(updatedAt).valueOf();
@@ -271,7 +309,7 @@ export default function () {
           clear();
           return false;
         } else {
-          return cacheObj?.content;
+          return candidate;
         }
       };
 
@@ -282,10 +320,11 @@ export default function () {
           if (!noMessage) {
             message.success('从缓存中恢复状态！');
           }
-          setValue(cache);
+          setValue(cache.content);
         } else {
           setValue(data?.content || '');
         }
+        setContentFormat('markdown');
         document.title = `关于 - VanBlog 编辑器`;
         setCurrObj(data);
       }
@@ -293,12 +332,14 @@ export default function () {
         const { data } = await getArticleById(id);
         const cache = checkCache(data);
         if (cache) {
-          setValue(cache);
+          setValue(cache.content);
+          setContentFormat(cache.contentFormat);
           if (!noMessage) {
             message.success('从缓存中恢复状态！');
           }
         } else {
           setValue(data?.content || '');
+          setContentFormat(normalizeContentFormat(data?.contentFormat));
         }
         document.title = `${data?.title || ''} - VanBlog 编辑器`;
         setCurrObj(data);
@@ -310,14 +351,17 @@ export default function () {
           if (!noMessage) {
             message.success('从缓存中恢复状态！');
           }
-          setValue(cache);
+          setValue(cache.content);
+          setContentFormat(cache.contentFormat);
         } else {
           setValue(data?.content || '');
+          setContentFormat(normalizeContentFormat(data?.contentFormat));
         }
         setCurrObj(data);
         document.title = `${data?.title || ''} - VanBlog 编辑器`;
       }
       if (type == 'moment') {
+        setContentFormat('markdown');
         if (id) {
           // 编辑现有动态
           const { data } = await getMomentById(id);
@@ -326,7 +370,7 @@ export default function () {
             if (!noMessage) {
               message.success('从缓存中恢复状态！');
             }
-            setValue(cache);
+            setValue(cache.content);
           } else {
             setValue(data?.content || '');
           }
@@ -340,10 +384,11 @@ export default function () {
         }
       }
       if (type == 'document' && id) {
+        setContentFormat('markdown');
         const { data } = await getDocumentById(id);
         const cache = checkCache(data);
         if (cache) {
-          setValue(cache);
+          setValue(cache.content);
           if (!noMessage) {
             message.success('从缓存中恢复状态！');
           }
@@ -355,7 +400,7 @@ export default function () {
       }
       setLoading(false);
     },
-    [cacheKey, editorConfig?.useLocalCache, id, setLoading, setValue, type],
+    [cacheKey, editorConfig?.useLocalCache, id, normalizeContentFormat, setLoading, setValue, supportsHtmlFormat, type],
   );
 
   useEffect(() => {
@@ -380,11 +425,17 @@ export default function () {
     setLoading(true);
     try {
       if (type == 'article') {
-        ensureSuccess(await updateArticle(currObj?.id, { content: v }), '保存文章失败');
+        ensureSuccess(
+          await updateArticle(currObj?.id, { content: v, contentFormat }),
+          '保存文章失败',
+        );
         await fetchData();
         message.success('保存成功！');
       } else if (type == 'draft') {
-        ensureSuccess(await updateDraft(currObj?.id, { content: v }), '保存草稿失败');
+        ensureSuccess(
+          await updateDraft(currObj?.id, { content: v, contentFormat }),
+          '保存草稿失败',
+        );
         await fetchData();
         message.success('保存成功！');
       } else if (type == 'about') {
@@ -486,7 +537,41 @@ export default function () {
       onOk: saveFn,
     });
   };
+  const handleContentFormatChange = useCallback(
+    (nextFormat) => {
+      if (!supportsHtmlFormat || nextFormat === contentFormat) {
+        return;
+      }
+      const applyFormat = (targetFormat) => {
+        setContentFormat(targetFormat);
+        persistLocalCache(value, targetFormat);
+      };
+      if (contentFormat === 'html' && nextFormat === 'markdown' && String(value || '').trim()) {
+        Modal.confirm({
+          title: '确认切换为 Markdown 格式？',
+          content:
+            '当前单页 HTML 源码将完整保留在正文中，保存后将改按 Markdown 文档渲染，不再作为独立沙箱作品运行。',
+          okText: '确认切换',
+          cancelText: '取消',
+          onOk: () => applyFormat('markdown'),
+        });
+        return;
+      }
+      applyFormat(nextFormat);
+    },
+    [contentFormat, persistLocalCache, supportsHtmlFormat, value],
+  );
+
   const handleExport = async () => {
+    if (supportsHtmlFormat && contentFormat === 'html') {
+      const data = new Blob([value || ''], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${currObj?.title || 'page'}.html`;
+      link.click();
+      return;
+    }
     const md = parseObjToMarkdown(currObj);
     const data = new Blob([md]);
     const url = URL.createObjectURL(data);
@@ -506,12 +591,14 @@ export default function () {
   const handleImport = async (file) => {
     setLoading(true);
     try {
-      const { content } = await parseMarkdownFile(file);
+      const isHtmlMode = supportsHtmlFormat && contentFormat === 'html';
+      const content = isHtmlMode ? await file.text() : (await parseMarkdownFile(file)).content;
       Modal.confirm({
         title: '确认内容',
         content: <Input.TextArea value={content} autoSize={{ maxRows: 10, minRows: 5 }} />,
         onOk: () => {
           setValue(content);
+          persistLocalCache(content, contentFormat);
           message.success('导入成功！');
         },
       });
@@ -519,6 +606,7 @@ export default function () {
       message.error('导入失败！请检查文件格式！');
     }
     setLoading(false);
+    return false;
   };
   const actionMenu = (
     <Menu
@@ -530,6 +618,9 @@ export default function () {
               label: '重置',
               onClick: () => {
                 setValue(currObj?.content || '');
+                if (supportsHtmlFormat) {
+                  setContentFormat(normalizeContentFormat(currObj?.contentFormat));
+                }
                 message.success('重置为初始值成功！');
               },
             }
@@ -546,6 +637,7 @@ export default function () {
                         cacheKey,
                         JSON.stringify({
                           content: value,
+                          ...(supportsHtmlFormat ? { contentFormat } : {}),
                           time: new Date().valueOf() + 24 * 60 * 60 * 1000, // 向后偏移24小时，确保优先使用本地缓存
                         }),
                       );
@@ -702,6 +794,9 @@ export default function () {
               onOk: () => {
                 window.localStorage.removeItem(cacheKey);
                 setValue(currObj?.content || '');
+                if (supportsHtmlFormat) {
+                  setContentFormat(normalizeContentFormat(currObj?.contentFormat));
+                }
                 message.success('清除实时保存缓存成功！已重置为服务端返回数据');
               },
             });
@@ -776,18 +871,37 @@ export default function () {
           </Space>
         ),
         extra: [
-          <Segmented
-            key="previewModeSwitch"
-            size="small"
-            data-testid="editor-preview-mode-switch"
-            value={previewMode}
-            onChange={(nextMode) => handlePreviewModeChange(nextMode)}
-            options={[
-              { label: '跟随后台', value: 'follow-admin' },
-              { label: '专注纸感', value: 'writing-paper' },
-              { label: '前台实景', value: 'match-site' },
-            ]}
-          />,
+          ...(supportsHtmlFormat
+            ? [
+                <Segmented
+                  key="contentFormatSwitch"
+                  size="small"
+                  data-testid="editor-content-format-switch"
+                  value={contentFormat}
+                  onChange={handleContentFormatChange}
+                  options={[
+                    { label: 'Markdown', value: 'markdown' },
+                    { label: '单页 HTML', value: 'html' },
+                  ]}
+                />,
+              ]
+            : []),
+          ...(supportsHtmlFormat && contentFormat === 'html'
+            ? []
+            : [
+                <Segmented
+                  key="previewModeSwitch"
+                  size="small"
+                  data-testid="editor-preview-mode-switch"
+                  value={previewMode}
+                  onChange={(nextMode) => handlePreviewModeChange(nextMode)}
+                  options={[
+                    { label: '跟随后台', value: 'follow-admin' },
+                    { label: '专注纸感', value: 'writing-paper' },
+                    { label: '前台实景', value: 'match-site' },
+                  ]}
+                />,
+              ]),
           <Button key="extraSaveBtn" type="primary" onClick={handleSave}>
             {<SaveTip />}
           </Button>,
@@ -804,6 +918,7 @@ export default function () {
                     if (result?.article) {
                       setCurrObj(result.article);
                       setValue(result.article.content || '');
+                      setContentFormat(normalizeContentFormat(result.article.contentFormat));
                     }
                     await fetchData(true);
                   }}
@@ -834,7 +949,7 @@ export default function () {
           <Upload
             showUploadList={false}
             multiple={false}
-            accept={'.md'}
+            accept={supportsHtmlFormat && contentFormat === 'html' ? '.html,.htm' : '.md'}
             beforeUpload={handleImport}
             style={{ display: 'none', height: 0 }}
           >
@@ -843,27 +958,30 @@ export default function () {
             </a>
           </Upload>
         </div>
-        <MarkdownEditor
-          loading={loading}
-          setLoading={setLoading}
-          themeConfig={siteInfo}
-          codeMaxLines={siteInfo?.codeMaxLines || 15}
-          sourceHover={editorConfig?.sourceHover !== 'close'}
-          previewMode={previewMode}
-          value={value}
-          onChange={(val) => {
-            setValue(val);
-            if (editorConfig?.useLocalCache && editorConfig?.useLocalCache == 'open') {
-              window.localStorage.setItem(
-                cacheKey,
-                JSON.stringify({
-                  content: val,
-                  time: new Date().valueOf(),
-                }),
-              );
-            }
-          }}
-        />
+        {supportsHtmlFormat && contentFormat === 'html' ? (
+          <HtmlArticleEditor
+            loading={loading}
+            value={value}
+            onChange={(val) => {
+              setValue(val);
+              persistLocalCache(val, 'html');
+            }}
+          />
+        ) : (
+          <MarkdownEditor
+            loading={loading}
+            setLoading={setLoading}
+            themeConfig={siteInfo}
+            codeMaxLines={siteInfo?.codeMaxLines || 15}
+            sourceHover={editorConfig?.sourceHover !== 'close'}
+            previewMode={previewMode}
+            value={value}
+            onChange={(val) => {
+              setValue(val);
+              persistLocalCache(val, 'markdown');
+            }}
+          />
+        )}
       </div>
     </PageContainer>
   );

@@ -1,5 +1,6 @@
 export interface Article {
   content: string;
+  contentFormat?: 'markdown' | 'html';
   category: string;
   categories?: string[];
   tags: string[];

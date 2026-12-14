@@ -11,9 +11,12 @@ import { washUrl } from 'src/utils/washUrl';
 import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { recordPublicMaskArtifact, writeFileAtomic } from '../public-mask/public-mask-artifacts';
 import { INACTIVE_PUBLIC_MASKER, maskPublicPayload } from 'src/utils/publicMask';
+import { normalizeContentFormat } from 'src/types/content-format';
 
 // User-facing feed copy shown in place of protected article content.
 export const RSS_PROTECTED_CONTENT = '此文章已加密';
+export const RSS_HTML_ARTICLE_NOTICE =
+  '<div class="html-preview-placeholder"><p>本文为单页交互 HTML 作品，RSS 中暂无法运行，请查看原文。</p></div>';
 
 @Injectable()
 export class RssProvider {
@@ -131,7 +134,16 @@ export class RssProvider {
       for (const article of articles) {
         const url = `${siteUrl}post/${article.publicPath}`;
         const categories = this.getArticleCategories(article);
-        const renderedContent = this.markdownProvider.renderMarkdown(article.content);
+        const isHtmlArticle =
+          !article.private && normalizeContentFormat(article.contentFormat) === 'html';
+        const renderedContent = isHtmlArticle
+          ? RSS_HTML_ARTICLE_NOTICE
+          : this.markdownProvider.renderMarkdown(article.content);
+        const descriptionHtml = isHtmlArticle
+          ? RSS_HTML_ARTICLE_NOTICE
+          : this.markdownProvider.renderMarkdown(
+              this.markdownProvider.getDescription(article.content),
+            );
         const html = `<div class="markdown-body rss">
       <link rel="stylesheet" href="${siteUrl}markdown.css">
       <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.5.1/katex.min.css">
@@ -144,9 +156,7 @@ export class RssProvider {
           title: article.title,
           id: url,
           link: url,
-          description: this.markdownProvider.renderMarkdown(
-            this.markdownProvider.getDescription(article.content),
-          ),
+          description: descriptionHtml,
           category: categories.map((category) => ({
             name: category,
             domain: `${siteUrl}/category/${category}`,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getOverviewPreview } from '../components/PostCard/getOverviewPreview';
 import { buildHtmlPreviewPlaceholderText, parseHtmlPreviewMeta } from '../utils/htmlPreviewMeta';
 import { renderHomeArticles, renderMarkdownToHtml } from '../utils/renderMarkdown';
+import { buildArticleJsonLd, buildPostMetadata } from '../utils/seoMetadata';
 
 describe('Feature A html-preview metadata, rendering, and overview stripping', () => {
   it('parses optional title and clamps height bounds safely', () => {
@@ -103,5 +104,75 @@ describe('Feature A html-preview metadata, rendering, and overview stripping', (
     expect(preview).toContain('Conclusion text.');
     expect(preview).not.toContain('DoNotLeakDom');
     expect(preview).not.toContain('doNotLeakScript');
+  });
+});
+
+describe('Feature B single-file HTML post safeguards', () => {
+  const publicMeta = {
+    meta: {
+      siteInfo: {
+        baseUrl: 'https://blog.example.com',
+        siteName: 'VanBlog',
+        siteDesc: 'Personal notes',
+        siteLogo: 'https://blog.example.com/logo.png',
+        author: 'Alice',
+      },
+    },
+  } as any;
+
+  it('replaces public contentFormat=html body in renderHomeArticles without leaking raw HTML or scripts', () => {
+    const [rendered] = renderHomeArticles([
+      {
+        id: 201,
+        title: 'Solar System Toy',
+        pathname: 'solar-toy',
+        contentFormat: 'html',
+        content:
+          '<!doctype html><html><body><div>SecretFullHtmlDom</div><script>window.__fullHtmlLeak = 1;</script></body></html>',
+        private: false,
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+        tags: ['Canvas'],
+        category: 'Interactive',
+        top: 0,
+      } as any,
+    ]);
+
+    expect(rendered.summaryHtml).toContain('HTML 作品');
+    expect(rendered.summaryHtml).toContain('单页交互 HTML 作品，点击查看体验');
+    expect(rendered.summaryHtml).not.toContain('SecretFullHtmlDom');
+    expect(rendered.summaryHtml).not.toContain('__fullHtmlLeak');
+    expect(rendered.content).not.toContain('SecretFullHtmlDom');
+    expect(rendered.content).not.toContain('__fullHtmlLeak');
+  });
+
+  it('sanitizes buildPostMetadata and buildArticleJsonLd for public and private contentFormat=html posts', () => {
+    const htmlArticle = {
+      id: 202,
+      title: 'Fluid Physics Page',
+      pathname: 'fluid-physics',
+      contentFormat: 'html',
+      content:
+        '<!doctype html><img src="https://untrusted.example/cover.png" /><script>const secretToken = "xyz";</script>',
+      private: false,
+      createdAt: '2026-12-10T00:00:00.000Z',
+      updatedAt: '2026-12-11T00:00:00.000Z',
+      tags: ['Physics'],
+      category: 'Demos',
+    } as any;
+
+    const meta = buildPostMetadata(publicMeta, htmlArticle);
+    expect(meta.description).toBe('Fluid Physics Page - 单页交互 HTML 作品');
+    expect(JSON.stringify(meta)).not.toContain('secretToken');
+    expect(JSON.stringify(meta)).not.toContain('untrusted.example');
+
+    const jsonLd = buildArticleJsonLd(publicMeta, htmlArticle);
+    expect(jsonLd?.description).toBe('Fluid Physics Page - 单页交互 HTML 作品');
+    expect(JSON.stringify(jsonLd)).not.toContain('secretToken');
+    expect(JSON.stringify(jsonLd)).not.toContain('untrusted.example');
+
+    const privateMeta = buildPostMetadata(publicMeta, { ...htmlArticle, private: true });
+    expect(privateMeta.description).toBe('Personal notes');
+    expect(buildArticleJsonLd(publicMeta, { ...htmlArticle, private: true })).toBeNull();
   });
 });

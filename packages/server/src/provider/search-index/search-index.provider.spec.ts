@@ -2,6 +2,7 @@ import fs from 'fs';
 import { SearchIndexProvider } from './search-index.provider';
 import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { defaultPublicMaskSetting } from 'src/utils/publicMask';
+import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
 
 jest.mock('fs', () => ({
   existsSync: jest.fn().mockReturnValue(false),
@@ -840,6 +841,110 @@ describe('SearchIndexProvider', () => {
       expect(res.updated).toBe(1);
       expect(delPattern).toHaveBeenCalledWith('public:article:related:*');
       expect(delPattern).toHaveBeenCalledWith('public:article:fragments:*');
+    });
+
+    describe('single-file HTML contentFormat exclusions', () => {
+      it('omits raw HTML/script bodies from static search-index.json while keeping title, category, and tags searchable', async () => {
+        const provider = new SearchIndexProvider(
+          {
+            getPublicSearchIndexArticles: jest.fn().mockResolvedValue([
+              {
+                id: 71,
+                pathname: 'interactive-pendulum',
+                title: 'Double Pendulum Lab',
+                category: 'Physics',
+                tags: ['Simulation', 'Canvas'],
+                contentFormat: 'html',
+                content:
+                  '<!doctype html><html><body><div>SecretHtmlNodeToken</div><script>const hiddenVectorToken = "do_not_index";</script></body></html>',
+                createdAt: new Date('2026-12-10T00:00:00.000Z'),
+                updatedAt: new Date('2026-12-11T00:00:00.000Z'),
+              },
+            ]),
+          } as any,
+          { getByOption: jest.fn().mockResolvedValue({ moments: [] }) } as any,
+          {} as any,
+          {} as any,
+          {} as any,
+        );
+
+        await provider.generateSearchIndexFn('test');
+
+        const parsed = readWrittenIndex();
+        expect(parsed).toHaveLength(1);
+        expect(parsed[0].title).toBe('Double Pendulum Lab');
+        expect(parsed[0].tags).toEqual(['Simulation', 'Canvas']);
+        expect(parsed[0].preview).toBe(HTML_ARTICLE_PREVIEW_TEXT);
+        expect(parsed[0].searchText).toContain('double pendulum lab');
+        expect(parsed[0].searchText).not.toContain('secrethtmlnodetoken');
+        expect(parsed[0].searchText).not.toContain('do_not_index');
+        expect(parsed[0].searchText).not.toContain('<script');
+      });
+
+      it('omits raw HTML/script bodies from public and admin search chunks for articles and drafts', async () => {
+        const { provider, structuredDataService } = createMockHarness({
+          articleProvider: {
+            getById: jest.fn().mockResolvedValue({
+              id: 72,
+              title: 'Shader Sandbox',
+              pathname: 'shader-sandbox',
+              category: 'Graphics',
+              categories: ['Graphics'],
+              tags: ['WebGL'],
+              contentFormat: 'html',
+              content:
+                '<!doctype html><style>.secretCssClass{}</style><script>window.__chunkLeak = 999;</script>',
+              hidden: false,
+              private: false,
+              deleted: false,
+              createdAt: '2026-12-10T00:00:00.000Z',
+              updatedAt: '2026-12-11T00:00:00.000Z',
+            }),
+          },
+          draftProvider: {
+            getById: jest.fn().mockResolvedValue({
+              id: 73,
+              title: 'Unpublished Shader Draft',
+              category: 'Graphics',
+              tags: ['WIP'],
+              contentFormat: 'html',
+              content: '<div>DraftHtmlLeakMarker</div><script>const draftLeak = true;</script>',
+              deleted: false,
+              createdAt: '2026-12-10T00:00:00.000Z',
+              updatedAt: '2026-12-11T00:00:00.000Z',
+            }),
+          },
+        });
+
+        await provider.syncSource('article', 72);
+        await provider.syncSource('draft', 73);
+
+        const publicArticleWrite = structuredDataService.replaceSearchChunks.mock.calls.find(
+          ([vis, type, id]) => vis === 'public' && type === 'article' && id === '72',
+        );
+        const adminArticleWrite = structuredDataService.replaceSearchChunks.mock.calls.find(
+          ([vis, type, id]) => vis === 'admin' && type === 'article' && id === '72',
+        );
+        const adminDraftWrite = structuredDataService.replaceSearchChunks.mock.calls.find(
+          ([vis, type, id]) => vis === 'admin' && type === 'draft' && id === '73',
+        );
+
+        expect(publicArticleWrite).toBeDefined();
+        expect(adminArticleWrite).toBeDefined();
+        expect(adminDraftWrite).toBeDefined();
+
+        const serialized = JSON.stringify([
+          publicArticleWrite![3],
+          adminArticleWrite![3],
+          adminDraftWrite![3],
+        ]);
+        expect(serialized).toContain('Shader Sandbox');
+        expect(serialized).toContain('Unpublished Shader Draft');
+        expect(serialized).not.toContain('secretCssClass');
+        expect(serialized).not.toContain('__chunkLeak');
+        expect(serialized).not.toContain('DraftHtmlLeakMarker');
+        expect(serialized).not.toContain('draftLeak');
+      });
     });
   });
 });

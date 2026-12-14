@@ -286,10 +286,16 @@ export const buildPostMetadata = (
     });
   }
 
-  const excerpt =
-    stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc;
-  const coverImage =
-    extractFirstPublicImage(article.content || "") || fallbackLogo;
+  const isHtmlArticle = article.contentFormat === "html";
+  const htmlExcerpt = article.title
+    ? `${article.title} - 单页交互 HTML 作品`
+    : fallbackDesc;
+  const excerpt = isHtmlArticle
+    ? htmlExcerpt
+    : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc;
+  const coverImage = isHtmlArticle
+    ? fallbackLogo
+    : extractFirstPublicImage(article.content || "") || fallbackLogo;
   const authorName = String(article.author || siteInfo?.author || "").trim();
 
   return buildSiteMetadata(publicMeta, {
@@ -350,10 +356,14 @@ export const buildArticleJsonLd = (
   const url = resolveAbsoluteUrl(pathname, origin) || pathname;
   const fallbackDesc =
     String(siteInfo?.siteDesc || siteName).trim() || siteName;
-  const excerpt =
-    stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc;
+  const isHtmlArticle = article.contentFormat === "html";
+  const excerpt = isHtmlArticle
+    ? article.title
+      ? `${article.title} - 单页交互 HTML 作品`
+      : fallbackDesc
+    : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc;
   const coverImage =
-    extractFirstPublicImage(article.content || "") ||
+    (isHtmlArticle ? undefined : extractFirstPublicImage(article.content || "")) ||
     String(siteInfo?.siteLogo || siteInfo?.authorLogo || "").trim() ||
     "/logo.svg";
   const resolvedImage = resolveAbsoluteUrl(coverImage, origin) || coverImage;

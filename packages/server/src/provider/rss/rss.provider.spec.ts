@@ -1,7 +1,7 @@
 import fs from 'fs';
 import { Feed } from 'feed';
 import { config } from 'src/config';
-import { RSS_PROTECTED_CONTENT, RssProvider } from './rss.provider';
+import { RSS_HTML_ARTICLE_NOTICE, RSS_PROTECTED_CONTENT, RssProvider } from './rss.provider';
 import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { defaultPublicMaskSetting } from 'src/utils/publicMask';
 
@@ -205,5 +205,56 @@ describe('RssProvider', () => {
         `/tmp/vanblog-static/rss/${name}`,
       );
     }
+  });
+
+  it('emits static placeholder instead of raw HTML/scripts for public single-file HTML posts', async () => {
+    const { provider, markdownProvider } = createProvider([
+      {
+        id: 31,
+        title: 'Interactive Particle Lab',
+        pathname: 'particle-lab',
+        category: 'Visual',
+        contentFormat: 'html',
+        content:
+          '<!doctype html><html><body><div id="secret-dom">RawHtmlCanvas</div><script>window.__rssLeak="secret";</script></body></html>',
+        private: false,
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+      },
+    ]);
+
+    await provider.generateRssFeedFn('test');
+
+    expect(markdownProvider.renderMarkdown).not.toHaveBeenCalled();
+    const feedInstance = FeedMock.mock.results.at(-1)!.value;
+    const item = feedInstance.addItem.mock.calls[0][0];
+    expect(item.description).toBe(RSS_HTML_ARTICLE_NOTICE);
+    expect(item.content).toContain(RSS_HTML_ARTICLE_NOTICE);
+    expect(item.content).not.toContain('RawHtmlCanvas');
+    expect(item.content).not.toContain('__rssLeak');
+    expect(item.content).not.toContain('<script');
+  });
+
+  it('keeps private single-file HTML posts on protected notice without exposing HTML notice or source', async () => {
+    const { provider, markdownProvider } = createProvider([
+      {
+        id: 32,
+        title: 'Private HTML Experiment',
+        pathname: 'private-html-exp',
+        category: 'Secret',
+        contentFormat: 'html',
+        content: undefined,
+        private: true,
+        createdAt: '2026-12-10T00:00:00.000Z',
+      },
+    ]);
+
+    await provider.generateRssFeedFn('test');
+
+    const renderedSources = markdownProvider.renderMarkdown.mock.calls.map((call) => call[0]);
+    expect(new Set(renderedSources)).toEqual(new Set([RSS_PROTECTED_CONTENT]));
+    const feedInstance = FeedMock.mock.results.at(-1)!.value;
+    const item = feedInstance.addItem.mock.calls[0][0];
+    expect(item.content).not.toContain(RSS_HTML_ARTICLE_NOTICE);
   });
 });

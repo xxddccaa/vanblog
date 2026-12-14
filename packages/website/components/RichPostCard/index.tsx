@@ -22,6 +22,10 @@ const MarkdownClient = dynamic(() => import('../Markdown'), {
   ssr: false,
 });
 
+const HtmlArticleViewer = dynamic(() => import('../HtmlArticleViewer'), {
+  ssr: false,
+});
+
 export default function RichPostCard(props: {
   previewNav?: ArticleNavigation;
   /** Article pathname or id, used for links and fragments. */
@@ -34,6 +38,7 @@ export default function RichPostCard(props: {
   catelog: string;
   categories?: string[];
   initialContent: string;
+  contentFormat?: 'markdown' | 'html';
   initialRenderedHtml: string;
   type: 'article' | 'about';
   pay?: string[];
@@ -55,17 +60,23 @@ export default function RichPostCard(props: {
 }) {
   const [lock, setLock] = useState(props.private);
   const [content, setContent] = useState(props.initialContent || '');
+  const [activeFormat, setActiveFormat] = useState<'markdown' | 'html'>(
+    props.contentFormat === 'html' ? 'html' : 'markdown',
+  );
   const [usedClientFallback, setUsedClientFallback] = useState(false);
 
   useEffect(() => {
     setContent(props.initialContent || '');
+    setActiveFormat(props.contentFormat === 'html' ? 'html' : 'markdown');
     setLock(props.private);
     setUsedClientFallback(false);
-  }, [props.initialContent, props.private]);
+  }, [props.contentFormat, props.initialContent, props.private]);
+
+  const isHtmlArticle = activeFormat === 'html';
 
   const resolvedContent = useMemo(
-    () => content.replace('<!-- more -->', ''),
-    [content],
+    () => (isHtmlArticle ? content : content.replace('<!-- more -->', '')),
+    [content, isHtmlArticle],
   );
 
   const showDonate = useMemo(() => {
@@ -79,11 +90,11 @@ export default function RichPostCard(props: {
   }, [lock, props.hideDonate, props.pay, props.showDonateInAbout, props.type]);
 
   const showToc = useMemo(() => {
-    if (props.type !== 'article' || lock) {
+    if (props.type !== 'article' || lock || isHtmlArticle) {
       return false;
     }
     return hasToc(content);
-  }, [content, lock, props.type]);
+  }, [content, isHtmlArticle, lock, props.type]);
 
   const shouldUseClientMarkdown =
     usedClientFallback || !props.initialRenderedHtml || content !== props.initialContent;
@@ -124,7 +135,7 @@ export default function RichPostCard(props: {
           catelog={props.catelog}
           categories={props.categories}
           enableComment={props.enableComment}
-          wordCountContent={lock ? undefined : resolvedContent}
+          wordCountContent={lock || isHtmlArticle ? undefined : resolvedContent}
           showDynamicFragments={!props.previewNav}
         />}
 
@@ -142,12 +153,19 @@ export default function RichPostCard(props: {
           {lock ? (
             <UnLockCard
               setLock={setLock}
+              onUnlock={(article) => {
+                if (article?.contentFormat === 'html' || article?.contentFormat === 'markdown') {
+                  setActiveFormat(article.contentFormat);
+                }
+              }}
               setContent={(nextContent) => {
                 setUsedClientFallback(true);
                 setContent(nextContent);
               }}
               id={props.id}
             />
+          ) : isHtmlArticle ? (
+            <HtmlArticleViewer html={content} title={props.title} />
           ) : (
             <>
               {showToc && <TocMobile content={resolvedContent} />}

@@ -6,6 +6,7 @@ export function getArticleSelectSql() {
         a.id,
         a.title,
         a.content,
+        a.content_format,
         a.category,
         a.categories,
         a.top_value,
@@ -40,6 +41,7 @@ export function getArticleSummarySelectSql() {
         a.id,
         a.title,
         ''::text AS content,
+        a.content_format,
         a.category,
         a.categories,
         a.top_value,
@@ -74,6 +76,7 @@ export function getDraftSelectSql() {
         id,
         title,
         content,
+        content_format,
         tags,
         author,
         category,
@@ -94,6 +97,7 @@ export function getDraftSummarySelectSql() {
         id,
         title,
         ''::text AS content,
+        content_format,
         tags,
         author,
         category,
@@ -216,7 +220,10 @@ export function getDraftSearchVectorSql(alias = '') {
     { expr: `${prefix}category`, weight: 'B' },
     { expr: `${prefix}author`, weight: 'C' },
     { expr: `array_to_string(${prefix}tags, ' ')`, weight: 'C' },
-    { expr: `${prefix}content`, weight: 'D' },
+    {
+      expr: `CASE WHEN ${prefix}content_format = 'html' THEN '' ELSE ${prefix}content END`,
+      weight: 'D',
+    },
   ]);
 }
 
