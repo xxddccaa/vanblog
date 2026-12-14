@@ -136,10 +136,16 @@ export default function (props: {
       console.log("喜欢的话可以给个 star 哦🙏");
       window.onbeforeunload = handleClose;
     }
+  }, [props.preview, props.option?.version]);
+
+  useEffect(() => {
+    if (props.preview) {
+      return;
+    }
     return () => {
       document.body.style.overflow = "auto";
     };
-  }, [props]);
+  }, [props.preview]);
 
   useEffect(() => {
     document.title = props.title;

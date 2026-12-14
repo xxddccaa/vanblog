@@ -37,6 +37,30 @@ const mockDocumentClientWidth = (getter: () => number) => {
   });
 };
 
+const mockBodyClientWidth = (getter: () => number) => {
+  Object.defineProperty(document.body, 'clientWidth', {
+    configurable: true,
+    get: getter,
+  });
+};
+
+const mockBodyRectWidth = (getter: () => number) => {
+  vi.spyOn(document.body, 'getBoundingClientRect').mockImplementation(
+    () =>
+      ({
+        width: getter(),
+        height: 0,
+        top: 0,
+        left: 0,
+        right: getter(),
+        bottom: 0,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect,
+  );
+};
+
 beforeEach(() => {
   vi.stubGlobal('React', React);
   container = document.createElement('div');
@@ -50,6 +74,7 @@ afterEach(async () => {
   });
   container.remove();
   delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
+  delete (document.body as unknown as Record<string, unknown>).clientWidth;
   document.body.style.overflow = '';
   document.body.style.paddingRight = '';
   vi.unstubAllGlobals();
@@ -86,9 +111,11 @@ describe('SearchCard scroll lock and horizontal jolt prevention', () => {
     expect(resultsScroll).toBeTruthy();
   });
 
-  it('skips paddingRight compensation when documentElement.clientWidth stays unchanged', async () => {
+  it('skips paddingRight compensation in Chromium when documentElement.clientWidth jumps under scrollbar-gutter: stable while body width stays constant', async () => {
     const { default: SearchCard } = await import('../components/SearchCard');
-    mockDocumentClientWidth(() => 1280);
+    mockDocumentClientWidth(() => (document.body.style.overflow === 'hidden' ? 1440 : 1428));
+    mockBodyClientWidth(() => 1428);
+    mockBodyRectWidth(() => 1428);
 
     await act(async () => {
       root.render(
@@ -117,12 +144,12 @@ describe('SearchCard scroll lock and horizontal jolt prevention', () => {
     expect(document.body.style.paddingRight).toBe('');
   });
 
-  it('adds exact 15px paddingRight compensation when clientWidth shifts and restores styles on close and unmount', async () => {
+  it('adds exact 15px paddingRight compensation when body layout width shifts and restores styles on close and unmount', async () => {
     const { default: SearchCard } = await import('../components/SearchCard');
     document.body.style.overflow = 'auto';
     document.body.style.paddingRight = '4px';
 
-    mockDocumentClientWidth(() => (document.body.style.overflow === 'hidden' ? 1280 : 1265));
+    mockBodyRectWidth(() => (document.body.style.overflow === 'hidden' ? 1280 : 1265));
 
     await act(async () => {
       root.render(
@@ -152,6 +179,8 @@ describe('SearchCard scroll lock and horizontal jolt prevention', () => {
 
     document.body.style.overflow = '';
     document.body.style.paddingRight = '';
+    mockBodyRectWidth(() => 0);
+    mockBodyClientWidth(() => (document.body.style.overflow === 'hidden' ? 1280 : 1265));
 
     await act(async () => {
       root.render(

@@ -1,6 +1,6 @@
 import dayjs from "dayjs";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   getSearchResultHref,
   searchPublicArticles,
@@ -32,6 +32,14 @@ const isAbortError = (error: unknown) =>
   Boolean(error) &&
   typeof error === "object" &&
   (error as { name?: string }).name === "AbortError";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+const getBodyLayoutWidth = () => {
+  const rectWidth = document.body.getBoundingClientRect().width;
+  return rectWidth > 0 ? rectWidth : document.body.clientWidth;
+};
 
 export default function SearchCard(props: {
   visible: boolean;
@@ -71,23 +79,22 @@ export default function SearchCard(props: {
     props.setVisible(false);
   }, [cancelActiveSearch, props.setVisible]);
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!props.visible) {
       return;
     }
 
     const previousOverflow = document.body.style.overflow;
     const previousPaddingRight = document.body.style.paddingRight;
-    const beforeClientWidth = document.documentElement.clientWidth;
+    const beforeBodyWidth = getBodyLayoutWidth();
 
     document.body.style.overflow = "hidden";
 
-    const widthShift = Math.max(
-      0,
-      document.documentElement.clientWidth - beforeClientWidth,
-    );
+    // Chromium expands documentElement.clientWidth under scrollbar-gutter: stable
+    // even when body keeps the exact same width; measure body's layout box to
+    // avoid double padding while retaining fallback compensation when unsupported.
+    const widthShift = Math.max(0, getBodyLayoutWidth() - beforeBodyWidth);
     if (widthShift > 0) {
-      // Avoid double compensation when scrollbar-gutter: stable already reserves space.
       const basePaddingRight =
         Number.parseFloat(window.getComputedStyle(document.body).paddingRight) || 0;
       document.body.style.paddingRight = `${basePaddingRight + widthShift}px`;
