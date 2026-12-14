@@ -234,10 +234,27 @@ body .ant-page-header-heading-title {
   list-style: decimal;
 }
 .more-hover {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--admin-radius-sm, 6px);
+  color: var(--admin-primary-link);
+  vertical-align: middle;
   cursor: pointer;
-  border-radius: 2px;
-  :hover {
-    background-color: #f5f5f5;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+
+  &:hover,
+  &:focus-visible {
+    background-color: var(--admin-sider-hover-bg, rgba(15, 23, 42, 0.06));
+    color: var(--admin-accent-hover, var(--admin-primary-link));
+  }
+
+  &.ant-dropdown-open {
+    background-color: var(--admin-primary-soft-bg, rgba(11, 102, 212, 0.1));
   }
 }
 /* 滚动槽 */
