@@ -411,6 +411,18 @@ describe("static content and archive detail page cache shells", () => {
     });
   });
 
+  it('passes decoded tag names and valid page numbers through the real route', async () => {
+    const { default: TagRoute } = await import('../app/tag/[tag]/page');
+    const { getTagArchivePageProps } = await import('../utils/getPageProps');
+    for (const page of ['2', '-1', '10001', ['2', '3']]) {
+      await TagRoute({
+        params: Promise.resolve({ tag: 'C%2B%2B' }),
+        searchParams: Promise.resolve({ page }),
+      });
+      expect(getTagArchivePageProps).toHaveBeenLastCalledWith('C++', page === '2' ? 2 : 1);
+    }
+  });
+
   it('links directly to tagged posts and keeps historical year and month routes', async () => {
     const summaryPage = await import("../page-modules/tag/[tag]");
     const yearPage = await import("../page-modules/tag/[tag]/archive/[year]");

@@ -234,6 +234,30 @@ describe("seoMetadata helpers", () => {
 });
 
 describe("nested archive route generateMetadata", () => {
+  it('uses the current article page for both directory canonical and sharing URLs', async () => {
+    vi.doMock('../api/getAllData', () => ({ getPublicMeta: async () => createPublicMeta() }));
+    vi.doMock('../page-modules/category/[category]', () => ({ default: () => null }));
+    vi.doMock('../page-modules/tag/[tag]', () => ({ default: () => null }));
+    try {
+      const category = await import('../app/category/[category]/page');
+      const tag = await import('../app/tag/[tag]/page');
+      for (const page of ['1', '2', '-2', '10001']) {
+        const params = Promise.resolve({ category: 'AI%2C%20ML', tag: 'AI%2C%20ML' });
+        const searchParams = Promise.resolve({ page });
+        for (const [kind, route] of [['category', category], ['tag', tag]] as const) {
+          const result = await route.generateMetadata({ params, searchParams });
+          const url = `https://blog.example.com/${kind}/AI%2C%20ML${page === '2' ? '?page=2' : ''}`;
+          expect(result.alternates?.canonical).toBe(url);
+          expect(result.openGraph?.url).toBe(url);
+        }
+      }
+    } finally {
+      vi.doUnmock('../api/getAllData');
+      vi.doUnmock('../page-modules/category/[category]');
+      vi.doUnmock('../page-modules/tag/[tag]');
+    }
+  });
+
   it("generates title, canonical URL, and openGraph url for all four category/tag archive routes", async () => {
     const publicMeta = createPublicMeta();
     vi.doMock("../api/getAllData", () => ({

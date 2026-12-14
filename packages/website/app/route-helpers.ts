@@ -11,3 +11,7 @@ export function getDirectoryPage(value?: string | string[]) {
   const page = typeof value === 'string' ? Number(value) : 1;
   return Number.isInteger(page) && page > 0 && page <= 10_000 ? page : 1;
 }
+
+export function directoryPageHref(basePath: string, page: number) {
+  return page > 1 ? `${basePath}?page=${page}` : basePath;
+}

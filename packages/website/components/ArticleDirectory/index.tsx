@@ -2,6 +2,7 @@ import React from 'react';
 import AuthorCard, { type AuthorCardProps } from '../AuthorCard';
 import ArchiveArticleList, { type ArchiveArticle } from '../ArchiveArticleList';
 import Link from 'next/link';
+import { directoryPageHref } from '../../app/route-helpers';
 import SectionHeading from '../SectionHeading';
 import Layout from '../Layout';
 import type { LayoutProps } from '../../utils/getLayoutProps';
@@ -22,7 +23,7 @@ export default function ArticleDirectory(
   const label = props.kind === 'tag' ? '标签' : '分类';
   const title = props.kind === 'tag' ? `# ${props.name}` : props.name;
   const basePath = `/${props.kind}/${encodeURIComponent(props.name)}`;
-  const pageHref = (page: number) => (page === 1 ? basePath : `${basePath}?page=${page}`);
+  const pageHref = (page: number) => directoryPageHref(basePath, page);
   return (
     <Layout
       option={props.layoutProps}

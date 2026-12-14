@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import CategoryArchivePage, { getStaticPaths, getStaticProps } from '../../../page-modules/category/[category]';
 import { getPublicMeta } from '../../../api/getAllData';
 import { buildNamedPageMetadata, safeDecodeRouteParam } from '../../../utils/seoMetadata';
-import { getDirectoryPage, toStaticParams } from '../../route-helpers';
+import { directoryPageHref, getDirectoryPage, toStaticParams } from '../../route-helpers';
 
 export const dynamicParams = true;
 
@@ -11,28 +11,23 @@ export async function generateStaticParams() {
   return toStaticParams(result.paths);
 }
 
-export async function generateMetadata({
-  params,
-}: {
+type CategoryRouteProps = {
   params: Promise<{ category: string }>;
-}): Promise<Metadata> {
-  const { category } = await params;
+  searchParams: Promise<{ page?: string | string[] }>;
+};
+
+export async function generateMetadata({ params, searchParams }: CategoryRouteProps): Promise<Metadata> {
+  const [{ category }, query, publicMeta] = await Promise.all([params, searchParams, getPublicMeta()]);
   const decodedCategory = safeDecodeRouteParam(category);
-  const publicMeta = await getPublicMeta();
+  const page = getDirectoryPage(query.page);
   return buildNamedPageMetadata(
     publicMeta,
     `${decodedCategory} - 分类`,
-    `/category/${encodeURIComponent(decodedCategory)}`,
+    directoryPageHref(`/category/${encodeURIComponent(decodedCategory)}`, page),
   );
 }
 
-export default async function CategoryArchiveRoute({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ category: string }>;
-  searchParams: Promise<{ page?: string | string[] }>;
-}) {
+export default async function CategoryArchiveRoute({ params, searchParams }: CategoryRouteProps) {
   const [resolvedParams, query] = await Promise.all([params, searchParams]);
   const page = getDirectoryPage(query.page);
   const { props } = await getStaticProps({ params: resolvedParams, page });

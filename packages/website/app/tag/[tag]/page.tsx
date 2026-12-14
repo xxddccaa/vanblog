@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import TagArchivePage, { getStaticPaths, getStaticProps } from '../../../page-modules/tag/[tag]';
 import { getPublicMeta } from '../../../api/getAllData';
 import { buildNamedPageMetadata, safeDecodeRouteParam } from '../../../utils/seoMetadata';
-import { getDirectoryPage, toStaticParams } from '../../route-helpers';
+import { directoryPageHref, getDirectoryPage, toStaticParams } from '../../route-helpers';
 
 export const dynamicParams = true;
 
@@ -11,28 +11,23 @@ export async function generateStaticParams() {
   return toStaticParams(result.paths);
 }
 
-export async function generateMetadata({
-  params,
-}: {
+type TagRouteProps = {
   params: Promise<{ tag: string }>;
-}): Promise<Metadata> {
-  const { tag } = await params;
+  searchParams: Promise<{ page?: string | string[] }>;
+};
+
+export async function generateMetadata({ params, searchParams }: TagRouteProps): Promise<Metadata> {
+  const [{ tag }, query, publicMeta] = await Promise.all([params, searchParams, getPublicMeta()]);
   const decodedTag = safeDecodeRouteParam(tag);
-  const publicMeta = await getPublicMeta();
+  const page = getDirectoryPage(query.page);
   return buildNamedPageMetadata(
     publicMeta,
     `${decodedTag} - 标签`,
-    `/tag/${encodeURIComponent(decodedTag)}`,
+    directoryPageHref(`/tag/${encodeURIComponent(decodedTag)}`, page),
   );
 }
 
-export default async function TagArchiveRoute({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ tag: string }>;
-  searchParams: Promise<{ page?: string | string[] }>;
-}) {
+export default async function TagArchiveRoute({ params, searchParams }: TagRouteProps) {
   const [resolvedParams, query] = await Promise.all([params, searchParams]);
   const page = getDirectoryPage(query.page);
   const { props } = await getStaticProps({ params: resolvedParams, page });

@@ -33,6 +33,18 @@ vi.mock('../utils/loadConfig', () => ({
 }));
 
 describe('tag page cache shell', () => {
+  it('matches wildcard characters literally at the local filtering limit', () => {
+    const tags = Array.from({ length: 99 }, (_, index) => ({ name: `tag${index}` }));
+    tags.push({ name: 'x_50%' });
+    for (const search of ['_', '%']) {
+      const result = filterTagPage(
+        { tags, total: 100, page: 1, totalPages: 1 },
+        { ...defaultTagQuery, search },
+      );
+      expect(result.tags).toEqual([{ name: 'x_50%' }]);
+    }
+  });
+
   it('filters and sorts a complete index without changing the source order', () => {
     const tags = [
       { name: 'Beta', articleCount: 4 },
