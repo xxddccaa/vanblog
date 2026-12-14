@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { getArticleByIdOrPathnameWithPassword, getArticleByIdOrPathnameWithAdminToken } from "../../api/getArticles";
 import toast from "react-hot-toast";
 import Loading from "../Loading";
@@ -10,36 +10,41 @@ export default function (props: {
 }) {
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(false);
-  const [adminChecked, setAdminChecked] = useState(false);
+  const pending = useRef<{
+    id: number | string;
+    request: ReturnType<typeof getArticleByIdOrPathnameWithAdminToken>;
+  } | null>(null);
 
   // 检查admin token并尝试自动解锁
   useEffect(() => {
-    const checkAdminToken = async () => {
-      if (adminChecked) return;
-      
-      setAdminChecked(true);
-      const token = localStorage.getItem('token') || sessionStorage.getItem('token');
-      
-      if (token) {
-        try {
-          setLoading(true);
-          const article = await getArticleByIdOrPathnameWithAdminToken(props.id, token);
-          if (article) {
-            onSuccess("Admin自动解锁成功！");
-            props.setContent(article.content);
-            props.setLock(false);
-            setLoading(false);
-            return;
-          }
-        } catch (err) {
-          // Token无效或其他错误，继续正常流程
-        }
-        setLoading(false);
-      }
-    };
+    const token = localStorage.getItem('token') || sessionStorage.getItem('token');
+    if (!token) {
+      pending.current = null;
+      setLoading(false);
+      return;
+    }
 
-    checkAdminToken();
-  }, [props.id, adminChecked]);
+    let active = true;
+    setLoading(true);
+    if (pending.current?.id !== props.id) {
+      pending.current = {
+        id: props.id,
+        request: getArticleByIdOrPathnameWithAdminToken(props.id, token),
+      };
+    }
+    pending.current.request.catch(() => null).then((article) => {
+      if (!active) return;
+      pending.current = null;
+      setLoading(false);
+      if (!article) return;
+      onSuccess("Admin自动解锁成功！");
+      props.setContent(article.content);
+      props.setLock(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [props.id]);
 
   const onSuccess = (message: string) => {
     toast.success(message, {
