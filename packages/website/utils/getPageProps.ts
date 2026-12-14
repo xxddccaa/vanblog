@@ -11,6 +11,9 @@ import { AboutPageProps } from "../page-modules/about";
 import { PostPagesProps } from "../page-modules/post/[id]";
 import type { MomentPageProps } from "../page-components/moment";
 import type { NavPageProps } from "../page-components/nav";
+import type { SeriesListPageProps } from "../page-components/series";
+import type { SeriesDetailPageProps } from "../page-components/series-detail";
+import { getPublicSeriesItems, getPublicSeriesList } from "../api/series";
 import {
   getArchiveMonthArticles,
   getArchiveSummary,
@@ -408,5 +411,41 @@ export async function getNavPageProps(): Promise<NavPageProps> {
     layoutProps,
     initialNavData,
     authorCardProps,
+  };
+}
+
+export async function getSeriesListPageProps(): Promise<SeriesListPageProps> {
+  const [{ layoutProps, authorCardProps }, listData] = await Promise.all([
+    getCommonLayoutPayload(),
+    getPublicSeriesList(),
+  ]);
+  return {
+    layoutProps,
+    authorCardProps,
+    items: listData.items,
+    unavailable: listData.unavailable,
+  };
+}
+
+export async function getSeriesDetailPageProps(
+  slug: string,
+  page = 1,
+): Promise<SeriesDetailPageProps | null> {
+  const pageSize = 30;
+  const [{ layoutProps, authorCardProps }, detail] = await Promise.all([
+    getCommonLayoutPayload(),
+    getPublicSeriesItems(slug, page, pageSize),
+  ]);
+  if (!detail.series) {
+    return null;
+  }
+  return {
+    layoutProps,
+    authorCardProps,
+    series: detail.series,
+    items: detail.items,
+    total: detail.total,
+    page: detail.page,
+    pageSize: detail.pageSize,
   };
 }

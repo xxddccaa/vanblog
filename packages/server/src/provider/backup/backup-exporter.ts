@@ -47,6 +47,7 @@ export class BackupExporter {
         documents,
         mindMaps,
         rawCollections,
+        seriesExport,
       ] = await Promise.all([
         this.deps.articleProvider.getAll('admin', true),
         this.deps.categoryProvider.getAllCategories(true),
@@ -76,6 +77,9 @@ export class BackupExporter {
           .then((result) => result.documents),
         this.deps.mindMapProvider.getAllForBackup(),
         this.deps.mongoBackupProvider.exportAllCollections(),
+        typeof this.deps.structuredDataService?.exportAllSeriesForBackup === 'function'
+          ? this.deps.structuredDataService.exportAllSeriesForBackup()
+          : Promise.resolve({ series: [], seriesItems: [] }),
       ]);
 
       const safeTokens = sanitizeTokensForBackup(tokens);
@@ -119,11 +123,13 @@ export class BackupExporter {
         aiTaggingConfig,
         documents,
         mindMaps,
+        series: seriesExport?.series || [],
+        seriesItems: seriesExport?.seriesItems || [],
         rawCollections: safeRawCollections,
         mongoCollections: safeRawCollections,
         backupInfo: {
-          version: '4.0.0',
-          formatVersion: '4.0.0',
+          version: '4.1.0',
+          formatVersion: '4.1.0',
           timestamp: new Date().toISOString(),
           scope: 'full-site-json',
           contract: 'full-site-backup-json',
@@ -152,6 +158,8 @@ export class BackupExporter {
             'aiTaggingConfig',
             'documents',
             'mindMaps',
+            'series',
+            'seriesItems',
             'rawCollections',
             'mongoCollections',
           ],
@@ -174,6 +182,8 @@ export class BackupExporter {
             aiTaggingConfig: aiTaggingConfig ? 1 : 0,
             documents: documents?.length || 0,
             mindMaps: mindMaps?.length || 0,
+            series: seriesExport?.series?.length || 0,
+            seriesItems: seriesExport?.seriesItems?.length || 0,
             comments: rawCollectionCounts.comments || 0,
             commentLikes: rawCollectionCounts.comment_likes || 0,
           },

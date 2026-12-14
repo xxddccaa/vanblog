@@ -135,6 +135,9 @@ import { PublicCacheMiddleware } from './provider/public-cache/public-cache.midd
 import { MongoBackupProvider } from './provider/mongo-backup/mongo-backup.provider';
 import { PublicDataCacheProvider } from './provider/public-data-cache/public-data-cache.provider';
 import { SearchController } from './controller/admin/search/search.controller';
+import { SeriesController } from './controller/admin/series/series.controller';
+import { PublicSeriesController } from './controller/public/series/series.controller';
+import { SeriesProvider } from './provider/series/series.provider';
 import { BackupImportJobProvider } from './provider/backup-import-job/backup-import-job.provider';
 import { BackupProvider } from './provider/backup/backup.provider';
 import { CloudflareCacheProvider } from './provider/cloudflare-cache/cloudflare-cache.provider';
@@ -240,6 +243,8 @@ import {
     SearchController,
     CommentNotifyController,
     CommentImageController,
+    SeriesController,
+    PublicSeriesController,
   ],
   providers: [
     // Applies to every handler; it only acts on /api/public controllers.
@@ -308,6 +313,7 @@ import {
     StatsBufferProvider,
     BackupImportJobProvider,
     BackupProvider,
+    SeriesProvider,
   ],
 })
 export class AppModule implements NestModule {

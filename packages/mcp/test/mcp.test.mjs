@@ -1346,3 +1346,62 @@ test('MCP article and draft tools pass valid contentFormat and reject invalid en
     await mock.close();
   }
 });
+
+test('MCP series tools manage series CRUD and atomic chapter bindings cleanly', async () => {
+  const recordedRequests = [];
+  const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
+    recordedRequests.push({
+      method: req.method,
+      path: url.pathname,
+      search: url.search,
+      body,
+    });
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ statusCode: 200, data: { id: 12, ...(body || {}) } }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'series-token' });
+    const handle = createJsonRpcHandler({ client });
+    const callRaw = (name, args) =>
+      handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+
+    assert.notEqual(
+      (await callRaw('list_series', { status: 'published', keyword: 'pg' })).result.isError,
+      true,
+    );
+    assert.notEqual(
+      (
+        await callRaw('create_series', {
+          slug: 'postgres-series',
+          title: 'PostgreSQL Series',
+          status: 'published',
+        })
+      ).result.isError,
+      true,
+    );
+    assert.notEqual((await callRaw('get_series', { id: 12 })).result.isError, true);
+    assert.notEqual(
+      (await callRaw('update_series', { id: 12, title: 'Updated Series' })).result.isError,
+      true,
+    );
+    assert.notEqual(
+      (await callRaw('set_series_items', { id: 12, expectedVersion: 1, articleIds: [5, 2, 9] }))
+        .result.isError,
+      true,
+    );
+    assert.notEqual((await callRaw('delete_series', { id: 12 })).result.isError, true);
+
+    assert.equal(recordedRequests[0].path, '/api/admin/series');
+    assert.equal(recordedRequests[1].method, 'POST');
+    assert.equal(recordedRequests[2].path, '/api/admin/series/12');
+    assert.equal(recordedRequests[3].method, 'PATCH');
+    assert.equal(recordedRequests[4].method, 'PUT');
+    assert.equal(recordedRequests[4].path, '/api/admin/series/12/items');
+    assert.deepEqual(recordedRequests[4].body, { expectedVersion: 1, articleIds: [5, 2, 9] });
+    assert.equal(recordedRequests[5].method, 'DELETE');
+  } finally {
+    await mock.close();
+  }
+});

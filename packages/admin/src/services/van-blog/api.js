@@ -1117,3 +1117,44 @@ export async function searchAllContent(params) {
     params,
   });
 }
+
+// Series API
+export async function getAdminSeries(params) {
+  return request('/api/admin/series', {
+    method: 'GET',
+    params,
+  });
+}
+
+export async function getAdminSeriesById(id) {
+  return request(`/api/admin/series/${id}`, {
+    method: 'GET',
+  });
+}
+
+export async function createAdminSeries(data) {
+  return request('/api/admin/series', {
+    method: 'POST',
+    data,
+  });
+}
+
+export async function updateAdminSeries(id, data) {
+  return request(`/api/admin/series/${id}`, {
+    method: 'PATCH',
+    data,
+  });
+}
+
+export async function deleteAdminSeries(id) {
+  return request(`/api/admin/series/${id}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function setAdminSeriesItems(id, data) {
+  return request(`/api/admin/series/${id}/items`, {
+    method: 'PUT',
+    data,
+  });
+}

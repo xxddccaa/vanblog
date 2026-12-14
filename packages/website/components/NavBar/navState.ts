@@ -1,6 +1,7 @@
 import { MenuItem } from "../../api/getAllData";
 
 const DETERMINISTIC_NAV_FALLBACK_ID = -9001;
+const DETERMINISTIC_SERIES_FALLBACK_ID = -9002;
 
 const safeDecodePath = (rawPath: string) => {
   try {
@@ -51,20 +52,35 @@ export const normalizeDisplayMenus = (
   menus: MenuItem[],
   pathname: string | null | undefined,
 ) => {
-  const isNavPage = normalizeNavPathname(pathname) === "/nav";
-  if (!isNavPage || menus.some((menu) => menu.value === "/nav")) {
-    return menus;
+  const normalizedPath = normalizeNavPathname(pathname);
+  const nextMenus = [...menus];
+
+  const insertBeforeAbout = (entry: MenuItem) => {
+    const aboutIndex = nextMenus.findIndex((menu) => menu.value === "/about");
+    const insertIndex = aboutIndex !== -1 ? aboutIndex : nextMenus.length;
+    nextMenus.splice(insertIndex, 0, entry);
+  };
+
+  if (
+    (normalizedPath === "/series" || normalizedPath.startsWith("/series/")) &&
+    !nextMenus.some((menu) => menu.value === "/series")
+  ) {
+    insertBeforeAbout({
+      id: DETERMINISTIC_SERIES_FALLBACK_ID,
+      name: "专栏",
+      value: "/series",
+      level: 0,
+    });
   }
 
-  const nextMenus = [...menus];
-  const aboutIndex = nextMenus.findIndex((menu) => menu.value === "/about");
-  const insertIndex = aboutIndex !== -1 ? aboutIndex : nextMenus.length;
+  if (normalizedPath === "/nav" && !nextMenus.some((menu) => menu.value === "/nav")) {
+    insertBeforeAbout({
+      id: DETERMINISTIC_NAV_FALLBACK_ID,
+      name: "导航",
+      value: "/nav",
+      level: 0,
+    });
+  }
 
-  nextMenus.splice(insertIndex, 0, {
-    id: DETERMINISTIC_NAV_FALLBACK_ID,
-    name: "导航",
-    value: "/nav",
-    level: 0,
-  });
   return nextMenus;
 };

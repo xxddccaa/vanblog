@@ -1016,6 +1016,94 @@ export const TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'list_series',
+    description: 'List article series collections with pagination and status/keyword filters.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page: { type: 'integer', minimum: 1, default: 1 },
+        pageSize: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+        status: { type: 'string', enum: ['draft', 'published', 'archived', 'all'] },
+        keyword: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_series',
+    description: 'Fetch a series collection and its ordered chapter items by numeric ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_series',
+    description: 'Create a new article series collection.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        slug: { type: 'string', description: 'Lowercase ASCII slug matching ^[a-z0-9]+(-[a-z0-9]+)*$' },
+        title: { type: 'string' },
+        description: { type: 'string', default: '' },
+        coverImage: { type: ['string', 'null'] },
+        status: { type: 'string', enum: ['draft', 'published', 'archived'], default: 'draft' },
+        sortOrder: { type: 'integer', default: 0 },
+      },
+      required: ['slug', 'title'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_series',
+    description: 'Update metadata or publish status of an existing series by numeric ID.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+        slug: { type: 'string' },
+        title: { type: 'string' },
+        description: { type: 'string' },
+        coverImage: { type: ['string', 'null'] },
+        status: { type: 'string', enum: ['draft', 'published', 'archived'] },
+        sortOrder: { type: 'integer' },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'set_series_items',
+    description:
+      'Atomically replace and reorder the article IDs in a series using optimistic expectedVersion.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+        expectedVersion: { type: 'integer', minimum: 1 },
+        articleIds: { type: 'array', items: { type: 'integer', minimum: 1 } },
+      },
+      required: ['id', 'articleIds'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'delete_series',
+    description: 'Delete a series collection without deleting its member articles.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+      },
+      required: ['id'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const TOOL_MAP = new Map(TOOL_DEFINITIONS.map((tool) => [tool.name, tool]));
@@ -1419,6 +1507,36 @@ export async function executeTool(client, name, args = {}) {
       }
       throw new Error(`Unsupported manage_nav_tools action: ${action}`);
     }
+    case 'list_series':
+      return client.listSeries(args);
+    case 'get_series':
+      return client.getSeries(requirePositiveInt(args.id, 'id'));
+    case 'create_series':
+      return client.createSeries({
+        slug: requireString(args.slug, 'slug'),
+        title: requireString(args.title, 'title'),
+        ...(args.description !== undefined ? { description: args.description } : {}),
+        ...(args.coverImage !== undefined ? { coverImage: args.coverImage } : {}),
+        ...(args.status !== undefined ? { status: args.status } : {}),
+        ...(args.sortOrder !== undefined ? { sortOrder: args.sortOrder } : {}),
+      });
+    case 'update_series': {
+      const id = requirePositiveInt(args.id, 'id');
+      const { id: _ignored, ...payload } = args;
+      if (Object.keys(payload).length === 0) {
+        throw new Error('At least one updatable field is required');
+      }
+      return client.updateSeries(id, payload);
+    }
+    case 'set_series_items':
+      return client.setSeriesItems(requirePositiveInt(args.id, 'id'), {
+        ...(args.expectedVersion !== undefined ? { expectedVersion: args.expectedVersion } : {}),
+        articleIds: args.articleIds.map((item, idx) =>
+          requirePositiveInt(item, `articleIds[${idx}]`),
+        ),
+      });
+    case 'delete_series':
+      return client.deleteSeries(requirePositiveInt(args.id, 'id'));
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

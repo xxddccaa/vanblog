@@ -709,4 +709,39 @@ export class VanBlogClient {
       body: { tools },
     });
   }
+
+  listSeries(params = {}) {
+    return this.request('GET', '/api/admin/series', {
+      query: {
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+        status: params.status,
+        keyword: params.keyword,
+      },
+    });
+  }
+
+  getSeries(id) {
+    return this.request('GET', `/api/admin/series/${requirePositiveIntId(id, 'id')}`);
+  }
+
+  createSeries(payload) {
+    return this.request('POST', '/api/admin/series', { body: payload });
+  }
+
+  updateSeries(id, payload) {
+    return this.request('PATCH', `/api/admin/series/${requirePositiveIntId(id, 'id')}`, {
+      body: payload,
+    });
+  }
+
+  setSeriesItems(id, payload) {
+    return this.request('PUT', `/api/admin/series/${requirePositiveIntId(id, 'id')}/items`, {
+      body: payload,
+    });
+  }
+
+  deleteSeries(id) {
+    return this.request('DELETE', `/api/admin/series/${requirePositiveIntId(id, 'id')}`);
+  }
 }

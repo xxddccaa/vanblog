@@ -13,7 +13,7 @@ export interface MaskPayloadOptions {
   dropKeysOnHit?: string[];
 }
 
-export const DEFAULT_DROP_KEYS_ON_HIT = ['pathname'];
+export const DEFAULT_DROP_KEYS_ON_HIT = ['pathname', 'coverImage'];
 const PRESERVED_SYSTEM_ENUM_KEYS = new Set(['contentFormat']);
 
 const mergeCollidingValues = (existing: unknown, incoming: unknown) => {

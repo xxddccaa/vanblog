@@ -2204,10 +2204,16 @@ export class ArticleProvider {
         if (typeof this.structuredDataService?.remapArticleRevisionIds === 'function') {
           await this.structuredDataService.remapArticleRevisionIds(idMapping, deletedArticleIds);
         }
+        if (typeof this.structuredDataService?.remapSeriesArticleIds === 'function') {
+          await this.structuredDataService.remapSeriesArticleIds(idMapping, deletedArticleIds);
+        }
       },
       deleteArticleIds: async (articleIds: number[]) => {
         if (typeof this.structuredDataService?.deleteArticleRevisionsByArticleIds === 'function') {
           await this.structuredDataService.deleteArticleRevisionsByArticleIds(articleIds);
+        }
+        if (typeof this.structuredDataService?.deleteSeriesItemsByArticleIds === 'function') {
+          await this.structuredDataService.deleteSeriesItemsByArticleIds(articleIds);
         }
       },
     };

@@ -181,6 +181,8 @@ export class BackupProvider {
         Array.isArray(data.comments) && data.comments.length && Array.isArray(data.commentLikes)
           ? data.commentLikes
           : [],
+      series: Array.isArray(data.series) ? data.series : [],
+      seriesItems: Array.isArray(data.seriesItems) ? data.seriesItems : [],
     };
 
     if (prepared.setting?.static) {
@@ -337,6 +339,8 @@ export class BackupProvider {
         mindMaps: 0,
         comments: 0,
         commentLikes: 0,
+        series: 0,
+        seriesItems: 0,
         other: 0,
       };
 
@@ -401,13 +405,20 @@ export class BackupProvider {
         this.logger.log(`标签数据准备完成: ${importResults.tags} 条`);
       }
 
+      let articleImportResult: {
+        idMap: Map<number, number>;
+        ambiguousOldIds: Set<number>;
+        importedIds: Set<number>;
+        count: number;
+      } | null = null;
+
       if (prepared.articles.length > 0) {
         await startStage('articles', `准备恢复 ${prepared.articles.length} 篇文章`);
         await this.collectionImporter.autoCreateCategoriesFromContent(
           prepared.articles,
           'articles',
         );
-        await this.collectionImporter.importArticlesEnhanced(
+        articleImportResult = await this.collectionImporter.importArticlesEnhanced(
           prepared.articles,
           async (completed, detail) => {
             if (shouldReportProgress(completed, prepared.articles.length)) {
@@ -620,6 +631,34 @@ export class BackupProvider {
       );
       await completeStage('structuredData', '结构化数据同步完成');
 
+      if (prepared.series.length > 0) {
+        await startStage('series', `正在恢复 ${prepared.series.length} 个专栏`);
+        if (typeof this.structuredDataService?.restoreSeriesForBackup === 'function') {
+          const restoredSeries = await this.structuredDataService.restoreSeriesForBackup(
+            prepared.series,
+            prepared.seriesItems,
+            {
+              articleIdMap: articleImportResult?.idMap,
+              ambiguousOldIds: articleImportResult?.ambiguousOldIds,
+              replaceAll: !prepared.canRestoreProtectedData,
+            },
+          );
+          importResults.series = restoredSeries.seriesCount;
+          importResults.seriesItems = restoredSeries.itemCount;
+          if (restoredSeries.skippedItems > 0) {
+            this.logger.warn(
+              `Skipped ${restoredSeries.skippedItems} unmapped or invalid series items during restore`,
+            );
+          }
+          await completeStage(
+            'series',
+            `已恢复 ${restoredSeries.seriesCount} 个专栏（${restoredSeries.itemCount} 个章节关联）`,
+          );
+        } else {
+          await skipStage('series', '当前存储驱动不支持专栏恢复');
+        }
+      }
+
       await startStage('syncTags', '正在同步标签与前台缓存');
       try {
         this.logger.log('开始清理标签缓存并刷新前台缓存...');
@@ -627,6 +666,13 @@ export class BackupProvider {
         this.logger.log('标签缓存清理完成');
         this.isrProvider.activeUrl('/tag', false);
         this.isrProvider.activePath('tag');
+        this.isrProvider.activeUrl('/series', false);
+        if (prepared.series.length > 0 && typeof (this.isrProvider as any).activeSeries === 'function') {
+          const slugs = prepared.series.map((s: any) => String(s?.slug || '').trim()).filter(Boolean);
+          void Promise.resolve((this.isrProvider as any).activeSeries(slugs, [], 'backup-import')).catch(
+            () => undefined,
+          );
+        }
         await completeStage('syncTags', '标签同步完成');
       } catch (error) {
         this.logger.error('标签数据同步失败:', error.message);

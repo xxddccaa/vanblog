@@ -31,6 +31,8 @@ export interface PreparedImportPayload {
   /** Raw `comments` and `comment_likes` records; only present in backups that contain them. */
   comments: any[];
   commentLikes: any[];
+  series: any[];
+  seriesItems: any[];
 }
 
 export type StructuredImportCollection =
@@ -139,8 +141,10 @@ export function buildImportSummary(prepared: PreparedImportPayload) {
       moments: prepared.moments.length,
       documents: prepared.documents.length,
       mindMaps: prepared.mindMaps.length,
-      comments: prepared.comments.length,
-      commentLikes: prepared.commentLikes.length,
+      comments: prepared.comments?.length || 0,
+      commentLikes: prepared.commentLikes?.length || 0,
+      series: prepared.series?.length || 0,
+      seriesItems: prepared.seriesItems?.length || 0,
       settings: prepared.settings?.length || 0,
       staticItems: prepared.staticItems.length,
       tokens: prepared.tokens.length,
@@ -238,6 +242,9 @@ export function buildImportStages(prepared: PreparedImportPayload) {
     stages.push({ key: 'comments', label: '恢复评论', total: prepared.comments.length });
   }
   stages.push({ key: 'structuredData', label: '同步结构化数据', total: 1 });
+  if ((prepared.series?.length || 0) > 0) {
+    stages.push({ key: 'series', label: '恢复专栏合集', total: prepared.series.length });
+  }
   stages.push({ key: 'syncTags', label: '同步标签与前台缓存', total: 1 });
   return stages;
 }
@@ -309,6 +316,9 @@ export function normalizeBackupPayload(data: any) {
     comments: data?.comments ?? getCollection(mongoCollections, ['comments']),
     commentLikes:
       data?.commentLikes ?? getCollection(mongoCollections, ['comment_likes', 'commentLikes']),
+    series: data?.series ?? getCollection(mongoCollections, ['series']),
+    seriesItems:
+      data?.seriesItems ?? getCollection(mongoCollections, ['series_items', 'seriesItems']),
   };
 }
 

@@ -100,4 +100,42 @@ describe('backup-payload.helper', () => {
       throwIfImportFailures('articles', ['a', 'b', 'c', 'd']),
     ).toThrow(/articles.*4.*a；b；c.*1/);
   });
+
+  it('includes series stage when series payload is present and defaults legacy payloads safely', () => {
+    const normalized = normalizeBackupPayload({ articles: [] });
+    expect(normalized.series).toBeUndefined();
+
+    const preparedWithSeries: any = {
+      backupVersion: '4.1.0',
+      canRestoreProtectedData: true,
+      includeAnalytics: false,
+      meta: {},
+      users: [],
+      settings: [],
+      categories: [],
+      tags: [],
+      articles: [],
+      drafts: [],
+      viewer: [],
+      visit: [],
+      staticItems: [],
+      moments: [],
+      customPages: [],
+      pipelines: [],
+      tokens: [],
+      navTools: [],
+      navCategories: [],
+      icons: [],
+      documents: [],
+      mindMaps: [],
+      comments: [],
+      commentLikes: [],
+      series: [{ id: 1, slug: 's1', title: 'S1' }],
+      seriesItems: [{ seriesId: 1, articleId: 10, position: 1 }],
+    };
+
+    expect(buildImportSummary(preparedWithSeries).counts.series).toBe(1);
+    expect(buildImportSummary(preparedWithSeries).counts.seriesItems).toBe(1);
+    expect(buildImportStages(preparedWithSeries).map((s) => s.key)).toContain('series');
+  });
 });

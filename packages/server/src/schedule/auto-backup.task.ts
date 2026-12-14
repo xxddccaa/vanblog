@@ -299,6 +299,7 @@ export class AutoBackupTask {
         documents,
         mindMaps,
         rawCollections,
+        seriesExport,
       ] = await Promise.all([
         this.articleProvider.getAll('admin', true),
         this.categoryProvider.getAllCategories(true),
@@ -328,6 +329,10 @@ export class AutoBackupTask {
           .then((result) => result.documents),
         this.mindMapProvider.getAllForBackup(),
         this.mongoBackupProvider.exportAllCollections(),
+        typeof (this.articleProvider as any)?.structuredDataService?.exportAllSeriesForBackup ===
+        'function'
+          ? (this.articleProvider as any).structuredDataService.exportAllSeriesForBackup()
+          : Promise.resolve({ series: [], seriesItems: [] }),
       ]);
 
       const safeTokens = this.sanitizeTokensForBackup(tokens);
@@ -363,11 +368,13 @@ export class AutoBackupTask {
         aiTaggingConfig,
         documents,
         mindMaps,
+        series: seriesExport?.series || [],
+        seriesItems: seriesExport?.seriesItems || [],
         rawCollections: safeRawCollections,
         mongoCollections: safeRawCollections,
         backupInfo: {
-          version: '4.0.0',
-          formatVersion: '4.0.0',
+          version: '4.1.0',
+          formatVersion: '4.1.0',
           timestamp: new Date().toISOString(),
           instanceId: this.instanceId,
           scope: 'full-site-json',
@@ -397,6 +404,8 @@ export class AutoBackupTask {
             'aiTaggingConfig',
             'documents',
             'mindMaps',
+            'series',
+            'seriesItems',
             'rawCollections',
             'mongoCollections',
           ],
@@ -419,6 +428,8 @@ export class AutoBackupTask {
             aiTaggingConfig: aiTaggingConfig ? 1 : 0,
             documents: documents?.length || 0,
             mindMaps: mindMaps?.length || 0,
+            series: seriesExport?.series?.length || 0,
+            seriesItems: seriesExport?.seriesItems?.length || 0,
           },
           rawCollectionCounts,
           mongoCollectionCounts: rawCollectionCounts,

@@ -566,7 +566,7 @@ describe('ISRProvider', () => {
     await provider.activeAllFn('manual');
 
     expect(activeUrls).toHaveBeenCalledWith(
-      ['/', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'],
+      ['/', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'],
       false,
     );
     expect(activePath).toHaveBeenCalledWith('post', undefined);

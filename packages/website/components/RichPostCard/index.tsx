@@ -16,6 +16,7 @@ import { SubTitle, Title } from '../PostCard/title';
 import TocMobile from '../TocMobile';
 import { hasToc } from '../../utils/hasToc';
 import RenderedMarkdown from '../RenderedMarkdown';
+import SeriesNavBar from '../SeriesNavBar';
 import { buildPostCommentTarget } from '../../api/comments';
 
 const MarkdownClient = dynamic(() => import('../Markdown'), {
@@ -210,6 +211,12 @@ export default function RichPostCard(props: {
           tags={props.tags}
           openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
         />
+        {props.type === 'article' && !lock && !props.previewNav && Boolean(props.articleId) && (
+          <SeriesNavBar
+            articleId={props.articleId!}
+            openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
+          />
+        )}
         {props.type === 'article' && !lock && !props.previewNav && (
           <PostFragments
             id={props.id}

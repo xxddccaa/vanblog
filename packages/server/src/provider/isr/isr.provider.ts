@@ -1,7 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import axios from 'axios';
 import { Article } from 'src/scheme/article.schema';
 import { sleep } from 'src/utils/sleep';
+import { StructuredDataService } from 'src/storage/structured-data.service';
 import { ArticleProvider } from '../article/article.provider';
 import { RssProvider } from '../rss/rss.provider';
 import { SettingProvider } from '../setting/setting.provider';
@@ -18,7 +19,7 @@ export interface ActiveConfig {
 }
 @Injectable()
 export class ISRProvider {
-  urlList = ['/', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'];
+  urlList = ['/', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'];
   base =
     process.env['VANBLOG_WEBSITE_ISR_BASE'] ||
     (process.env.NODE_ENV === 'production'
@@ -38,6 +39,7 @@ export class ISRProvider {
     private readonly searchIndexProvider: SearchIndexProvider,
     private readonly publicDataCacheProvider: PublicDataCacheProvider,
     private readonly cloudflareCacheProvider: CloudflareCacheProvider,
+    @Optional() private readonly structuredDataService?: StructuredDataService,
   ) {}
 
   private getArtifactUrls() {
@@ -478,6 +480,29 @@ export class ISRProvider {
       `article-${event}-${article.id}`,
     );
   }
+
+  async activeSeries(slugs: string[] = [], postPaths: string[] = [], reason = 'series-update') {
+    const cleanSlugs = Array.from(new Set((slugs || []).map((s) => String(s || '').trim()).filter(Boolean)));
+    const cleanPostPaths = Array.from(
+      new Set((postPaths || []).map((p) => String(p || '').trim()).filter(Boolean)),
+    );
+    const urls = [
+      '/series',
+      ...cleanSlugs.map((slug) => `/series/${encodeURIComponent(slug)}`),
+      ...cleanPostPaths.map((pathSegment) => `/post/${encodeURIComponent(pathSegment)}`),
+    ];
+    await this.activeUrls(urls, false);
+    const tags = [
+      'public-api',
+      'series-list',
+      'series-detail',
+      'series-items',
+      'article-series',
+      ...cleanSlugs.map((slug) => toCacheTag('series', slug)),
+      ...cleanPostPaths.map((pathSegment) => toCacheTag('post', pathSegment)),
+    ];
+    await this.cloudflareCacheProvider.purgeByTagsAndUrls(tags, urls, reason);
+  }
   async activePath(type: 'archive' | 'category' | 'tag' | 'post', postId?: number) {
     switch (type) {
       case 'archive':
@@ -605,6 +630,15 @@ export class ISRProvider {
       summaryShapeChanged,
       listingContentChanged,
     );
+
+    if (typeof this.structuredDataService?.listSeriesSlugsForArticle === 'function') {
+      const seriesSlugs = await this.structuredDataService
+        .listSeriesSlugsForArticle(id)
+        .catch(() => []);
+      if (seriesSlugs.length > 0) {
+        await this.activeSeries(seriesSlugs, [], `article-${event}-${id}`);
+      }
+    }
   }
 
   async activeAbout(info: string) {

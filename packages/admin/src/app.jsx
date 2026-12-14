@@ -33,6 +33,7 @@ import {
   ContainerOutlined,
   ApartmentOutlined,
   PictureOutlined,
+  ReadOutlined,
   ToolOutlined,
   FolderOutlined,
 } from '@ant-design/icons';
@@ -68,6 +69,7 @@ const iconMapping = {
   container: <ContainerOutlined />,
   apartment: <ApartmentOutlined />,
   picture: <PictureOutlined />,
+  read: <ReadOutlined />,
   tool: <ToolOutlined />,
   folder: <FolderOutlined />,
 };

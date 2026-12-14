@@ -139,6 +139,8 @@ describe('public api guard middleware', () => {
     ['GET', '/api/public/article/12/engagement'],
     ['GET', '/api/public/article/12/fragments?limit=4'],
     ['GET', '/api/public/article/12/nav'],
+    ['GET', '/api/public/article/12/series'],
+    ['GET', '/api/public/series/pg-series/items?page=1&pageSize=30'],
     ['POST', '/api/public/article/12'],
     ['POST', '/api/public/article/12/admin'],
     ['GET', '/api/public/timeline/2026/articles'],

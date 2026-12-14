@@ -333,17 +333,41 @@ export class BackupCollectionImporter {
   async importArticlesEnhanced(
     articles: any[],
     onProgress?: (completed: number, detail?: string) => Promise<void> | void,
-  ) {
-    if (!articles || articles.length === 0) return;
+  ): Promise<{
+    idMap: Map<number, number>;
+    ambiguousOldIds: Set<number>;
+    importedIds: Set<number>;
+    count: number;
+  }> {
+    const idMap = new Map<number, number>();
+    const ambiguousOldIds = new Set<number>();
+    const importedIds = new Set<number>();
+    if (!articles || articles.length === 0) {
+      return { idMap, ambiguousOldIds, importedIds, count: 0 };
+    }
 
     try {
       this.deps.logger.log(`开始快速恢复 ${articles.length} 篇文章...`);
+      const rawIdCounts = new Map<number, number>();
+      for (const article of articles) {
+        const rawId = Number(article?.id);
+        if (Number.isFinite(rawId) && rawId > 0) {
+          rawIdCounts.set(rawId, (rawIdCounts.get(rawId) || 0) + 1);
+        }
+      }
+      for (const [rawId, count] of rawIdCounts.entries()) {
+        if (count > 1) {
+          ambiguousOldIds.add(rawId);
+        }
+      }
+
       const usedIds = new Set<number>();
       let newIdCount = 0;
       const payloads: any[] = [];
 
       for (const article of articles) {
-        let targetId = Number(article?.id);
+        const rawOldId = Number(article?.id);
+        let targetId = rawOldId;
 
         if (!Number.isFinite(targetId) || targetId <= 0 || usedIds.has(targetId)) {
           targetId = await this.deps.articleProvider.getNewId();
@@ -354,6 +378,10 @@ export class BackupCollectionImporter {
         }
 
         usedIds.add(targetId);
+        importedIds.add(targetId);
+        if (Number.isFinite(rawOldId) && rawOldId > 0 && !ambiguousOldIds.has(rawOldId)) {
+          idMap.set(rawOldId, targetId);
+        }
         const { id, _id, __v, ...createDto } = article;
         payloads.push({
           ...createDto,
@@ -378,6 +406,12 @@ export class BackupCollectionImporter {
 
       this.deps.logger.log(`文章快速恢复完成: 创建 ${payloads.length} 篇, 重新分配ID ${newIdCount} 篇`);
       await this.deps.metaProvider.updateTotalWords('增量导入文章');
+      return {
+        idMap,
+        ambiguousOldIds,
+        importedIds,
+        count: payloads.length,
+      };
     } catch (error) {
       this.deps.logger.error('批量导入文章失败:', error.message);
       throw error;

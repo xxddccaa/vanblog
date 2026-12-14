@@ -63,7 +63,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 
 ---
 
-## 4. 可用工具清单（55 个安全工具）
+## 4. 可用工具清单（61 个安全工具）
 
 | 分组 | 工具名 | 说明 | 所需 Token Scope |
 | --- | --- | --- | --- |
@@ -122,6 +122,12 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 | 流水线草稿 | `update_pipeline_draft` | 更新已有流水线草稿内容（禁止传入 `enabled: true`） | `pipeline:draft` |
 | 导航工具箱 | `manage_nav_categories` | 列举、创建、更新、删除或排序 `/nav` 工具箱分类 | `nav:write` |
 | 导航工具箱 | `manage_nav_tools` | 列举、创建、更新、删除或排序 `/nav` 工具箱卡片 | `nav:write` |
+| 专栏管理 | `list_series` | 分页/按状态/关键词检索专栏合集列表 | `content:read` |
+| 专栏管理 | `get_series` | 按 ID 读取专栏详情及有序章节绑定列表 | `content:read` |
+| 专栏管理 | `create_series` | 创建新专栏（可选草稿/发布/归档状态与封面摘要） | `content:write` |
+| 专栏管理 | `update_series` | 按 ID 更新专栏标题、slug、简介、状态或排序权重 | `content:write` |
+| 专栏管理 | `set_series_items` | 按乐观锁版本号原子替换与重排专栏内章节文章 ID 列表 | `content:write` |
+| 专栏管理 | `delete_series` | 删除专栏编排本身（不删除任何成员文章） | `content:write` |
 
 ## 5. 可用文档资源（MCP Resources）
 

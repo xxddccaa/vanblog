@@ -6,7 +6,7 @@ export default function SectionHeading({
   title,
   meta,
 }: {
-  kind: 'tag' | 'category' | 'timeline' | 'link' | 'moment' | 'nav' | 'about' | 'archive';
+  kind: 'tag' | 'category' | 'timeline' | 'link' | 'moment' | 'nav' | 'about' | 'archive' | 'series';
   title: string;
   meta?: React.ReactNode;
 }) {

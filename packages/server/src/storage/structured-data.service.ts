@@ -12,7 +12,9 @@ import {
 } from './structured-data.search-chunks';
 import { StructuredDataSiteRepository } from './structured-data.site';
 import { StructuredDataSystemRepository } from './structured-data.system';
+import { StructuredDataSeriesRepository } from './structured-data.series';
 import type { SearchChunkInput, SearchSourceType, SearchVisibility } from 'src/types/search.dto';
+import type { CreateSeriesDto, SeriesStatus, UpdateSeriesDto } from 'src/types/series.dto';
 import { dedupeRecords, normalizeNumericId } from './structured-data.mappers';
 
 @Injectable()
@@ -28,6 +30,7 @@ export class StructuredDataService implements OnModuleInit {
   private readonly searchChunksRepo: StructuredDataSearchChunksRepository;
   private readonly siteRepo: StructuredDataSiteRepository;
   private readonly systemRepo: StructuredDataSystemRepository;
+  private readonly seriesRepo: StructuredDataSeriesRepository;
 
   constructor(private readonly store: PostgresStoreService) {
     const dedupe = <T>(
@@ -53,6 +56,11 @@ export class StructuredDataService implements OnModuleInit {
     this.searchChunksRepo = new StructuredDataSearchChunksRepository(this.store);
     this.siteRepo = new StructuredDataSiteRepository(this.store, dedupe);
     this.systemRepo = new StructuredDataSystemRepository(this.store, dedupe, ensureSeq);
+    this.seriesRepo = new StructuredDataSeriesRepository(
+      this.store,
+      () => this.nextSeriesId(),
+      ensureSeq,
+    );
   }
 
   private async runExclusive<T>(
@@ -404,6 +412,10 @@ export class StructuredDataService implements OnModuleInit {
     return await this.reserveNextId('vanblog_article_revisions_id_seq');
   }
 
+  async nextSeriesId() {
+    return await this.reserveNextId('vanblog_series_id_seq');
+  }
+
 
   async clearStructuredDataForRestore(keepUserIds: number[] = []) {
     const cleanupSql = [
@@ -429,6 +441,7 @@ export class StructuredDataService implements OnModuleInit {
       'TRUNCATE TABLE vanblog_comment_likes CASCADE',
       'TRUNCATE TABLE vanblog_search_chunks CASCADE',
       'TRUNCATE TABLE vanblog_settings CASCADE',
+      'TRUNCATE TABLE vanblog_series_items, vanblog_series CASCADE',
     ];
 
     for (const sql of cleanupSql) {
@@ -1437,5 +1450,85 @@ export class StructuredDataService implements OnModuleInit {
 
   async deleteAllTokens() {
     return await this.systemRepo.deleteAllTokens();
+  }
+
+  async listSeriesAdmin(
+    options: { page?: number; pageSize?: number; status?: SeriesStatus | 'all'; keyword?: string } = {},
+  ) {
+    return await this.seriesRepo.listSeriesAdmin(options);
+  }
+
+  async getSeriesByIdAdmin(id: number) {
+    return await this.seriesRepo.getSeriesByIdAdmin(id);
+  }
+
+  async createSeries(dto: CreateSeriesDto) {
+    return await this.seriesRepo.createSeries(dto);
+  }
+
+  async updateSeries(id: number, dto: UpdateSeriesDto) {
+    return await this.seriesRepo.updateSeries(id, dto);
+  }
+
+  async deleteSeries(id: number) {
+    return await this.seriesRepo.deleteSeries(id);
+  }
+
+  async replaceSeriesItems(
+    id: number,
+    expectedVersion: number | undefined,
+    articleIds: number[],
+  ) {
+    return await this.seriesRepo.replaceSeriesItems(id, expectedVersion, articleIds);
+  }
+
+  async listSeriesSlugsForArticle(articleId: number) {
+    return await this.seriesRepo.listSeriesSlugsForArticle(articleId);
+  }
+
+  async listPublicSeries() {
+    return await this.seriesRepo.listPublicSeries();
+  }
+
+  async getPublicSeriesBySlug(slug: string) {
+    return await this.seriesRepo.getPublicSeriesBySlug(slug);
+  }
+
+  async listPublicSeriesItems(
+    seriesId: number,
+    options: { page?: number; pageSize?: number } = {},
+  ) {
+    return await this.seriesRepo.listPublicSeriesItems(seriesId, options);
+  }
+
+  async getPublicArticleSeriesNav(articleId: number) {
+    return await this.seriesRepo.getPublicArticleSeriesNav(articleId);
+  }
+
+  async deleteSeriesItemsByArticleIds(articleIds: number[] = []) {
+    return await this.seriesRepo.deleteSeriesItemsByArticleIds(articleIds);
+  }
+
+  async remapSeriesArticleIds(
+    idMapping: Map<number, number>,
+    deletedArticleIds: number[] = [],
+  ) {
+    return await this.seriesRepo.remapSeriesArticleIds(idMapping, deletedArticleIds);
+  }
+
+  async exportAllSeriesForBackup() {
+    return await this.seriesRepo.exportAllSeriesForBackup();
+  }
+
+  async restoreSeriesForBackup(
+    seriesRows: any[],
+    seriesItemRows: any[],
+    options: {
+      articleIdMap?: Map<number, number>;
+      ambiguousOldIds?: Set<number>;
+      replaceAll?: boolean;
+    } = {},
+  ) {
+    return await this.seriesRepo.restoreSeriesForBackup(seriesRows, seriesItemRows, options);
   }
 }

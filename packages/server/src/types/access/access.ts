@@ -74,6 +74,12 @@ export const relatedPermissionRouteMap: Record<string, LimitPermission[]> = {
     'document:update',
     'document:delete',
   ],
+  'get-/api/admin/series': ['article:create', 'article:update', 'article:delete'],
+  'get-/api/admin/series/:id': ['article:create', 'article:update', 'article:delete'],
+  'post-/api/admin/series': ['article:create', 'article:update'],
+  'patch-/api/admin/series/:id': ['article:update'],
+  'delete-/api/admin/series/:id': ['article:delete', 'article:update'],
+  'put-/api/admin/series/:id/items': ['article:update'],
 };
 
 export const superAdminOnlyRoutePrefixes = [

@@ -226,6 +226,9 @@ const getPublicCacheTags = (path: string, query: Record<string, unknown> = {}) =
   const lowerPath = path.toLowerCase();
   const articleMatch = path.match(/^\/api\/public\/article\/([^/]+)$/i);
   const navMatch = path.match(/^\/api\/public\/article\/([^/]+)\/nav$/i);
+  const articleSeriesMatch = path.match(/^\/api\/public\/article\/([^/]+)\/series$/i);
+  const seriesDetailMatch = path.match(/^\/api\/public\/series\/([^/]+)$/i);
+  const seriesItemsMatch = path.match(/^\/api\/public\/series\/([^/]+)\/items$/i);
   const engagementMatch = path.match(/^\/api\/public\/article\/([^/]+)\/engagement$/i);
   const fragmentsMatch = path.match(/^\/api\/public\/article\/([^/]+)\/fragments$/i);
   const viewerMatch = path.match(/^\/api\/public\/article\/viewer\/([^/]+)$/i);
@@ -249,6 +252,18 @@ const getPublicCacheTags = (path: string, query: Record<string, unknown> = {}) =
   }
   if (navMatch) {
     tags.push('article-nav', toCacheTag('post', navMatch[1]));
+  }
+  if (articleSeriesMatch) {
+    tags.push('article-series', toCacheTag('post', articleSeriesMatch[1]));
+  }
+  if (lowerPath === '/api/public/series') {
+    tags.push('series-list');
+  }
+  if (seriesDetailMatch) {
+    tags.push('series-detail', toCacheTag('series', decodeCacheSegment(seriesDetailMatch[1])));
+  }
+  if (seriesItemsMatch) {
+    tags.push('series-items', toCacheTag('series', decodeCacheSegment(seriesItemsMatch[1])));
   }
   if (engagementMatch) {
     tags.push(

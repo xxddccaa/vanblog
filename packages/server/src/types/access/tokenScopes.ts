@@ -163,6 +163,8 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'get-/api/admin/tag/:name',
     'get-/api/admin/meta',
     'get-/api/admin/search/all',
+    'get-/api/admin/series',
+    'get-/api/admin/series/:id',
   ]),
   'content:write': new Set([
     'post-/api/admin/article',
@@ -184,6 +186,10 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'delete-/api/admin/document/:id',
     'post-/api/admin/document/:id/convert-to-draft',
     'post-/api/admin/setting/public-mask/preview',
+    'post-/api/admin/series',
+    'patch-/api/admin/series/:id',
+    'delete-/api/admin/series/:id',
+    'put-/api/admin/series/:id/items',
   ]),
   'media:upload': new Set([
     'post-/api/admin/img/upload',

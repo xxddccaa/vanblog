@@ -107,4 +107,38 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
     expect(savedMoments).toHaveLength(1);
     expect(savedMoments[0]).not.toHaveProperty('contentFormat');
   });
+
+  it('returns article idMap and flags duplicate raw IDs as ambiguous for series restoration', async () => {
+    const savedPayloads: any[] = [];
+    function MockArticleModel(this: any, payload: any) {
+      this.payload = payload;
+      this.save = async () => {
+        savedPayloads.push(payload);
+        return payload;
+      };
+    }
+    const articleProvider: any = {
+      getNewId: jest.fn().mockResolvedValueOnce(201).mockResolvedValueOnce(202),
+    };
+    articleProvider['articleModel'] = MockArticleModel;
+    const importer = new BackupCollectionImporter({
+      logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
+      articleProvider,
+      metaProvider: { updateTotalWords: jest.fn().mockResolvedValue(undefined) } as any,
+    } as any);
+
+    const res = await importer.importArticlesEnhanced([
+      { id: 10, title: 'Unique Post', content: 'ok' },
+      { id: 5, title: 'Duplicate Old 1', content: 'a' },
+      { id: 5, title: 'Duplicate Old 2', content: 'b' },
+      { title: 'No ID Post', content: 'c' },
+    ]);
+
+    expect(res.count).toBe(4);
+    expect(res.idMap.get(10)).toBe(10);
+    expect(res.idMap.has(5)).toBe(false);
+    expect(res.ambiguousOldIds.has(5)).toBe(true);
+    expect(res.importedIds.has(201)).toBe(true);
+    expect(res.importedIds.has(202)).toBe(true);
+  });
 });

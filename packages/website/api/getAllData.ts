@@ -75,6 +75,12 @@ export const defaultMenu: MenuItem[] = [
     level: 0,
   },
   {
+    id: 8,
+    name: "专栏",
+    value: "/series",
+    level: 0,
+  },
+  {
     id: 7,
     name: "关于",
     value: "/about",

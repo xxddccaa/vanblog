@@ -13,7 +13,49 @@ export const NUMERIC_ID_SEQUENCES = [
   { name: 'vanblog_moments_id_seq', table: 'vanblog_moments', column: 'id' },
   { name: 'vanblog_comments_id_seq', table: 'vanblog_comments', column: 'id' },
   { name: 'vanblog_article_revisions_id_seq', table: 'vanblog_article_revisions', column: 'id' },
+  { name: 'vanblog_series_id_seq', table: 'vanblog_series', column: 'id' },
 ] as const;
+
+async function ensureSeriesSchema(store: PostgresStoreService) {
+  await store.query(`
+      CREATE TABLE IF NOT EXISTS vanblog_series (
+        id BIGINT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        cover_image TEXT,
+        status TEXT NOT NULL DEFAULT 'draft',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        version BIGINT NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        CHECK (char_length(slug) BETWEEN 1 AND 80),
+        CHECK (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+        CHECK (char_length(btrim(title)) BETWEEN 1 AND 160),
+        CHECK (status IN ('draft', 'published', 'archived')),
+        CHECK (version > 0)
+      )
+    `);
+  // article_id stays a logical foreign key because startup article refresh truncates vanblog_articles CASCADE.
+  await store.query(`
+      CREATE TABLE IF NOT EXISTS vanblog_series_items (
+        series_id BIGINT NOT NULL REFERENCES vanblog_series(id) ON DELETE CASCADE,
+        article_id BIGINT NOT NULL,
+        position INTEGER NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (series_id, article_id),
+        UNIQUE (series_id, position) DEFERRABLE INITIALLY DEFERRED,
+        CHECK (article_id > 0),
+        CHECK (position > 0)
+      )
+    `);
+  await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_series_items_article ON vanblog_series_items (article_id, series_id)',
+  );
+  await store.query(
+    `CREATE INDEX IF NOT EXISTS idx_vanblog_series_published_order ON vanblog_series (sort_order ASC, id ASC) WHERE status = 'published'`,
+  );
+}
 
 async function ensureCommentSchema(store: PostgresStoreService) {
   await store.query(`
@@ -540,6 +582,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
 
   await ensureCommentSchema(store);
   await ensureSearchChunksSchema(store);
+  await ensureSeriesSchema(store);
 
   await store.query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[]`,
