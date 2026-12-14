@@ -1,5 +1,21 @@
 # Changelog
 
+### [2.1.3](https://github.com/xxddccaa/vanblog/compare/v2.1.2...v2.1.3) (2026-12-14)
+
+### 新功能
+
+* **search:** 基于 PostgreSQL 16 + `pgvector` + Node 22 原生中文预分词实现站内混合搜索（按 Markdown 章节切片、RRF 关键词与语义向量融合排序、前台命中高亮与小节锚点跳转、后台语义检索配置与索引重建）
+* **security / token:** 新增 API Token 权限分级（最小权限作用域、高风险接口隔离）与写操作审计日志面板
+* **cache / stats:** 新增 Redis 统计缓冲（聚合阅读量与评论点赞后定时落库，降低高频写入压力）
+* **style-engine / ui:** 抽取 `@vanblog/style-engine` 统一前后台设计令牌、调色盘、版式与代码主题编译器，后台新增实景预览工作台与浮动壳层
+* **editor / content:** 新增文章修订历史、差异对比与一键恢复，草稿定时发布调度，原生 `mind-elixir` 思维导图编辑器，以及零依赖 stdio MCP 服务端（`@vanblog/mcp`）
+
+### 安全与修复
+
+* **security:** 收紧未授权公开接口并默认关闭公开 RSS 路由，强化服务端全站隐私拦截、登录失败限流与出站 AI 请求 SSRF 校验
+* **ui / fix:** 修复后台文章和草稿列表更多操作按钮悬停底色与对齐、平板导航换行、暗黑模式容器背景与主题切换闪烁等问题
+* **docker:** 修复 `all-in-one` 镜像在 Alpine 3.23 下编译 `pgvector` 时显式指定 PostgreSQL 16 `pg_config`，避免误匹配 PG 18 头文件路径
+
 ### [2.1.2](https://github.com/xxddccaa/vanblog/compare/v2.1.1...v2.1.2) (2026-11-27)
 
 ### 功能与体验
