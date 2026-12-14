@@ -1,4 +1,5 @@
 import readline from 'node:readline';
+import { listDocResources, readDocResource } from './resources.mjs';
 import { TOOL_DEFINITIONS, executeTool } from './tools.mjs';
 
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
@@ -48,6 +49,7 @@ export function createJsonRpcHandler({
           protocolVersion,
           capabilities: {
             tools: {},
+            resources: {},
           },
           serverInfo,
         },
@@ -62,6 +64,43 @@ export function createJsonRpcHandler({
       };
     }
 
+    if (method === 'resources/list') {
+      const resources = await listDocResources();
+      return {
+        jsonrpc: '2.0',
+        id: id ?? null,
+        result: {
+          resources,
+        },
+      };
+    }
+
+    if (method === 'resources/read') {
+      const uri = params?.uri;
+      if (typeof uri !== 'string' || !uri) {
+        return {
+          jsonrpc: '2.0',
+          id: id ?? null,
+          error: { code: -32602, message: 'Invalid params: resource uri is required' },
+        };
+      }
+      try {
+        const result = await readDocResource(uri);
+        return {
+          jsonrpc: '2.0',
+          id: id ?? null,
+          result,
+        };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        return {
+          jsonrpc: '2.0',
+          id: id ?? null,
+          error: { code: -32002, message: msg },
+        };
+      }
+    }
+
     if (method === 'tools/list') {
       return {
         jsonrpc: '2.0',
@@ -74,7 +113,7 @@ export function createJsonRpcHandler({
 
     if (method === 'tools/call') {
       const toolName = params?.name;
-      const toolArgs = params?.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+      const rawArgs = params?.arguments;
       if (typeof toolName !== 'string' || !toolName) {
         return {
           jsonrpc: '2.0',
@@ -82,8 +121,20 @@ export function createJsonRpcHandler({
           error: { code: -32602, message: 'Invalid params: tool name is required' },
         };
       }
+      if (
+        rawArgs !== undefined &&
+        (rawArgs === null || typeof rawArgs !== 'object' || Array.isArray(rawArgs))
+      ) {
+        return {
+          jsonrpc: '2.0',
+          id: id ?? null,
+          error: { code: -32602, message: 'Invalid params: tool arguments must be a JSON object' },
+        };
+      }
+      const toolArgs = rawArgs ?? {};
       try {
         const result = await executeTool(client, toolName, toolArgs);
+        const text = JSON.stringify(result === undefined ? null : result, null, 2) ?? 'null';
         return {
           jsonrpc: '2.0',
           id: id ?? null,
@@ -91,7 +142,7 @@ export function createJsonRpcHandler({
             content: [
               {
                 type: 'text',
-                text: JSON.stringify(result, null, 2),
+                text,
               },
             ],
           },

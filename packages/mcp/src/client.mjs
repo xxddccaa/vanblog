@@ -7,8 +7,26 @@ const MIME_TYPES_BY_EXT = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.avif': 'image/avif',
+  '.bmp': 'image/bmp',
+  '.ico': 'image/x-icon',
+};
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+
+const requirePathSegment = (value, field) => {
+  const str = String(value ?? '').trim();
+  if (!str || str === '.' || str === '..' || str.includes('/') || str.includes('\\')) {
+    throw new Error(`${field} must be a valid single path segment`);
+  }
+  return encodeURIComponent(str);
+};
+
+const requirePositiveIntId = (value, field = 'id') => {
+  const num = Number(value);
+  if (!Number.isSafeInteger(num) || num <= 0) {
+    throw new Error(`${field} must be a positive integer`);
+  }
+  return num;
 };
 
 export class VanBlogApiError extends Error {
@@ -76,6 +94,10 @@ export class VanBlogClient {
       init.body = JSON.stringify(body);
     }
 
+    if (typeof AbortSignal?.timeout === 'function') {
+      init.signal = AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS);
+    }
+
     const response = await this.fetch(url, init);
     const rawText = await response.text();
     let parsed = null;
@@ -110,7 +132,13 @@ export class VanBlogClient {
           details: parsed,
         });
       }
-      return parsed.data;
+      if (parsed.data !== undefined) {
+        return parsed.data;
+      }
+      return {
+        ok: true,
+        ...(parsed.message ? { message: parsed.message } : {}),
+      };
     }
 
     return parsed ?? rawText;
@@ -136,7 +164,7 @@ export class VanBlogClient {
   }
 
   getArticle(idOrPathname) {
-    return this.request('GET', `/api/admin/article/${encodeURIComponent(String(idOrPathname))}`);
+    return this.request('GET', `/api/admin/article/${requirePathSegment(idOrPathname, 'idOrPathname')}`);
   }
 
   createArticle(payload) {
@@ -144,17 +172,17 @@ export class VanBlogClient {
   }
 
   updateArticle(id, payload) {
-    return this.request('PUT', `/api/admin/article/${encodeURIComponent(String(id))}`, {
+    return this.request('PUT', `/api/admin/article/${requirePositiveIntId(id, 'id')}`, {
       body: payload,
     });
   }
 
   deleteArticle(id) {
-    return this.request('DELETE', `/api/admin/article/${encodeURIComponent(String(id))}`);
+    return this.request('DELETE', `/api/admin/article/${requirePositiveIntId(id, 'id')}`);
   }
 
   listArticleRevisions(id, limit = 30) {
-    return this.request('GET', `/api/admin/article/${encodeURIComponent(String(id))}/revisions`, {
+    return this.request('GET', `/api/admin/article/${requirePositiveIntId(id, 'id')}/revisions`, {
       query: { limit },
     });
   }
@@ -162,14 +190,14 @@ export class VanBlogClient {
   getArticleRevision(id, revisionId) {
     return this.request(
       'GET',
-      `/api/admin/article/${encodeURIComponent(String(id))}/revisions/${encodeURIComponent(String(revisionId))}`,
+      `/api/admin/article/${requirePositiveIntId(id, 'id')}/revisions/${requirePositiveIntId(revisionId, 'revisionId')}`,
     );
   }
 
   restoreArticleRevision(id, revisionId) {
     return this.request(
       'POST',
-      `/api/admin/article/${encodeURIComponent(String(id))}/revisions/${encodeURIComponent(String(revisionId))}/restore`,
+      `/api/admin/article/${requirePositiveIntId(id, 'id')}/revisions/${requirePositiveIntId(revisionId, 'revisionId')}/restore`,
     );
   }
 
@@ -187,7 +215,7 @@ export class VanBlogClient {
   }
 
   getDraft(id) {
-    return this.request('GET', `/api/admin/draft/${encodeURIComponent(String(id))}`);
+    return this.request('GET', `/api/admin/draft/${requirePositiveIntId(id, 'id')}`);
   }
 
   createDraft(payload) {
@@ -195,14 +223,14 @@ export class VanBlogClient {
   }
 
   updateDraft(id, payload) {
-    return this.request('PUT', `/api/admin/draft/${encodeURIComponent(String(id))}`, {
+    return this.request('PUT', `/api/admin/draft/${requirePositiveIntId(id, 'id')}`, {
       body: payload,
     });
   }
 
   publishDraft(id, payload = {}) {
     return this.request('POST', '/api/admin/draft/publish', {
-      query: { id },
+      query: { id: requirePositiveIntId(id, 'id') },
       body: payload,
     });
   }
@@ -210,10 +238,22 @@ export class VanBlogClient {
   scheduleDraft(id, payload = {}) {
     return this.request(
       'POST',
-      `/api/admin/draft/${encodeURIComponent(String(id))}/schedule`,
+      `/api/admin/draft/${requirePositiveIntId(id, 'id')}/schedule`,
       {
         body: payload,
       },
+    );
+  }
+
+  deleteDraft(id) {
+    return this.request('DELETE', `/api/admin/draft/${requirePositiveIntId(id, 'id')}`);
+  }
+
+  convertDraftToDocument(id, payload = {}) {
+    return this.request(
+      'POST',
+      `/api/admin/draft/${requirePositiveIntId(id, 'id')}/convert-to-document`,
+      { body: payload },
     );
   }
 
@@ -228,6 +268,92 @@ export class VanBlogClient {
 
   createMoment(payload) {
     return this.request('POST', '/api/admin/moment', { body: payload });
+  }
+
+  updateMoment(id, payload) {
+    return this.request('PUT', `/api/admin/moment/${requirePositiveIntId(id, 'id')}`, {
+      body: payload,
+    });
+  }
+
+  deleteMoment(id) {
+    return this.request('DELETE', `/api/admin/moment/${requirePositiveIntId(id, 'id')}`);
+  }
+
+  listDocuments(params = {}) {
+    return this.request('GET', '/api/admin/document', {
+      query: {
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+        title: params.title,
+        library_id: params.library_id,
+        parent_id: params.parent_id,
+        type: params.type,
+        author: params.author,
+        toListView: params.toListView ?? true,
+        sortCreatedAt: params.sortCreatedAt,
+      },
+    });
+  }
+
+  listDocumentLibraries() {
+    return this.request('GET', '/api/admin/document/libraries');
+  }
+
+  getDocumentTree(libraryId) {
+    return this.request('GET', '/api/admin/document/tree', {
+      query: libraryId !== undefined ? { library_id: libraryId } : undefined,
+    });
+  }
+
+  searchDocuments(query) {
+    return this.request('GET', '/api/admin/document/search', {
+      query: { value: query },
+    });
+  }
+
+  getDocument(id) {
+    return this.request('GET', `/api/admin/document/${requirePositiveIntId(id, 'id')}`);
+  }
+
+  createDocument(payload) {
+    return this.request('POST', '/api/admin/document', { body: payload });
+  }
+
+  updateDocument(id, payload) {
+    return this.request('PUT', `/api/admin/document/${requirePositiveIntId(id, 'id')}`, {
+      body: payload,
+    });
+  }
+
+  moveDocument(id, payload) {
+    return this.request('PUT', `/api/admin/document/${requirePositiveIntId(id, 'id')}/move`, {
+      body: payload,
+    });
+  }
+
+  deleteDocument(id) {
+    return this.request('DELETE', `/api/admin/document/${requirePositiveIntId(id, 'id')}`);
+  }
+
+  convertDocumentToDraft(id, category) {
+    return this.request(
+      'POST',
+      `/api/admin/document/${requirePositiveIntId(id, 'id')}/convert-to-draft`,
+      { body: { category } },
+    );
+  }
+
+  listImages(params = {}) {
+    if (params.all === true) {
+      return this.request('GET', '/api/admin/img/all');
+    }
+    return this.request('GET', '/api/admin/img', {
+      query: {
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+      },
+    });
   }
 
   async uploadImage({ filePath, withWaterMark = false, waterMarkText, skipCompress = false } = {}) {
@@ -269,6 +395,96 @@ export class VanBlogClient {
     return { categories, tags };
   }
 
+  getSiteMeta() {
+    return this.request('GET', '/api/admin/meta');
+  }
+
+  manageCategory(params = {}) {
+    const action = params.action;
+    switch (action) {
+      case 'create':
+        return this.request('POST', '/api/admin/category', { body: { name: params.name } });
+      case 'update': {
+        const body = {};
+        if (params.newName !== undefined) body.name = params.newName;
+        if (params.private !== undefined) body.private = params.private;
+        if (params.password !== undefined) body.password = params.password;
+        if (params.sort !== undefined) body.sort = params.sort;
+        if (Object.keys(body).length === 0) {
+          throw new Error('At least one of newName, private, password, or sort is required for update action');
+        }
+        return this.request('PUT', `/api/admin/category/${requirePathSegment(params.name, 'name')}`, {
+          body,
+        });
+      }
+      case 'delete':
+        return this.request('DELETE', `/api/admin/category/${requirePathSegment(params.name, 'name')}`);
+      case 'sort':
+        return this.request('PUT', '/api/admin/category', {
+          body: { categories: params.categories },
+        });
+      case 'init_sort':
+        return this.request('POST', '/api/admin/category/init-sort');
+      default:
+        throw new Error(`Unsupported category action: ${String(action)}`);
+    }
+  }
+
+  manageTag(params = {}) {
+    const action = params.action;
+    switch (action) {
+      case 'sync':
+        return this.request('POST', '/api/admin/tag/sync');
+      case 'rename':
+        return this.request('PUT', `/api/admin/tag/${requirePathSegment(params.name, 'name')}`, {
+          query: { value: params.newName },
+        });
+      case 'delete':
+        return this.request('DELETE', `/api/admin/tag/${requirePathSegment(params.name, 'name')}`);
+      default:
+        throw new Error(`Unsupported tag action: ${String(action)}`);
+    }
+  }
+
+  getAbout() {
+    return this.request('GET', '/api/admin/meta/about');
+  }
+
+  updateAbout(content) {
+    if (typeof content !== 'string') {
+      throw new Error('content must be a string');
+    }
+    return this.request('PUT', '/api/admin/meta/about', { body: { content } });
+  }
+
+  listLinks() {
+    return this.request('GET', '/api/admin/meta/link');
+  }
+
+  upsertLink(payload) {
+    return this.request('PUT', '/api/admin/meta/link', { body: payload });
+  }
+
+  deleteLink(name) {
+    return this.request('DELETE', `/api/admin/meta/link/${requirePathSegment(name, 'name')}`);
+  }
+
+  getMenus() {
+    return this.request('GET', '/api/admin/meta/menu');
+  }
+
+  updateMenus(data) {
+    return this.request('PUT', '/api/admin/meta/menu', { body: { data } });
+  }
+
+  resetMenus() {
+    return this.request('POST', '/api/admin/meta/menu/reset');
+  }
+
+  getCommentStats() {
+    return this.request('GET', '/api/admin/comment/stats');
+  }
+
   listComments(params = {}) {
     return this.request('GET', '/api/admin/comment', {
       query: {
@@ -290,13 +506,17 @@ export class VanBlogClient {
     }
 
     if (hasIds) {
+      const normalizedIds = params.ids.map((item, idx) => requirePositiveIntId(item, `ids[${idx}]`));
       if (!params.action) {
         throw new Error('action is required when moderating comments in batch');
+      }
+      if (params.status !== undefined || params.pinned !== undefined || params.content !== undefined) {
+        throw new Error('status, pinned, and content are only supported for single-id moderation');
       }
       return this.request('POST', '/api/admin/comment/batch', {
         body: {
           action: params.action,
-          ids: params.ids,
+          ids: normalizedIds,
         },
       });
     }
@@ -305,11 +525,17 @@ export class VanBlogClient {
       throw new Error('Either id or ids is required');
     }
 
-    const encodedId = encodeURIComponent(String(params.id));
+    const encodedId = String(requirePositiveIntId(params.id, 'id'));
     if (params.action === 'delete') {
+      if (params.status !== undefined || params.pinned !== undefined || params.content !== undefined) {
+        throw new Error('status, pinned, and content cannot be combined with delete action');
+      }
       return this.request('DELETE', `/api/admin/comment/${encodedId}`);
     }
     if (params.action === 'purge') {
+      if (params.status !== undefined || params.pinned !== undefined || params.content !== undefined) {
+        throw new Error('status, pinned, and content cannot be combined with purge action');
+      }
       return this.request('DELETE', `/api/admin/comment/${encodedId}/purge`);
     }
 
@@ -343,15 +569,132 @@ export class VanBlogClient {
   }
 
   replyComment(id, content) {
-    if (id === undefined || id === null || id === '') {
-      throw new Error('Comment id is required');
-    }
+    const commentId = requirePositiveIntId(id, 'id');
     const text = String(content || '').trim();
     if (!text) {
       throw new Error('Reply content is required');
     }
-    return this.request('POST', `/api/admin/comment/${encodeURIComponent(String(id))}/reply`, {
+    return this.request('POST', `/api/admin/comment/${commentId}/reply`, {
       body: { content: text },
+    });
+  }
+
+  previewPublicMask(text) {
+    if (typeof text !== 'string') {
+      throw new Error('text must be a string');
+    }
+    return this.request('POST', '/api/admin/setting/public-mask/preview', {
+      body: { text },
+    });
+  }
+
+  listPipelines() {
+    return this.request('GET', '/api/admin/pipeline');
+  }
+
+  getPipelineConfig() {
+    return this.request('GET', '/api/admin/pipeline/config');
+  }
+
+  getPipeline(id) {
+    return this.request('GET', `/api/admin/pipeline/${requirePositiveIntId(id, 'id')}`);
+  }
+
+  listPipelineLogs(params = {}) {
+    return this.request('GET', '/api/admin/log', {
+      query: {
+        event: 'runPipeline',
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 20,
+      },
+    });
+  }
+
+  createPipelineDraft(payload = {}) {
+    // Always force enabled=false client-side so MCP drafts require human approval in Admin.
+    return this.request('POST', '/api/admin/pipeline', {
+      body: {
+        ...payload,
+        enabled: false,
+      },
+    });
+  }
+
+  updatePipelineDraft(id, payload = {}) {
+    const { enabled, ...rest } = payload || {};
+    const body = {
+      ...rest,
+      ...(enabled === false ? { enabled: false } : {}),
+    };
+    return this.request('PUT', `/api/admin/pipeline/${requirePositiveIntId(id, 'id')}`, {
+      body,
+    });
+  }
+
+  listNavCategories(params = {}) {
+    const hasPagination = params.page !== undefined || params.pageSize !== undefined;
+    return this.request('GET', '/api/admin/nav-category', {
+      query: hasPagination
+        ? {
+            page: params.page ?? 1,
+            pageSize: params.pageSize ?? 20,
+          }
+        : undefined,
+    });
+  }
+
+  createNavCategory(payload) {
+    return this.request('POST', '/api/admin/nav-category', { body: payload });
+  }
+
+  updateNavCategory(id, payload) {
+    return this.request('PUT', `/api/admin/nav-category/${requirePathSegment(id, 'id')}`, {
+      body: payload,
+    });
+  }
+
+  deleteNavCategory(id) {
+    return this.request('DELETE', `/api/admin/nav-category/${requirePathSegment(id, 'id')}`);
+  }
+
+  sortNavCategories(categories) {
+    return this.request('PUT', '/api/admin/nav-category/sort/update', {
+      body: { categories },
+    });
+  }
+
+  listNavTools(params = {}) {
+    const hasPagination = params.page !== undefined || params.pageSize !== undefined;
+    return this.request('GET', '/api/admin/nav-tool', {
+      query: {
+        ...(hasPagination
+          ? {
+              page: params.page ?? 1,
+              pageSize: params.pageSize ?? 20,
+            }
+          : {}),
+        categoryId: params.categoryId,
+      },
+    });
+  }
+
+  createNavTool(payload) {
+    return this.request('POST', '/api/admin/nav-tool', { body: payload });
+  }
+
+  updateNavTool(id, payload) {
+    return this.request('PUT', `/api/admin/nav-tool/${requirePathSegment(id, 'id')}`, {
+      body: payload,
+    });
+  }
+
+  deleteNavTool(id) {
+    return this.request('DELETE', `/api/admin/nav-tool/${requirePathSegment(id, 'id')}`);
+  }
+
+  sortNavTools(tools) {
+    return this.request('PUT', '/api/admin/nav-tool/sort/update', {
+      body: { tools },
     });
   }
 }

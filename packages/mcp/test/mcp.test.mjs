@@ -55,6 +55,7 @@ test('MCP tools/list exposes curated safe blog tools and excludes destructive sy
   });
   assert.equal(initRes.result.serverInfo.name, 'vanblog-mcp');
   assert.equal(initRes.result.protocolVersion, '2024-11-05');
+  assert.deepEqual(initRes.result.capabilities, { tools: {}, resources: {} });
 
   const notifyRes = await handle({
     jsonrpc: '2.0',
@@ -75,8 +76,32 @@ test('MCP tools/list exposes curated safe blog tools and excludes destructive sy
   assert.ok(names.includes('restore_article_revision'));
   assert.ok(names.includes('publish_draft'));
   assert.ok(names.includes('schedule_draft'));
+  assert.ok(names.includes('delete_draft'));
+  assert.ok(names.includes('convert_draft_to_document'));
+  assert.ok(names.includes('update_moment'));
+  assert.ok(names.includes('delete_moment'));
+  assert.ok(names.includes('list_documents'));
+  assert.ok(names.includes('convert_document_to_draft'));
+  assert.ok(names.includes('list_images'));
   assert.ok(names.includes('upload_image'));
+  assert.ok(names.includes('get_site_meta'));
+  assert.ok(names.includes('manage_category'));
+  assert.ok(names.includes('manage_tag'));
+  assert.ok(names.includes('get_about'));
+  assert.ok(names.includes('update_about'));
+  assert.ok(names.includes('manage_links'));
+  assert.ok(names.includes('manage_menus'));
+  assert.ok(names.includes('get_comment_stats'));
   assert.ok(names.includes('moderate_comment'));
+  assert.ok(names.includes('preview_public_mask'));
+  assert.ok(names.includes('list_pipelines'));
+  assert.ok(names.includes('get_pipeline_config'));
+  assert.ok(names.includes('get_pipeline'));
+  assert.ok(names.includes('list_pipeline_logs'));
+  assert.ok(names.includes('create_pipeline_draft'));
+  assert.ok(names.includes('update_pipeline_draft'));
+  assert.ok(names.includes('manage_nav_categories'));
+  assert.ok(names.includes('manage_nav_tools'));
 
   for (const forbidden of [
     'backup',
@@ -85,6 +110,8 @@ test('MCP tools/list exposes curated safe blog tools and excludes destructive sy
     'update_setting',
     'restore_password',
     'run_pipeline',
+    'trigger_pipeline',
+    'delete_pipeline',
   ]) {
     assert.equal(
       names.some((name) => name.includes(forbidden)),
@@ -355,17 +382,24 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
   }
 });
 
-test('upload_image sends multipart/form-data file field and rejects non-image extensions', async () => {
+test('upload_image sends multipart/form-data file field, forwards watermark/compress flags, and rejects unsupported extensions including svg/avif', async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vanblog-mcp-test-'));
   const imgPath = path.join(tempDir, 'sample.png');
   const txtPath = path.join(tempDir, 'notes.txt');
+  const svgPath = path.join(tempDir, 'vector.svg');
+  const avifPath = path.join(tempDir, 'photo.avif');
   await fs.writeFile(imgPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   await fs.writeFile(txtPath, 'not an image');
+  await fs.writeFile(svgPath, '<svg></svg>');
+  await fs.writeFile(avifPath, 'avif-stub');
 
   const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
     assert.equal(req.method, 'POST');
     assert.equal(url.pathname, '/api/admin/img/upload');
     assert.equal(req.headers.token, 'media-token');
+    assert.equal(url.searchParams.get('withWaterMark'), 'true');
+    assert.equal(url.searchParams.get('waterMarkText'), 'vanblog');
+    assert.equal(url.searchParams.get('skipCompress'), 'true');
     assert.match(String(req.headers['content-type']), /multipart\/form-data/);
     const bodyStr = rawBody.toString('utf8');
     assert.match(bodyStr, /name="file"; filename="sample\.png"/);
@@ -375,14 +409,393 @@ test('upload_image sends multipart/form-data file field and rejects non-image ex
 
   try {
     const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'media-token' });
-    const uploaded = await client.uploadImage({ filePath: imgPath });
+    const uploaded = await client.uploadImage({
+      filePath: imgPath,
+      withWaterMark: true,
+      waterMarkText: 'vanblog',
+      skipCompress: true,
+    });
     assert.deepEqual(uploaded, { src: '/static/img/sample.webp', isNew: true });
 
     await assert.rejects(() => client.uploadImage({ filePath: txtPath }), /Unsupported image extension/);
+    await assert.rejects(() => client.uploadImage({ filePath: svgPath }), /Unsupported image extension/);
+    await assert.rejects(() => client.uploadImage({ filePath: avifPath }), /Unsupported image extension/);
   } finally {
     await mock.close();
     await fs.rm(tempDir, { recursive: true, force: true });
   }
+});
+
+test('MCP tools support drafts/moments deletion, media listing, documents workflow, comment stats, and meta:write tools', async () => {
+  const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    res.setHeader('Content-Type', 'application/json');
+    const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
+
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/draft/7') {
+      res.end(JSON.stringify({ statusCode: 200, data: { acknowledged: true } }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/draft/7/convert-to-document') {
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 101, library_id: body.libraryId } }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/moment/5') {
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 5, content: body.content } }));
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/moment/5') {
+      res.end(JSON.stringify({ statusCode: 200, data: { success: true } }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/img/all') {
+      res.end(JSON.stringify({ statusCode: 200, data: [{ sign: 'abc', realPath: '/static/img/a.webp' }] }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/img') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { total: 1, data: [{ sign: 'abc', realPath: '/static/img/a.webp' }] },
+        }),
+      );
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/document/libraries') {
+      res.end(JSON.stringify({ statusCode: 200, data: [{ id: 1, title: 'Notes', type: 'library' }] }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/document/tree') {
+      res.end(JSON.stringify({ statusCode: 200, data: [{ id: 1, children: [{ id: 12, title: 'Note' }] }] }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/document') {
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 12, ...body } }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/document/12') {
+      res.end(JSON.stringify({ statusCode: 200, data: { acknowledged: true, ...body } }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/document/12/move') {
+      res.end(JSON.stringify({ statusCode: 200, data: { acknowledged: true, ...body } }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/document/12/convert-to-draft') {
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 88, category: body.category } }));
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/document/12') {
+      res.end(JSON.stringify({ statusCode: 200, data: true }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/comment/stats') {
+      res.end(JSON.stringify({ statusCode: 200, data: { pending: 2, approved: 10, spam: 1, total: 13 } }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/meta') {
+      res.end(JSON.stringify({ statusCode: 200, data: { version: '2.1.2', enableComment: 'true' } }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/category') {
+      res.end(JSON.stringify({ statusCode: 200 }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/category/AI') {
+      res.end(JSON.stringify({ statusCode: 200 }));
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/category/AI') {
+      res.end(JSON.stringify({ statusCode: 200 }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/category') {
+      res.end(JSON.stringify({ statusCode: 200 }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/category/init-sort') {
+      res.end(JSON.stringify({ statusCode: 200, message: 'Category sort initialized' }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/tag/sync') {
+      res.end(JSON.stringify({ statusCode: 200, message: 'Tags synced' }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/tag/old-tag') {
+      res.end(JSON.stringify({ statusCode: 200, data: { renamedTo: url.searchParams.get('value') } }));
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/tag/old-tag') {
+      res.end(JSON.stringify({ statusCode: 200, data: { message: 'Deleted', total: 1 } }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/meta/about') {
+      res.end(JSON.stringify({ statusCode: 200, data: { content: '# Existing About' } }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/meta/about') {
+      res.end(JSON.stringify({ statusCode: 200, data: { content: body.content } }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/meta/link') {
+      res.end(JSON.stringify({ statusCode: 200, data: [{ name: 'Friend', url: 'https://example.com' }] }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/meta/link') {
+      res.end(JSON.stringify({ statusCode: 200, data: { name: body.name, url: body.url } }));
+      return;
+    }
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/meta/link/Friend') {
+      res.end(JSON.stringify({ statusCode: 200, data: { deleted: true } }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/meta/menu') {
+      res.end(JSON.stringify({ statusCode: 200, data: { data: [{ id: 0, name: 'Home', value: '/', level: 0 }] } }));
+      return;
+    }
+    if (req.method === 'PUT' && url.pathname === '/api/admin/meta/menu') {
+      res.end(JSON.stringify({ statusCode: 200 }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/meta/menu/reset') {
+      res.end(JSON.stringify({ statusCode: 200, data: 'Menus reset' }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/comment/9/reply') {
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 10, content: body.content } }));
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end(JSON.stringify({ statusCode: 404, message: `Unhandled ${req.method} ${url.pathname}` }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'full-scope-token' });
+    const handle = createJsonRpcHandler({ client });
+    const callRaw = async (name, args = {}) =>
+      handle({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      });
+    const call = async (name, args = {}) => {
+      const res = await callRaw(name, args);
+      assert.notEqual(res.result.isError, true, `${name} failed: ${res.result.content[0].text}`);
+      assert.equal(typeof res.result.content[0].text, 'string');
+      return JSON.parse(res.result.content[0].text);
+    };
+
+    assert.deepEqual(await call('delete_draft', { id: 7 }), { acknowledged: true });
+    assert.deepEqual(await call('convert_draft_to_document', { id: 7, libraryId: 1 }), {
+      id: 101,
+      library_id: 1,
+    });
+    assert.deepEqual(await call('update_moment', { id: 5, content: 'updated' }), {
+      id: 5,
+      content: 'updated',
+    });
+    assert.deepEqual(await call('delete_moment', { id: 5 }), { success: true });
+    assert.deepEqual(await call('list_images', { all: true }), [
+      { sign: 'abc', realPath: '/static/img/a.webp' },
+    ]);
+    assert.deepEqual(await call('list_images', { page: 1, pageSize: 10 }), {
+      total: 1,
+      data: [{ sign: 'abc', realPath: '/static/img/a.webp' }],
+    });
+    assert.deepEqual(await call('list_document_libraries'), [{ id: 1, title: 'Notes', type: 'library' }]);
+    assert.deepEqual(await call('get_document_tree', { library_id: 1 }), [
+      { id: 1, children: [{ id: 12, title: 'Note' }] },
+    ]);
+    assert.deepEqual(
+      await call('create_document', { title: 'Note', type: 'document', library_id: 1, content: 'hello' }),
+      { id: 12, title: 'Note', type: 'document', library_id: 1, content: 'hello' },
+    );
+    assert.deepEqual(await call('update_document', { id: 12, content: 'v2' }), {
+      acknowledged: true,
+      content: 'v2',
+    });
+    assert.deepEqual(await call('move_document', { id: 12, target_library_id: 2 }), {
+      acknowledged: true,
+      target_library_id: 2,
+    });
+    assert.deepEqual(await call('convert_document_to_draft', { id: 12, category: 'Tech' }), {
+      id: 88,
+      category: 'Tech',
+    });
+    assert.equal(await call('delete_document', { id: 12 }), true);
+    assert.deepEqual(await call('get_comment_stats'), { pending: 2, approved: 10, spam: 1, total: 13 });
+    assert.deepEqual(await call('reply_comment', { id: 9, content: 'Thanks!' }), {
+      id: 10,
+      content: 'Thanks!',
+    });
+    assert.deepEqual(await call('get_site_meta'), { version: '2.1.2', enableComment: 'true' });
+
+    // Void backend endpoints without `data` still produce valid TextContent JSON strings.
+    assert.deepEqual(await call('manage_category', { action: 'create', name: 'AI' }), { ok: true });
+    assert.deepEqual(await call('manage_category', { action: 'update', name: 'AI', sort: 2 }), {
+      ok: true,
+    });
+    assert.deepEqual(await call('manage_category', { action: 'delete', name: 'AI' }), { ok: true });
+    assert.deepEqual(
+      await call('manage_category', { action: 'sort', categories: [{ name: 'AI', sort: 1 }] }),
+      { ok: true },
+    );
+    assert.deepEqual(await call('manage_category', { action: 'init_sort' }), {
+      ok: true,
+      message: 'Category sort initialized',
+    });
+    assert.deepEqual(await call('manage_tag', { action: 'sync' }), {
+      ok: true,
+      message: 'Tags synced',
+    });
+    assert.deepEqual(await call('manage_tag', { action: 'rename', name: 'old-tag', newName: 'new-tag' }), {
+      renamedTo: 'new-tag',
+    });
+    assert.deepEqual(await call('manage_tag', { action: 'delete', name: 'old-tag' }), {
+      message: 'Deleted',
+      total: 1,
+    });
+    assert.deepEqual(await call('get_about'), { content: '# Existing About' });
+    assert.deepEqual(await call('update_about', { content: '# About' }), { content: '# About' });
+    assert.deepEqual(await call('manage_links', { action: 'list' }), [
+      { name: 'Friend', url: 'https://example.com' },
+    ]);
+    assert.deepEqual(
+      await call('manage_links', { action: 'upsert', name: 'Friend', url: 'https://example.com' }),
+      { name: 'Friend', url: 'https://example.com' },
+    );
+    assert.deepEqual(await call('manage_links', { action: 'delete', name: 'Friend' }), {
+      deleted: true,
+    });
+    assert.deepEqual(await call('manage_menus', { action: 'get' }), {
+      data: [{ id: 0, name: 'Home', value: '/', level: 0 }],
+    });
+    assert.deepEqual(
+      await call('manage_menus', {
+        action: 'update',
+        data: [
+          {
+            id: 0,
+            name: 'Home',
+            value: '/',
+            level: 0,
+            children: [{ id: 1, name: 'Sub', value: '/sub', level: 1 }],
+          },
+        ],
+      }),
+      { ok: true },
+    );
+    assert.equal(await call('manage_menus', { action: 'reset' }), 'Menus reset');
+
+    // Schema validation, path-segment traversal protection, and protocol error edges.
+    const missingAboutContent = await callRaw('update_about', {});
+    assert.equal(missingAboutContent.result.isError, true);
+    assert.match(missingAboutContent.result.content[0].text, /content is required/);
+
+    const badAboutType = await callRaw('update_about', { content: 123 });
+    assert.equal(badAboutType.result.isError, true);
+    assert.match(badAboutType.result.content[0].text, /must be of type string/);
+
+    const badMenuChildren = await callRaw('manage_menus', {
+      action: 'update',
+      data: [{ id: 0, name: 'Home', value: '/', level: 0, children: {} }],
+    });
+    assert.equal(badMenuChildren.result.isError, true);
+    assert.match(badMenuChildren.result.content[0].text, /children must be of type array/);
+
+    const badBoolean = await callRaw('list_images', { all: 'false' });
+    assert.equal(badBoolean.result.isError, true);
+    assert.match(badBoolean.result.content[0].text, /must be of type boolean/);
+
+    const extraProp = await callRaw('get_site_meta', { unexpected: true });
+    assert.equal(extraProp.result.isError, true);
+    assert.match(extraProp.result.content[0].text, /Unknown property "unexpected"/);
+
+    const traversalArticle = await callRaw('get_article', { idOrPathname: '..' });
+    assert.equal(traversalArticle.result.isError, true);
+    assert.match(traversalArticle.result.content[0].text, /single path segment/);
+
+    const traversalTag = await callRaw('manage_tag', { action: 'delete', name: 'a/b' });
+    assert.equal(traversalTag.result.isError, true);
+    assert.match(traversalTag.result.content[0].text, /single path segment/);
+
+    const arrayArgsRes = await handle({
+      jsonrpc: '2.0',
+      id: 99,
+      method: 'tools/call',
+      params: { name: 'verify_token', arguments: [] },
+    });
+    assert.equal(arrayArgsRes.error.code, -32602);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('MCP server handles invalid requests, unknown methods/tools, and missing resource uris cleanly', async () => {
+  const client = new VanBlogClient({
+    baseUrl: 'http://127.0.0.1:3000',
+    token: 'test-token',
+    fetchImpl: async () => new Response('{}'),
+  });
+  const handle = createJsonRpcHandler({ client });
+
+  const badReq = await handle([]);
+  assert.equal(badReq.error.code, -32600);
+
+  const unknownMethod = await handle({ jsonrpc: '2.0', id: 1, method: 'unknown/method' });
+  assert.equal(unknownMethod.error.code, -32601);
+
+  const missingUri = await handle({ jsonrpc: '2.0', id: 2, method: 'resources/read', params: {} });
+  assert.equal(missingUri.error.code, -32602);
+
+  const unknownTool = await handle({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'nonexistent_tool', arguments: {} },
+  });
+  assert.equal(unknownTool.result.isError, true);
+  assert.match(unknownTool.result.content[0].text, /Unknown tool/);
+});
+
+test('MCP resources/list and resources/read expose docs/README.md, architecture, knowledge, and ai skills', async () => {
+  const client = new VanBlogClient({
+    baseUrl: 'http://127.0.0.1:3000',
+    token: 'test-token',
+    fetchImpl: async () => new Response('{}'),
+  });
+  const handle = createJsonRpcHandler({ client });
+
+  const listRes = await handle({ jsonrpc: '2.0', id: 1, method: 'resources/list' });
+  const uris = listRes.result.resources.map((r) => r.uri);
+
+  assert.ok(uris.includes('vanblog://docs/README.md'));
+  assert.ok(uris.includes('vanblog://docs/architecture/overview.md'));
+  assert.ok(uris.includes('vanblog://docs/architecture/security.md'));
+  assert.ok(uris.includes('vanblog://docs/knowledge/pipeline.md'));
+  assert.ok(uris.includes('vanblog://docs/ai/mcp.md'));
+  assert.ok(uris.includes('vanblog://docs/ai/skills/vanblog-comment-patrol/SKILL.md'));
+  assert.ok(uris.includes('vanblog://docs/ai/skills/vanblog-pipeline-author/SKILL.md'));
+  assert.ok(uris.includes('vanblog://docs/ai/skills/vanblog-article-maintenance/SKILL.md'));
+
+  const readRes = await handle({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'resources/read',
+    params: { uri: 'vanblog://docs/knowledge/pipeline.md' },
+  });
+  assert.equal(readRes.result.contents.length, 1);
+  assert.equal(readRes.result.contents[0].mimeType, 'text/markdown');
+  assert.match(readRes.result.contents[0].text, /beforeUpdateArticle/);
+
+  const traversalRes = await handle({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'resources/read',
+    params: { uri: 'vanblog://docs/../package.json' },
+  });
+  assert.equal(traversalRes.error.code, -32002);
 });
 
 test('vanblog-mcp binary responds cleanly to stdio initialize and tools/list, and fails fast without credentials', async () => {
@@ -430,4 +843,358 @@ test('vanblog-mcp binary responds cleanly to stdio initialize and tools/list, an
   assert.equal(messages.length, 2);
   assert.equal(messages[0].result.serverInfo.name, 'vanblog-mcp');
   assert.equal(messages[1].result.tools.length, TOOL_DEFINITIONS.length);
+});
+
+test('docs/ai/mcp.md stays in sync with TOOL_DEFINITIONS', async () => {
+  const mcpDocPath = path.resolve(import.meta.dirname, '../../../docs/ai/mcp.md');
+  const mcpDoc = await fs.readFile(mcpDocPath, 'utf8');
+
+  const documentedTools = [];
+  for (const line of mcpDoc.split('\n')) {
+    const match = line.match(/^\|\s*[^|]+\s*\|\s*`([a-z0-9_]+)`\s*\|/);
+    if (match) {
+      documentedTools.push(match[1]);
+    }
+  }
+
+  const registeredTools = TOOL_DEFINITIONS.map((tool) => tool.name).sort();
+  assert.deepEqual([...documentedTools].sort(), registeredTools);
+  const toolCountHeadingMatch = mcpDoc.match(/^##\s+4\.[^\n]*\((\d+)[^)]*\)/m) || mcpDoc.match(/^##\s+4\.[^\n]*\uFF08(\d+)/m);
+  assert.ok(toolCountHeadingMatch, 'docs/ai/mcp.md section 4 heading should include the tool count');
+  assert.equal(Number(toolCountHeadingMatch[1]), TOOL_DEFINITIONS.length);
+});
+
+test('MCP tools support preview_public_mask, pipeline read/draft tools, and nav toolbox management', async () => {
+  const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    res.setHeader('Content-Type', 'application/json');
+    const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/setting/public-mask/preview') {
+      assert.deepEqual(body, { text: 'Contact me at alice@example.com' });
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: {
+            masked: 'Contact me at [email]',
+            hits: [{ rule: 'email', match: 'alice@example.com' }],
+            errors: [],
+          },
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/pipeline') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: [{ id: 1, name: 'draft-hook', eventName: 'afterUpdateArticle', enabled: false }],
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/pipeline/config') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: [{ eventName: 'afterUpdateArticle', passive: true }],
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/pipeline/3') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { id: 3, name: 'draft-hook', enabled: false, script: 'console.log(input)' },
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/log') {
+      assert.equal(url.searchParams.get('event'), 'runPipeline');
+      assert.equal(url.searchParams.get('page'), '2');
+      assert.equal(url.searchParams.get('pageSize'), '10');
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { data: [{ pipelineId: 3, status: 'success' }], total: 1 },
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/pipeline') {
+      assert.equal(body.enabled, false);
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 4, ...body } }));
+      return;
+    }
+
+    if (req.method === 'PUT' && url.pathname === '/api/admin/pipeline/4') {
+      assert.equal(Object.prototype.hasOwnProperty.call(body, 'enabled'), false);
+      res.end(JSON.stringify({ statusCode: 200, data: { id: 4, enabled: false, ...body } }));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/nav-category') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: {
+            categories: [{ _id: 'cat-1', name: 'Dev', sort: 1 }],
+            total: 1,
+            page: Number(url.searchParams.get('page') || 1),
+            pageSize: Number(url.searchParams.get('pageSize') || 20),
+          },
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/nav-category') {
+      res.end(JSON.stringify({ statusCode: 200, data: { _id: 'cat-uuid-1', ...body } }));
+      return;
+    }
+
+    if (req.method === 'PUT' && url.pathname === '/api/admin/nav-category/cat-uuid-1') {
+      res.end(JSON.stringify({ statusCode: 200, data: { _id: 'cat-uuid-1', ...body } }));
+      return;
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/nav-category/cat-uuid-1') {
+      res.end(JSON.stringify({ statusCode: 200, message: 'Category deleted' }));
+      return;
+    }
+
+    if (req.method === 'PUT' && url.pathname === '/api/admin/nav-category/sort/update') {
+      res.end(JSON.stringify({ statusCode: 200, message: 'Sort updated' }));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/nav-tool') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: [{ _id: 'tool-1', name: 'MDN', categoryId: url.searchParams.get('categoryId') }],
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/nav-tool') {
+      res.end(JSON.stringify({ statusCode: 200, data: { _id: 'tool-uuid-1', ...body } }));
+      return;
+    }
+
+    if (req.method === 'PUT' && url.pathname === '/api/admin/nav-tool/tool-uuid-1') {
+      res.end(JSON.stringify({ statusCode: 200, data: { _id: 'tool-uuid-1', ...body } }));
+      return;
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/nav-tool/tool-uuid-1') {
+      res.end(JSON.stringify({ statusCode: 200, message: 'Tool deleted' }));
+      return;
+    }
+
+    if (req.method === 'PUT' && url.pathname === '/api/admin/nav-tool/sort/update') {
+      res.end(JSON.stringify({ statusCode: 200, message: 'Sort updated' }));
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end(JSON.stringify({ statusCode: 404, message: `Unhandled ${req.method} ${url.pathname}` }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'p1-p2-token' });
+    const handle = createJsonRpcHandler({ client });
+    const callRaw = async (name, args = {}) =>
+      handle({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: args },
+      });
+    const call = async (name, args = {}) => {
+      const res = await callRaw(name, args);
+      assert.notEqual(res.result.isError, true, `${name} failed: ${res.result.content[0].text}`);
+      return JSON.parse(res.result.content[0].text);
+    };
+
+    // Client-level defense-in-depth checks on pipeline enabled flags.
+    const directCreated = await client.createPipelineDraft({
+      name: 'forced-disabled',
+      eventName: 'afterUpdateArticle',
+      script: 'console.log(1)',
+      enabled: true,
+    });
+    assert.equal(directCreated.enabled, false);
+
+    const directUpdated = await client.updatePipelineDraft(4, {
+      name: 'still-disabled',
+      enabled: true,
+    });
+    assert.equal(directUpdated.enabled, false);
+
+    assert.deepEqual(
+      await call('preview_public_mask', { text: 'Contact me at alice@example.com' }),
+      {
+        masked: 'Contact me at [email]',
+        hits: [{ rule: 'email', match: 'alice@example.com' }],
+        errors: [],
+      },
+    );
+
+    const unknownPreviewSetting = await callRaw('preview_public_mask', {
+      text: 'abc',
+      setting: { enabled: false },
+    });
+    assert.equal(unknownPreviewSetting.result.isError, true);
+    assert.match(unknownPreviewSetting.result.content[0].text, /Unknown property "setting"/);
+
+    assert.equal((await call('list_pipelines')).length, 1);
+    assert.equal((await call('get_pipeline_config'))[0].eventName, 'afterUpdateArticle');
+    assert.equal((await call('get_pipeline', { id: 3 })).id, 3);
+    assert.deepEqual(await call('list_pipeline_logs', { page: 2, pageSize: 10 }), {
+      data: [{ pipelineId: 3, status: 'success' }],
+      total: 1,
+    });
+    assert.deepEqual(
+      await call('create_pipeline_draft', {
+        name: 'notify-hook',
+        eventName: 'afterUpdateArticle',
+        script: 'console.log(input.id)',
+        description: 'Notify on article update',
+        deps: ['zod'],
+      }),
+      {
+        id: 4,
+        name: 'notify-hook',
+        eventName: 'afterUpdateArticle',
+        script: 'console.log(input.id)',
+        description: 'Notify on article update',
+        deps: ['zod'],
+        enabled: false,
+      },
+    );
+    assert.deepEqual(
+      await call('update_pipeline_draft', {
+        id: 4,
+        script: 'console.log(input.title)',
+      }),
+      {
+        id: 4,
+        enabled: false,
+        script: 'console.log(input.title)',
+      },
+    );
+
+    const rejectEnableProp = await callRaw('create_pipeline_draft', {
+      name: 'bad',
+      eventName: 'afterUpdateArticle',
+      script: 'console.log(1)',
+      enabled: true,
+    });
+    assert.equal(rejectEnableProp.result.isError, true);
+    assert.match(rejectEnableProp.result.content[0].text, /Unknown property "enabled"/);
+
+    const rejectUpdateEnableProp = await callRaw('update_pipeline_draft', {
+      id: 4,
+      enabled: true,
+    });
+    assert.equal(rejectUpdateEnableProp.result.isError, true);
+    assert.match(rejectUpdateEnableProp.result.content[0].text, /Unknown property "enabled"/);
+
+    const emptyDraftUpdate = await callRaw('update_pipeline_draft', { id: 4 });
+    assert.equal(emptyDraftUpdate.result.isError, true);
+    assert.match(emptyDraftUpdate.result.content[0].text, /At least one of name, eventName/);
+
+    assert.equal(
+      (await call('manage_nav_categories', { action: 'list', page: 1, pageSize: 10 })).total,
+      1,
+    );
+    assert.equal(
+      (await call('manage_nav_categories', { action: 'create', name: 'Dev', sort: 1 }))._id,
+      'cat-uuid-1',
+    );
+    assert.equal(
+      (
+        await call('manage_nav_categories', {
+          action: 'update',
+          id: 'cat-uuid-1',
+          name: 'Developer',
+        })
+      ).name,
+      'Developer',
+    );
+    assert.deepEqual(
+      await call('manage_nav_categories', {
+        action: 'sort',
+        categories: [{ id: 'cat-uuid-1', sort: 2 }],
+      }),
+      { ok: true, message: 'Sort updated' },
+    );
+    assert.deepEqual(
+      await call('manage_nav_categories', { action: 'delete', id: 'cat-uuid-1' }),
+      { ok: true, message: 'Category deleted' },
+    );
+
+    const navCategoryTraversal = await callRaw('manage_nav_categories', {
+      action: 'delete',
+      id: '../etc',
+    });
+    assert.equal(navCategoryTraversal.result.isError, true);
+    assert.match(navCategoryTraversal.result.content[0].text, /single path segment/);
+
+    assert.deepEqual(
+      await call('manage_nav_tools', { action: 'list', categoryId: 'cat-uuid-1' }),
+      [{ _id: 'tool-1', name: 'MDN', categoryId: 'cat-uuid-1' }],
+    );
+    assert.equal(
+      (
+        await call('manage_nav_tools', {
+          action: 'create',
+          name: 'MDN',
+          url: 'https://developer.mozilla.org',
+          categoryId: 'cat-uuid-1',
+          useCustomIcon: false,
+        })
+      )._id,
+      'tool-uuid-1',
+    );
+    assert.equal(
+      (
+        await call('manage_nav_tools', {
+          action: 'update',
+          id: 'tool-uuid-1',
+          description: 'Docs',
+        })
+      ).description,
+      'Docs',
+    );
+    assert.deepEqual(
+      await call('manage_nav_tools', {
+        action: 'sort',
+        tools: [{ id: 'tool-uuid-1', sort: 5 }],
+      }),
+      { ok: true, message: 'Sort updated' },
+    );
+    assert.deepEqual(
+      await call('manage_nav_tools', { action: 'delete', id: 'tool-uuid-1' }),
+      { ok: true, message: 'Tool deleted' },
+    );
+
+    const navToolTraversal = await callRaw('manage_nav_tools', {
+      action: 'update',
+      id: 'a/b',
+      name: 'x',
+    });
+    assert.equal(navToolTraversal.result.isError, true);
+    assert.match(navToolTraversal.result.content[0].text, /single path segment/);
+  } finally {
+    await mock.close();
+  }
 });
