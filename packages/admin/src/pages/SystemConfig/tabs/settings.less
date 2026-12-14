@@ -1,0 +1,39 @@
+.basicForm,
+.detailForm,
+.formCards :global(.ant-card-body .ant-form),
+.effects {
+  width: 100%;
+  max-width: 736px;
+  margin-inline: auto;
+}
+
+.basicForm {
+  --settings-label-width: 144px;
+  --settings-name-width: 360px;
+}
+
+.detailForm {
+  --settings-label-width: 224px;
+}
+
+.formActions {
+  margin-inline-start: var(--settings-label-width);
+}
+
+:global(body.admin-tablet-shell) .settingsPage :global(.ant-pro-page-container-children-container) {
+  padding-inline: 16px !important;
+}
+
+@media (max-width: 991px) {
+  .basicForm,
+  .detailForm {
+    --settings-label-width: 0px;
+    max-width: 592px;
+  }
+}
+
+@media (max-width: 767px) {
+  .basicForm {
+    --settings-name-width: 100%;
+  }
+}

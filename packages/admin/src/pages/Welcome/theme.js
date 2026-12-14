@@ -33,7 +33,6 @@ export const useWelcomeThemePalette = () => {
       progressTrail: tokens.accentSoft,
       chartLabel: tokens.inkSecondary,
       chartGrid: tokens.border,
-      chartAreaBase: tokens.surface,
       statisticText: tokens.ink,
       badgeNeutralBg: tokens.surfaceSubtle,
       badgeNeutralText: tokens.inkMuted,
@@ -54,9 +53,6 @@ export const useWelcomeThemePalette = () => {
     };
   }, [theme, navTheme, adminThemeConfig]);
 };
-
-export const getWelcomeAreaFill = (startColor, endColor, palette) =>
-  `l(270) 0:${palette.chartAreaBase} 0.5:${startColor} 1:${endColor}`;
 
 export const getWelcomeAxisStyle = (palette, withGrid = false) => ({
   label: {

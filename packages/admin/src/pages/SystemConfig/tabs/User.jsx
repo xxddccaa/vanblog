@@ -145,7 +145,7 @@ export default function () {
       </Card>
       <Card
         title="协作者"
-        style={{ marginTop: 8 }}
+        style={{ marginTop: 16 }}
         className="card-body-full"
         extra={
           <Space>

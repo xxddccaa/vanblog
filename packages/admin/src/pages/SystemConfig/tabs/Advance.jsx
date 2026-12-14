@@ -72,7 +72,7 @@ export default function (props) {
             帮助文档
           </a>
         }
-        style={{ marginTop: 8 }}
+        style={{ marginTop: 16 }}
       >
         <ProForm
           grid={true}
@@ -131,7 +131,7 @@ export default function (props) {
             />
           </span>
         }
-        style={{ marginTop: 8 }}
+        style={{ marginTop: 16 }}
       >
         <Button
           type="primary"

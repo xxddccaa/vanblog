@@ -20,7 +20,7 @@ export default function () {
       >
         <CommentGeneralForm />
       </Card>
-      <Card title="通知设置" style={{ marginTop: 8 }}>
+      <Card title="通知设置" style={{ marginTop: 16 }}>
         <CommentNotifyForm />
       </Card>
     </>

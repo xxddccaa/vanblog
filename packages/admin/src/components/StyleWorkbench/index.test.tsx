@@ -31,7 +31,13 @@ describe('StyleWorkbench', () => {
     );
 
     for (const preset of STYLE_PRESETS) {
-      expect(screen.getByTestId(`preset-card-${preset.id}`)).toBeTruthy();
+      const tile = screen.getByTestId(`preset-card-${preset.id}`);
+      const selected = preset.id === DEFAULT_STYLE_CONFIG.presetId;
+      expect(tile.getAttribute('aria-pressed')).toBe(String(selected));
+      expect(tile.style.borderColor).toBe(selected ? 'var(--admin-accent)' : 'var(--admin-border)');
+      if (selected) {
+        expect(tile.style.backgroundColor).toBe('var(--admin-accent-soft)');
+      }
     }
 
     fireEvent.click(screen.getByTestId('preset-card-geek-terminal'));

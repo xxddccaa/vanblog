@@ -23,7 +23,26 @@ export default {
       // 依赖 origin 的功能可能需要这个，比如 cookie
       changeOrigin: true,
     },
+    // The style workbench frames /preview/theme from the website dev server. Forwarding the
+    // page and its /_next/ assets keeps the iframe document same-origin with the admin page,
+    // so both sides can compare event.origin without a cross-origin allowlist.
+    '/preview/theme': {
+      target: 'http://localhost:3001',
+      changeOrigin: true,
+    },
+    '/_next/': {
+      target: 'http://localhost:3001',
+      changeOrigin: true,
+    },
     '/markdown-themes/': {
+      target: 'http://localhost:3001',
+      changeOrigin: true,
+    },
+    '/logo.svg': {
+      target: 'http://localhost:3001',
+      changeOrigin: true,
+    },
+    '/fonts/preset/': {
       target: 'http://localhost:3001',
       changeOrigin: true,
     },

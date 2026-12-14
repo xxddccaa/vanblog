@@ -22,6 +22,7 @@ export default function (props: {
         <>
           <ProFormText
             name="author"
+            fieldProps={{ style: { maxWidth: 'var(--settings-name-width, 100%)' } }}
             required={basicRequired}
             label="作者名字"
             placeholder={'请输入作者名字'}
@@ -103,6 +104,7 @@ export default function (props: {
           />
           <ProFormText
             name="siteName"
+            fieldProps={{ style: { maxWidth: 'var(--settings-name-width, 100%)' } }}
             required={basicRequired}
             label="网站名"
             placeholder={'请输入网站名'}

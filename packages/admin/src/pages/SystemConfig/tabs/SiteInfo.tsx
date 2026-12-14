@@ -4,9 +4,11 @@ import { getSiteInfo, updateSiteInfo } from '@/services/van-blog/api';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
 import { ProForm } from '@ant-design/pro-components';
-import { Card, message, Modal } from 'antd';
+import { Card, message, Modal, Space } from 'antd';
+import styles from './settings.less';
+
 export default function () {
-  const { mobile } = useAdminResponsive();
+  const { mobile, compact } = useAdminResponsive();
   const tabList = [
     {
       key: 'basic',
@@ -27,6 +29,7 @@ export default function () {
   const tabKeys = tabList.map((item) => item.key);
   const [tab, setTab] = useTab('basic', 'siteInfoTab', tabKeys);
   const [form] = ProForm.useForm();
+  const basic = tab === 'basic';
 
   return (
     <Card
@@ -44,9 +47,18 @@ export default function () {
       {mobile ? <ResponsivePageTabs items={tabList} activeKey={tab} onChange={setTab} /> : null}
       <ProForm
         form={form}
+        className={basic ? styles.basicForm : styles.detailForm}
         grid={true}
-        layout={mobile ? 'vertical' : 'horizontal'}
-        labelCol={mobile ? undefined : { span: 6 }}
+        layout={compact ? 'vertical' : 'horizontal'}
+        labelWrap
+        labelCol={compact ? undefined : { flex: '0 0 var(--settings-label-width)' }}
+        submitter={{
+          render: (_, buttons) => (
+            <Space className={styles.formActions} size={8}>
+              {buttons}
+            </Space>
+          ),
+        }}
         request={async (params) => {
           const { data } = await getSiteInfo();
           return data;

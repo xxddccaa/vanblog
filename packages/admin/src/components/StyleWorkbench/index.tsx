@@ -65,16 +65,20 @@ function SelectionTile(props: {
   return (
     <button
       type="button"
+      aria-pressed={props.selected}
       data-testid={props.testId}
       onClick={props.onClick}
       style={{
         width: '100%',
         textAlign: 'left',
         padding: '10px 12px',
-        borderRadius: 8,
+        borderRadius: 'var(--admin-radius-md)',
         cursor: 'pointer',
-        background: props.selected ? 'rgba(22, 119, 255, 0.08)' : 'transparent',
-        border: props.selected ? '1.5px solid #1677ff' : '1px solid rgba(128, 128, 128, 0.28)',
+        color: 'var(--admin-ink)',
+        backgroundColor: props.selected ? 'var(--admin-accent-soft)' : 'var(--admin-surface-bg)',
+        borderStyle: 'solid',
+        borderWidth: props.selected ? 1.5 : 1,
+        borderColor: props.selected ? 'var(--admin-accent)' : 'var(--admin-border)',
         transition: 'border-color 0.15s ease, background-color 0.15s ease',
       }}
     >
@@ -91,7 +95,9 @@ function SelectionTile(props: {
         {props.extra}
       </div>
       {props.description ? (
-        <div style={{ fontSize: 12, opacity: 0.72, lineHeight: 1.45 }}>{props.description}</div>
+        <div style={{ fontSize: 12, color: 'var(--admin-ink-secondary)', lineHeight: 1.45 }}>
+          {props.description}
+        </div>
       ) : null}
     </button>
   );
@@ -436,15 +442,15 @@ export default function StyleWorkbench(props: {
                       <input
                         type="color"
                         aria-label={`${field.label} picker`}
-                        value={normalizeHexColor(currentHex) || '#000000'}
+                        value={normalizeHexColor(currentHex) ?? currentHex}
                         onChange={(e) => handleColorPickerChange(field.key, e.target.value)}
                         style={{
                           width: 34,
                           height: 32,
                           padding: 2,
                           borderRadius: '6px 0 0 6px',
-                          border: '1px solid #d9d9d9',
-                          background: 'transparent',
+                          border: '1px solid var(--admin-border-strong)',
+                          backgroundColor: 'var(--admin-surface-bg)',
                           cursor: 'pointer',
                         }}
                       />
@@ -715,12 +721,20 @@ export default function StyleWorkbench(props: {
             gap: 12,
             marginBottom: 16,
             paddingBottom: 12,
-            borderBottom: '1px solid rgba(128, 128, 128, 0.16)',
+            borderBottom: '1px solid var(--admin-border)',
           }}
         >
           <Space size={8} wrap>
             <Text strong>当前方案</Text>
-            <Tag color="blue">{config.presetId}</Tag>
+            <Tag
+              style={{
+                color: 'var(--admin-accent)',
+                backgroundColor: 'var(--admin-accent-soft)',
+                borderColor: 'var(--admin-primary-soft-border)',
+              }}
+            >
+              {config.presetId}
+            </Tag>
             <HelpTip
               title="风格引擎说明"
               content="选择一套完整风格组合（包含昼夜配色、圆角材质、排版字体与页面布局）；切换后右侧即时预览，点击“保存配置”生效到前台。"

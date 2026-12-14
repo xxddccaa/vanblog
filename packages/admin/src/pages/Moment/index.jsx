@@ -14,8 +14,21 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 moment.locale('zh-cn');
 
+const renderTime = (value, tablet) => {
+  const date = moment(value);
+  if (value == null || !date.isValid()) {
+    return '-';
+  }
+  const fullTime = date.format('YYYY-MM-DD HH:mm:ss');
+  return (
+    <span title={`${fullTime} (${date.fromNow()})`} style={{ whiteSpace: 'nowrap' }}>
+      {tablet ? date.format('YYYY-MM-DD') : fullTime}
+    </span>
+  );
+};
+
 export default function MomentManage() {
-  const { mobile } = useAdminResponsive();
+  const { mobile, tablet } = useAdminResponsive();
   const actionRef = useRef();
   const [defaultPageSize, setDefaultPageSize] = useState(20);
   const [mobileRows, setMobileRows] = useState([]);
@@ -104,7 +117,7 @@ export default function MomentManage() {
         title: 'ID',
         dataIndex: 'id',
         key: 'id',
-        width: 80,
+        width: 52,
         sorter: true,
       },
       {
@@ -112,16 +125,16 @@ export default function MomentManage() {
         dataIndex: 'content',
         key: 'content',
         ellipsis: false,
-        render: (text) => (
+        render: (text, record) => (
           <div
+            title={record.content}
             style={{
               display: '-webkit-box',
-              WebkitLineClamp: 10,
+              WebkitLineClamp: 2,
               WebkitBoxOrient: 'vertical',
               overflow: 'hidden',
               whiteSpace: 'pre-wrap',
               wordBreak: 'break-word',
-              maxWidth: '400px',
               lineHeight: '1.5',
             }}
           >
@@ -133,30 +146,20 @@ export default function MomentManage() {
         title: '创建时间',
         dataIndex: 'createdAt',
         key: 'createdAt',
-        width: 180,
-        render: (text) => (
-          <div>
-            <div>{new Date(text).toLocaleString('zh-CN')}</div>
-            <div style={{ fontSize: '12px', color: '#999' }}>{formatTime(text)}</div>
-          </div>
-        ),
+        width: tablet ? 88 : 140,
+        render: (_, record) => renderTime(record.createdAt, tablet),
       },
       {
         title: '更新时间',
         dataIndex: 'updatedAt',
         key: 'updatedAt',
-        width: 180,
-        render: (text) => (
-          <div>
-            <div>{new Date(text).toLocaleString('zh-CN')}</div>
-            <div style={{ fontSize: '12px', color: '#999' }}>{formatTime(text)}</div>
-          </div>
-        ),
+        width: tablet ? 88 : 140,
+        render: (_, record) => renderTime(record.updatedAt, tablet),
       },
       {
         title: '操作',
         key: 'action',
-        width: 150,
+        width: 128,
         render: (_, record) => (
           <div>
             <Button
@@ -181,7 +184,7 @@ export default function MomentManage() {
         ),
       },
     ],
-    [],
+    [tablet],
   );
 
   const mobileHeroStats = [
@@ -190,8 +193,18 @@ export default function MomentManage() {
     { label: '每页', value: mobilePageSize },
   ];
 
+  const pageProps = mobile
+    ? { title: false }
+    : {
+        title: null,
+        extra: null,
+        ghost: true,
+        className: 't-8',
+        header: { title: null, extra: null, ghost: true },
+      };
+
   return (
-    <PageContainer title={mobile ? false : '动态管理'}>
+    <PageContainer {...pageProps}>
       {mobile ? (
         <div className="admin-mobile-section-shell">
           <Card className="admin-mobile-toolbar-card admin-mobile-hero-card">
@@ -268,7 +281,8 @@ export default function MomentManage() {
         </div>
       ) : (
         <ProTable
-          headerTitle="动态列表"
+          headerTitle="动态管理"
+          cardBordered
           actionRef={actionRef}
           rowKey="id"
           search={false}

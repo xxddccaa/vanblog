@@ -5,7 +5,8 @@ import { getLayoutConfig, getSiteInfo, updateLayoutConfig, updateSiteInfo } from
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
 import { DEFAULT_STYLE_CONFIG, normalizeStyleConfig, validateStyleConfigStrict } from '@vanblog/style-engine';
-import { Button, Card, message, Modal, Spin } from 'antd';
+import { Button, Card, message, Modal, Space, Spin } from 'antd';
+import styles from './settings.less';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 
 const CodeEditor = lazy(() => import('@/components/CodeEditor'));
@@ -171,7 +172,7 @@ export default function () {
         defaultActiveTabKey={'mdTheme'}
         className={isCodeTab ? 'card-body-full' : undefined}
         actions={
-          tab === 'mdTheme'
+          !isCodeTab
             ? undefined
             : [
                 <Button type="link" key="save" onClick={handleSave}>
@@ -196,12 +197,16 @@ export default function () {
             />
           )}
           {tab == 'animations' && (
-            <AnimationEffects
-              value={values.animations}
-              onChange={(animations) => {
-                setValues({ ...values, animations });
-              }}
-            />
+            <div className={styles.effects}>
+              <AnimationEffects
+                value={values.animations}
+                onChange={(animations) => setValues({ ...values, animations })}
+              />
+              <Space size={8} style={{ marginTop: 16 }}>
+                <Button onClick={handleReset}>重置</Button>
+                <Button type="primary" onClick={handleSave} loading={loading}>保存</Button>
+              </Space>
+            </div>
           )}
           {isCodeTab && (
             <Suspense

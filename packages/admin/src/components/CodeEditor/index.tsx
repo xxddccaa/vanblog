@@ -18,6 +18,7 @@ export default function ({ style, width, height, language, onChange, value }: Co
       <MonacoEditor
         width={width}
         height={height}
+        options={{ automaticLayout: true }}
         language={language}
         theme={initialState?.settings?.navTheme == 'light' ? 'vs-light' : 'vs-dark'}
         value={value}

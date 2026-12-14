@@ -3,6 +3,7 @@ import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
 import { PageContainer } from '@ant-design/pro-layout';
 import thinstyle from '../Welcome/index.less';
+import styles from './index.less';
 import NavTool from './tabs/NavTool';
 import NavCategory from './tabs/NavCategory';
 import NavIcon from './tabs/NavIcon';
@@ -45,7 +46,7 @@ export default function () {
       onTabChange={setTab}
     >
       {mobile ? <ResponsivePageTabs items={tabs} activeKey={tab} onChange={setTab} /> : null}
-      {tabMap[tab]}
+      <div className={styles.panel}>{tabMap[tab]}</div>
     </PageContainer>
   );
 }

@@ -6,6 +6,7 @@ import { Spin } from 'antd';
 import { history } from '@umijs/max';
 import { lazy, Suspense, useEffect } from 'react';
 import thinstyle from '../Welcome/index.less';
+import styles from './tabs/settings.less';
 
 const SiteInfo = lazy(() => import('./tabs/SiteInfo'));
 const Customizing = lazy(() => import('./tabs/Customizing'));
@@ -129,7 +130,7 @@ export default function () {
       title={null}
       extra={null}
       header={{ title: null, extra: null, ghost: true }}
-      className={thinstyle.thinheader}
+      className={`${thinstyle.thinheader} ${styles.settingsPage}`}
       tabActiveKey={tab}
       tabList={mobile ? undefined : toPageContainerTabList(tabs)}
       onTabChange={setTab}
@@ -142,7 +143,13 @@ export default function () {
           </div>
         }
       >
-        <ActiveTab />
+        {['comment', 'img', 'advance'].includes(tab) ? (
+          <div className={styles.formCards}>
+            <ActiveTab />
+          </div>
+        ) : (
+          <ActiveTab />
+        )}
       </Suspense>
     </PageContainer>
   );

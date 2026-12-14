@@ -40,8 +40,6 @@ vi.mock('@/pages/Welcome/RecentComments', () => ({
 
 vi.mock('@/pages/Welcome/theme', () => ({
   __esModule: true,
-  getWelcomeAreaFill: () => 'url(#welcome-area)',
-  getWelcomeAxisStyle: () => ({ label: { style: {} } }),
   useWelcomeThemePalette: () => ({
     isDark: false,
     textPrimary: '#111111',
@@ -51,7 +49,6 @@ vi.mock('@/pages/Welcome/theme', () => ({
     progressTrail: '#eeeeee',
     chartLabel: '#333333',
     chartGrid: '#dddddd',
-    chartAreaBase: '#ffffff',
     statisticText: '#111111',
     badgeNeutralBg: '#f4f4f5',
     badgeNeutralText: '#525252',
@@ -113,7 +110,7 @@ describe('Welcome overview bento panel', () => {
     vi.clearAllMocks();
   });
 
-  it('renders KPI metrics and the live status pulse', async () => {
+  it('shows metrics and lets readers switch both trends with one date range', async () => {
     render(<OverView />);
     await screen.findByTestId('welcome-bento-quick-actions');
     expect(await screen.findByText('24000')).toBeTruthy();
@@ -125,9 +122,15 @@ describe('Welcome overview bento panel', () => {
     expect(screen.getByText('340')).toBeTruthy();
     expect(screen.getByText('980')).toBeTruthy();
 
-    const livePulse = screen.getByTestId('welcome-live-pulse');
-    expect(livePulse).toBeTruthy();
-    expect(livePulse.textContent).toContain('实时数据同步中');
+    expect(screen.queryByTestId('welcome-live-pulse')).toBeNull();
+    expect(screen.getAllByTestId('num-select')).toHaveLength(1);
+    expect(screen.getAllByTestId('area-chart')).toHaveLength(2);
+    fireEvent.click(screen.getByText('\u8bbf\u95ee\u91cf'));
+    expect(await screen.findAllByTestId('line-chart')).toHaveLength(2);
+    expect(screen.queryByTestId('area-chart')).toBeNull();
+    expect(screen.queryByText('创作评分')).toBeNull();
+    expect(screen.queryByText('受欢迎度')).toBeNull();
+    expect(screen.queryByText('创作力评估')).toBeNull();
   }, 30000);
 
   it('routes every bento quick action to its editor entry', async () => {
@@ -147,6 +150,17 @@ describe('Welcome overview bento panel', () => {
     ]);
   }, 30000);
 
+  it('shows a single recorded value without inventing a trend', async () => {
+    await mockOverviewPayload({ viewer: { grid: { each: [overviewFixture.viewer.grid.each[0]] } } });
+    render(<OverView />);
+    const sample = await screen.findByTestId('welcome-sample');
+    expect(sample.textContent).toContain('2026-12-01');
+    expect(sample.textContent).toContain('5');
+    fireEvent.click(screen.getByText('\u8bbf\u95ee\u91cf'));
+    await waitFor(() => expect(sample.textContent).toContain('8'));
+    expect(screen.queryByTestId('line-chart')).toBeNull();
+  });
+
   it('stays safe when the overview payload is empty', async () => {
     await mockOverviewPayload({});
 
@@ -154,7 +168,7 @@ describe('Welcome overview bento panel', () => {
 
     await waitFor(() => expect(screen.getByText('文章总数')).toBeTruthy());
     expect(screen.getByTestId('welcome-bento-quick-actions')).toBeTruthy();
-    expect(screen.getByTestId('welcome-live-pulse')).toBeTruthy();
+    expect(screen.queryByTestId('line-chart')).toBeNull();
     expect(screen.queryByTestId('area-chart')).toBeNull();
   }, 30000);
 });

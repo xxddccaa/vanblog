@@ -1,7 +1,9 @@
 import HelpTip from '@/components/HelpTip';
+import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import React, { useState, useEffect } from 'react';
 import {
   Card,
+  Flex,
   Form,
   Switch,
   TimePicker,
@@ -50,6 +52,8 @@ import {
 const { Text } = Typography;
 
 export default function AutoBackup() {
+  const { compact } = useAdminResponsive();
+  const labelWidth = compact ? 0 : 160;
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(false);
   const [triggering, setTriggering] = useState(false);
@@ -313,15 +317,15 @@ export default function AutoBackup() {
             />
           </span>
         }
-        style={{ marginBottom: 24 }}
+        style={{ marginBottom: 16 }}
       >
-
         <Spin spinning={loading}>
           <Form
             form={form}
-            layout="horizontal"
-            labelCol={{ span: 6 }}
-            wrapperCol={{ span: 14 }}
+            style={{ maxWidth: 736, marginInline: 'auto' }}
+            layout={compact ? 'vertical' : 'horizontal'}
+            labelCol={compact ? undefined : { flex: `0 0 ${labelWidth}px` }}
+            labelWrap
           >
             <Form.Item
               name="enabled"
@@ -393,9 +397,9 @@ export default function AutoBackup() {
             {/* 阿里云盘状态显示 */}
             <Form.Item label="阿里云盘状态">
               <Card size="small" style={{ width: '100%' }}>
-                <Row gutter={16} align="middle">
-                  <Col span={12}>
-                    <Space>
+                <Row gutter={[16, 8]} align="middle">
+                  <Col span={compact ? 24 : 11} style={{ overflowWrap: 'anywhere' }}>
+                    <Space wrap>
                       <Text strong>状态：</Text>
                       {aliyunpanLoading ? (
                         <Spin size="small" />
@@ -420,8 +424,8 @@ export default function AutoBackup() {
                       </div>
                     )}
                   </Col>
-                  <Col span={12}>
-                    <Space>
+                  <Col span={compact ? 24 : 13}>
+                    <Flex wrap gap={8}>
                       {aliyunpanStatus?.isLoggedIn ? (
                         <>
                           <Button
@@ -460,7 +464,7 @@ export default function AutoBackup() {
                       >
                         刷新状态
                       </Button>
-                    </Space>
+                    </Flex>
                   </Col>
                 </Row>
               </Card>
@@ -492,32 +496,28 @@ export default function AutoBackup() {
             </Form.Item>
 
             <Row gutter={16}>
-              <Col span={12}>
+              <Col span={compact ? 24 : 12}>
                 <Form.Item
                   name="localPath"
                   label="本地路径"
                   tooltip="要同步到阿里云盘的本地目录"
-                  labelCol={{ span: 12 }}
-                  wrapperCol={{ span: 12 }}
                 >
                   <Input placeholder="/app/static" />
                 </Form.Item>
               </Col>
-              <Col span={12}>
+              <Col span={compact ? 24 : 12}>
                 <Form.Item
                   name="panPath"
                   label="云盘路径"
                   tooltip="在阿里云盘中存储文件的目录"
-                  labelCol={{ span: 12 }}
-                  wrapperCol={{ span: 12 }}
                 >
                   <Input placeholder="/backup/vanblog-static" />
                 </Form.Item>
               </Col>
             </Row>
 
-            <Form.Item wrapperCol={{ offset: 6, span: 14 }}>
-              <Space>
+            <Form.Item style={{ marginInlineStart: labelWidth, marginBottom: 0 }}>
+              <Flex wrap gap={8}>
                 <Button 
                   type="primary" 
                   onClick={handleSave}
@@ -541,7 +541,7 @@ export default function AutoBackup() {
                     立即同步到阿里云盘
                   </Button>
                 )}
-              </Space>
+              </Flex>
             </Form.Item>
           </Form>
         </Spin>

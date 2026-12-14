@@ -10,9 +10,9 @@ import { useEffect, useRef, useState } from 'react';
 const columns = [
   {
     title: '序号',
-    render: (_, record, index) => {
-      return index;
-    },
+    align: 'center',
+    width: 60,
+    render: (_, record, index) => index + 1,
   },
   { dataIndex: 'name', title: '名称' },
   {

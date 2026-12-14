@@ -13,10 +13,10 @@ export default function () {
       <Card title="图床功能设置">
         <WatchMarkForm />
       </Card>
-      <Card title="存储策略设置" style={{ marginTop: 8 }}>
+      <Card title="存储策略设置" style={{ marginTop: 16 }}>
         <StaticForm />
       </Card>
-      <Card title="高级操作" style={{ marginTop: 8 }}>
+      <Card title="高级操作" style={{ marginTop: 16 }}>
         <Space direction="vertical" size="middle">
           <div style={{ display: 'inline-flex', alignItems: 'center' }}>
             <Button

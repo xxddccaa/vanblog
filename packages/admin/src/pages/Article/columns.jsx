@@ -133,7 +133,8 @@ export const columns = [
     dataIndex: 'top',
     valueType: 'number',
     sorter: true,
-    width: 40,
+    width: 60,
+    onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
     hideInSearch: true,
   },
   {
@@ -142,7 +143,8 @@ export const columns = [
     dataIndex: 'viewer',
     valueType: 'number',
     sorter: true,
-    width: 60,
+    width: 76,
+    onHeaderCell: () => ({ style: { whiteSpace: 'nowrap' } }),
     hideInSearch: true,
   },
   {

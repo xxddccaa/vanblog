@@ -311,7 +311,7 @@ const NavCategory = () => {
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <Space>
+        <Space wrap size={8}>
           <Button
             type="primary"
             icon={<PlusOutlined />}
@@ -429,4 +429,4 @@ const NavCategory = () => {
   );
 };
 
-export default NavCategory; 
+export default NavCategory;

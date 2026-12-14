@@ -447,6 +447,123 @@ async function assertCollapsedAndExpandedSiderGeometry(page, baseUrl) {
   );
 }
 
+async function assertSettingsAndDashboard(page, baseUrl) {
+  const desktop = { width: 1440, height: 900 };
+  await page.setViewportSize(desktop);
+  const tabGaps = [];
+  for (const tab of ['token', 'autoBackup']) {
+    await openAdminRoute(page, `/site/setting?siteInfoTab=layout&tab=${tab}`, baseUrl);
+    const tabs = await page.locator('.ant-page-header .ant-tabs-nav').first().boundingBox();
+    const card = await page.locator('.ant-pro-page-container .ant-card').first().boundingBox();
+    tabGaps.push(Math.round(card.y - tabs.y - tabs.height));
+  }
+  assert.equal(tabGaps[0], tabGaps[1], 'consistent settings tab spacing');
+  for (const width of [900, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.waitForSelector('.ant-card form.ant-form-vertical');
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      `backup overflow at ${width}`,
+    );
+  }
+  await page.setViewportSize(desktop);
+  await openAdminRoute(page, '/site/setting?siteInfoTab=layout', baseUrl);
+  const settingsForm = await page.locator('.ant-card form').first().boundingBox();
+  assert.ok(settingsForm.width <= 760, 'layout form width');
+
+  const typeStyles = [];
+  for (const route of ['/article', '/moment']) {
+    await openAdminRoute(page, route, baseUrl);
+    const title = page.locator('.ant-pro-table-list-toolbar-title').first();
+    await title.waitFor();
+    typeStyles.push(await title.evaluate((node) => getComputedStyle(node).font));
+    assert.equal(await page.locator('.ant-page-header-heading-title:visible').count(), 0);
+    const header = await page.locator('thead th').first().boundingBox();
+    assert.ok(header.height < 50, `wrapped table header on ${route}`);
+  }
+  assert.equal(typeStyles[0], typeStyles[1], 'management table typography');
+
+  await openAdminRoute(page, '/welcome', baseUrl);
+  const trends = await page.getByTestId('welcome-trends').boundingBox();
+  assert.ok(trends.y + trends.height <= desktop.height, 'overview trends above the fold');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openAdminRoute(page, '/welcome?tab=viewer', baseUrl);
+  await page.waitForSelector('.ant-segmented-item');
+  assert.ok(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    'mobile traffic ranking overflow',
+  );
+  await page.setViewportSize(desktop);
+}
+
+async function assertAdminControlSpacing(page, baseUrl) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAdminRoute(page, '/site/customPage', baseUrl);
+  const firstColumn = page.locator('.card-body-full thead th').first();
+  await firstColumn.waitFor({ state: 'visible' });
+  const indexColumn = await firstColumn.evaluate((cell) => ({
+    width: cell.offsetWidth,
+    align: getComputedStyle(cell).textAlign,
+  }));
+
+  await openAdminRoute(page, '/nav?tab=tools', baseUrl);
+  const tabs = await page.locator('.ant-page-header .ant-tabs-nav').first().boundingBox();
+  const addTool = await page
+    .getByRole('button', { name: '\u6dfb\u52a0\u5de5\u5177' })
+    .boundingBox();
+  const table = await page.locator('.ant-table-thead').first().boundingBox();
+
+  await openAdminRoute(page, '/site/setting?siteInfoTab=basic', baseUrl);
+  const field = (name) => page.locator(`.ant-input-affix-wrapper:has(> #${name})`);
+  const author = await field('author').boundingBox();
+  const description = await field('siteDesc').boundingBox();
+  const reset = await page
+    .getByRole('button', { name: /\u91cd\s*\u7f6e/ })
+    .first()
+    .boundingBox();
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.waitForSelector('body.admin-tablet-shell');
+  const tabletAuthor = await field('author').boundingBox();
+  const tabletLabel = await page.locator('label[for="author"]').boundingBox();
+  assert.ok(tabletLabel?.width > 20 && tabletAuthor.width <= 400, 'tablet author field layout');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForSelector('.admin-responsive-tabs');
+  const narrowAuthor = await field('author').boundingBox();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openAdminRoute(page, '/site/setting?tab=customizing&customTab=animations', baseUrl);
+  const switches = page.getByRole('switch');
+  await switches.nth(3).waitFor({ state: 'visible' });
+  const effectWidth = await switches
+    .first()
+    .evaluate((control) => control.closest('section, .ant-card').offsetWidth);
+  const failures = [];
+  if (indexColumn.align !== 'center' || indexColumn.width > 80) failures.push('index column');
+  if (addTool.y - tabs.y - tabs.height < 12 || table.y - addTool.y - addTool.height < 12)
+    failures.push('toolbar spacing');
+  if (
+    author.width > 400 ||
+    description.width > 640 ||
+    author.width >= description.width ||
+    Math.abs(reset.x - author.x) > 2 ||
+    narrowAuthor.width < 310
+  )
+    failures.push('basic form widths or actions');
+  if (effectWidth > 800) failures.push('animation panel width');
+  assert.deepEqual(failures, [], 'admin control geometry');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForSelector('.admin-responsive-tabs');
+  for (const toggle of await switches.all()) {
+    if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
+  }
+  await page.locator('.ant-slider').first().waitFor({ state: 'visible' });
+  assert.ok(
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    'mobile effects overflow',
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
 /**
  * Verifies every AdminStyleWorkbench tab fits cleanly at 1440px and 1024px,
  * slider edge marks stay strictly inside their Card body, and live preview
@@ -555,6 +672,114 @@ async function assertAdminStyleWorkbenchLayout(page, baseUrl) {
   if ((await revertBtn.count()) > 0 && (await revertBtn.isEnabled())) {
     await revertBtn.click();
     await page.waitForTimeout(150);
+  }
+}
+
+async function assertLiveStyleWorkbenchPreview(page, baseUrl) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  if (new URL(page.url()).origin !== new URL(baseUrl).origin) {
+    await openAdminRoute(page, '/site/setting?tab=siteInfo', baseUrl);
+  }
+
+  const visitorState = async () => ({
+    storage: await page.evaluate(() => ({
+      theme: localStorage.getItem('theme'),
+      preset: localStorage.getItem('vb_visitor_preset'),
+      visited: localStorage.getItem('visited'),
+      previewVisited: localStorage.getItem('visited-/preview/theme'),
+    })),
+    cookies: (await page.context().cookies()).filter((cookie) => cookie.name === 'theme'),
+  });
+  const before = await visitorState();
+  const sideEffects = [];
+  const matchesGuard = ({ pathname }) =>
+    /^\/post(?:\/|$)/.test(pathname) ||
+    /^\/api\/public\/(?:article|comment|viewer|visitor|site-stats|verify-admin-token)(?:\/|$)/.test(
+      pathname,
+    ) ||
+    /^\/api\/admin\/(?:setting\/layout|meta\/site)$/.test(pathname);
+  const guard = async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith('/api/admin/') && request.method() === 'GET') {
+      return route.fallback();
+    }
+    sideEffects.push(`${request.method()} ${pathname}`);
+    return route.abort();
+  };
+
+  await page.route(matchesGuard, guard);
+  try {
+    await openAdminRoute(page, '/site/setting?tab=customizing&customTab=mdTheme', baseUrl);
+    const iframe = page.getByTestId('style-workbench-live-preview');
+    const timeout = 15000;
+    await iframe.waitFor({ state: 'visible', timeout });
+    const frame = await (await iframe.elementHandle()).contentFrame();
+    assert.ok(frame, 'live preview iframe has no browsing context');
+    const waitForPreview = (selector) => frame.locator(selector).waitFor({ timeout });
+    await waitForPreview('[data-preview-view="home"] [data-vb-home-feed]');
+    assert.equal(new URL(frame.url()).pathname, '/preview/theme');
+    const selectPreview = (label) =>
+      page.locator('.ant-segmented').getByText(label, { exact: true }).click({ timeout });
+
+    await page.getByRole('tab', { name: '\u914d\u8272\u4e0e\u5fae\u8c03', exact: true }).click();
+    await selectPreview('\u5141\u8bb8\u6362\u98ce\u683c');
+    await waitForPreview('#nav button[aria-haspopup="listbox"]');
+    await frame.evaluate(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
+    });
+    assert.equal(await frame.evaluate(() => document.body.style.overflow === 'hidden'), false);
+    assert.deepEqual(await visitorState(), before, 'preset preview changed visitor state');
+
+    for (const [label, width] of [
+      ['\u684c\u9762', 1440],
+      ['\u5e73\u677f', 768],
+      ['\u624b\u673a', 390],
+      ['\u684c\u9762', 1440],
+    ]) {
+      await selectPreview(label);
+      await frame.waitForFunction((expected) => window.innerWidth === expected, width, { timeout });
+    }
+
+    await selectPreview('\u6587\u7ae0\u9875');
+    await waitForPreview('[data-preview-view="post"] #post-card');
+    const alignment = await frame.evaluate(() => {
+      const card = document.querySelector('#post-card').getBoundingClientRect();
+      const prose = document.querySelector('.vanblog-prose').getBoundingClientRect();
+      const title = document.querySelector('.post-card-title').getBoundingClientRect();
+      return {
+        insetDifference: Math.abs(prose.left - card.left - (card.right - prose.right)),
+        titleOffset: Math.abs(title.left - prose.left),
+      };
+    });
+    assert.ok(alignment.insetDifference < 3, 'standard article has asymmetric margins');
+    assert.ok(alignment.titleOffset < 1, 'article title and prose do not align');
+    await page.getByRole('tab', { name: '\u9875\u9762\u5e03\u5c40', exact: true }).click();
+    await page.getByTestId('layout-post-with-toc').click();
+    await waitForPreview('html[data-vb-post-layout="with-toc"] #toc-container');
+    await selectPreview('\u9884\u89c8\u4eae\u8272');
+    await waitForPreview('html[data-theme="light"]');
+    assert.deepEqual(await visitorState(), before, 'light preview changed visitor state');
+
+    const assertFocusDraft = async () => {
+      await waitForPreview(
+        'html[data-theme="dark"][data-vb-post-layout="focus"] [data-preview-view="post"] #post-card',
+      );
+      await frame.locator('#toc-container').waitFor({ state: 'detached', timeout });
+      assert.equal(await frame.locator('#comments').count(), 0, 'preview mounted live comments');
+      assert.deepEqual(await visitorState(), before, 'focus preview changed visitor state');
+      assert.deepEqual(sideEffects, [], 'live preview attempted a post, visitor or save request');
+    };
+    await page.getByTestId('layout-post-focus').click();
+    await selectPreview('\u9884\u89c8\u6697\u8272');
+    await assertFocusDraft();
+    await Promise.all([
+      page.waitForEvent('framenavigated', { predicate: (navigated) => navigated === frame, timeout }),
+      frame.evaluate(() => window.location.reload()),
+    ]);
+    await assertFocusDraft();
+  } finally {
+    await page.unroute(matchesGuard, guard);
   }
 }
 
@@ -1030,7 +1255,10 @@ async function main() {
     await assertCollapsedAndExpandedSiderGeometry(page, baseUrl);
     await assertFloatingShellHeaderSpacing(page, baseUrl);
     await assertBorderlessSurfaceGeometry(page, baseUrl);
+    await assertAdminControlSpacing(page, baseUrl);
+    await assertSettingsAndDashboard(page, baseUrl);
     await assertAdminStyleWorkbenchLayout(page, baseUrl);
+    await assertLiveStyleWorkbenchPreview(page, baseUrl);
     await assertEditorPreviewAndCodeContrast(page, baseUrl, token);
     assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('\n')}`);
     console.log('admin-layout-regression: PASS');
@@ -1051,6 +1279,8 @@ module.exports = {
   assertCollapsedAndExpandedSiderGeometry,
   assertFloatingShellHeaderSpacing,
   assertBorderlessSurfaceGeometry,
+  assertAdminControlSpacing,
   assertAdminStyleWorkbenchLayout,
+  assertLiveStyleWorkbenchPreview,
   assertEditorPreviewAndCodeContrast,
 };

@@ -332,7 +332,7 @@ export default function PublicMaskTab() {
   }
 
   return (
-    <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+    <Space direction="vertical" size={16} style={{ display: 'flex' }}>
       <Card
         title={
           <span style={{ display: 'inline-flex', alignItems: 'center' }}>

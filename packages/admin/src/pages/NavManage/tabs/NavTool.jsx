@@ -474,7 +474,7 @@ const NavTool = () => {
   return (
     <div>
       <div style={{ marginBottom: 16 }}>
-        <Space>
+        <Space wrap size={8}>
           <Button
             type="primary"
             icon={<PlusOutlined />}
@@ -678,4 +678,4 @@ const NavTool = () => {
   );
 };
 
-export default NavTool; 
+export default NavTool;
