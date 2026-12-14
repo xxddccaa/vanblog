@@ -26,6 +26,7 @@ export interface AuthorCardProps {
 export default function (props: {
   option: AuthorCardProps;
   staticStats?: SiteStatsData;
+  onPostCount?: (count: number) => void;
 }) {
   const cardRef = useRef<HTMLDivElement>(null);
   const { theme } = useContext(ThemeContext);
@@ -73,6 +74,7 @@ export default function (props: {
       .then((stats) => {
         if (active) {
           setSiteStats(stats);
+          props.onPostCount?.(stats.postNum);
         }
       })
       .catch(() => {
@@ -99,6 +101,7 @@ export default function (props: {
     props.option.postNum,
     props.option.tagNum,
     props.staticStats,
+    props.onPostCount,
   ]);
 
   const postNum = siteStats?.postNum ?? "--";

@@ -13,7 +13,7 @@ import { extendedSyntaxPlugin } from '../components/Markdown/extendedSyntax';
 import rawHTML from '../components/Markdown/rawHTML';
 import { configureMarkdownSanitizeSchema } from '../components/Markdown/sanitize';
 
-const getServerMarkdownProcessor = (codeMaxLines = 15) =>
+const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) =>
   getProcessor({
     plugins: [
       rawHTML(),
@@ -30,7 +30,7 @@ const getServerMarkdownProcessor = (codeMaxLines = 15) =>
       customContainer(),
       customCodeBlock(codeMaxLines),
       LinkTarget(),
-      Heading(),
+      Heading(summary),
       Img(),
     ],
     remarkRehype: { allowDangerousHtml: true },
@@ -42,12 +42,13 @@ export function renderMarkdownToHtml(content: string, codeMaxLines = 15) {
 }
 
 export function renderHomeArticles(articles: Article[], codeMaxLines?: number) {
+  const processor = getServerMarkdownProcessor(codeMaxLines, true);
   return articles.map((article) => {
     const content = article.private ? '' : (article.content || '').trim();
     return {
       ...article,
       content,
-      summaryHtml: content ? renderMarkdownToHtml(content, codeMaxLines) : '',
+      summaryHtml: content ? String(processor.processSync(content)) : '',
     };
   });
 }

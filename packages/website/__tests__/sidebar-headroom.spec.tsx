@@ -22,14 +22,40 @@ vi.mock('headroom.js', () => ({
 vi.mock('../components/MarkdownTocBar', () => ({ default: () => null }));
 vi.mock('../components/SocialCard', () => ({ default: () => null }));
 vi.mock('../components/ImageBox', () => ({ default: () => null }));
+vi.mock('../components/Layout', () => ({
+  default: ({ children, sideBar }: { children: React.ReactNode; sideBar: React.ReactNode }) => (
+    <>{children}{sideBar}</>
+  ),
+}));
 vi.mock('../api/getSiteStats', () => ({
-  getSiteStats: async () => ({ postNum: 0, categoryNum: 0, tagNum: 0 }),
+  getSiteStats: vi.fn(async () => ({ postNum: 123, categoryNum: 0, tagNum: 0 })),
 }));
 
 describe('sidebar Headroom ownership', () => {
   afterEach(() => {
     instances.length = 0;
     document.body.innerHTML = '';
+  });
+
+  it('updates the home count and sidebar with a single statistics response', async () => {
+    const { default: HomeFeed } = await import('../components/HomeFeed');
+    const { getSiteStats } = await import('../api/getSiteStats');
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<HomeFeed
+        layoutProps={{ siteName: 'Test' } as any}
+        articles={[]}
+        currPage={1}
+        totalPosts={110}
+        authorCardProps={{ author: 'Writer', desc: '', logo: '', logoDark: '', socials: [], showSubMenu: 'false', showRSS: 'false' }}
+      />));
+      expect(getSiteStats).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('#author-card')?.textContent).toContain('123');
+      expect(container.querySelector('header')?.textContent).toContain('123');
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 
   it.each(['author', 'toc'])(

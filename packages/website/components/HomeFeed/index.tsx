@@ -25,6 +25,8 @@ export interface HomeFeedProps {
 }
 
 export default function HomeFeed(props: HomeFeedProps) {
+  const [liveCount, setLiveCount] = React.useState<number>();
+  const totalPosts = props.previewStats?.postNum ?? liveCount ?? props.totalPosts;
   const effectiveStyle = useEffectiveStyleConfig(props.layoutProps.styleConfig);
   const homeLayout = effectiveStyle.layout.home;
   const sideBar =
@@ -32,6 +34,7 @@ export default function HomeFeed(props: HomeFeedProps) {
       <AuthorCard
         option={props.authorCardProps}
         staticStats={props.previewStats}
+        onPostCount={setLiveCount}
       />
     ) : null;
 
@@ -59,9 +62,9 @@ export default function HomeFeed(props: HomeFeedProps) {
           <h1 className="font-vb-heading text-sm font-semibold uppercase tracking-[0.2em] text-vb-ink-secondary">
             最新文章
           </h1>
-          {props.totalPosts > 0 ? (
+          {totalPosts > 0 ? (
             <span className="shrink-0 text-xs tabular-nums text-vb-ink-muted">
-              共 {props.totalPosts} 篇
+              共 {totalPosts} 篇
             </span>
           ) : null}
         </header>

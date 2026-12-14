@@ -77,6 +77,20 @@ vi.mock("../utils/getPageProps", () => ({
 }));
 
 describe("active route markdown boundaries", () => {
+  it('keeps summary headings below card titles without adding page anchors', async () => {
+    const { renderHomeArticles, renderMarkdownToHtml } = await import('../utils/renderMarkdown');
+    const content = '# Chapter\n\n## Section\n\n###### Detail';
+    const [article] = renderHomeArticles([{
+      id: 3, title: 'Notes', createdAt: '', updatedAt: '', category: 'News', tags: [],
+      private: false, content,
+    }]);
+    expect(article.summaryHtml).toContain('<h3>Chapter</h3>');
+    expect(article.summaryHtml).toContain('<h4>Section</h4>');
+    expect(article.summaryHtml).toContain('<h6>Detail</h6>');
+    expect(article.summaryHtml).not.toContain('data-id=');
+    expect(renderMarkdownToHtml(content)).toMatch(/<h1[^>]*data-id="Chapter"/);
+  });
+
   it("renders homepage previews from server-produced html", async () => {
     const { renderHomeArticles } = await import('../utils/renderMarkdown');
     const article = {

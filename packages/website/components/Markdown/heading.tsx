@@ -88,9 +88,13 @@ export const normalizeHeadingTitle = (title: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const headingPlugin = () => (tree) => {
+const headingPlugin = ({ summary }: { summary: boolean }) => (tree) => {
   visit(tree, (node) => {
     if (node.type === "element" && headings.includes(node.tagName)) {
+      if (summary) {
+        node.tagName = headings[Math.min(headings.indexOf(node.tagName) + 2, headings.length - 1)];
+        return;
+      }
       const title = normalizeHeadingTitle(extractHeadingText(node));
 
       if (title) {
@@ -110,9 +114,9 @@ export const bindHeadingAnchors = (markdownBody: HTMLElement) => {
   });
 };
 
-export function Heading(): BytemdPlugin {
+export function Heading(summary = false): BytemdPlugin {
   return {
-    rehype: (processor) => processor.use(headingPlugin),
+    rehype: (processor) => processor.use(headingPlugin, { summary }),
     viewerEffect: ({markdownBody}) => {
       bindHeadingAnchors(markdownBody);
     }

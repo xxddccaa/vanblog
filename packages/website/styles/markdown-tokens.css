@@ -107,7 +107,8 @@
   border-bottom-color: var(--vb-color-border);
 }
 
-#write.vb-embedded-markdown h1 {
+#write.vb-embedded-markdown h1,
+[data-vb-home-feed] #write.vb-embedded-markdown :is(h3, h4, h5, h6) {
   font-size: 1.125em !important;
 }
 
