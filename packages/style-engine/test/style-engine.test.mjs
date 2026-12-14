@@ -31,14 +31,14 @@ const {
 } = esmEngine;
 
 test('exports identical built-in catalogs across ESM and CJS entrypoints', () => {
-  assert.equal(BUILT_IN_PALETTES.length, 14);
-  assert.equal(LIGHT_PALETTES.length, 7);
-  assert.equal(DARK_PALETTES.length, 7);
+  assert.equal(BUILT_IN_PALETTES.length, 30);
+  assert.equal(LIGHT_PALETTES.length, 15);
+  assert.equal(DARK_PALETTES.length, 15);
   assert.equal(SURFACE_PRESETS.length, 4);
-  assert.equal(STYLE_PRESETS.length, 10);
+  assert.equal(STYLE_PRESETS.length, 18);
 
-  assert.equal(cjsEngine.BUILT_IN_PALETTES.length, 14);
-  assert.equal(cjsEngine.STYLE_PRESETS.length, 10);
+  assert.equal(cjsEngine.BUILT_IN_PALETTES.length, 30);
+  assert.equal(cjsEngine.STYLE_PRESETS.length, 18);
   assert.deepEqual(cjsEngine.DEFAULT_STYLE_CONFIG, DEFAULT_STYLE_CONFIG);
 
   const compiledFromCjs = cjsEngine.compileStyleConfig(DEFAULT_STYLE_CONFIG);
@@ -46,7 +46,7 @@ test('exports identical built-in catalogs across ESM and CJS entrypoints', () =>
   assert.equal(compiledFromCjs.cssText, compiledFromEsm.cssText);
 });
 
-test('all 14 built-in palettes have unique ids, valid hex tokens, and pass 11-pair WCAG AA contrast audit', () => {
+test('all 30 built-in palettes have unique ids, valid hex tokens, and pass 11-pair WCAG AA contrast audit', () => {
   const seenIds = new Set();
 
   for (const palette of BUILT_IN_PALETTES) {
@@ -70,7 +70,7 @@ test('all 14 built-in palettes have unique ids, valid hex tokens, and pass 11-pa
   }
 });
 
-test('all 10 style presets validate strictly, pass contrast audit, and cover every surface and layout mode', () => {
+test('all 18 style presets validate strictly, pass contrast audit, and cover every surface and layout mode', () => {
   const seenSurfaces = new Set();
   const seenHomeLayouts = new Set();
   const seenPostLayouts = new Set();

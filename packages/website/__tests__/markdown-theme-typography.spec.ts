@@ -77,8 +77,8 @@ describe('markdown theme typography', () => {
     }
   });
 
-  it('compiles all 14 built-in style-engine palettes cleanly with passing contrast audits', () => {
-    expect(BUILT_IN_PALETTES).toHaveLength(14);
+  it('compiles all 30 built-in style-engine palettes cleanly with passing contrast audits', () => {
+    expect(BUILT_IN_PALETTES).toHaveLength(30);
     for (const palette of BUILT_IN_PALETTES) {
       const compiled = compileStyleConfig({
         ...DEFAULT_STYLE_CONFIG,

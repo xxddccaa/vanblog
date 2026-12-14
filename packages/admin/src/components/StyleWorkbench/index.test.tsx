@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('StyleWorkbench', () => {
-  it('renders all 8 presets and emits the chosen preset config on click', () => {
+  it('renders all 18 presets and emits the chosen preset config on click', () => {
     const onChange = vi.fn();
     render(
       <StyleWorkbench
@@ -169,5 +169,69 @@ describe('StyleWorkbench', () => {
 
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onReset).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders curated presets with valid emitted configs and filters presets by default mode', () => {
+    const onChange = vi.fn();
+    render(<StyleWorkbench value={DEFAULT_STYLE_CONFIG} onChange={onChange} />);
+
+    const curatedChecks = [
+      {
+        id: 'violet-bento',
+        defaultMode: 'light',
+        lightPaletteId: 'violet-bento-light',
+        darkPaletteId: 'violet-bento-dark',
+      },
+      {
+        id: 'catppuccin-lavender',
+        defaultMode: 'dark',
+        lightPaletteId: 'catppuccin-latte',
+        darkPaletteId: 'catppuccin-mocha',
+      },
+      {
+        id: 'rose-pine',
+        defaultMode: 'light',
+        lightPaletteId: 'rose-pine-dawn',
+        darkPaletteId: 'rose-pine-moon',
+      },
+      {
+        id: 'tokyo-night',
+        defaultMode: 'dark',
+        lightPaletteId: 'tokyo-day',
+        darkPaletteId: 'tokyo-night-storm',
+      },
+    ] as const;
+
+    curatedChecks.forEach((expected, index) => {
+      fireEvent.click(screen.getByTestId(`preset-card-${expected.id}`));
+      const emitted = onChange.mock.calls[index][0];
+      expect(emitted.presetId).toBe(expected.id);
+      expect(emitted.defaultMode).toBe(expected.defaultMode);
+      expect(emitted.lightPaletteId).toBe(expected.lightPaletteId);
+      expect(emitted.darkPaletteId).toBe(expected.darkPaletteId);
+    });
+
+    fireEvent.click(screen.getByText('默认亮色'));
+    for (const preset of STYLE_PRESETS) {
+      if (preset.config.defaultMode === 'light') {
+        expect(screen.getByTestId(`preset-card-${preset.id}`)).toBeTruthy();
+      } else {
+        expect(screen.queryByTestId(`preset-card-${preset.id}`)).toBeNull();
+      }
+    }
+
+    fireEvent.click(screen.getByText('默认暗色'));
+    for (const preset of STYLE_PRESETS) {
+      if (preset.config.defaultMode === 'dark') {
+        expect(screen.getByTestId(`preset-card-${preset.id}`)).toBeTruthy();
+      } else {
+        expect(screen.queryByTestId(`preset-card-${preset.id}`)).toBeNull();
+      }
+    }
+
+    fireEvent.click(screen.getByText(`全部 (${STYLE_PRESETS.length})`));
+    for (const preset of STYLE_PRESETS) {
+      expect(screen.getByTestId(`preset-card-${preset.id}`)).toBeTruthy();
+    }
   });
 });

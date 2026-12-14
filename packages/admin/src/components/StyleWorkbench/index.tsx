@@ -113,6 +113,7 @@ export default function StyleWorkbench(props: {
 }) {
   const config = useMemo(() => normalizeStyleConfig(props.value), [props.value]);
   const [previewMode, setPreviewMode] = useState<StyleMode>(config.defaultMode);
+  const [presetModeFilter, setPresetModeFilter] = useState<'all' | StyleMode>('all');
   const [activeSubTab, setActiveSubTab] = useState<string>('presets');
   const [jsonDraft, setJsonDraft] = useState<string>(() => serializeStyleConfigJson(config));
   const [jsonErrors, setJsonErrors] = useState<string[]>([]);
@@ -296,6 +297,13 @@ export default function StyleWorkbench(props: {
 
   const activeTokens = previewMode === 'dark' ? compiled.darkTokens : compiled.lightTokens;
   const hasModeOverrides = Boolean(config.customTokens?.[previewMode]);
+  const filteredPresets = useMemo(
+    () =>
+      presetModeFilter === 'all'
+        ? STYLE_PRESETS
+        : STYLE_PRESETS.filter((preset) => preset.config.defaultMode === presetModeFilter),
+    [presetModeFilter],
+  );
 
   const tabItems = [
     {
@@ -303,8 +311,21 @@ export default function StyleWorkbench(props: {
       label: '风格预设',
       children: (
         <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <Segmented
+              size="small"
+              data-testid="preset-mode-filter"
+              value={presetModeFilter}
+              onChange={(val) => setPresetModeFilter(val as 'all' | StyleMode)}
+              options={[
+                { label: `全部 (${STYLE_PRESETS.length})`, value: 'all' },
+                { label: '默认亮色', value: 'light' },
+                { label: '默认暗色', value: 'dark' },
+              ]}
+            />
+          </div>
           <Row gutter={[12, 12]}>
-            {STYLE_PRESETS.map((preset) => {
+            {filteredPresets.map((preset) => {
               const selected = config.presetId === preset.id;
               const lightPal = LIGHT_PALETTES.find((p) => p.id === preset.config.lightPaletteId);
               const darkPal = DARK_PALETTES.find((p) => p.id === preset.config.darkPaletteId);
@@ -319,7 +340,24 @@ export default function StyleWorkbench(props: {
                     selected={selected}
                     onClick={() => handleSelectPreset(preset.config)}
                     title={preset.label}
-                    extra={<SwatchStrip swatches={swatches} />}
+                    extra={
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            lineHeight: '16px',
+                            padding: '0 5px',
+                            borderRadius: 'var(--admin-radius-sm)',
+                            border: '1px solid var(--admin-border)',
+                            color: 'var(--admin-ink-secondary)',
+                            backgroundColor: 'var(--admin-surface-bg-subtle)',
+                          }}
+                        >
+                          {preset.config.defaultMode === 'dark' ? '暗' : '亮'}
+                        </span>
+                        <SwatchStrip swatches={swatches} />
+                      </span>
+                    }
                     description={preset.description}
                   />
                 </Col>
