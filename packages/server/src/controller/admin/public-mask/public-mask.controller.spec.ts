@@ -90,4 +90,40 @@ describe('PublicMaskController', () => {
     expect(masker.active).toBe(true);
     expect(masker.mask('acmecore')).toBe('X-CUSTOM-X');
   });
+
+  it('sanitizes preview output and ignores draft rule overrides for scoped non-full API tokens', async () => {
+    const { controller, settingProvider } = createController();
+    const result: any = await controller.preview(
+      {
+        setting: {
+          ...draft,
+          rules: [{ id: 'probe', enabled: true, type: 'keyword', pattern: 'should-ignore' }],
+        },
+        text: 'deploy acmecore should-ignore to ops@example.org',
+      },
+      {
+        user: {
+          tokenType: 'api',
+          scopes: ['content:write'],
+        },
+      } as any,
+    );
+
+    expect(settingProvider.getPublicMaskSetting).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      statusCode: 200,
+      data: {
+        hasHits: true,
+        hitCount: 2,
+        masked: 'deploy X-CUSTOM-X should-ignore to X-EMAIL-X',
+        hits: [
+          { kind: 'custom', index: 7, length: 8 },
+          { kind: 'email', index: 33, length: 15 },
+        ],
+        errors: [],
+      },
+    });
+    expect(result.data.hits[0].source).toBeUndefined();
+    expect(result.data.hits[0].match).toBeUndefined();
+  });
 });

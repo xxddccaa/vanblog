@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { config } from 'src/config';
 import { ArticleProvider } from 'src/provider/article/article.provider';
 import { DraftProvider } from 'src/provider/draft/draft.provider';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { PipelineProvider } from 'src/provider/pipeline/pipeline.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { PublishDraftDto } from 'src/types/draft.dto';
 
 @Injectable()
@@ -17,6 +18,7 @@ export class ScheduledPublishTask {
     private readonly articleProvider: ArticleProvider,
     private readonly isrProvider: ISRProvider,
     private readonly pipelineProvider: PipelineProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   @Cron('0 * * * * *')
@@ -80,6 +82,14 @@ export class ScheduledPublishTask {
           const createdArticle = outcome.article;
           this.isrProvider.activeAll('Scheduled draft publish triggered ISR refresh');
           this.pipelineProvider.dispatchEvent('afterUpdateArticle', createdArticle);
+          if (this.searchIndexProvider) {
+            void this.searchIndexProvider.deleteSource('draft', draft.id).catch(() => undefined);
+            if (createdArticle?.id !== undefined) {
+              void this.searchIndexProvider
+                .syncSource('article', createdArticle.id, 'scheduled draft publish')
+                .catch(() => undefined);
+            }
+          }
           this.isrProvider.activeUrl('/tag', false);
           this.isrProvider.activePath('tag');
           published += 1;

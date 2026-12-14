@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { config } from 'src/config';
 import { CreateMomentDto, UpdateMomentDto } from 'src/types/moment.dto';
@@ -6,6 +6,7 @@ import { SortOrder } from 'src/types/sort';
 import { MomentProvider } from 'src/provider/moment/moment.provider';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 
 @ApiTags('moment')
@@ -16,6 +17,7 @@ export class MomentController {
   constructor(
     private readonly momentProvider: MomentProvider,
     private readonly isrProvider: ISRProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private normalizePositiveInt(value: string | number | undefined, fallback: number, max: number) {
@@ -81,6 +83,9 @@ export class MomentController {
     }
     const data = await this.momentProvider.updateById(momentId, updateDto);
     this.isrProvider.activeAll('更新动态触发增量渲染！');
+    if (this.searchIndexProvider) {
+      void this.searchIndexProvider.syncSource('moment', momentId, 'moment update').catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -97,6 +102,9 @@ export class MomentController {
     }
     const data = await this.momentProvider.create(createDto);
     this.isrProvider.activeAll('创建动态触发增量渲染！');
+    if (this.searchIndexProvider && data?.id !== undefined) {
+      void this.searchIndexProvider.syncSource('moment', data.id, 'moment create').catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -117,6 +125,9 @@ export class MomentController {
     }
     await this.momentProvider.deleteById(momentId);
     this.isrProvider.activeAll('删除动态触发增量渲染！');
+    if (this.searchIndexProvider) {
+      void this.searchIndexProvider.deleteSource('moment', momentId).catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data: { success: true },

@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { config } from 'src/config/index';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
@@ -17,6 +18,15 @@ import {
 const MAX_PREVIEW_CHARS = 200_000;
 
 const isDemo = () => config?.demo == true || config?.demo == 'true';
+
+const isScopedNonFullApiToken = (req?: Request) => {
+  const user: any = (req as any)?.user;
+  if (user?.tokenType !== 'api') {
+    return false;
+  }
+  const scopes: string[] = Array.isArray(user?.scopes) ? user.scopes : [];
+  return !scopes.includes('admin:full');
+};
 
 /**
  * Admin API for public output masking. The route sits under /api/admin/setting,
@@ -79,16 +89,35 @@ export class PublicMaskController {
 
   /** Masks sample text with a draft (or the saved) setting, as if masking were enabled. */
   @Post('preview')
-  async preview(@Body() body: { setting?: unknown; text?: string }) {
-    const { value, errors } = await this.resolveDraft(body?.setting);
+  async preview(@Body() body: { setting?: unknown; text?: string }, @Req() req?: Request) {
+    const scopedApiToken = isScopedNonFullApiToken(req);
+    const { value, errors } = await this.resolveDraft(scopedApiToken ? undefined : body?.setting);
     if (errors.length) {
       return { statusCode: 200, data: { errors } };
     }
     const text = String(body?.text ?? '').slice(0, MAX_PREVIEW_CHARS);
     const masker = compilePublicMask({ ...value, enabled: true });
+    const hits = masker.findHits(text, 200);
+    const masked = masker.mask(text);
+    if (scopedApiToken) {
+      return {
+        statusCode: 200,
+        data: {
+          hasHits: hits.length > 0,
+          hitCount: hits.length,
+          masked,
+          hits: hits.map(({ kind, index, match }) => ({
+            kind,
+            index,
+            length: match.length,
+          })),
+          errors: [],
+        },
+      };
+    }
     return {
       statusCode: 200,
-      data: { masked: masker.mask(text), hits: masker.findHits(text, 200), errors: [] },
+      data: { masked, hits, errors: [] },
     };
   }
 

@@ -30,11 +30,17 @@ import { parseHtmlToHeadTagArr } from './htmlParser';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { generateAnimationCode } from './animation-code.generator';
 import { AdminCommentSetting, CommentSetting } from 'src/types/comment.dto';
+import { AdminSearchSetting, SearchSetting } from 'src/types/search.dto';
 import {
   applyCommentSettingUpdate,
   maskCommentSetting,
   normalizeStoredCommentSetting,
 } from 'src/utils/commentSetting';
+import {
+  applySearchSettingUpdate,
+  maskSearchSetting,
+  normalizeStoredSearchSetting,
+} from 'src/utils/searchSetting';
 import {
   normalizePublicMaskSetting,
   PublicMaskSetting,
@@ -163,6 +169,17 @@ export class SettingProvider {
         // Restore masking rules as a whole and normalize their shape. Invalid rules
         // are kept on purpose: public output then fails closed until they are fixed.
         await this.upsertSettingValue('publicMask', normalizePublicMaskSetting(setting.value));
+        continue;
+      }
+
+      if (setting.type === 'search') {
+        const normalizedSearch = normalizeStoredSearchSetting(setting.value);
+        await this.upsertSettingValue('search', normalizedSearch);
+        if (this.structuredDataService?.syncSearchVectorDimensions) {
+          await this.structuredDataService
+            .syncSearchVectorDimensions(normalizedSearch.dimensions)
+            .catch(() => undefined);
+        }
         continue;
       }
 
@@ -496,6 +513,23 @@ export class SettingProvider {
     const next = applyCommentSettingUpdate(await this.getCommentSetting(), input);
     await this.upsertSettingValue('comment', next);
     return maskCommentSetting(next);
+  }
+
+  async getSearchSetting(): Promise<SearchSetting> {
+    const res = await this.findSettingRecord('search');
+    return normalizeStoredSearchSetting(res?.value);
+  }
+
+  /** Same as getSearchSetting but safe to return to the admin UI. */
+  async getAdminSearchSetting(): Promise<AdminSearchSetting> {
+    return maskSearchSetting(await this.getSearchSetting());
+  }
+
+  /** Validates and merges a partial update. Throws BadRequestException on invalid input. */
+  async updateSearchSetting(input: unknown): Promise<AdminSearchSetting> {
+    const next = applySearchSettingUpdate(await this.getSearchSetting(), input);
+    await this.upsertSettingValue('search', next);
+    return maskSearchSetting(next);
   }
 
   async getPublicMaskSetting(): Promise<PublicMaskSetting> {

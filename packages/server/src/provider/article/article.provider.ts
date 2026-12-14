@@ -393,9 +393,38 @@ export class ArticleProvider {
     return res;
   }
 
-  async updateViewerByPathname(pathname: string, isNew: boolean) {
+  async updateViewerByPathname(
+    pathname: string,
+    isNew: boolean,
+    viewerDelta = 1,
+    visitedDelta?: number,
+    lastVisitedTime?: Date | string,
+    alreadyDecoded = false,
+  ) {
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
+    const safeVisitedDelta =
+      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNew === true ? 1 : 0;
+    if (safeViewerDelta === 0 && safeVisitedDelta === 0) {
+      return;
+    }
     if (this.structuredDataService.isInitialized()) {
-      await this.structuredDataService.incrementArticleViewerByPathname(pathname, isNew === true);
+      if (
+        viewerDelta !== 1 ||
+        visitedDelta !== undefined ||
+        lastVisitedTime !== undefined ||
+        alreadyDecoded
+      ) {
+        await this.structuredDataService.incrementArticleViewerByPathname(
+          pathname,
+          isNew === true,
+          safeViewerDelta,
+          safeVisitedDelta,
+          lastVisitedTime,
+          alreadyDecoded,
+        );
+      } else {
+        await this.structuredDataService.incrementArticleViewerByPathname(pathname, isNew === true);
+      }
       return;
     }
 
@@ -409,20 +438,44 @@ export class ArticleProvider {
         return;
       }
     }
-    await this.incrementArticleViewer(article, isNew);
+    await this.incrementArticleViewer(
+      article,
+      isNew,
+      safeViewerDelta,
+      safeVisitedDelta,
+      lastVisitedTime,
+    );
   }
 
-  private async incrementArticleViewer(article: any, isNew: boolean) {
-    const nowTime = new Date();
+  private async incrementArticleViewer(
+    article: any,
+    isNew: boolean,
+    viewerDelta = 1,
+    visitedDelta?: number,
+    lastVisitedTime?: Date | string,
+  ) {
+    const nowTime = lastVisitedTime ? new Date(lastVisitedTime) : new Date();
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
+    const safeVisitedDelta =
+      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNew === true ? 1 : 0;
     if (this.structuredDataService.isInitialized()) {
-      await this.structuredDataService.incrementArticleViewer(article.id, isNew === true);
+      if (safeViewerDelta !== 1 || safeVisitedDelta !== (isNew === true ? 1 : 0)) {
+        await this.structuredDataService.incrementArticleViewer(
+          article.id,
+          isNew === true,
+          safeViewerDelta,
+          safeVisitedDelta,
+        );
+      } else {
+        await this.structuredDataService.incrementArticleViewer(article.id, isNew === true);
+      }
       return;
     }
 
     await this.articleModel.updateOne(
       { id: article.id },
       {
-        $inc: { viewer: 1, visited: isNew === true ? 1 : 0 },
+        $inc: { viewer: safeViewerDelta, visited: safeVisitedDelta },
         $set: { lastVisitedTime: nowTime },
       },
     );

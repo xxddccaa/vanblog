@@ -2,6 +2,7 @@ import {
   asDate,
   dedupeRecords,
   mapArticleRow,
+  mapTokenRow,
   mapUserRow,
   normalizeArticleCategories,
   normalizeNumericId,
@@ -105,5 +106,31 @@ describe('structured-data helpers', () => {
 
     const adminOrder = buildArticleOrderSql({ sortCreatedAt: 'asc' } as any, false);
     expect(adminOrder).toBe('a.created_at ASC');
+  });
+
+  it('maps token rows including scopes and lastUsedAt', () => {
+    expect(
+      mapTokenRow({
+        source_record_id: 'tok-1',
+        user_id: '666666',
+        token: 'sha256:abc',
+        name: 'mcp-bot',
+        expires_in: '7776000',
+        created_at: '2026-12-01T00:00:00.000Z',
+        disabled: false,
+        scopes: ['content:read'],
+        last_used_at: '2026-12-14T04:00:00.000Z',
+      }),
+    ).toEqual({
+      _id: 'tok-1',
+      userId: 666666,
+      token: 'sha256:abc',
+      name: 'mcp-bot',
+      expiresIn: 7776000,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      disabled: false,
+      scopes: ['content:read'],
+      lastUsedAt: '2026-12-14T04:00:00.000Z',
+    });
   });
 });

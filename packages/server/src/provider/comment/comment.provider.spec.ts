@@ -4,6 +4,7 @@ import { COMMENT_LIMITS, CommentSetting, defaultCommentSetting } from 'src/types
 import { hashCommentActor } from 'src/utils/commentActor';
 import { CommentRequestService } from './comment-request.service';
 import { COMMENT_PAGE_TARGET_INFO, CommentProvider, CommentWriteContext } from './comment.provider';
+import { CacheProvider } from 'src/provider/cache/cache.provider';
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const time = (value: any) => new Date(value).getTime();
@@ -1025,6 +1026,101 @@ describe('CommentProvider', () => {
         (await codeOf(provider.toggleLike(comment.id, { actorToken: ACTOR_A, visitorKey: 'busy' })))
           ?.code,
       ).toBe('COMMENT_RATE_LIMITED');
+    });
+
+    it('buffers comment likes in Redis/memory hashes and flushes them in batches', async () => {
+      const store = new MemoryRecordStore();
+      const structured = new MemoryStructuredData();
+      structured.articles = [
+        {
+          id: 1,
+          title: 'Hello',
+          pathname: 'hello',
+          hidden: false,
+          private: false,
+          privateCategory: false,
+          deleted: false,
+        },
+      ];
+      const cacheProvider = new CacheProvider();
+      (cacheProvider as any).redisFailed = true;
+      const requestService = new CommentRequestService(
+        cacheProvider as any,
+        { extractToken: jest.fn() } as any,
+        { checkSuperAdminSessionToken: jest.fn() } as any,
+        { getUser: jest.fn() } as any,
+      );
+      const commentModel = createStorageModel('comments', store as any) as any;
+      const commentLikeModel = createStorageModel('comment_likes', store as any) as any;
+      const provider = new CommentProvider(
+        commentModel,
+        commentLikeModel,
+        structured as any,
+        { getSiteInfo: jest.fn(async () => ({ enableComment: 'true' })) } as any,
+        { getCommentSetting: jest.fn(async () => clone(defaultCommentSetting)) } as any,
+        cacheProvider,
+        requestService,
+      );
+
+      const commentId = await structured.nextCommentId();
+      const createdAt = new Date('2026-12-14T00:00:00.000Z');
+      const seeded = {
+        _id: `record-${commentId}`,
+        id: commentId,
+        targetType: 'post',
+        targetId: '1',
+        parentId: null,
+        rootId: null,
+        replyToNick: null,
+        nick: 'Alice',
+        mail: 'alice@example.com',
+        link: '',
+        content: 'Nice post',
+        status: 'approved',
+        isAdmin: false,
+        pinned: false,
+        likes: 0,
+        ip: '',
+        ua: '',
+        location: '',
+        browser: '',
+        os: '',
+        images: [],
+        createdAt,
+        updatedAt: createdAt,
+      };
+      await new commentModel(seeded).save();
+      await structured.upsertComment(seeded);
+
+      await expect(
+        provider.toggleLike(commentId, { actorToken: ACTOR_A, visitorKey: 'v1' }),
+      ).resolves.toEqual({ liked: true, likes: 1 });
+      await expect(
+        provider.toggleLike(commentId, { actorToken: ACTOR_B, visitorKey: 'v2' }),
+      ).resolves.toEqual({ liked: true, likes: 2 });
+      await expect(
+        provider.toggleLike(commentId, { actorToken: ACTOR_A, visitorKey: 'v1' }),
+      ).resolves.toEqual({ liked: false, likes: 1 });
+
+      // Nothing has hit PostgreSQL/comment_likes yet while buffered.
+      expect(store.all('comment_likes')).toHaveLength(0);
+      expect(structured.comments.get(commentId).likes).toBe(0);
+
+      // Reads overlay buffered actor states and counts before the periodic flush runs.
+      await expect(provider.likedIds(String(commentId), ACTOR_B)).resolves.toEqual({
+        ids: [commentId],
+      });
+      await expect(provider.likedIds(String(commentId), ACTOR_A)).resolves.toEqual({ ids: [] });
+      const listedBeforeFlush = await provider.listPublic({ target: 'post:1' });
+      expect(listedBeforeFlush.items[0].likes).toBe(1);
+
+      await provider.flushBufferedLikes();
+
+      expect(store.all('comment_likes')).toHaveLength(1);
+      expect(structured.comments.get(commentId).likes).toBe(1);
+      await expect(provider.likedIds(String(commentId), ACTOR_B)).resolves.toEqual({
+        ids: [commentId],
+      });
     });
   });
 

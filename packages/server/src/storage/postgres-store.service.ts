@@ -403,6 +403,24 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
     return await this.pool.query<T>(sql, params);
   }
 
+  async withTransaction<T>(
+    callback: (query: <R = any>(sql: string, params?: any[]) => Promise<QueryResult<R>>) => Promise<T>,
+  ): Promise<T> {
+    await this.ensureReady();
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await callback((sql, params = []) => client.query(sql, params));
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   private normalizeRecordPayload(payload: Record<string, any>) {
     const normalized = deepClone(payload);
     const now = new Date().toISOString();

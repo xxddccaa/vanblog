@@ -17,6 +17,7 @@ const User = lazy(() => import('./tabs/User'));
 const ImgTab = lazy(() => import('./tabs/ImgTab'));
 const CommentTab = lazy(() => import('./tabs/CommentTab'));
 const PublicMask = lazy(() => import('./tabs/PublicMask'));
+const Search = lazy(() => import('./tabs/Search'));
 const Advance = lazy(() => import('./tabs/Advance'));
 const Token = lazy(() => import('./tabs/Token'));
 const AdminStyle = lazy(() => import('./tabs/AdminStyle'));
@@ -32,6 +33,7 @@ const tabComponentMap = {
   img: ImgTab,
   comment: CommentTab,
   publicMask: PublicMask,
+  search: Search,
   advance: Advance,
   token: Token,
   adminStyle: AdminStyle,
@@ -94,6 +96,11 @@ export default function () {
       key: 'publicMask',
     },
     {
+      label: '搜索设置',
+      shortLabel: '搜索',
+      key: 'search',
+    },
+    {
       label: '备份恢复',
       shortLabel: '备份',
       key: 'backup',
@@ -143,7 +150,7 @@ export default function () {
           </div>
         }
       >
-        {['comment', 'img', 'advance'].includes(tab) ? (
+        {['comment', 'img', 'search', 'advance'].includes(tab) ? (
           <div className={styles.formCards}>
             <ActiveTab />
           </div>

@@ -145,6 +145,9 @@ export class ISRProvider {
     await this.cloudflareCacheProvider.purgeEverything(reason);
     const results = await Promise.allSettled([
       this.searchIndexProvider.generateSearchIndexFn(reason),
+      ...(typeof this.searchIndexProvider.syncPublicArticlesForMaskOrCategoryChange === 'function'
+        ? [this.searchIndexProvider.syncPublicArticlesForMaskOrCategoryChange(reason)]
+        : []),
       this.sitemapProvider.generateSiteMapFn(reason),
       this.rssProvider.generateRssFeedFn(reason),
     ]);
@@ -570,6 +573,15 @@ export class ISRProvider {
     }
 
     this.searchIndexProvider.generateSearchIndex(`文章 ${event} 触发搜索索引更新`, 1000);
+    if (event === 'delete') {
+      if (typeof this.searchIndexProvider.deleteSource === 'function') {
+        void this.searchIndexProvider.deleteSource('article', id).catch(() => undefined);
+      }
+    } else if (typeof this.searchIndexProvider.syncSource === 'function') {
+      void this.searchIndexProvider
+        .syncSource('article', id, `isr article ${event}`)
+        .catch(() => undefined);
+    }
     this.rssProvider.generateRssFeed(`文章 ${event} 触发 RSS 更新`, 1000);
     this.sitemapProvider.generateSiteMap(`文章 ${event} 触发 SiteMap 更新`, 1000);
 

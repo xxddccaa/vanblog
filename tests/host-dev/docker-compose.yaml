@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    build:
+      context: ../..
+      dockerfile: docker/postgres.Dockerfile
+      args:
+        ALPINE_MIRROR_HOST: ${ALPINE_MIRROR_HOST:-}
     restart: always
     environment:
       TZ: Asia/Shanghai

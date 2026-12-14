@@ -1,9 +1,10 @@
-import { Controller, Get, Put, Post, Body, Param, UseGuards } from '@nestjs/common';
+import { Controller, Get, Put, Post, Body, Param, UseGuards, Optional } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ApiToken } from 'src/provider/swagger/token';
 import { AITaggingProvider } from 'src/provider/ai-tagging/ai-tagging.provider';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { config } from 'src/config';
 
 @ApiTags('ai-tagging')
@@ -14,6 +15,7 @@ export class AITaggingController {
   constructor(
     private readonly aiTaggingProvider: AITaggingProvider,
     private readonly isrProvider: ISRProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   @Get('/config')
@@ -72,7 +74,11 @@ export class AITaggingController {
         message: '演示站禁止修改此项！',
       };
     }
-    const data = await this.aiTaggingProvider.updateArticleTags(parseInt(id), body.tags);
+    const articleId = parseInt(id, 10);
+    const data = await this.aiTaggingProvider.updateArticleTags(articleId, body.tags);
+    if (this.searchIndexProvider && Number.isFinite(articleId)) {
+      void this.searchIndexProvider.syncSource('article', articleId, 'AI tagging updated').catch(() => undefined);
+    }
     
     // 如果不是批量操作，则触发ISR
     if (!body.skipISR) {

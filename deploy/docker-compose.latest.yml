@@ -129,7 +129,7 @@ services:
 
   postgres:
     logging: *default-logging
-    image: postgres:16-alpine
+    image: ${VANBLOG_POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       TZ: Asia/Shanghai

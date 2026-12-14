@@ -150,7 +150,11 @@ services:
 
   postgres:
     logging: *default-logging
-    image: postgres:16-alpine
+    build:
+      context: .
+      dockerfile: docker/postgres.Dockerfile
+      args:
+        ALPINE_MIRROR_HOST: ${ALPINE_MIRROR_HOST:-}
     restart: always
     environment:
       TZ: ${TZ:-Asia/Shanghai}

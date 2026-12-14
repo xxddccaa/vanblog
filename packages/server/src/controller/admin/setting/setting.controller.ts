@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Put, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Optional, Put, Post, UseGuards } from '@nestjs/common';
 
 import { ApiTags } from '@nestjs/swagger';
 import { config } from 'src/config/index';
@@ -14,6 +14,7 @@ import {
 } from 'src/types/setting.dto';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { SettingProvider } from 'src/provider/setting/setting.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 
@@ -25,6 +26,7 @@ export class SettingController {
   constructor(
     private readonly settingProvider: SettingProvider,
     private readonly isrProvider: ISRProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   @Get('static')
@@ -181,6 +183,46 @@ export class SettingController {
       statusCode: 200,
       data: defaultAdminThemeSetting,
       message: '恢复默认后台主题色设置成功！',
+    };
+  }
+
+  @Get('search')
+  async getSearchSetting() {
+    const res = await this.settingProvider.getAdminSearchSetting();
+    return {
+      statusCode: 200,
+      data: res,
+    };
+  }
+
+  @Put('search')
+  async updateSearchSetting(@Body() body: unknown) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: 'Demo site forbids modifying this setting',
+      };
+    }
+    const previous = await this.settingProvider.getSearchSetting();
+    const res = await this.settingProvider.updateSearchSetting(body);
+    if (this.searchIndexProvider) {
+      const normalizedPrevUrl = String(previous.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+      const normalizedNextUrl = String(res.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+      const profileChanged =
+        normalizedPrevUrl !== normalizedNextUrl || previous.model !== res.model;
+
+      if (res.dimensions !== previous.dimensions) {
+        await this.searchIndexProvider.syncVectorDimensions(res.dimensions);
+      } else if (profileChanged) {
+        await this.searchIndexProvider.invalidateEmbeddingsForModelChange();
+      }
+      if (res.semanticEnabled) {
+        this.searchIndexProvider.scheduleEmbeddingBackfill('search setting updated');
+      }
+    }
+    return {
+      statusCode: 200,
+      data: res,
     };
   }
 

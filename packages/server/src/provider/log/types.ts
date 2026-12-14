@@ -6,4 +6,5 @@ export enum EventType {
   LOGOUT = 'logout',
   RUN_PIPELINE = 'runPipeline',
   SYSTEM = 'system',
+  API_TOKEN = 'apiToken',
 }

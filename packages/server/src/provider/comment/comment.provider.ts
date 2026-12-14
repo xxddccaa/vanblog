@@ -104,6 +104,8 @@ const MAX_PUBLIC_PAGE = 10_000;
 /** Sizes accepted by /api/public/article/:id/fragments, which caches one key per size. */
 const FRAGMENT_CACHE_SIZES = [1, 2, 3, 4, 5, 6, 7, 8];
 const MODERATION_STATUSES: ModerationStatus[] = ['approved', 'pending', 'spam'];
+export const COMMENT_LIKES_DELTA_KEY = 'stats:buffer:comment:likes:delta';
+export const COMMENT_LIKES_ACTOR_KEY = 'stats:buffer:comment:likes:actor';
 
 const isRecord = (value: unknown): value is Record<string, any> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -129,6 +131,9 @@ export class CommentProvider implements CommentTargetResolver {
   private readonly logger = new Logger(CommentProvider.name);
   private readonly hooks: CommentLifecycleHooks;
   private readonly clientInfo: CommentClientInfoResolver | null;
+  private likeFlushGate: Promise<void> | null = null;
+  private activeLikeToggles = 0;
+  private idleLikeWaiters: Array<() => void> = [];
   /**
    * Comment writes run one at a time in this process so that the record write
    * and its structured mirror are applied in the same order.
@@ -274,8 +279,56 @@ export class CommentProvider implements CommentTargetResolver {
     };
   }
 
+  private isLikeBufferingEnabled(): boolean {
+    return typeof (this.cacheProvider as any)?.toggleCommentLikeState === 'function';
+  }
+
+  private async getBufferedLikeDeltas(): Promise<Map<number, number>> {
+    const map = new Map<number, number>();
+    if (!this.isLikeBufferingEnabled() || typeof (this.cacheProvider as any)?.hgetall !== 'function') {
+      return map;
+    }
+    const raw = await this.cacheProvider.hgetall(COMMENT_LIKES_DELTA_KEY);
+    for (const [idStr, deltaStr] of Object.entries(raw || {})) {
+      const commentId = parsePositiveInteger(idStr);
+      const delta = Math.trunc(Number(deltaStr) || 0);
+      if (commentId !== null && delta !== 0) {
+        map.set(commentId, delta);
+      }
+    }
+    return map;
+  }
+
+  private async getBufferedActorLikeMap(
+    actorHash: string,
+    ids: number[],
+  ): Promise<Map<number, boolean>> {
+    const result = new Map<number, boolean>();
+    if (
+      !actorHash ||
+      !ids.length ||
+      !this.isLikeBufferingEnabled() ||
+      typeof (this.cacheProvider as any)?.hmget !== 'function'
+    ) {
+      return result;
+    }
+    const fields = ids.map((id) => `${id}:${actorHash}`);
+    const values = await this.cacheProvider.hmget(COMMENT_LIKES_ACTOR_KEY, fields);
+    for (let index = 0; index < ids.length; index += 1) {
+      const raw = values[index];
+      if (typeof raw === 'string' && raw.length > 0) {
+        result.set(ids[index], raw.startsWith('1'));
+      }
+    }
+    return result;
+  }
+
   /** Whitelisted public view; mail, IP and user agent never leave through here. */
-  private toPublicComment(comment: StoredComment, setting: CommentSetting): PublicComment {
+  private toPublicComment(
+    comment: StoredComment,
+    setting: CommentSetting,
+    likeDelta = 0,
+  ): PublicComment {
     const base = {
       id: Number(comment.id),
       target: formatCommentTargetKey(comment.targetType, comment.targetId),
@@ -305,12 +358,43 @@ export class CommentProvider implements CommentTargetResolver {
       pinned:
         comment.rootId === null || comment.rootId === undefined ? Boolean(comment.pinned) : false,
       content: comment.content || '',
-      likes: Number(comment.likes || 0),
+      likes: Math.max(0, Number(comment.likes || 0) + likeDelta),
     };
     if (setting.showLocation && comment.location) result.location = comment.location;
     if (setting.showBrowser && comment.browser) result.browser = comment.browser;
     if (setting.showOs && comment.os) result.os = comment.os;
     return result;
+  }
+
+  async waitForLikeIdle(): Promise<void> {
+    while (this.likeFlushGate || this.activeLikeToggles > 0) {
+      if (this.likeFlushGate) {
+        await this.likeFlushGate;
+        continue;
+      }
+      await new Promise<void>((resolve) => {
+        this.idleLikeWaiters.push(resolve);
+      });
+    }
+  }
+
+  private async runUnderLikeGate<T>(task: () => Promise<T>): Promise<T> {
+    if (!this.isLikeBufferingEnabled()) {
+      return await task();
+    }
+    while (this.likeFlushGate) {
+      await this.likeFlushGate;
+    }
+    this.activeLikeToggles += 1;
+    try {
+      return await task();
+    } finally {
+      this.activeLikeToggles -= 1;
+      if (this.activeLikeToggles === 0 && this.idleLikeWaiters.length) {
+        const waiters = this.idleLikeWaiters.splice(0, this.idleLikeWaiters.length);
+        waiters.forEach((resolve) => resolve());
+      }
+    }
   }
 
   async listPublic(query: {
@@ -324,23 +408,29 @@ export class CommentProvider implements CommentTargetResolver {
     const sort: CommentSort = (COMMENT_SORTS as readonly unknown[]).includes(query.sort)
       ? (query.sort as CommentSort)
       : 'latest';
-    const result = await this.structuredDataService.queryPublicComments({
-      targetType: target.type,
-      targetId: target.id,
-      sort,
-      page,
-      pageSize: setting.pageSize,
-      maxReplies: COMMENT_LIMITS.maxRepliesPerPage,
-    });
+    const [result, likeDeltas] = await this.runUnderLikeGate(() =>
+      Promise.all([
+        this.structuredDataService.queryPublicComments({
+          targetType: target.type,
+          targetId: target.id,
+          sort,
+          page,
+          pageSize: setting.pageSize,
+          maxReplies: COMMENT_LIMITS.maxRepliesPerPage,
+        }),
+        this.getBufferedLikeDeltas(),
+      ]),
+    );
     const repliesByRoot = new Map<number, PublicComment[]>();
     for (const reply of result.replies as StoredComment[]) {
       const list = repliesByRoot.get(Number(reply.rootId)) || [];
-      list.push(this.toPublicComment(reply, setting));
+      const delta = likeDeltas.get(Number(reply.id)) || 0;
+      list.push(this.toPublicComment(reply, setting, delta));
       repliesByRoot.set(Number(reply.rootId), list);
     }
     return {
       items: (result.roots as StoredComment[]).map((root) => ({
-        ...this.toPublicComment(root, setting),
+        ...this.toPublicComment(root, setting, likeDeltas.get(Number(root.id)) || 0),
         replies: repliesByRoot.get(Number(root.id)) || [],
       })),
       total: result.total,
@@ -653,7 +743,11 @@ export class CommentProvider implements CommentTargetResolver {
     return id;
   }
 
-  private toAdminComment(comment: StoredComment, infos: Map<string, TargetInfo>): AdminComment {
+  private toAdminComment(
+    comment: StoredComment,
+    infos: Map<string, TargetInfo>,
+    likeDelta = 0,
+  ): AdminComment {
     const key = formatCommentTargetKey(comment.targetType, comment.targetId);
     const info = infos.get(key);
     return {
@@ -673,7 +767,7 @@ export class CommentProvider implements CommentTargetResolver {
       status: comment.status,
       isAdmin: Boolean(comment.isAdmin),
       pinned: Boolean(comment.pinned),
-      likes: Number(comment.likes || 0),
+      likes: Math.max(0, Number(comment.likes || 0) + likeDelta),
       ip: comment.ip || '',
       ua: comment.ua || '',
       location: comment.location || '',
@@ -685,8 +779,15 @@ export class CommentProvider implements CommentTargetResolver {
   }
 
   private async toAdminComments(comments: StoredComment[]): Promise<AdminComment[]> {
-    const infos = await this.describeTargets(comments.map((comment) => this.targetOf(comment)));
-    return comments.map((comment) => this.toAdminComment(comment, infos));
+    const [infos, likeDeltas] = await this.runUnderLikeGate(() =>
+      Promise.all([
+        this.describeTargets(comments.map((comment) => this.targetOf(comment))),
+        this.getBufferedLikeDeltas(),
+      ]),
+    );
+    return comments.map((comment) =>
+      this.toAdminComment(comment, infos, likeDeltas.get(Number(comment.id)) || 0),
+    );
   }
 
   private async toAdminView(comment: StoredComment): Promise<AdminComment> {
@@ -918,7 +1019,35 @@ export class CommentProvider implements CommentTargetResolver {
     await this.commentLikeModel.deleteMany({ commentId: { $in: ids } });
     await this.structuredDataService.deleteCommentsByIds(ids);
     await this.structuredDataService.deleteCommentLikesByCommentIds(ids);
+    await this.clearBufferedLikesForCommentIds(ids);
     return { ids, target: this.targetOf(current) };
+  }
+
+  private async clearBufferedLikesForCommentIds(ids: number[]) {
+    if (!ids.length || !this.isLikeBufferingEnabled()) {
+      return;
+    }
+    await this.runUnderLikeGate(async () => {
+      const idSet = new Set(ids.map((id) => Number(id)));
+      if (typeof (this.cacheProvider as any)?.hdel === 'function') {
+        await this.cacheProvider.hdel(
+          COMMENT_LIKES_DELTA_KEY,
+          ...ids.map((id) => String(id)),
+        );
+        if (typeof (this.cacheProvider as any)?.hgetall === 'function') {
+          const actorEntries = await this.cacheProvider.hgetall(COMMENT_LIKES_ACTOR_KEY);
+          const fieldsToDelete = Object.keys(actorEntries || {}).filter((field) => {
+            const sep = field.indexOf(':');
+            if (sep <= 0) return false;
+            const commentId = parsePositiveInteger(field.slice(0, sep));
+            return commentId !== null && idSet.has(commentId);
+          });
+          if (fieldsToDelete.length) {
+            await this.cacheProvider.hdel(COMMENT_LIKES_ACTOR_KEY, ...fieldsToDelete);
+          }
+        }
+      }
+    });
   }
 
   async purge(idParam: unknown): Promise<{ purged: number }> {
@@ -1067,8 +1196,8 @@ export class CommentProvider implements CommentTargetResolver {
   }
 
   /**
-   * Toggles the like of one anonymous browser identity and recomputes the
-   * comment's `likes` from the like rows. `actorToken` is the cookie value.
+   * Toggles the like of one anonymous browser identity using Redis hash buffering
+   * when available so burst likes coalesce before flushing to PostgreSQL.
    */
   async toggleLike(
     idParam: unknown,
@@ -1085,6 +1214,27 @@ export class CommentProvider implements CommentTargetResolver {
       siteInfo,
     );
     const actorHash = hashCommentActor(context.actorToken);
+
+    if (this.isLikeBufferingEnabled()) {
+      return await this.runUnderLikeGate(async () => {
+        const latestComment = await this.getStored(id);
+        if (!latestComment || !(await this.isPubliclyVisible(latestComment))) {
+          throw this.notFound();
+        }
+        const [existing] = await this.structuredDataService.getLikedCommentIds(actorHash, [id]);
+        const toggled = await this.cacheProvider.toggleCommentLikeState(
+          COMMENT_LIKES_ACTOR_KEY,
+          COMMENT_LIKES_DELTA_KEY,
+          `${id}:${actorHash}`,
+          String(id),
+          Boolean(existing),
+          new Date().toISOString(),
+        );
+        const likes = Math.max(0, Number(latestComment.likes || 0) + toggled.countDelta);
+        return { liked: toggled.liked, likes };
+      });
+    }
+
     return await this.runSerialized(async () => {
       const recordId = commentLikeRecordId(id, actorHash);
       const [existing] = await this.structuredDataService.getLikedCommentIds(actorHash, [id]);
@@ -1106,13 +1256,198 @@ export class CommentProvider implements CommentTargetResolver {
     });
   }
 
+  /** Flushes buffered comment like state and counts into both record and structured stores. */
+  async flushBufferedLikes(): Promise<void> {
+    if (!this.isLikeBufferingEnabled() || typeof (this.cacheProvider as any)?.hpopMany !== 'function') {
+      return;
+    }
+    while (this.likeFlushGate) {
+      await this.likeFlushGate;
+    }
+
+    let releaseGate!: () => void;
+    this.likeFlushGate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+
+    try {
+      if (this.activeLikeToggles > 0) {
+        await new Promise<void>((resolve) => {
+          this.idleLikeWaiters.push(resolve);
+        });
+      }
+
+      const [actorStates, countDeltas] = await this.cacheProvider.hpopMany([
+        COMMENT_LIKES_ACTOR_KEY,
+        COMMENT_LIKES_DELTA_KEY,
+      ]);
+      const actorEntries = Object.entries(actorStates || {});
+      const deltaEntries = Object.entries(countDeltas || {});
+      if (!actorEntries.length && !deltaEntries.length) {
+        return;
+      }
+
+      await this.runSerialized(async () => {
+        const touchedCommentIds = new Set<number>();
+        const failedCommentIds = new Set<number>();
+        const failedActorOps: Array<{ type: 'hset'; key: string; field: string; value: string }> = [];
+        const failedDeltaOps: Array<{
+          type: 'hincrby';
+          key: string;
+          field: string;
+          increment: number;
+        }> = [];
+
+        const candidateIds = new Set<number>();
+        for (const [field] of actorEntries) {
+          const sep = field.indexOf(':');
+          if (sep > 0) {
+            const parsedId = parsePositiveInteger(field.slice(0, sep));
+            if (parsedId !== null) candidateIds.add(parsedId);
+          }
+        }
+        for (const [idStr] of deltaEntries) {
+          const parsedId = parsePositiveInteger(idStr);
+          if (parsedId !== null) candidateIds.add(parsedId);
+        }
+
+        const existingComments = candidateIds.size
+          ? await this.structuredDataService.getCommentsByIds([...candidateIds])
+          : [];
+        const existingIdSet = new Set(existingComments.map((item) => Number(item.id)));
+
+        for (const [field, encoded] of actorEntries) {
+          const sep = field.indexOf(':');
+          if (sep <= 0) {
+            continue;
+          }
+          const commentId = parsePositiveInteger(field.slice(0, sep));
+          const actorHash = field.slice(sep + 1);
+          if (commentId === null || !actorHash || !encoded || !existingIdSet.has(commentId)) {
+            continue;
+          }
+          const liked = encoded.startsWith('1');
+          const tsRaw = encoded.length > 2 ? encoded.slice(2) : '';
+          const createdAt = toDate(tsRaw || Date.now());
+          try {
+            const recordId = commentLikeRecordId(commentId, actorHash);
+            if (liked) {
+              const like = { _id: recordId, commentId, actorHash, createdAt };
+              await new this.commentLikeModel(like).save();
+              await this.structuredDataService.upsertCommentLike(like);
+            } else {
+              await this.commentLikeModel.deleteOne({ _id: recordId });
+              await this.structuredDataService.deleteCommentLike(commentId, actorHash);
+            }
+            touchedCommentIds.add(commentId);
+          } catch (error) {
+            this.logger.error(
+              `Failed to flush comment like actor state ${field}: ${error?.message || error}`,
+            );
+            failedCommentIds.add(commentId);
+            failedActorOps.push({
+              type: 'hset',
+              key: COMMENT_LIKES_ACTOR_KEY,
+              field,
+              value: encoded,
+            });
+          }
+        }
+
+        const deltaMap = new Map<number, number>();
+        for (const [idStr, deltaStr] of deltaEntries) {
+          const commentId = parsePositiveInteger(idStr);
+          const delta = Math.trunc(Number(deltaStr) || 0);
+          if (commentId === null || !existingIdSet.has(commentId)) {
+            continue;
+          }
+          touchedCommentIds.add(commentId);
+          if (delta !== 0) {
+            deltaMap.set(commentId, delta);
+          }
+        }
+
+        for (const commentId of touchedCommentIds) {
+          if (failedCommentIds.has(commentId)) {
+            const fallbackDelta = deltaMap.get(commentId) || 0;
+            if (fallbackDelta !== 0) {
+              failedDeltaOps.push({
+                type: 'hincrby',
+                key: COMMENT_LIKES_DELTA_KEY,
+                field: String(commentId),
+                increment: fallbackDelta,
+              });
+            }
+            continue;
+          }
+          try {
+            const total = await this.structuredDataService.countCommentLikes(commentId);
+            const updated = await this.commentModel.findOneAndUpdate(
+              { id: commentId },
+              { $set: { likes: total } },
+              { new: true },
+            );
+            if (updated) {
+              await this.structuredDataService.upsertComment({
+                ...this.toRecord(updated),
+                likes: total,
+              });
+            }
+          } catch (error) {
+            this.logger.error(
+              `Failed to reconcile comment likes count for #${commentId}: ${error?.message || error}`,
+            );
+            const fallbackDelta = deltaMap.get(commentId) || 0;
+            if (fallbackDelta !== 0) {
+              failedDeltaOps.push({
+                type: 'hincrby',
+                key: COMMENT_LIKES_DELTA_KEY,
+                field: String(commentId),
+                increment: fallbackDelta,
+              });
+            }
+          }
+        }
+
+        const restoreOps = [...failedActorOps, ...failedDeltaOps];
+        if (restoreOps.length && typeof (this.cacheProvider as any)?.applyHashBatch === 'function') {
+          await this.cacheProvider.applyHashBatch(restoreOps).catch((error) => {
+            this.logger.error(
+              `Failed to requeue ${restoreOps.length} comment like buffer ops: ${
+                error?.message || error
+              }`,
+            );
+          });
+        }
+      });
+    } finally {
+      this.likeFlushGate = null;
+      releaseGate();
+    }
+  }
+
   /** Ids among `idsParam` the browser identity has liked; never creates the identity. */
   async likedIds(idsParam: unknown, actorToken: string): Promise<PublicCommentLiked> {
     await this.assertCommentsEnabled();
     const ids = parseCommentIdList(idsParam, COMMENT_LIMITS.likedMaxIds);
     if (!actorToken || !ids.length) return { ids: [] };
+    const actorHash = hashCommentActor(actorToken);
+    const [dbLikedIds, bufferedMap] = await this.runUnderLikeGate(() =>
+      Promise.all([
+        this.structuredDataService.getLikedCommentIds(actorHash, ids),
+        this.getBufferedActorLikeMap(actorHash, ids),
+      ]),
+    );
+    const likedSet = new Set<number>(dbLikedIds);
+    for (const [commentId, liked] of bufferedMap.entries()) {
+      if (liked) {
+        likedSet.add(commentId);
+      } else {
+        likedSet.delete(commentId);
+      }
+    }
     return {
-      ids: await this.structuredDataService.getLikedCommentIds(hashCommentActor(actorToken), ids),
+      ids: [...likedSet].sort((left, right) => left - right),
     };
   }
 
@@ -1127,9 +1462,14 @@ export class CommentProvider implements CommentTargetResolver {
 
   /** Removes every comment and like record (full-site restore and clear). */
   async deleteAllRecords(): Promise<number> {
+    await this.waitForLikeIdle();
     const total = await this.countAll().catch(() => 0);
     await this.commentModel.deleteMany({});
     await this.commentLikeModel.deleteMany({});
+    if (this.isLikeBufferingEnabled()) {
+      await this.cacheProvider.del(COMMENT_LIKES_ACTOR_KEY);
+      await this.cacheProvider.del(COMMENT_LIKES_DELTA_KEY);
+    }
     return total;
   }
 

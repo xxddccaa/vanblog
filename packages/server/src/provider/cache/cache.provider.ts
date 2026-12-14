@@ -11,6 +11,7 @@ interface CacheItem {
 export class CacheProvider {
   private readonly logger = new Logger(CacheProvider.name);
   private readonly memory = new Map<string, CacheItem>();
+  private readonly memoryHashes = new Map<string, Map<string, string>>();
   private redis: Redis | null = null;
   private redisReady = false;
   private redisFailed = false;
@@ -24,6 +25,9 @@ export class CacheProvider {
       this.redis = new Redis(config.redisUrl, {
         lazyConnect: true,
         maxRetriesPerRequest: 1,
+      });
+      this.redis.on('error', (error) => {
+        this.logger.warn(`Redis runtime error: ${error?.message || error}`);
       });
     }
     if (!this.redisReady) {
@@ -152,6 +156,7 @@ export class CacheProvider {
 
   async del(key: string) {
     this.memory.delete(key);
+    this.memoryHashes.delete(key);
     const redis = await this.getRedis();
     if (redis) {
       await redis.del(key);
@@ -163,6 +168,11 @@ export class CacheProvider {
     for (const key of this.memory.keys()) {
       if (regex.test(key)) {
         this.memory.delete(key);
+      }
+    }
+    for (const key of this.memoryHashes.keys()) {
+      if (regex.test(key)) {
+        this.memoryHashes.delete(key);
       }
     }
 
@@ -179,6 +189,283 @@ export class CacheProvider {
         await redis.del(...keys);
       }
     } while (cursor !== '0');
+  }
+
+  private getOrCreateMemoryHash(key: string): Map<string, string> {
+    let hash = this.memoryHashes.get(key);
+    if (!hash) {
+      hash = new Map<string, string>();
+      this.memoryHashes.set(key, hash);
+    }
+    return hash;
+  }
+
+  async hincrby(key: string, field: string, increment: number): Promise<number> {
+    const delta = Math.trunc(increment);
+    const redis = await this.getRedis();
+    if (redis) {
+      return Number(await redis.hincrby(key, field, delta));
+    }
+    const hash = this.getOrCreateMemoryHash(key);
+    const current = Number(hash.get(field) || 0);
+    const next = current + delta;
+    hash.set(field, String(next));
+    return next;
+  }
+
+  async hset(key: string, values: Record<string, string | number>): Promise<void> {
+    const entries = Object.entries(values || {});
+    if (!entries.length) {
+      return;
+    }
+    const redis = await this.getRedis();
+    if (redis) {
+      await redis.hset(
+        key,
+        ...entries.flatMap(([field, value]) => [field, String(value)]),
+      );
+      return;
+    }
+    const hash = this.getOrCreateMemoryHash(key);
+    for (const [field, value] of entries) {
+      hash.set(field, String(value));
+    }
+  }
+
+  async hget(key: string, field: string): Promise<string | null> {
+    const redis = await this.getRedis();
+    if (redis) {
+      return await redis.hget(key, field);
+    }
+    const hash = this.memoryHashes.get(key);
+    return hash ? (hash.get(field) ?? null) : null;
+  }
+
+  async hmget(key: string, fields: string[]): Promise<Array<string | null>> {
+    if (!fields.length) {
+      return [];
+    }
+    const redis = await this.getRedis();
+    if (redis) {
+      return await redis.hmget(key, ...fields);
+    }
+    const hash = this.memoryHashes.get(key);
+    return fields.map((field) => (hash ? (hash.get(field) ?? null) : null));
+  }
+
+  async hdel(key: string, ...fields: string[]): Promise<number> {
+    if (!fields.length) {
+      return 0;
+    }
+    const hash = this.memoryHashes.get(key);
+    let deleted = 0;
+    if (hash) {
+      for (const field of fields) {
+        if (hash.delete(field)) {
+          deleted += 1;
+        }
+      }
+      if (hash.size === 0) {
+        this.memoryHashes.delete(key);
+      }
+    }
+    const redis = await this.getRedis();
+    if (redis) {
+      return Number(await redis.hdel(key, ...fields));
+    }
+    return deleted;
+  }
+
+  async hgetall(key: string): Promise<Record<string, string>> {
+    const redis = await this.getRedis();
+    if (redis) {
+      return (await redis.hgetall(key)) || {};
+    }
+    const hash = this.memoryHashes.get(key);
+    if (!hash) {
+      return {};
+    }
+    return Object.fromEntries(hash.entries());
+  }
+
+  private flatArrayToRecord(flat: unknown): Record<string, string> {
+    const result: Record<string, string> = {};
+    if (Array.isArray(flat)) {
+      for (let index = 0; index + 1 < flat.length; index += 2) {
+        result[String(flat[index])] = String(flat[index + 1]);
+      }
+      return result;
+    }
+    if (flat && typeof flat === 'object') {
+      for (const [k, v] of Object.entries(flat as Record<string, unknown>)) {
+        result[String(k)] = String(v ?? '');
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Executes multiple hash HINCRBY / HSET mutations in one Redis MULTI/EXEC batch
+   * so related buffer hashes stay aligned without extra round trips.
+   */
+  async applyHashBatch(
+    operations: Array<
+      | { type: 'hincrby'; key: string; field: string; increment: number }
+      | { type: 'hset'; key: string; field: string; value: string | number }
+    >,
+  ): Promise<Array<number | string>> {
+    if (!operations.length) {
+      return [];
+    }
+    const redis = await this.getRedis();
+    if (redis) {
+      const tx = redis.multi();
+      for (const op of operations) {
+        if (op.type === 'hincrby') {
+          tx.hincrby(op.key, op.field, Math.trunc(op.increment));
+        } else {
+          tx.hset(op.key, op.field, String(op.value));
+        }
+      }
+      const replies = await tx.exec();
+      if (!replies) {
+        throw new Error('Redis MULTI transaction returned null');
+      }
+      return replies.map(([err, value]) => {
+        if (err) {
+          throw err;
+        }
+        return value as number | string;
+      });
+    }
+
+    const results: Array<number | string> = [];
+    for (const op of operations) {
+      const hash = this.getOrCreateMemoryHash(op.key);
+      if (op.type === 'hincrby') {
+        const next = Number(hash.get(op.field) || 0) + Math.trunc(op.increment);
+        hash.set(op.field, String(next));
+        results.push(next);
+      } else {
+        const serialized = String(op.value);
+        hash.set(op.field, serialized);
+        results.push(serialized);
+      }
+    }
+    return results;
+  }
+
+  /**
+   * Atomically reads all fields from one or more Redis hashes and deletes them in
+   * a single Lua call so companion hashes cannot skew during a flush.
+   */
+  async hpopMany(keys: string[]): Promise<Record<string, string>[]> {
+    if (!keys.length) {
+      return [];
+    }
+    const redis = await this.getRedis();
+    const snapshots: Record<string, string>[] = keys.map(() => ({}));
+    if (redis) {
+      const raw = (await redis.eval(
+        `
+          local out = {}
+          for i = 1, #KEYS do
+            local data = redis.call('HGETALL', KEYS[i])
+            if #data > 0 then
+              redis.call('DEL', KEYS[i])
+            end
+            out[i] = data
+          end
+          return out
+        `,
+        keys.length,
+        ...keys,
+      )) as unknown[] | null;
+      if (Array.isArray(raw)) {
+        for (let idx = 0; idx < keys.length; idx += 1) {
+          snapshots[idx] = this.flatArrayToRecord(raw[idx]);
+        }
+      }
+    }
+    for (let idx = 0; idx < keys.length; idx += 1) {
+      const hash = this.memoryHashes.get(keys[idx]);
+      if (hash && hash.size > 0) {
+        for (const [k, v] of hash.entries()) {
+          snapshots[idx][k] = v;
+        }
+        this.memoryHashes.delete(keys[idx]);
+      }
+    }
+    return snapshots;
+  }
+
+  /**
+   * Atomically reads all fields from a Redis hash and deletes the key in one Lua
+   * script so concurrent HINCRBY operations start cleanly in a fresh hash.
+   */
+  async hpopAll(key: string): Promise<Record<string, string>> {
+    const [snapshot] = await this.hpopMany([key]);
+    return snapshot || {};
+  }
+
+  /**
+   * Atomically runs a Lua toggle mutation on a hash-stored per-actor flag and total
+   * counter so high-concurrency like toggles stay consistent without direct DB writes.
+   */
+  async toggleCommentLikeState(
+    likedKey: string,
+    countKey: string,
+    actorField: string,
+    commentField: string,
+    currentlyLikedInDb: boolean,
+    nowIso: string,
+  ): Promise<{ liked: boolean; countDelta: number }> {
+    const redis = await this.getRedis();
+    if (redis) {
+      const res = (await redis.eval(
+        `
+          local existing = redis.call('HGET', KEYS[1], ARGV[1])
+          local currentLiked = ARGV[3] == '1'
+          if existing and string.len(existing) > 0 then
+            local flag = string.sub(existing, 1, 1)
+            currentLiked = (flag == '1')
+          end
+          local nextLiked = not currentLiked
+          local delta = nextLiked and 1 or -1
+          redis.call('HSET', KEYS[1], ARGV[1], (nextLiked and '1|' or '0|') .. ARGV[4])
+          local totalDelta = tonumber(redis.call('HINCRBY', KEYS[2], ARGV[2], delta))
+          return { nextLiked and 1 or 0, totalDelta }
+        `,
+        2,
+        likedKey,
+        countKey,
+        actorField,
+        commentField,
+        currentlyLikedInDb ? '1' : '0',
+        nowIso,
+      )) as [number, number];
+      return {
+        liked: Number(res?.[0]) === 1,
+        countDelta: Number(res?.[1] || 0),
+      };
+    }
+
+    const likedHash = this.getOrCreateMemoryHash(likedKey);
+    const countHash = this.getOrCreateMemoryHash(countKey);
+    const existing = likedHash.get(actorField);
+    let currentLiked = currentlyLikedInDb;
+    if (existing && existing.length > 0) {
+      currentLiked = existing.startsWith('1');
+    }
+    const nextLiked = !currentLiked;
+    const step = nextLiked ? 1 : -1;
+    likedHash.set(actorField, `${nextLiked ? '1' : '0'}|${nowIso}`);
+    const nextDelta = Number(countHash.get(commentField) || 0) + step;
+    countHash.set(commentField, String(nextDelta));
+    return {
+      liked: nextLiked,
+      countDelta: nextDelta,
+    };
   }
 
   cleanup() {
@@ -202,6 +489,7 @@ export class CacheProvider {
 
   async clear() {
     this.memory.clear();
+    this.memoryHashes.clear();
     const redis = await this.getRedis();
     if (redis) {
       await redis.flushdb();

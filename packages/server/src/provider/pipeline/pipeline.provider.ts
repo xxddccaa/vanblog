@@ -132,16 +132,18 @@ export class PipelineProvider {
   }
 
   async updatePipelineById(id: number, updateDto: UpdatePipelineDto) {
-    await this.pipelineModel.updateOne({ id: id }, updateDto);
+    const { id: _ignoredId, ...safeUpdateDto } = (updateDto || {}) as any;
+    await this.pipelineModel.updateOne({ id: id }, safeUpdateDto);
     const latest = await this.pipelineModel.findOne({ id }).lean().exec();
-    if (latest) {
-      await this.structuredDataService.upsertPipeline(latest);
+    if (!latest) {
+      return null;
     }
-    if (updateDto.script) {
-      await this.saveOrUpdateScriptToRunnerPath(id, updateDto.script);
+    await this.structuredDataService.upsertPipeline(latest);
+    if (safeUpdateDto.script) {
+      await this.saveOrUpdateScriptToRunnerPath(id, safeUpdateDto.script);
     }
-    if (updateDto.deps) {
-      await this.addDeps(updateDto.deps);
+    if (safeUpdateDto.deps) {
+      await this.addDeps(safeUpdateDto.deps);
     }
     return latest;
   }

@@ -46,6 +46,21 @@ RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
     && pnpm build:admin \
     && pnpm deploy --legacy --filter @vanblog/server --prod /prod/server
 
+FROM node:22.22.2-alpine AS pgvector-builder
+ARG ALPINE_MIRROR_HOST=""
+ARG PGVECTOR_VERSION="0.8.7"
+
+RUN if [ -n "$ALPINE_MIRROR_HOST" ]; then sed -i "s/dl-cdn.alpinelinux.org/${ALPINE_MIRROR_HOST}/g" /etc/apk/repositories; fi \
+    && apk add --no-cache build-base curl tar ca-certificates postgresql16 postgresql16-dev \
+    && curl -fsSL "https://github.com/pgvector/pgvector/archive/refs/tags/v${PGVECTOR_VERSION}.tar.gz" -o /tmp/pgvector.tar.gz \
+    && mkdir -p /tmp/pgvector-src \
+    && tar -xzf /tmp/pgvector.tar.gz -C /tmp/pgvector-src --strip-components=1 \
+    && cd /tmp/pgvector-src \
+    && make OPTFLAGS="" with_llvm=no \
+    && make with_llvm=no DESTDIR=/pgvector-out install \
+    && cd / \
+    && rm -rf /tmp/pgvector.tar.gz /tmp/pgvector-src
+
 FROM node:22.22.2-alpine AS runner
 WORKDIR /app
 ARG ALPINE_MIRROR_HOST=""
@@ -70,6 +85,7 @@ RUN if [ -n "$ALPINE_MIRROR_HOST" ]; then sed -i "s/dl-cdn.alpinelinux.org/${ALP
     && chown -R postgres:postgres /var/lib/postgresql /var/run/postgresql \
     && chown -R vanblog:vanblog /app/static /var/log /home/vanblog
 
+COPY --from=pgvector-builder /pgvector-out/ /
 COPY --from=builder /prod/server/ /app/server/
 COPY --from=builder /app/packages/server/dist /app/server/dist
 COPY --from=builder /app/packages/website/.next/standalone/ /app/website/

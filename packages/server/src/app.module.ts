@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule, RequestMethod } from '@nestjs/c
 import { MulterModule } from '@nestjs/platform-express';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { PublicOutputInterceptor } from './provider/public-mask/public-output.interceptor';
+import { ApiTokenAuditInterceptor } from './provider/access/api-token-audit.interceptor';
 import { PublicMaskProvider } from './provider/public-mask/public-mask.provider';
 import { PublicMaskScanService } from './provider/public-mask/public-mask-scan.service';
 import { PublicMaskController } from './controller/admin/public-mask/public-mask.controller';
@@ -128,6 +129,7 @@ import { DocumentController } from './controller/admin/document/document.control
 import { MindMap, MindMapSchema } from './scheme/mindmap.schema';
 import { MindMapProvider } from './provider/mindmap/mindmap.provider';
 import { MindMapController } from './controller/admin/mindmap/mindmap.controller';
+import { SearchEmbeddingService } from './provider/search-index/search-embedding.service';
 import { SearchIndexProvider } from './provider/search-index/search-index.provider';
 import { PublicCacheMiddleware } from './provider/public-cache/public-cache.middleware';
 import { MongoBackupProvider } from './provider/mongo-backup/mongo-backup.provider';
@@ -137,6 +139,7 @@ import { BackupImportJobProvider } from './provider/backup-import-job/backup-imp
 import { BackupProvider } from './provider/backup/backup.provider';
 import { CloudflareCacheProvider } from './provider/cloudflare-cache/cloudflare-cache.provider';
 import { PrivateSiteProvider } from './provider/private-site/private-site.provider';
+import { StatsBufferProvider } from './provider/stats-buffer/stats-buffer.provider';
 import {
   COMMENT_CLIENT_INFO,
   COMMENT_LIFECYCLE_HOOKS,
@@ -241,6 +244,7 @@ import {
   providers: [
     // Applies to every handler; it only acts on /api/public controllers.
     { provide: APP_INTERCEPTOR, useClass: PublicOutputInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: ApiTokenAuditInterceptor },
     PublicMaskProvider,
     PublicMaskScanService,
     AppService,
@@ -295,11 +299,13 @@ import {
     AliyunpanProvider,
     DocumentProvider,
     MindMapProvider,
+    SearchEmbeddingService,
     SearchIndexProvider,
     MongoBackupProvider,
     PublicDataCacheProvider,
     CloudflareCacheProvider,
     PrivateSiteProvider,
+    StatsBufferProvider,
     BackupImportJobProvider,
     BackupProvider,
   ],

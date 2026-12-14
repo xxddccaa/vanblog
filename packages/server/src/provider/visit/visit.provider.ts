@@ -25,18 +25,37 @@ export class VisitProvider {
   }
 
   async add(createViewerDto: createVisitDto): Promise<any> {
-    // 先找一下有没有今天的，有的话就在今天的基础上加1。
     const { isNew, pathname } = createViewerDto;
-    // 这里的 isNew 代表是对于这个文章来说有没有访问过。
-    const today = dayjs().format('YYYY-MM-DD');
+    return await this.addBatch({
+      pathname,
+      viewerDelta: 1,
+      visitedDelta: isNew ? 1 : 0,
+      date: dayjs().format('YYYY-MM-DD'),
+      lastVisitedTime: new Date(),
+    });
+  }
+
+  async addBatch(option: {
+    pathname: string;
+    viewerDelta: number;
+    visitedDelta: number;
+    date?: string;
+    lastVisitedTime?: Date | string;
+  }): Promise<any> {
+    const viewerDelta = Math.max(0, Math.trunc(option.viewerDelta || 0));
+    const visitedDelta = Math.max(0, Math.trunc(option.visitedDelta || 0));
+    if (viewerDelta === 0 && visitedDelta === 0) {
+      return null;
+    }
+    const { pathname } = option;
+    const today = option.date || dayjs().format('YYYY-MM-DD');
+    const lastVisitedTime = option.lastVisitedTime ? new Date(option.lastVisitedTime) : new Date();
     const todayData = await this.findByDateAndPath(today, pathname);
     if (todayData) {
-      // 有今天的，直接在今天的基础上 +1 就行了
-      const lastVisitedTime = new Date();
       const payload = {
         ...(todayData?._doc || todayData),
-        viewer: todayData.viewer + 1,
-        visited: isNew ? todayData.visited + 1 : todayData.visited,
+        viewer: Number(todayData.viewer || 0) + viewerDelta,
+        visited: Number(todayData.visited || 0) + visitedDelta,
         lastVisitedTime,
       };
       const result = await this.visitModel.updateOne(
@@ -50,16 +69,15 @@ export class VisitProvider {
       await this.structuredDataService.upsertVisit(payload);
       return result;
     } else {
-      // 没有今天的，找到能找到的上一天，然后加一，并创建今天的。
       const lastData = await this.getLastData(pathname);
-      const lastVisit = lastData?.visited || 0;
-      const lastViewer = lastData?.viewer || 0;
+      const lastVisit = Number(lastData?.visited || 0);
+      const lastViewer = Number(lastData?.viewer || 0);
       const createdData = new this.visitModel({
         date: today,
-        viewer: lastViewer + 1,
-        visited: isNew ? lastVisit + 1 : lastVisit,
+        viewer: lastViewer + viewerDelta,
+        visited: lastVisit + visitedDelta,
         pathname: pathname,
-        lastVisitedTime: new Date(),
+        lastVisitedTime,
       });
       const saved = await createdData.save();
       await this.structuredDataService.upsertVisit(saved.toObject());

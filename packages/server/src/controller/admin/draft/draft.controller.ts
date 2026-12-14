@@ -1,15 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CreateDraftDto, PublishDraftDto, ScheduleDraftDto, UpdateDraftDto } from 'src/types/draft.dto';
 import { SortOrder } from 'src/types/sort';
@@ -34,7 +23,7 @@ export class DraftController {
     private readonly isrProvider: ISRProvider,
     private readonly pipelineProvider: PipelineProvider,
     private readonly documentProvider: DocumentProvider,
-    private readonly searchIndexProvider: SearchIndexProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private sanitizeDraftPayload(payload: any): any {
@@ -157,7 +146,9 @@ export class DraftController {
     const data = await this.draftProvider.updateById(draftId, updateDto);
     const updated = await this.draftProvider.findById(draftId);
     this.pipelineProvider.dispatchEvent('afterUpdateDraft', updated);
-    this.searchIndexProvider.generateSearchIndex('更新草稿触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
+      void this.searchIndexProvider.syncSource('draft', draftId, 'draft update').catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -180,7 +171,9 @@ export class DraftController {
     }
     const data = await this.draftProvider.create(createDto);
     this.pipelineProvider.dispatchEvent('afterUpdateDraft', data);
-    this.searchIndexProvider.generateSearchIndex('创建草稿触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function' && data?.id !== undefined) {
+      void this.searchIndexProvider.syncSource('draft', data.id, 'draft create').catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data: this.sanitizeDraftPayload(data),
@@ -249,6 +242,14 @@ export class DraftController {
     const data = await this.draftProvider.publish(draftId, publishDto);
     this.isrProvider.activeAll('发布草稿触发增量渲染！');
     this.pipelineProvider.dispatchEvent('afterUpdateArticle', data);
+    if (this.searchIndexProvider) {
+      if (typeof this.searchIndexProvider.deleteSource === 'function') {
+        void this.searchIndexProvider.deleteSource('draft', draftId).catch(() => undefined);
+      }
+      if (typeof this.searchIndexProvider.syncSource === 'function' && data?.id !== undefined) {
+        void this.searchIndexProvider.syncSource('article', data.id, 'draft publish').catch(() => undefined);
+      }
+    }
 
     this.refreshTagPagesAsync('草稿发布');
 
@@ -294,7 +295,9 @@ export class DraftController {
     const toDeleteDraft = await this.draftProvider.findById(draftId);
     const data = await this.draftProvider.deleteById(draftId);
     this.pipelineProvider.dispatchEvent('deleteDraft', toDeleteDraft);
-    this.searchIndexProvider.generateSearchIndex('删除草稿触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.deleteSource === 'function') {
+      void this.searchIndexProvider.deleteSource('draft', draftId).catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -360,7 +363,16 @@ export class DraftController {
 
     // 删除原草稿
     await this.draftProvider.deleteById(id);
-    this.searchIndexProvider.generateSearchIndex('草稿转文档触发搜索索引同步', 500);
+    if (this.searchIndexProvider) {
+      if (typeof this.searchIndexProvider.deleteSource === 'function') {
+        void this.searchIndexProvider.deleteSource('draft', draftId).catch(() => undefined);
+      }
+      if (typeof this.searchIndexProvider.syncSource === 'function' && document?.id !== undefined) {
+        void this.searchIndexProvider
+          .syncSource('document', document.id, 'draft convert to document')
+          .catch(() => undefined);
+      }
+    }
 
     return {
       statusCode: 200,

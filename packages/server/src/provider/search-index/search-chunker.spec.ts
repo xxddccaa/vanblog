@@ -1,0 +1,104 @@
+import {
+  buildChunkSnippet,
+  buildSearchChunksForSource,
+  extractMindMapText,
+  splitMarkdownSections,
+} from './search-chunker';
+
+describe('search-chunker', () => {
+  it('splits sections on real headings while ignoring # lines inside fenced code blocks', () => {
+    const markdown = [
+      '---',
+      'title: Ignored Frontmatter',
+      '---',
+      'Intro paragraph before heading.',
+      '',
+      '## **部署** 配置 & Env',
+      'Configure `VANBLOG_SHARED_SECRET` here.',
+      '',
+      '```bash',
+      '# This comment is NOT a heading',
+      'docker compose up -d',
+      '```',
+      '',
+      '### Next Section',
+      'More details with ![diagram](data:image/png;base64,AAAABBBBCCCC).',
+    ].join('\n');
+
+    const sections = splitMarkdownSections(markdown);
+    expect(sections).toHaveLength(3);
+    expect(sections[0].heading).toBeNull();
+    expect(sections[0].body).toContain('Intro paragraph');
+    expect(sections[0].body).not.toContain('Ignored Frontmatter');
+
+    expect(sections[1].heading).toBe('部署 配置 & Env');
+    expect(sections[1].headingAnchor).toBe('部署 配置 & Env');
+    expect(sections[1].body).toContain('VANBLOG_SHARED_SECRET');
+    expect(sections[1].body).toContain('# This comment is NOT a heading');
+
+    expect(sections[2].heading).toBe('Next Section');
+    expect(sections[2].body).toContain('diagram');
+    expect(sections[2].body).not.toContain('AAAABBBBCCCC');
+  });
+
+  it('matches rendered heading anchors when headings use italic, underline, KaTeX math, or escapes', () => {
+    const markdown = [
+      '## *Italic* and _Underline_ plus __Bold__ & $E=mc^2$ and VANBLOG_SHARED_SECRET \\#1',
+      'Body text under styled heading.',
+    ].join('\n');
+
+    const sections = splitMarkdownSections(markdown);
+    expect(sections).toHaveLength(1);
+    expect(sections[0].headingAnchor).toBe(
+      'Italic and Underline plus Bold & E=mc^2 and VANBLOG_SHARED_SECRET #1',
+    );
+  });
+
+  it('keeps chunk sizes bounded with overlap inside the same heading and deterministic content hashes', () => {
+    const longBody = Array.from({ length: 18 }, (_, idx) => `Sentence number ${idx + 1} explains hybrid vector search behavior in PostgreSQL.`).join(' ');
+    const chunks = buildSearchChunksForSource({
+      visibility: 'public',
+      sourceType: 'article',
+      sourceId: '42',
+      title: 'Hybrid Search Internals',
+      category: 'Architecture',
+      tags: ['PostgreSQL', 'pgvector'],
+      content: `## RRF Fusion\n${longBody}`,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-02T00:00:00.000Z',
+    });
+
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) {
+      expect(chunk.heading).toBe('RRF Fusion');
+      expect(chunk.headingAnchor).toBe('RRF Fusion');
+      expect(chunk.contentPlain.length).toBeLessThanOrEqual(520);
+      expect(chunk.contentHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(chunk.tokenizedHeading).toContain('rrf');
+      expect(chunk.tokenizedContent).toContain('postgresql');
+    }
+    expect(chunks[0].contentHash).not.toBe(chunks[1].contentHash);
+  });
+
+  it('extracts readable MindElixir node topics and builds highlighted snippet segments', () => {
+    const mindmapText = extractMindMapText('System topology overview', JSON.stringify({
+      nodeData: {
+        topic: 'Root Node',
+        children: [{ topic: 'Postgres Vector' }, { topic: 'Redis Cache' }],
+      },
+    }));
+    expect(mindmapText).toContain('Root Node');
+    expect(mindmapText).toContain('Postgres Vector');
+    expect(mindmapText).not.toContain('nodeData');
+
+    const { snippet, snippetSegments } = buildChunkSnippet(
+      'This deployment guide explains how pgvector HNSW indexes speed up retrieval.',
+      'pgvector 检索',
+      70,
+    );
+    expect(snippet).toContain('pgvector');
+    expect(snippetSegments.some((segment) => segment.highlight && segment.text.toLowerCase() === 'pgvector')).toBe(
+      true,
+    );
+  });
+});

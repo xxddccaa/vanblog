@@ -40,6 +40,9 @@ import { PUBLIC_MASK_UNMATCHABLE_INPUT } from 'src/provider/public-mask/public-o
 import { INACTIVE_PUBLIC_MASKER } from 'src/utils/publicMask';
 import { PrivateSiteProvider } from 'src/provider/private-site/private-site.provider';
 import { isPublicRssEnabled } from 'src/provider/public-api-guard/public-api-guard.middleware';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
+import { StatsBufferProvider } from 'src/provider/stats-buffer/stats-buffer.provider';
+import { SearchMode } from 'src/types/search.dto';
 
 @ApiTags('public')
 @Controller('/api/public/')
@@ -60,6 +63,8 @@ export class PublicController {
     private readonly commentProvider: CommentProvider,
     @Optional() private readonly publicMaskProvider?: PublicMaskProvider,
     @Optional() private readonly privateSiteProvider?: PrivateSiteProvider,
+    @Optional() private readonly statsBufferProvider?: StatsBufferProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private async getPublicMasker() {
@@ -315,9 +320,27 @@ export class PublicController {
         this.visitProvider.getByArticleId(article.id),
         this.commentProvider.countForArticle(article.id),
       ]);
+      const idDelta = this.statsBufferProvider
+        ? await this.statsBufferProvider.getBufferedVisitDelta(`/post/${article.id}`)
+        : { viewer: 0, visited: 0, lastVisitedTime: null };
+      const slugDelta =
+        this.statsBufferProvider &&
+        article?.pathname &&
+        String(article.pathname) !== String(article.id)
+          ? await this.statsBufferProvider.getBufferedVisitDelta(`/post/${article.pathname}`)
+          : { viewer: 0, visited: 0, lastVisitedTime: null };
+      const buffered = {
+        viewer: idDelta.viewer + slugDelta.viewer,
+        visited: idDelta.visited + slugDelta.visited,
+        lastVisitedTime: this.getLatestTimestampCandidate(
+          idDelta.lastVisitedTime,
+          slugDelta.lastVisitedTime,
+        ),
+      };
 
       return {
         __lastModified: this.getLatestTimestampCandidate(
+          buffered.lastVisitedTime,
           viewer?.lastVisitedTime,
           viewer?.updatedAt,
           viewer?.createdAt,
@@ -325,8 +348,8 @@ export class PublicController {
           article?.createdAt,
         ),
         data: {
-          viewer: Number(viewer?.viewer || 0),
-          visited: Number(viewer?.visited || 0),
+          viewer: Number(viewer?.viewer || 0) + buffered.viewer,
+          visited: Number(viewer?.visited || 0) + buffered.visited,
           commentCount: Number(commentCount || 0),
         },
       };
@@ -495,7 +518,24 @@ export class PublicController {
   }
 
   @Get('/search')
-  async searchArticle(@Query('value') search: string) {
+  async searchArticle(
+    @Query('value') search: string,
+    @Query('mode') mode?: SearchMode,
+    @Query('limit') limit?: string,
+  ) {
+    if (this.searchIndexProvider) {
+      const parsedLimit = limit !== undefined ? this.normalizePositiveInt(limit, 20, 100) : 20;
+      const payload = await this.searchIndexProvider.searchPublic({
+        value: search,
+        mode,
+        limit: parsedLimit,
+      });
+      return {
+        statusCode: 200,
+        data: payload,
+      };
+    }
+
     const data = await this.articleProvider.searchByString(
       search,
       false,
@@ -544,11 +584,11 @@ export class PublicController {
     }
     const normalizeBoolean = (value: boolean | string) =>
       value === true || String(value).toLowerCase() === 'true';
-    const data = await this.metaProvider.addViewer(
-      normalizeBoolean(isNew),
-      pathname,
-      normalizeBoolean(isNewByPath),
-    );
+    const isNewFlag = normalizeBoolean(isNew);
+    const isNewByPathFlag = normalizeBoolean(isNewByPath);
+    const data = this.statsBufferProvider
+      ? await this.statsBufferProvider.recordPageview(isNewFlag, pathname, isNewByPathFlag)
+      : await this.metaProvider.addViewer(isNewFlag, pathname, isNewByPathFlag);
     return {
       statusCode: 200,
       data: data,
@@ -558,7 +598,9 @@ export class PublicController {
   @Get('/viewer')
   async getViewer(@Res({ passthrough: true }) res?: Response) {
     const [data, meta] = await Promise.all([
-      this.metaProvider.getViewer(),
+      this.statsBufferProvider
+        ? this.statsBufferProvider.getSiteViewerSnapshot()
+        : this.metaProvider.getViewer(),
       this.metaProvider.getAll(),
     ]);
     this.setLastModified(res, (meta as any)?.updatedAt);
@@ -607,10 +649,62 @@ export class PublicController {
     @Res({ passthrough: true }) res?: Response,
   ) {
     const data = await this.visitProvider.getByArticleId(id);
-    this.setLastModified(res, data?.lastVisitedTime, data?.createdAt);
+    let buffered = { viewer: 0, visited: 0, lastVisitedTime: null as any };
+    if (this.statsBufferProvider) {
+      if (id == 0) {
+        buffered = await this.statsBufferProvider.getBufferedVisitDelta('/about');
+      } else {
+        const rawSegment = String(id ?? '');
+        const primaryDelta = await this.statsBufferProvider.getBufferedVisitDelta(
+          `/post/${rawSegment}`,
+        );
+        let idDelta = { viewer: 0, visited: 0, lastVisitedTime: null as any };
+        let pathnameDelta = { viewer: 0, visited: 0, lastVisitedTime: null as any };
+        if (typeof (this.articleProvider as any)?.getPublicArticleByIdOrPathname === 'function') {
+          try {
+            const article = await this.articleProvider.getPublicArticleByIdOrPathname(id, 'list');
+            if (article?.id !== undefined && String(article.id) !== rawSegment) {
+              idDelta = await this.statsBufferProvider.getBufferedVisitDelta(`/post/${article.id}`);
+            }
+            if (
+              article?.pathname &&
+              String(article.pathname) !== rawSegment &&
+              String(article.pathname) !== String(article?.id)
+            ) {
+              pathnameDelta = await this.statsBufferProvider.getBufferedVisitDelta(
+                `/post/${article.pathname}`,
+              );
+            }
+          } catch {
+            // Fall back to direct path delta when the article cannot be resolved.
+          }
+        }
+        buffered = {
+          viewer: primaryDelta.viewer + idDelta.viewer + pathnameDelta.viewer,
+          visited: primaryDelta.visited + idDelta.visited + pathnameDelta.visited,
+          lastVisitedTime: this.getLatestTimestampCandidate(
+            primaryDelta.lastVisitedTime,
+            idDelta.lastVisitedTime,
+            pathnameDelta.lastVisitedTime,
+          ),
+        };
+      }
+    }
+    const mergedData =
+      buffered.viewer > 0 || buffered.visited > 0
+        ? {
+            ...(data || { pathname: id == 0 ? '/about' : `/post/${id}` }),
+            viewer: Number(data?.viewer || 0) + buffered.viewer,
+            visited: Number(data?.visited || 0) + buffered.visited,
+            lastVisitedTime:
+              this.getLatestTimestampCandidate(buffered.lastVisitedTime, data?.lastVisitedTime) ||
+              data?.lastVisitedTime,
+          }
+        : data;
+    this.setLastModified(res, mergedData?.lastVisitedTime, mergedData?.createdAt);
     return {
       statusCode: 200,
-      data: data,
+      data: mergedData,
     };
   }
 

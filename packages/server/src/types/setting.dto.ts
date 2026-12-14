@@ -1,6 +1,7 @@
 import { MenuItem } from './menu.dto';
 import type { PublicMaskSetting } from 'src/utils/publicMask/types';
 import type { CommentSetting } from './comment.dto';
+import { defaultSearchSetting, type SearchSetting } from './search.dto';
 import { DEFAULT_ADMIN_STYLE_CONFIG, type AdminStyleConfigV1 } from '@vanblog/style-engine';
 
 export const defaultStaticSetting: StaticSetting = {
@@ -27,7 +28,8 @@ export type SettingType =
   | 'font'
   | 'aiTagging'
   | 'publicMask'
-  | 'comment';
+  | 'comment'
+  | 'search';
 
 export type SettingValue =
   | StaticSetting
@@ -42,7 +44,11 @@ export type SettingValue =
   | FontSetting
   | PublicMaskSetting
   | CommentSetting
+  | SearchSetting
   | Record<string, any>;
+
+export { defaultSearchSetting };
+export type { SearchSetting };
 
 export interface ISRSetting {
   mode: 'delay' | 'onDemand';

@@ -12,6 +12,8 @@ describe('DocumentController', () => {
     };
     const searchIndexProvider = {
       generateSearchIndex: jest.fn(),
+      syncSource: jest.fn().mockResolvedValue(undefined),
+      deleteSource: jest.fn().mockResolvedValue(undefined),
       ...overrides.searchIndexProvider,
     };
 
@@ -53,9 +55,6 @@ describe('DocumentController', () => {
       12,
       expect.objectContaining({ content: 'updated doc' }),
     );
-    expect(searchIndexProvider.generateSearchIndex).toHaveBeenCalledWith(
-      '更新私密文档触发搜索索引同步',
-      500,
-    );
+    expect(searchIndexProvider.syncSource).toHaveBeenCalledWith('document', 12, 'document update');
   });
 });

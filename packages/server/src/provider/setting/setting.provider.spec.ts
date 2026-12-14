@@ -214,4 +214,44 @@ describe('SettingProvider adminTheme', () => {
       expect(decode(encoded.script)).toBe('window.__x = 1;');
     });
   });
+
+  describe('search setting', () => {
+    it('masks apiKey for admin reads while preserving stored secrets across partial updates', async () => {
+      const { provider, structuredDataService } = createProvider();
+      structuredDataService.getSetting.mockResolvedValue({
+        value: {
+          semanticEnabled: true,
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'secret-token',
+          model: 'BAAI/bge-m3',
+          dimensions: 1024,
+        },
+      });
+
+      const adminView = await provider.getAdminSearchSetting();
+      expect(adminView).toEqual({
+        semanticEnabled: true,
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: '',
+        apiKeySet: true,
+        model: 'BAAI/bge-m3',
+        dimensions: 1024,
+      });
+
+      const updated = await provider.updateSearchSetting({
+        model: 'text-embedding-3-small',
+        apiKey: '',
+      });
+      expect(updated.apiKey).toBe('');
+      expect(updated.apiKeySet).toBe(true);
+      expect(updated.model).toBe('text-embedding-3-small');
+      expect(structuredDataService.upsertSetting).toHaveBeenCalledWith(
+        'search',
+        expect.objectContaining({
+          apiKey: 'secret-token',
+          model: 'text-embedding-3-small',
+        }),
+      );
+    });
+  });
 });

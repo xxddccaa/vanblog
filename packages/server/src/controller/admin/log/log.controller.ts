@@ -1,5 +1,6 @@
-import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { LogProvider } from 'src/provider/log/log.provider';
 import { EventType } from 'src/provider/log/types';
@@ -27,7 +28,21 @@ export class LogController {
     @Query('tail') tail?: string,
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: number,
+    @Query('tokenName') tokenName?: string,
+    @Query('method') method?: string,
+    @Req() req?: Request,
   ) {
+    const user: any = (req as any)?.user;
+    if (user?.tokenType === 'api') {
+      const scopes: string[] = Array.isArray(user?.scopes) ? user.scopes : [];
+      if (!scopes.includes('admin:full')) {
+        if (!scopes.includes('pipeline:read') || event !== EventType.RUN_PIPELINE) {
+          throw new ForbiddenException(
+            'Scoped API tokens can only query runPipeline logs with pipeline:read scope',
+          );
+        }
+      }
+    }
     if (event === EventType.SYSTEM && tail === 'true') {
       const data = await this.logProvider.tailSystemLog(
         cursor,
@@ -40,7 +55,13 @@ export class LogController {
     }
     const safePage = this.normalizePositiveInt(page, 1, 100000);
     const safePageSize = this.normalizePositiveInt(pageSize, 20, 200);
-    const data = await this.logProvider.searchLog(safePage, safePageSize, event);
+    const hasFilters = Boolean(tokenName?.trim() || method?.trim());
+    const data = hasFilters
+      ? await this.logProvider.searchLog(safePage, safePageSize, event, {
+          tokenName,
+          method,
+        })
+      : await this.logProvider.searchLog(safePage, safePageSize, event);
     return {
       statusCode: 200,
       data,

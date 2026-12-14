@@ -203,4 +203,43 @@ describe('TokenProvider', () => {
     await expect(provider.checkSuperAdminSessionToken('api-token')).resolves.toBe(false);
     await expect(provider.checkSuperAdminSessionToken('session-token')).resolves.toBe(true);
   });
+
+  it('throttles lastUsedAt updates per stored token and swallows persistence errors', async () => {
+    const tokenModel = {
+      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+    };
+    const structuredDataService = {
+      updateTokenLastUsedAt: jest.fn().mockResolvedValue(undefined),
+    };
+    const provider = new TokenProvider(
+      tokenModel as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+    try {
+      await provider.touchTokenLastUsed('sha256:token-1');
+      await provider.touchTokenLastUsed('sha256:token-1');
+      expect(tokenModel.updateOne).toHaveBeenCalledTimes(1);
+      expect(structuredDataService.updateTokenLastUsedAt).toHaveBeenCalledTimes(1);
+      expect(structuredDataService.updateTokenLastUsedAt).toHaveBeenCalledWith(
+        'sha256:token-1',
+        new Date(1_700_000_000_000),
+      );
+
+      nowSpy.mockReturnValue(1_700_000_065_000);
+      await provider.touchTokenLastUsed('sha256:token-1');
+      expect(tokenModel.updateOne).toHaveBeenCalledTimes(2);
+      expect(structuredDataService.updateTokenLastUsedAt).toHaveBeenCalledTimes(2);
+
+      structuredDataService.updateTokenLastUsedAt.mockRejectedValueOnce(new Error('db busy'));
+      await expect(provider.touchTokenLastUsed('sha256:token-2')).resolves.toBeUndefined();
+      await expect(provider.touchTokenLastUsed('sha256:token-2')).resolves.toBeUndefined();
+      expect(structuredDataService.updateTokenLastUsedAt).toHaveBeenCalledTimes(4);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

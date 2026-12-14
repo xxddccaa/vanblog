@@ -5,16 +5,16 @@ import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
 
 function isPrivateIpv4(hostname: string) {
-  if (hostname === '0.0.0.0') {
-    return true;
-  }
-
   const segments = hostname.split('.').map((item) => Number(item));
-  if (segments.length !== 4 || segments.some((item) => Number.isNaN(item))) {
+  if (segments.length !== 4 || segments.some((item) => !Number.isInteger(item) || item < 0 || item > 255)) {
     return false;
   }
 
-  if (segments[0] === 10 || segments[0] === 127) {
+  // Block 0.0.0.0/8 ("this host on this network"), loopback, RFC1918, link-local, and CGNAT 100.64.0.0/10.
+  if (segments[0] === 0 || segments[0] === 10 || segments[0] === 127) {
+    return true;
+  }
+  if (segments[0] === 100 && segments[1] >= 64 && segments[1] <= 127) {
     return true;
   }
   if (segments[0] === 192 && segments[1] === 168) {
@@ -30,23 +30,58 @@ function isPrivateIpv4(hostname: string) {
   return false;
 }
 
+function stripIpv6BracketsAndZone(hostname: string): string {
+  const raw = String(hostname || '').trim();
+  const unbracketed =
+    raw.startsWith('[') && raw.endsWith(']') ? raw.slice(1, -1) : raw;
+  const zoneIndex = unbracketed.indexOf('%');
+  return zoneIndex === -1 ? unbracketed : unbracketed.slice(0, zoneIndex);
+}
+
 function isPrivateIpv6(hostname: string) {
-  const normalized = hostname.toLowerCase();
-  const mapped = normalized.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-  return (
+  const normalized = stripIpv6BracketsAndZone(hostname).toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+
+  const mappedDotted = normalized.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (mappedDotted) {
+    return isPrivateIpv4(mappedDotted[1]);
+  }
+
+  // Node URL canonicalizes IPv4-mapped IPv6 addresses such as [::ffff:127.0.0.1] into ::ffff:7f00:1.
+  const mappedHex = normalized.match(/^(?:0{0,4}:){0,5}(?:::)?(?:ffff|0):([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    const ipv4 = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    return isPrivateIpv4(ipv4);
+  }
+
+  const normalizedNoZeros = normalized.replace(/(^|:)0+(?=[0-9a-f])/g, '$1');
+  if (
     normalized === '::1' ||
     normalized === '::' ||
-    (mapped ? isPrivateIpv4(mapped[1]) : false) ||
+    /^(?:0+:){7}0*[01]$/.test(normalized) ||
+    normalizedNoZeros === '::1' ||
+    normalizedNoZeros === '::'
+  ) {
+    return true;
+  }
+
+  const firstHextet = normalized.split(':')[0] || '';
+  return (
     normalized.startsWith('fc') ||
     normalized.startsWith('fd') ||
-    /^fe[89ab]/.test(normalized)
+    /^fe[89ab]/.test(firstHextet)
   );
 }
 
 export function isPublicOutboundIp(address: string) {
-  const type = isIP(address);
-  if (type === 4) return !isPrivateIpv4(address);
-  if (type === 6) return !isPrivateIpv6(address);
+  const clean = stripIpv6BracketsAndZone(address);
+  const type = isIP(clean);
+  if (type === 4) return !isPrivateIpv4(clean);
+  if (type === 6) return !isPrivateIpv6(clean);
   return false;
 }
 
@@ -111,8 +146,9 @@ export function normalizeSafeOutboundHttpUrl(input: string, label = '请求地�
     throw new BadRequestException(`${label}不允许使用本地回环地址`);
   }
 
-  const ipType = isIP(hostname);
-  if ((ipType === 4 && isPrivateIpv4(hostname)) || (ipType === 6 && isPrivateIpv6(hostname))) {
+  const cleanIp = stripIpv6BracketsAndZone(hostname);
+  const ipType = isIP(cleanIp);
+  if ((ipType === 4 && isPrivateIpv4(cleanIp)) || (ipType === 6 && isPrivateIpv6(cleanIp))) {
     throw new BadRequestException(`${label}不允许指向私网或回环地址`);
   }
 

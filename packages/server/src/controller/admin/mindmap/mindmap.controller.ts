@@ -1,15 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CreateMindMapDto, UpdateMindMapDto } from 'src/types/mindmap.dto';
 import { SortOrder } from 'src/types/sort';
@@ -26,7 +15,7 @@ import { SearchIndexProvider } from 'src/provider/search-index/search-index.prov
 export class MindMapController {
   constructor(
     private readonly mindMapProvider: MindMapProvider,
-    private readonly searchIndexProvider: SearchIndexProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private normalizePositiveInt(value: string | number | undefined, fallback: number, max: number) {
@@ -87,7 +76,9 @@ export class MindMapController {
   @Put('/:id')
   async update(@Param('id') id: string, @Body() updateDto: UpdateMindMapDto) {
     const data = await this.mindMapProvider.updateById(id, updateDto);
-    this.searchIndexProvider.generateSearchIndex('更新思维导图触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
+      void this.searchIndexProvider.syncSource('mindmap', id, 'mindmap update').catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -101,7 +92,12 @@ export class MindMapController {
       createDto.author = author;
     }
     const data = await this.mindMapProvider.create(createDto);
-    this.searchIndexProvider.generateSearchIndex('创建思维导图触发搜索索引同步', 500);
+    const createdId = (data as any)?._id || (data as any)?.id;
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function' && createdId) {
+      void this.searchIndexProvider
+        .syncSource('mindmap', String(createdId), 'mindmap create')
+        .catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -117,7 +113,9 @@ export class MindMapController {
       };
     }
     const data = await this.mindMapProvider.deleteById(id);
-    this.searchIndexProvider.generateSearchIndex('删除思维导图触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.deleteSource === 'function') {
+      void this.searchIndexProvider.deleteSource('mindmap', id).catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,

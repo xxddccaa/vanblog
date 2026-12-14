@@ -29,6 +29,9 @@ export class Token extends Document {
 
   @Prop({ type: [String], default: undefined })
   scopes?: string[];
+
+  @Prop({ default: undefined })
+  lastUsedAt?: Date;
 }
 
 export const TokenSchema = SchemaFactory.createForClass(Token);

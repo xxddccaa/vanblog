@@ -290,4 +290,506 @@ describe('SearchIndexProvider', () => {
       expect.objectContaining({ type: 'draft', id: 9 }),
     ]);
   });
+
+  describe('hybrid chunk indexing and search', () => {
+    const createMockHarness = (overrides: Record<string, any> = {}) => {
+      const articleProvider = {
+        getPublicSearchIndexArticles: jest.fn().mockResolvedValue([]),
+        getAll: jest.fn().mockResolvedValue([]),
+        getById: jest.fn().mockResolvedValue(null),
+        searchByString: jest.fn().mockResolvedValue([]),
+        ...overrides.articleProvider,
+      };
+      const momentProvider = {
+        getByOption: jest.fn().mockResolvedValue({ moments: [] }),
+        getById: jest.fn().mockResolvedValue(null),
+        searchByString: jest.fn().mockResolvedValue([]),
+        ...overrides.momentProvider,
+      };
+      const draftProvider = {
+        getAll: jest.fn().mockResolvedValue([]),
+        getById: jest.fn().mockResolvedValue(null),
+        searchByString: jest.fn().mockResolvedValue([]),
+        ...overrides.draftProvider,
+      };
+      const documentProvider = {
+        getByOption: jest.fn().mockResolvedValue({ documents: [] }),
+        getById: jest.fn().mockResolvedValue(null),
+        searchByString: jest.fn().mockResolvedValue([]),
+        ...overrides.documentProvider,
+      };
+      const mindMapProvider = {
+        getAllForBackup: jest.fn().mockResolvedValue([]),
+        findById: jest.fn().mockResolvedValue(null),
+        searchByString: jest.fn().mockResolvedValue([]),
+        ...overrides.mindMapProvider,
+      };
+      const structuredDataService = {
+        getCategoriesByNames: jest.fn().mockResolvedValue([]),
+        listCategories: jest.fn().mockResolvedValue([]),
+        isPgvectorAvailable: jest.fn().mockResolvedValue(true),
+        syncSearchVectorDimensions: jest.fn().mockResolvedValue({
+          pgvectorAvailable: true,
+          dimensionsChanged: false,
+          dimensions: 1024,
+        }),
+        replaceSearchChunks: jest.fn().mockResolvedValue(undefined),
+        deleteSearchChunks: jest.fn().mockResolvedValue(undefined),
+        deleteStaleSearchChunkSources: jest.fn().mockResolvedValue(undefined),
+        listPendingSearchEmbeddingChunks: jest.fn().mockResolvedValue([]),
+        findReusableSearchEmbeddingByHash: jest.fn().mockResolvedValue(null),
+        updateSearchChunkEmbeddings: jest.fn().mockResolvedValue(undefined),
+        getSearchChunkStats: jest.fn().mockResolvedValue({
+          pgvectorAvailable: true,
+          vectorDimensions: 1024,
+          totalChunks: 2,
+          publicChunks: 1,
+          adminChunks: 1,
+          embeddedChunks: 1,
+          pendingEmbeddingChunks: 1,
+        }),
+        searchHybridChunks: jest.fn().mockResolvedValue([]),
+        ...overrides.structuredDataService,
+      };
+      const settingProvider = {
+        getSearchSetting: jest.fn().mockResolvedValue({
+          semanticEnabled: true,
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'secret',
+          model: 'BAAI/bge-m3',
+          dimensions: 1024,
+        }),
+        ...overrides.settingProvider,
+      };
+      const cacheProvider = {
+        get: jest.fn().mockResolvedValue(null),
+        set: jest.fn().mockResolvedValue(undefined),
+        ...overrides.cacheProvider,
+      };
+      const searchEmbeddingService = {
+        embedTexts: jest.fn().mockResolvedValue([]),
+        embedQuery: jest.fn().mockResolvedValue({
+          vector: [0.1, 0.2, 0.3],
+          cached: false,
+          degraded: false,
+        }),
+        ...overrides.searchEmbeddingService,
+      };
+      const publicMaskProvider = overrides.publicMaskProvider;
+
+      const provider = new SearchIndexProvider(
+        articleProvider as any,
+        momentProvider as any,
+        draftProvider as any,
+        documentProvider as any,
+        mindMapProvider as any,
+        publicMaskProvider,
+        structuredDataService as any,
+        settingProvider as any,
+        cacheProvider as any,
+        searchEmbeddingService as any,
+      );
+
+      return {
+        provider,
+        articleProvider,
+        momentProvider,
+        draftProvider,
+        documentProvider,
+        mindMapProvider,
+        structuredDataService,
+        settingProvider,
+        searchEmbeddingService,
+      };
+    };
+
+    it('never writes hidden, private, or private-category articles to public chunks and masks public chunks before storage', async () => {
+      const publicMaskProvider = new PublicMaskProvider({
+        getSetting: jest.fn().mockResolvedValue({
+          value: {
+            ...defaultPublicMaskSetting,
+            enabled: true,
+            replacements: {
+              custom: 'X-CUSTOM-X',
+              secret: 'X-SECRET-X',
+              email: 'X-EMAIL-X',
+              ip: 'X-IP-X',
+            },
+            rules: [{ id: 'kw', enabled: true, type: 'keyword', pattern: 'acmecore' }],
+          },
+        }),
+      } as any);
+
+      const { provider, structuredDataService } = createMockHarness({
+        publicMaskProvider,
+        articleProvider: {
+          getById: jest
+            .fn()
+            .mockResolvedValueOnce({
+              id: 10,
+              title: 'AcmeCore Public Post',
+              pathname: 'acmecore-slug',
+              category: 'acmecore-ops',
+              categories: ['acmecore-ops'],
+              tags: ['acmecore-tag'],
+              content: '## AcmeCore Heading\nInternal acmecore details live here.',
+              hidden: false,
+              private: false,
+              deleted: false,
+              createdAt: '2026-12-01T00:00:00.000Z',
+              updatedAt: '2026-12-02T00:00:00.000Z',
+            })
+            .mockResolvedValueOnce({
+              id: 11,
+              title: 'Secret Category Post',
+              pathname: 'secret-cat-post',
+              category: 'PrivateCat',
+              categories: ['PrivateCat'],
+              tags: [],
+              content: 'Confidential private category body.',
+              hidden: false,
+              private: false,
+              deleted: false,
+              createdAt: '2026-12-01T00:00:00.000Z',
+              updatedAt: '2026-12-02T00:00:00.000Z',
+            }),
+        },
+        structuredDataService: {
+          getCategoriesByNames: jest
+            .fn()
+            .mockResolvedValueOnce([])
+            .mockResolvedValueOnce([{ name: 'PrivateCat', private: true }]),
+        },
+      });
+
+      await provider.syncSource('article', 10);
+      await provider.syncSource('article', 11);
+
+      const publicWrite = structuredDataService.replaceSearchChunks.mock.calls.find(
+        ([vis, type, id]) => vis === 'public' && type === 'article' && id === '10',
+      );
+      expect(publicWrite).toBeDefined();
+      const publicChunks = publicWrite![3];
+      expect(publicChunks[0].pathname).toBeNull();
+      expect(publicChunks[0].title).toBe('X-CUSTOM-X Public Post');
+      expect(publicChunks[0].category).toBe('X-CUSTOM-X-ops');
+      expect(publicChunks[0].tags).toEqual(['X-CUSTOM-X-tag']);
+      expect(JSON.stringify(publicChunks).toLowerCase()).not.toContain('acmecore');
+
+      expect(structuredDataService.deleteSearchChunks).toHaveBeenCalledWith(
+        'article',
+        '11',
+        'public',
+      );
+      const adminSecretWrite = structuredDataService.replaceSearchChunks.mock.calls.find(
+        ([vis, type, id]) => vis === 'admin' && type === 'article' && id === '11',
+      );
+      expect(adminSecretWrite).toBeDefined();
+    });
+
+    it('runs full rebuild across all 5 source types, deduplicates content hashes, and backfills embeddings', async () => {
+      const { provider, structuredDataService, searchEmbeddingService } = createMockHarness({
+        articleProvider: {
+          getAll: jest.fn().mockResolvedValue([
+            {
+              id: 1,
+              title: 'Public Post',
+              category: 'Tech',
+              tags: ['pg'],
+              content: 'Public body',
+              createdAt: '2026-12-01T00:00:00.000Z',
+            },
+          ]),
+        },
+        momentProvider: {
+          getByOption: jest.fn().mockResolvedValue({
+            moments: [
+              { id: 2, content: 'Quick note', createdAt: '2026-12-01T00:00:00.000Z' },
+            ],
+          }),
+        },
+        draftProvider: {
+          getAll: jest.fn().mockResolvedValue([
+            { id: 3, title: 'Draft One', content: 'Draft body', createdAt: '2026-12-01T00:00:00.000Z' },
+          ]),
+        },
+        documentProvider: {
+          getByOption: jest.fn().mockResolvedValue({
+            documents: [
+              { id: 4, type: 'library', title: 'Lib', content: '', createdAt: '2026-12-01T00:00:00.000Z' },
+              { id: 5, type: 'document', title: 'Private Doc', content: 'Doc body', createdAt: '2026-12-01T00:00:00.000Z' },
+            ],
+          }),
+        },
+        mindMapProvider: {
+          getAllForBackup: jest.fn().mockResolvedValue([
+            {
+              _id: 'mm-1',
+              title: 'Architecture Map',
+              description: 'System diagram',
+              content: JSON.stringify({ nodeData: { topic: 'Gateway', children: [{ topic: 'Postgres' }] } }),
+              createdAt: '2026-12-01T00:00:00.000Z',
+            },
+          ]),
+        },
+        structuredDataService: {
+          listPendingSearchEmbeddingChunks: jest
+            .fn()
+            .mockResolvedValueOnce([
+              {
+                id: 101,
+                visibility: 'public',
+                source_type: 'article',
+                source_id: '1',
+                title: 'Public Post',
+                heading: null,
+                category: 'Tech',
+                tags: ['pg'],
+                content_plain: 'Public body',
+                content_hash: 'hash-shared',
+              },
+              {
+                id: 102,
+                visibility: 'admin',
+                source_type: 'article',
+                source_id: '1',
+                title: 'Public Post',
+                heading: null,
+                category: 'Tech',
+                tags: ['pg'],
+                content_plain: 'Public body',
+                content_hash: 'hash-shared',
+              },
+              {
+                id: 103,
+                visibility: 'admin',
+                source_type: 'draft',
+                source_id: '3',
+                title: 'Draft One',
+                heading: null,
+                category: null,
+                tags: [],
+                content_plain: 'Draft body',
+                content_hash: 'hash-reused',
+              },
+            ])
+            .mockResolvedValueOnce([]),
+          findReusableSearchEmbeddingByHash: jest.fn(async (hash: string) =>
+            hash === 'hash-reused' ? '[0.9,0.8]' : null,
+          ),
+        },
+        searchEmbeddingService: {
+          embedTexts: jest.fn().mockResolvedValue([[0.1, 0.2]]),
+        },
+      });
+
+      const status = await provider.rebuildAll({ backfillEmbeddings: true });
+
+      expect(status.phase).toBe('completed');
+      expect(status.running).toBe(false);
+      expect(status.totalSources).toBe(5);
+      expect(status.processedSources).toBe(5);
+      // Library documents are excluded while actual documents are indexed.
+      expect(structuredDataService.deleteStaleSearchChunkSources).toHaveBeenCalledWith(
+        'admin',
+        'document',
+        ['5'],
+      );
+      expect(searchEmbeddingService.embedTexts).toHaveBeenCalledTimes(1);
+      expect(searchEmbeddingService.embedTexts.mock.calls[0][0]).toHaveLength(1);
+      expect(structuredDataService.updateSearchChunkEmbeddings).toHaveBeenCalledWith([
+        {
+          id: 101,
+          contentHash: 'hash-shared',
+          vector: [0.1, 0.2],
+          profile: 'https://api.example.com/v1|BAAI/bge-m3|1024',
+        },
+        {
+          id: 102,
+          contentHash: 'hash-shared',
+          vector: [0.1, 0.2],
+          profile: 'https://api.example.com/v1|BAAI/bge-m3|1024',
+        },
+        {
+          id: 103,
+          contentHash: 'hash-reused',
+          vector: '[0.9,0.8]',
+          profile: 'https://api.example.com/v1|BAAI/bge-m3|1024',
+        },
+      ]);
+    });
+
+    it('reports running state synchronously, supports onlyMissingEmbeddings backfill, and preserves PublicMask on partial matches', async () => {
+      const publicMaskProvider = new PublicMaskProvider({
+        getSetting: jest.fn().mockResolvedValue({
+          value: {
+            ...defaultPublicMaskSetting,
+            enabled: true,
+            replacements: {
+              custom: 'X-CUSTOM-X',
+              secret: 'X-SECRET-X',
+              email: 'X-EMAIL-X',
+              ip: 'X-IP-X',
+            },
+            rules: [{ id: 'kw', enabled: true, type: 'keyword', pattern: 'acmecore' }],
+          },
+        }),
+      } as any);
+
+      const { provider, structuredDataService, searchEmbeddingService } = createMockHarness({
+        publicMaskProvider,
+        articleProvider: {
+          getById: jest.fn().mockResolvedValue({
+            id: 21,
+            title: 'DB Error Article',
+            category: 'Tech',
+            categories: ['Tech'],
+            content: 'should not become public when category check fails',
+            hidden: false,
+            private: false,
+            deleted: false,
+            createdAt: '2026-12-01T00:00:00.000Z',
+          }),
+        },
+        structuredDataService: {
+          getCategoriesByNames: jest.fn().mockRejectedValue(new Error('db unavailable')),
+          listCategories: jest.fn().mockRejectedValue(new Error('db unavailable')),
+          searchHybridChunks: jest
+            .fn()
+            .mockRejectedValueOnce(new Error('invalid input syntax for type halfvec'))
+            .mockResolvedValueOnce([
+              {
+                source_type: 'article',
+                source_id: '30',
+                pathname: 'mask-check',
+                title: 'acmecore runbook',
+                heading: 'acmecore section',
+                heading_anchor: 'section',
+                category: 'acmecore-cat',
+                categories: ['acmecore-cat'],
+                tags: ['acmecore-tag'],
+                content_plain: 'Legacy unmasked acmecore payload inside database row.',
+                source_created_at: '2026-12-01T00:00:00.000Z',
+                source_updated_at: '2026-12-02T00:00:00.000Z',
+                kw_rank: 1,
+                sem_rank: null,
+                rrf_score: 0.016,
+              },
+            ]),
+        },
+      });
+
+      // Category privacy lookup error fails closed and deletes any public chunks.
+      await provider.syncSource('article', 21);
+      expect(structuredDataService.deleteSearchChunks).toHaveBeenCalledWith(
+        'article',
+        '21',
+        'public',
+      );
+
+      // Vector query error degrades cleanly to keyword-only AND masks row.content_plain before highlighting "acme".
+      const fallbackRes = await provider.searchPublic({
+        value: 'acme',
+        mode: 'hybrid',
+        limit: 5,
+      });
+      expect(fallbackRes.mode).toBe('keyword');
+      expect(fallbackRes.degraded).toBe(true);
+      expect(JSON.stringify(fallbackRes.data).toLowerCase()).not.toContain('acmecore');
+      expect(fallbackRes.data[0].title).toBe('X-CUSTOM-X runbook');
+      expect(fallbackRes.data[0].snippet).toContain('X-CUSTOM-X');
+
+      // Synchronous status check on startReindexInBackground + onlyMissingEmbeddings path.
+      structuredDataService.listPendingSearchEmbeddingChunks
+        .mockResolvedValueOnce([
+          {
+            id: 201,
+            visibility: 'public',
+            source_type: 'article',
+            source_id: '30',
+            title: 'Public Post',
+            heading: null,
+            category: null,
+            tags: [],
+            content_plain: 'Body',
+            content_hash: 'h-201',
+          },
+        ])
+        .mockResolvedValueOnce([]);
+      searchEmbeddingService.embedTexts.mockResolvedValueOnce([[0.5, 0.5]]);
+
+      const immediateStatus = provider.startReindexInBackground({ onlyMissingEmbeddings: true });
+      expect(immediateStatus.running).toBe(true);
+      expect(immediateStatus.phase).toBe('embedding_backfill');
+
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const finalStatus = await provider.getStatus();
+      expect(finalStatus.running).toBe(false);
+      expect(finalStatus.phase).toBe('completed');
+      expect(finalStatus.stats.totalChunks).toBe(2);
+      expect(structuredDataService.replaceSearchChunks).toHaveBeenCalledTimes(1); // Only from syncSource(21), not rebuild.
+    });
+
+    it('executes hybrid search with snippet highlighting and degrades cleanly when embedding fails', async () => {
+      const { provider, structuredDataService, searchEmbeddingService } = createMockHarness({
+        structuredDataService: {
+          searchHybridChunks: jest.fn().mockResolvedValue([
+            {
+              source_type: 'article',
+              source_id: '42',
+              pathname: 'hybrid-search',
+              title: 'Hybrid Search Guide',
+              heading: 'RRF Fusion',
+              heading_anchor: 'RRF Fusion',
+              category: 'Architecture',
+              categories: ['Architecture'],
+              tags: ['pgvector'],
+              content_plain: 'Reciprocal rank fusion merges pgvector similarity with full-text ranking.',
+              source_created_at: '2026-12-01T00:00:00.000Z',
+              source_updated_at: '2026-12-02T00:00:00.000Z',
+              kw_rank: 1,
+              sem_rank: 2,
+              rrf_score: 0.032,
+            },
+          ]),
+        },
+      });
+
+      const hybridRes = await provider.searchPublic({ value: 'pgvector', mode: 'auto', limit: 10 });
+      expect(hybridRes.mode).toBe('hybrid');
+      expect(hybridRes.semanticEnabled).toBe(true);
+      expect(hybridRes.pgvectorAvailable).toBe(true);
+      expect(hybridRes.degraded).toBeUndefined();
+      expect(hybridRes.data[0]).toEqual(
+        expect.objectContaining({
+          id: 42,
+          type: 'article',
+          pathname: 'hybrid-search',
+          heading: 'RRF Fusion',
+          headingAnchor: 'RRF Fusion',
+          matchType: 'hybrid',
+          score: 0.032,
+        }),
+      );
+      expect((hybridRes.data[0] as any).content).toBeUndefined();
+      expect(
+        hybridRes.data[0].snippetSegments.some(
+          (segment) => segment.highlight && segment.text.toLowerCase() === 'pgvector',
+        ),
+      ).toBe(true);
+
+      searchEmbeddingService.embedQuery.mockResolvedValueOnce({
+        vector: null,
+        cached: false,
+        degraded: true,
+      });
+      const degradedRes = await provider.searchAdmin({ value: 'pgvector', mode: 'hybrid', limit: 5 });
+      expect(degradedRes.mode).toBe('keyword');
+      expect(degradedRes.degraded).toBe(true);
+
+      const kwOnlyRes = await provider.searchPublic({ value: 'pgvector', mode: 'keyword' });
+      expect(kwOnlyRes.mode).toBe('keyword');
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(2);
+    });
+  });
 });

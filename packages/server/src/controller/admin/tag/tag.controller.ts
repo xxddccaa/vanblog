@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Param, Put, Query, UseGuards, Post } from '@nestjs/common';
+import { Controller, Delete, Get, Optional, Param, Put, Query, UseGuards, Post } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
 import { config } from 'src/config';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
@@ -6,6 +6,7 @@ import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { TagProvider } from 'src/provider/tag/tag.provider';
 import { PublicDataCacheProvider } from 'src/provider/public-data-cache/public-data-cache.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 
 @ApiTags('tag')
 @ApiToken
@@ -16,6 +17,7 @@ export class TagController {
     private readonly tagProvider: TagProvider,
     private readonly isrProvider: ISRProvider,
     private readonly publicDataCacheProvider: PublicDataCacheProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private normalizePositiveInt(value: string | number | undefined, fallback: number, max: number) {
@@ -106,6 +108,11 @@ export class TagController {
     await this.tagProvider.syncTagsFromArticles();
     await this.publicDataCacheProvider.clearTagData();
     await this.isrProvider.activeAll('同步标签数据触发全站刷新！');
+    if (this.searchIndexProvider) {
+      void this.searchIndexProvider
+        .syncPublicArticlesForMaskOrCategoryChange('tag sync')
+        .catch(() => undefined);
+    }
     return {
       statusCode: 200,
       message: '标签数据同步成功！',
@@ -145,6 +152,11 @@ export class TagController {
       const data = await this.tagProvider.updateTagByName(name, newName);
       await this.publicDataCacheProvider.clearTagData();
       await this.isrProvider.activeAll('重命名标签触发全站刷新！');
+      if (this.searchIndexProvider) {
+        void this.searchIndexProvider
+          .syncPublicArticlesForMaskOrCategoryChange('tag rename')
+          .catch(() => undefined);
+      }
       return {
         statusCode: 200,
         data,
@@ -171,6 +183,11 @@ export class TagController {
       const data = await this.tagProvider.deleteOne(name);
       await this.publicDataCacheProvider.clearTagData();
       await this.isrProvider.activeAll('删除标签触发全站刷新！');
+      if (this.searchIndexProvider) {
+        void this.searchIndexProvider
+          .syncPublicArticlesForMaskOrCategoryChange('tag delete')
+          .catch(() => undefined);
+      }
       return {
         statusCode: 200,
         data,

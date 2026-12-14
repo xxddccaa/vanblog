@@ -44,6 +44,8 @@ describe('DraftController', () => {
     };
     const searchIndexProvider = {
       generateSearchIndex: jest.fn(),
+      syncSource: jest.fn().mockResolvedValue(undefined),
+      deleteSource: jest.fn().mockResolvedValue(undefined),
       ...overrides.searchIndexProvider,
     };
 
@@ -100,10 +102,7 @@ describe('DraftController', () => {
       'afterUpdateDraft',
       expect.objectContaining({ id: 80 }),
     );
-    expect(searchIndexProvider.generateSearchIndex).toHaveBeenCalledWith(
-      '更新草稿触发搜索索引同步',
-      500,
-    );
+    expect(searchIndexProvider.syncSource).toHaveBeenCalledWith('draft', 80, 'draft update');
   });
 
   it('publishes drafts without rebuilding tags again and only refreshes tag pages', async () => {

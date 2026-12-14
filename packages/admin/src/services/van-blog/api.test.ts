@@ -99,3 +99,109 @@ describe('admin comment services', () => {
     });
   });
 });
+
+describe('getLog', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    request.mockResolvedValue({ statusCode: 200, data: { data: [], total: 0 } });
+  });
+
+  it('keeps backward compatibility without optional filters', async () => {
+    const { getLog } = await import('./api');
+    await getLog('login', 2, 20);
+
+    const [url, options] = request.mock.calls[0];
+    const parsed = new URL(url, 'https://admin.example.com');
+    expect(parsed.pathname).toBe('/api/admin/log');
+    expect(parsed.searchParams.get('event')).toBe('login');
+    expect(parsed.searchParams.get('pageSize')).toBe('20');
+    expect(parsed.searchParams.get('page')).toBe('2');
+    expect(parsed.searchParams.has('tokenName')).toBe(false);
+    expect(parsed.searchParams.has('method')).toBe(false);
+    expect(options).toEqual({ method: 'GET' });
+  });
+
+  it('includes trimmed tokenName and method filters when provided', async () => {
+    const { getLog } = await import('./api');
+    await getLog('apiToken', 1, 20, { tokenName: ' mcp-bot ', method: 'POST' });
+
+    const [url] = request.mock.calls[0];
+    const parsed = new URL(url, 'https://admin.example.com');
+    expect(parsed.searchParams.get('event')).toBe('apiToken');
+    expect(parsed.searchParams.get('tokenName')).toBe('mcp-bot');
+    expect(parsed.searchParams.get('method')).toBe('POST');
+  });
+
+  it('omits blank filter values', async () => {
+    const { getLog } = await import('./api');
+    await getLog('apiToken', 1, 10, { tokenName: '   ', method: '' });
+
+    const [url] = request.mock.calls[0];
+    const parsed = new URL(url, 'https://admin.example.com');
+    expect(parsed.searchParams.has('tokenName')).toBe(false);
+    expect(parsed.searchParams.has('method')).toBe(false);
+  });
+});
+
+describe('admin search services', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    request.mockResolvedValue({ statusCode: 200, data: {} });
+  });
+
+  it('calls every search setting, test, status, reindex, and query endpoint with expected methods and payloads', async () => {
+    const api = await import('./api');
+
+    await api.getSearchSetting();
+    await api.updateSearchSetting({
+      semanticEnabled: true,
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      apiKey: 'sk-test-123',
+      model: 'BAAI/bge-m3',
+      dimensions: 1024,
+    });
+    await api.testSearchEmbedding({
+      baseUrl: 'https://api.siliconflow.cn/v1',
+      model: 'BAAI/bge-m3',
+      dimensions: 1024,
+    });
+    await api.getSearchStatus();
+    await api.getSearchReindexStatus();
+    await api.triggerSearchReindex({ backfillEmbeddings: true });
+    await api.triggerSearchReindex({ onlyMissingEmbeddings: true });
+    await api.searchAllContent({ value: 'vector', limit: 20 });
+
+    expect(request.mock.calls).toEqual([
+      ['/api/admin/setting/search', { method: 'GET' }],
+      [
+        '/api/admin/setting/search',
+        {
+          method: 'PUT',
+          data: {
+            semanticEnabled: true,
+            baseUrl: 'https://api.siliconflow.cn/v1',
+            apiKey: 'sk-test-123',
+            model: 'BAAI/bge-m3',
+            dimensions: 1024,
+          },
+        },
+      ],
+      [
+        '/api/admin/search/test',
+        {
+          method: 'POST',
+          data: {
+            baseUrl: 'https://api.siliconflow.cn/v1',
+            model: 'BAAI/bge-m3',
+            dimensions: 1024,
+          },
+        },
+      ],
+      ['/api/admin/search/status', { method: 'GET' }],
+      ['/api/admin/search/reindex', { method: 'GET' }],
+      ['/api/admin/search/reindex', { method: 'POST', data: { backfillEmbeddings: true } }],
+      ['/api/admin/search/reindex', { method: 'POST', data: { onlyMissingEmbeddings: true } }],
+      ['/api/admin/search/all', { method: 'GET', params: { value: 'vector', limit: 20 } }],
+    ]);
+  });
+});

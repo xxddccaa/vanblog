@@ -1,15 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CreateDocumentDto, UpdateDocumentDto, MoveDocumentDto } from 'src/types/document.dto';
 import { SortOrder } from 'src/types/sort';
@@ -26,7 +15,7 @@ import { SearchIndexProvider } from 'src/provider/search-index/search-index.prov
 export class DocumentController {
   constructor(
     private readonly documentProvider: DocumentProvider,
-    private readonly searchIndexProvider: SearchIndexProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private normalizePositiveInt(value: string | number | undefined, fallback: number, max: number) {
@@ -159,7 +148,11 @@ export class DocumentController {
       };
     }
     const data = await this.documentProvider.updateById(documentId, updateDto);
-    this.searchIndexProvider.generateSearchIndex('更新私密文档触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
+      void this.searchIndexProvider
+        .syncSource('document', documentId, 'document update')
+        .catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -173,7 +166,11 @@ export class DocumentController {
       createDto.author = author;
     }
     const data = await this.documentProvider.create(createDto);
-    this.searchIndexProvider.generateSearchIndex('创建私密文档触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function' && data?.id !== undefined) {
+      void this.searchIndexProvider
+        .syncSource('document', data.id, 'document create')
+        .catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -213,8 +210,23 @@ export class DocumentController {
         message: '文档 ID 无效',
       };
     }
+    let deletedIds: number[] = [documentId];
+    if (typeof (this.documentProvider as any)?.getDocumentSubtree === 'function') {
+      try {
+        const subtree = await (this.documentProvider as any).getDocumentSubtree(documentId);
+        if (Array.isArray(subtree) && subtree.length > 0) {
+          deletedIds = subtree.map((item: any) => item?.id).filter((val: any) => val !== undefined && val !== null);
+        }
+      } catch {
+        // Fallback to target document id when subtree query fails.
+      }
+    }
     const data = await this.documentProvider.deleteById(documentId);
-    this.searchIndexProvider.generateSearchIndex('删除私密文档触发搜索索引同步', 500);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.deleteSource === 'function') {
+      for (const idToDelete of deletedIds) {
+        void this.searchIndexProvider.deleteSource('document', idToDelete).catch(() => undefined);
+      }
+    }
     return {
       statusCode: 200,
       data,
@@ -239,7 +251,16 @@ export class DocumentController {
     }
 
     const data = await this.documentProvider.convertToDraft(documentId, body.category);
-    this.searchIndexProvider.generateSearchIndex('文档转草稿触发搜索索引同步', 500);
+    if (this.searchIndexProvider) {
+      if (typeof this.searchIndexProvider.deleteSource === 'function') {
+        void this.searchIndexProvider.deleteSource('document', documentId).catch(() => undefined);
+      }
+      if (typeof this.searchIndexProvider.syncSource === 'function' && data?.id !== undefined) {
+        void this.searchIndexProvider
+          .syncSource('draft', data.id, 'document convert to draft')
+          .catch(() => undefined);
+      }
+    }
     return {
       statusCode: 200,
       data,

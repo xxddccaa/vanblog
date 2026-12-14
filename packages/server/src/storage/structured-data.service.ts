@@ -4,6 +4,11 @@ import { SearchArticleOption } from 'src/types/article.dto';
 import { NUMERIC_ID_SEQUENCES, ensureStructuredDataSchema } from './structured-data.schema';
 import { StructuredDataCommentsRepository } from './structured-data.comments';
 import {
+  StructuredDataSearchChunksRepository,
+  type SearchHybridQueryOptions,
+} from './structured-data.search-chunks';
+import type { SearchChunkInput, SearchSourceType, SearchVisibility } from 'src/types/search.dto';
+import {
   asDate,
   normalizeNumericId,
   normalizeArticleCategories,
@@ -58,11 +63,13 @@ export class StructuredDataService implements OnModuleInit {
   private tagAggregateQueue: Promise<void> = Promise.resolve();
 
   private readonly commentsRepo: StructuredDataCommentsRepository;
+  private readonly searchChunksRepo: StructuredDataSearchChunksRepository;
 
   constructor(private readonly store: PostgresStoreService) {
     this.commentsRepo = new StructuredDataCommentsRepository(this.store, (records, label, getKey) =>
       this.dedupeRecords(records, label, getKey),
     );
+    this.searchChunksRepo = new StructuredDataSearchChunksRepository(this.store);
   }
 
   private async runExclusive<T>(
@@ -574,8 +581,8 @@ export class StructuredDataService implements OnModuleInit {
       await this.store.query(
         `
           INSERT INTO vanblog_tokens (
-            token, user_id, name, expires_in, created_at, disabled, scopes, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+            token, user_id, name, expires_in, created_at, disabled, scopes, last_used_at, source_record_id
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
           ON CONFLICT (token) DO UPDATE SET
             user_id = EXCLUDED.user_id,
             name = EXCLUDED.name,
@@ -583,6 +590,7 @@ export class StructuredDataService implements OnModuleInit {
             created_at = EXCLUDED.created_at,
             disabled = EXCLUDED.disabled,
             scopes = EXCLUDED.scopes,
+            last_used_at = EXCLUDED.last_used_at,
             source_record_id = EXCLUDED.source_record_id
         `,
         [
@@ -593,6 +601,7 @@ export class StructuredDataService implements OnModuleInit {
           asDate(token.createdAt),
           Boolean(token.disabled),
           Array.isArray(token.scopes) ? JSON.stringify(token.scopes) : null,
+          token.lastUsedAt ? asDate(token.lastUsedAt) : null,
           token._id || null,
         ],
       );
@@ -1071,6 +1080,7 @@ export class StructuredDataService implements OnModuleInit {
       'TRUNCATE TABLE vanblog_mindmaps CASCADE',
       'TRUNCATE TABLE vanblog_comments CASCADE',
       'TRUNCATE TABLE vanblog_comment_likes CASCADE',
+      'TRUNCATE TABLE vanblog_search_chunks CASCADE',
       'TRUNCATE TABLE vanblog_settings CASCADE',
     ];
 
@@ -1958,8 +1968,8 @@ export class StructuredDataService implements OnModuleInit {
     await this.store.query(
       `
         INSERT INTO vanblog_tokens (
-          token, user_id, name, expires_in, created_at, disabled, scopes, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+          token, user_id, name, expires_in, created_at, disabled, scopes, last_used_at, source_record_id
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
         ON CONFLICT (token) DO UPDATE SET
           user_id = EXCLUDED.user_id,
           name = EXCLUDED.name,
@@ -1967,6 +1977,7 @@ export class StructuredDataService implements OnModuleInit {
           created_at = EXCLUDED.created_at,
           disabled = EXCLUDED.disabled,
           scopes = EXCLUDED.scopes,
+          last_used_at = EXCLUDED.last_used_at,
           source_record_id = EXCLUDED.source_record_id
       `,
       [
@@ -1977,6 +1988,7 @@ export class StructuredDataService implements OnModuleInit {
         asDate(tokenItem.createdAt),
         Boolean(tokenItem.disabled),
         Array.isArray(tokenItem.scopes) ? JSON.stringify(tokenItem.scopes) : null,
+        tokenItem.lastUsedAt ? asDate(tokenItem.lastUsedAt) : null,
         tokenItem._id || null,
       ],
     );
@@ -2040,6 +2052,16 @@ export class StructuredDataService implements OnModuleInit {
     await this.store.query(`UPDATE vanblog_tokens SET disabled = $2 WHERE token = $1`, [
       token,
       disabled,
+    ]);
+  }
+
+  async updateTokenLastUsedAt(storedToken: string, lastUsedAt: Date) {
+    if (!storedToken) {
+      return;
+    }
+    await this.store.query(`UPDATE vanblog_tokens SET last_used_at = $2 WHERE token = $1`, [
+      storedToken,
+      asDate(lastUsedAt),
     ]);
   }
 
@@ -2243,23 +2265,99 @@ export class StructuredDataService implements OnModuleInit {
     return mapArticleRow(result.rows[0]);
   }
 
-  async incrementArticleViewer(id: number, isNewVisitor: boolean) {
+  async incrementArticleViewer(id: number, isNewVisitor: boolean, viewerDelta = 1, visitedDelta?: number) {
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
+    const safeVisitedDelta =
+      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
     const result = await this.store.query(
       `
         UPDATE vanblog_articles
         SET
-          viewer = COALESCE(viewer, 0) + 1,
-          visited = COALESCE(visited, 0) + $2,
+          viewer = COALESCE(viewer, 0) + $2,
+          visited = COALESCE(visited, 0) + $3,
           last_visited_time = NOW()
         WHERE id = $1 AND deleted = FALSE
         RETURNING id
       `,
-      [id, isNewVisitor ? 1 : 0],
+      [id, safeViewerDelta, safeVisitedDelta],
     );
     return (result.rowCount || 0) > 0;
   }
 
-  async incrementArticleViewerByPathname(pathname: string, isNewVisitor: boolean) {
+  private safeDecodePathnameSegment(pathname: string): string {
+    const raw = String(pathname || '');
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+  async incrementArticleViewerByPathname(
+    pathname: string,
+    isNewVisitor: boolean,
+    viewerDelta = 1,
+    visitedDelta?: number,
+    lastVisitedTime?: Date | string,
+    alreadyDecoded = false,
+  ) {
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
+    const safeVisitedDelta =
+      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
+    const timestamp = lastVisitedTime ? asDate(lastVisitedTime) : null;
+    const resolvedPathname = alreadyDecoded
+      ? String(pathname || '')
+      : this.safeDecodePathnameSegment(pathname);
+    if (viewerDelta === 1 && visitedDelta === undefined && !timestamp && !alreadyDecoded) {
+      const result = await this.store.query(
+        `
+          WITH input AS (
+            SELECT CASE
+              WHEN $1 ~ '^[0-9]+$'
+                THEN COALESCE(NULLIF(ltrim($1, '0'), ''), '0')
+              ELSE NULL
+            END AS numeric_pathname
+          ),
+          target AS (
+            SELECT id
+            FROM vanblog_articles
+            WHERE pathname = $1 AND deleted = FALSE
+            LIMIT 1
+          ),
+          resolved AS (
+            SELECT id FROM target
+            UNION ALL
+            SELECT a.id
+            FROM vanblog_articles a
+            CROSS JOIN input
+            WHERE a.deleted = FALSE
+              AND a.id = CASE
+                WHEN input.numeric_pathname IS NOT NULL
+                  AND length(input.numeric_pathname) <= 19
+                  AND (
+                    length(input.numeric_pathname) < 19
+                    OR input.numeric_pathname <= '9223372036854775807'
+                  )
+                  THEN input.numeric_pathname::bigint
+                ELSE NULL
+              END
+              AND NOT EXISTS (SELECT 1 FROM target)
+            LIMIT 1
+          )
+          UPDATE vanblog_articles a
+          SET
+            viewer = COALESCE(a.viewer, 0) + 1,
+            visited = COALESCE(a.visited, 0) + $2,
+            last_visited_time = NOW()
+          WHERE a.id = (SELECT id FROM resolved LIMIT 1)
+            AND a.deleted = FALSE
+          RETURNING a.id
+        `,
+        [resolvedPathname, safeVisitedDelta],
+      );
+      return (result.rowCount || 0) > 0;
+    }
+
     const result = await this.store.query(
       `
         WITH input AS (
@@ -2297,14 +2395,19 @@ export class StructuredDataService implements OnModuleInit {
         )
         UPDATE vanblog_articles a
         SET
-          viewer = COALESCE(a.viewer, 0) + 1,
-          visited = COALESCE(a.visited, 0) + $2,
-          last_visited_time = NOW()
+          viewer = COALESCE(a.viewer, 0) + $2,
+          visited = COALESCE(a.visited, 0) + $3,
+          last_visited_time = COALESCE($4::timestamptz, NOW())
         WHERE a.id = (SELECT id FROM resolved LIMIT 1)
           AND a.deleted = FALSE
         RETURNING a.id
       `,
-      [decodeURIComponent(String(pathname || '')), isNewVisitor ? 1 : 0],
+      [
+        resolvedPathname,
+        safeViewerDelta,
+        safeVisitedDelta,
+        timestamp,
+      ],
     );
     return (result.rowCount || 0) > 0;
   }
@@ -4106,18 +4209,21 @@ export class StructuredDataService implements OnModuleInit {
     return mapMetaRow(result.rows[0]);
   }
 
-  async incrementMetaViewer(isNewVisitor: boolean) {
+  async incrementMetaViewer(isNewVisitor: boolean, viewerDelta = 1, visitedDelta?: number) {
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
+    const safeVisitedDelta =
+      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
     const result = await this.store.query(
       `
         UPDATE vanblog_meta
         SET
-          viewer = COALESCE(viewer, 0) + 1,
-          visited = COALESCE(visited, 0) + $1,
+          viewer = COALESCE(viewer, 0) + $1,
+          visited = COALESCE(visited, 0) + $2,
           updated_at = NOW()
         WHERE singleton_key = 'default'
         RETURNING *
       `,
-      [isNewVisitor ? 1 : 0],
+      [safeViewerDelta, safeVisitedDelta],
     );
     return mapMetaRow(result.rows[0]);
   }
@@ -4436,6 +4542,10 @@ export class StructuredDataService implements OnModuleInit {
     return await this.commentsRepo.deleteCommentLike(commentId, actorHash);
   }
 
+  async incrementCommentLikes(deltas: Array<{ commentId: number; delta: number }>) {
+    return await this.commentsRepo.incrementCommentLikes(deltas);
+  }
+
   async deleteCommentLikesByCommentIds(ids: number[]) {
     return await this.commentsRepo.deleteCommentLikesByCommentIds(ids);
   }
@@ -4638,5 +4748,78 @@ export class StructuredDataService implements OnModuleInit {
       `,
       [oldIds, newIds],
     );
+  }
+
+  async isPgvectorAvailable() {
+    return await this.searchChunksRepo.isPgvectorAvailable();
+  }
+
+  async syncSearchVectorDimensions(dimensions: number) {
+    return await this.searchChunksRepo.syncVectorDimensions(dimensions);
+  }
+
+  async invalidateSearchChunkEmbeddings() {
+    return await this.searchChunksRepo.invalidateAllEmbeddings();
+  }
+
+  async replaceSearchChunks(
+    visibility: SearchVisibility,
+    sourceType: SearchSourceType,
+    sourceId: string,
+    chunks: SearchChunkInput[],
+    embeddingProfile?: string | null,
+  ) {
+    return await this.searchChunksRepo.replaceSourceChunks(
+      visibility,
+      sourceType,
+      sourceId,
+      chunks,
+      embeddingProfile,
+    );
+  }
+
+  async deleteSearchChunks(
+    sourceType: SearchSourceType,
+    sourceId: string,
+    visibility?: SearchVisibility,
+  ) {
+    return await this.searchChunksRepo.deleteSourceChunks(sourceType, sourceId, visibility);
+  }
+
+  async deleteStaleSearchChunkSources(
+    visibility: SearchVisibility,
+    sourceType: SearchSourceType,
+    activeSourceIds: string[],
+  ) {
+    return await this.searchChunksRepo.deleteStaleSourcesForVisibility(
+      visibility,
+      sourceType,
+      activeSourceIds,
+    );
+  }
+
+  async listPendingSearchEmbeddingChunks(limit = 32) {
+    return await this.searchChunksRepo.listPendingEmbeddingChunks(limit);
+  }
+
+  async findReusableSearchEmbeddingByHash(contentHash: string, embeddingProfile?: string | null) {
+    return await this.searchChunksRepo.findReusableEmbeddingByContentHash(
+      contentHash,
+      embeddingProfile,
+    );
+  }
+
+  async updateSearchChunkEmbeddings(
+    updates: Array<{ id: number; contentHash: string; vector: number[] | string; profile?: string }>,
+  ) {
+    return await this.searchChunksRepo.updateChunkEmbeddings(updates);
+  }
+
+  async getSearchChunkStats() {
+    return await this.searchChunksRepo.getChunkStats();
+  }
+
+  async searchHybridChunks(options: SearchHybridQueryOptions) {
+    return await this.searchChunksRepo.searchHybridChunks(options);
   }
 }

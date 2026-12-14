@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LogProvider } from './log.provider';
+import { EventType } from './types';
 
 describe('LogProvider system log tail', () => {
   let tempDir: string;
@@ -166,5 +167,76 @@ describe('LogProvider system log tail', () => {
       nextCursor: null,
       reset: true,
     });
+  });
+});
+
+describe('LogProvider API token audit logging', () => {
+  let tempDir: string;
+  let eventLogPath: string;
+  let provider: LogProvider;
+
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vanblog-api-audit-'));
+    eventLogPath = path.join(tempDir, 'vanblog-event.log');
+    provider = Object.create(LogProvider.prototype);
+    (provider as any).logPath = eventLogPath;
+    (provider as any).systemLogPath = path.join(tempDir, 'vanblog-stdio.log');
+    (provider as any).logger = {
+      info: jest.fn((payload: Record<string, any>) => {
+        fs.appendFileSync(eventLogPath, `${JSON.stringify({ ...payload, time: Date.now() })}\n`);
+      }),
+    };
+  });
+
+  afterEach(() => {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it('logs and searches apiToken audit entries with tokenName and method filters', async () => {
+    provider.logApiTokenAction({
+      tokenName: 'mcp-writer',
+      method: 'put',
+      path: '/api/admin/article/42',
+      routeKey: 'put-/api/admin/article/:id',
+      target: '42',
+      statusCode: 200,
+      success: true,
+      ip: '127.0.0.1',
+      scopes: ['content:write'],
+    });
+    provider.logApiTokenAction({
+      tokenName: 'comment-bot',
+      method: 'PATCH',
+      path: '/api/admin/comment/9',
+      routeKey: 'patch-/api/admin/comment/:id',
+      target: '9',
+      statusCode: 200,
+      success: true,
+    });
+
+    const all = await provider.searchLog(1, 20, EventType.API_TOKEN);
+    expect(all.total).toBe(2);
+    expect(all.data[0]).toMatchObject({
+      event: EventType.API_TOKEN,
+      tokenName: 'comment-bot',
+      method: 'PATCH',
+      target: '9',
+    });
+
+    const byToken = await provider.searchLog(1, 20, EventType.API_TOKEN, {
+      tokenName: 'mcp',
+    });
+    expect(byToken.total).toBe(1);
+    expect(byToken.data[0]).toMatchObject({
+      tokenName: 'mcp-writer',
+      method: 'PUT',
+      target: '42',
+    });
+
+    const byMethod = await provider.searchLog(1, 20, EventType.API_TOKEN, {
+      method: 'patch',
+    });
+    expect(byMethod.total).toBe(1);
+    expect(byMethod.data[0].tokenName).toBe('comment-bot');
   });
 });

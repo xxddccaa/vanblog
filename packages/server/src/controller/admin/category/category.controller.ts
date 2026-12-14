@@ -1,9 +1,10 @@
-import { Body, Controller, Delete, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CreateCategoryDto, UpdateCategoryDto, UpdateCategorySortDto } from 'src/types/category.dto';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { CategoryProvider } from 'src/provider/category/category.provider';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { config } from 'src/config';
 import { ApiToken } from 'src/provider/swagger/token';
 import { Request } from 'express';
@@ -16,6 +17,7 @@ export class CategoryController {
   constructor(
     private readonly categoryProvider: CategoryProvider,
     private readonly isrProvider: ISRProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private isSuperAdminSession(req?: Request): boolean {
@@ -84,6 +86,11 @@ export class CategoryController {
     }
     const data = await this.categoryProvider.deleteOne(name);
     this.isrProvider.activeAll('删除分类触发增量渲染！');
+    if (this.searchIndexProvider) {
+      void this.searchIndexProvider
+        .syncPublicArticlesForMaskOrCategoryChange('category delete')
+        .catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,
@@ -100,6 +107,11 @@ export class CategoryController {
     }
     const data = await this.categoryProvider.updateCategoryByName(name, updateDto);
     this.isrProvider.activeAll('更新分类触发增量渲染！');
+    if (this.searchIndexProvider) {
+      void this.searchIndexProvider
+        .syncPublicArticlesForMaskOrCategoryChange('category update')
+        .catch(() => undefined);
+    }
     return {
       statusCode: 200,
       data,

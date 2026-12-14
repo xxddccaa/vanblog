@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { StatsBufferProvider } from 'src/provider/stats-buffer/stats-buffer.provider';
 import { Response } from 'express';
 import * as fs from 'fs';
 import dayjs from 'dayjs';
@@ -30,6 +31,7 @@ import { MongoBackupProvider } from 'src/provider/mongo-backup/mongo-backup.prov
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { BackupImportJobProvider } from 'src/provider/backup-import-job/backup-import-job.provider';
 import { CommentProvider } from 'src/provider/comment/comment.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { parseBackupBuffer, writeEncryptedBackupFile } from 'src/utils/backupCrypto';
 import {
   PreparedImportPayload,
@@ -78,6 +80,8 @@ export class BackupProvider {
     private readonly structuredDataService: StructuredDataService,
     private readonly backupImportJobProvider: BackupImportJobProvider,
     private readonly commentProvider: CommentProvider,
+    @Optional() private readonly statsBufferProvider?: StatsBufferProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private async refreshStructuredData(reason: string, collections?: StructuredImportCollection[]) {
@@ -169,6 +173,9 @@ export class BackupProvider {
     let temporaryDirectory: string | undefined;
     try {
       this.logger.log('开始导出完整站点 JSON...');
+      if (this.statsBufferProvider) {
+        await this.statsBufferProvider.flushAll('backup-export');
+      }
 
       const [
         articles,
@@ -783,6 +790,12 @@ export class BackupProvider {
         await skipStage('syncTags', `标签同步失败：${error.message}`);
       }
 
+      if (this.searchIndexProvider) {
+        void this.searchIndexProvider.rebuildAll({ backfillEmbeddings: true }).catch((error: any) => {
+          this.logger.warn(`Search index rebuild after backup import failed: ${error?.message || error}`);
+        });
+      }
+
       const skippedNotes = prepared.includeAnalytics
         ? []
         : ['访问统计（viewer/visit）已默认跳过，不会导入这类按日期和路径累计的历史数据。'];
@@ -820,6 +833,9 @@ export class BackupProvider {
 
     try {
       this.logger.warn('开始清空所有数据...');
+      if (this.statsBufferProvider) {
+        await this.statsBufferProvider.clearAllBuffers();
+      }
 
       const clearResults = {
         articles: 0,
@@ -1070,6 +1086,13 @@ export class BackupProvider {
 
       this.logger.warn('所有数据清空完成！', clearResults);
       await this.refreshStructuredData('clear-all');
+      if (this.searchIndexProvider) {
+        void this.searchIndexProvider
+          .rebuildAll({ backfillEmbeddings: false, forceRestart: true })
+          .catch((error: any) => {
+            this.logger.warn(`Search index reset after clearAllData failed: ${error?.message || error}`);
+          });
+      }
 
       return {
         statusCode: 200,
@@ -1469,6 +1492,9 @@ export class BackupProvider {
   }
 
   private async prepareForFullRestore(currentAdmin?: any) {
+    if (this.statsBufferProvider) {
+      await this.statsBufferProvider.clearAllBuffers();
+    }
     const keepAdminId = currentAdmin?.id;
     const [customPages, staticItems] = await Promise.all([
       this.customPageProvider.getAll(true),

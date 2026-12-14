@@ -247,6 +247,9 @@ async function bootstrap() {
       forceActice: true,
     });
     searchIndexProvider.generateSearchIndex('首次启动生成搜索索引！', 1000);
+    void searchIndexProvider.syncAllSourcesIfEmpty('startup').catch((error: any) => {
+      console.warn(`[SearchIndex] Initial search chunk sync failed: ${error?.message || error}`);
+    });
   }
   setTimeout(() => {
     console.log('应用已启动，端口: 3000');

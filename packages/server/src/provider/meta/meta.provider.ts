@@ -115,29 +115,44 @@ export class MetaProvider {
 
   async getViewer() {
     const old = await this.getAll();
-    const ov = old.viewer || 0;
-    const oldVisited = old.visited || 0;
-    const newViewer = ov;
-    const newVisited = oldVisited;
-    return { visited: newVisited, viewer: newViewer };
+    return {
+      visited: Number(old?.visited || 0),
+      viewer: Number(old?.viewer || 0),
+    };
   }
+
+  async incrementMetaViewerBatch(viewerDelta: number, visitedDelta: number) {
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta || 0));
+    const safeVisitedDelta = Math.max(0, Math.trunc(visitedDelta || 0));
+    if (safeViewerDelta === 0 && safeVisitedDelta === 0) {
+      return await this.getViewer();
+    }
+    await this.ensureMetaDocument();
+    let updatedMeta: any;
+    if (this.structuredDataService.isInitialized()) {
+      updatedMeta = await this.structuredDataService.incrementMetaViewer(
+        safeVisitedDelta > 0,
+        safeViewerDelta,
+        safeVisitedDelta,
+      );
+    } else {
+      await this.metaModel.updateOne(
+        {},
+        { $inc: { viewer: safeViewerDelta, visited: safeVisitedDelta } },
+      );
+      updatedMeta = await this.getAll();
+    }
+    return {
+      visited: Number(updatedMeta?.visited || 0),
+      viewer: Number(updatedMeta?.viewer || 0),
+    };
+  }
+
   async addViewer(isNew: boolean, pathname: string, isNewByPath: boolean) {
     await this.ensureMetaDocument();
     const isNewVisitor = isTrue(isNew);
     const isNewVisitorByArticle = isTrue(isNewByPath);
-    let updatedMeta: any;
-    if (this.structuredDataService.isInitialized()) {
-      updatedMeta =
-        await this.structuredDataService.incrementMetaViewer(isNewVisitor);
-    } else {
-      await this.metaModel.updateOne(
-        {},
-        { $inc: { viewer: 1, visited: isNewVisitor ? 1 : 0 } },
-      );
-      updatedMeta = await this.getAll();
-    }
-    const newViewer = updatedMeta?.viewer || 0;
-    const newVisited = updatedMeta?.visited || 0;
+    const totals = await this.incrementMetaViewerBatch(1, isNewVisitor ? 1 : 0);
     // 更新文章的
     const r = /\/post\//;
     const isArticlePath = r.test(pathname);
@@ -150,15 +165,15 @@ export class MetaProvider {
     // 还需要增加每天的
     this.viewProvider.createOrUpdate({
       date: dayjs().format('YYYY-MM-DD'),
-      viewer: newViewer,
-      visited: newVisited,
+      viewer: totals.viewer,
+      visited: totals.visited,
     });
     //增加每个路径的。
     this.visitProvider.add({
       pathname: pathname,
       isNew: isNewVisitorByArticle,
     });
-    return { visited: newVisited, viewer: newViewer };
+    return totals;
   }
 
   async getAll() {

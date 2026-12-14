@@ -715,4 +715,69 @@ describe('StructuredDataService', () => {
       [[50001, 50002]],
     );
   });
+
+  it('creates vanblog_search_chunks and safely probes pgvector during ensureSchema', async () => {
+    const store = {
+      query: jest.fn(async (sql: string) => {
+        if (String(sql).includes('CREATE EXTENSION IF NOT EXISTS vector')) {
+          throw new Error('extension "vector" is not available');
+        }
+        return { rows: [] };
+      }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await expect(service.ensureSchema()).resolves.toBeUndefined();
+    const queries = store.query.mock.calls.map(([sql]) => String(sql)).join('\n');
+    expect(queries).toContain('CREATE TABLE IF NOT EXISTS vanblog_search_chunks');
+    expect(queries).toContain('uq_vanblog_search_chunks_source');
+    expect(queries).toContain('idx_vanblog_search_chunks_vector ON vanblog_search_chunks USING GIN (search_vector)');
+    expect(queries).toContain('idx_vanblog_search_chunks_title_trgm ON vanblog_search_chunks USING GIN (title gin_trgm_ops)');
+  });
+
+  it('persists and updates vanblog_tokens last_used_at in schema, upsert, and touch queries', async () => {
+    const store = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    const service = new StructuredDataService(store as any);
+
+    await service.ensureSchema();
+    const schemaSql = store.query.mock.calls.map(([sql]) => String(sql)).join('\n');
+    expect(schemaSql).toContain('last_used_at TIMESTAMPTZ');
+    expect(schemaSql).toContain(
+      'ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ',
+    );
+
+    store.query.mockClear();
+    const lastUsedAt = new Date('2026-12-14T04:00:00.000Z');
+    await service.upsertToken({
+      token: 'sha256:abc',
+      userId: 666666,
+      name: 'mcp-bot',
+      expiresIn: 3600,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      disabled: false,
+      scopes: ['content:read'],
+      lastUsedAt,
+    });
+    expect(store.query).toHaveBeenCalledWith(
+      expect.stringContaining('last_used_at = EXCLUDED.last_used_at'),
+      [
+        'sha256:abc',
+        666666,
+        'mcp-bot',
+        3600,
+        '2026-12-01T00:00:00.000Z',
+        false,
+        JSON.stringify(['content:read']),
+        '2026-12-14T04:00:00.000Z',
+        null,
+      ],
+    );
+
+    store.query.mockClear();
+    await service.updateTokenLastUsedAt('sha256:abc', lastUsedAt);
+    expect(store.query).toHaveBeenCalledWith(
+      'UPDATE vanblog_tokens SET last_used_at = $2 WHERE token = $1',
+      ['sha256:abc', '2026-12-14T04:00:00.000Z'],
+    );
+  });
 });

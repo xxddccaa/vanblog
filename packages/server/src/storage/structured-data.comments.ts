@@ -225,6 +225,25 @@ export class StructuredDataCommentsRepository {
     );
   }
 
+  async incrementCommentLikes(deltas: Array<{ commentId: number; delta: number }>) {
+    const entries = (deltas || [])
+      .map((item) => ({
+        commentId: this.normalizeOptionalCommentId(item?.commentId),
+        delta: Math.trunc(Number(item?.delta) || 0),
+      }))
+      .filter(
+        (item): item is { commentId: number; delta: number } =>
+          item.commentId !== null && item.delta !== 0,
+      );
+    if (!entries.length) {
+      return;
+    }
+    await this.store.query(
+      `\n        UPDATE vanblog_comments AS c\n        SET likes = GREATEST(0, COALESCE(c.likes, 0) + d.delta)\n        FROM unnest($1::bigint[], $2::integer[]) AS d(comment_id, delta)\n        WHERE c.id = d.comment_id\n      `,
+      [entries.map((item) => item.commentId), entries.map((item) => item.delta)],
+    );
+  }
+
   async deleteCommentLike(commentId: number, actorHash: string) {
     await this.store.query(
       'DELETE FROM vanblog_comment_likes WHERE comment_id = $1 AND actor_hash = $2',

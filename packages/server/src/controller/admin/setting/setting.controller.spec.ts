@@ -56,3 +56,80 @@ describe('SettingController adminTheme', () => {
     expect(isrProvider.activeAll).toHaveBeenCalledWith('恢复默认后台主题色设置触发增量渲染！');
   });
 });
+
+describe('SettingController search', () => {
+  it('reads masked search setting and updates dimensions + backfill hooks on change', async () => {
+    const settingProvider = {
+      getAdminSearchSetting: jest.fn().mockResolvedValue({
+        semanticEnabled: false,
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: '',
+        apiKeySet: true,
+        model: 'BAAI/bge-m3',
+        dimensions: 1024,
+      }),
+      getSearchSetting: jest.fn().mockResolvedValue({
+        semanticEnabled: false,
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'secret',
+        model: 'BAAI/bge-m3',
+        dimensions: 1024,
+      }),
+      updateSearchSetting: jest.fn().mockResolvedValue({
+        semanticEnabled: true,
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: '',
+        apiKeySet: true,
+        model: 'BAAI/bge-m3',
+        dimensions: 1536,
+      }),
+    };
+    const searchIndexProvider = {
+      syncVectorDimensions: jest.fn().mockResolvedValue({
+        pgvectorAvailable: true,
+        dimensionsChanged: true,
+        dimensions: 1536,
+      }),
+      invalidateEmbeddingsForModelChange: jest.fn().mockResolvedValue(undefined),
+      scheduleEmbeddingBackfill: jest.fn(),
+    };
+    const controller = new SettingController(
+      settingProvider as any,
+      {} as any,
+      searchIndexProvider as any,
+    );
+
+    const getRes = await controller.getSearchSetting();
+    expect(getRes).toEqual({
+      statusCode: 200,
+      data: expect.objectContaining({ apiKey: '', apiKeySet: true }),
+    });
+
+    const putRes = await controller.updateSearchSetting({
+      semanticEnabled: true,
+      dimensions: 1536,
+    });
+    expect(putRes.statusCode).toBe(200);
+    expect(searchIndexProvider.syncVectorDimensions).toHaveBeenCalledWith(1536);
+    expect(searchIndexProvider.invalidateEmbeddingsForModelChange).not.toHaveBeenCalled();
+    expect(searchIndexProvider.scheduleEmbeddingBackfill).toHaveBeenCalledWith(
+      'search setting updated',
+    );
+
+    // Changing model or baseUrl while keeping the same dimensions invalidates stale vectors.
+    settingProvider.updateSearchSetting.mockResolvedValueOnce({
+      semanticEnabled: true,
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: '',
+      apiKeySet: true,
+      model: 'text-embedding-3-large',
+      dimensions: 1024,
+    });
+    await controller.updateSearchSetting({
+      semanticEnabled: true,
+      model: 'text-embedding-3-large',
+      dimensions: 1024,
+    });
+    expect(searchIndexProvider.invalidateEmbeddingsForModelChange).toHaveBeenCalledTimes(1);
+  });
+});

@@ -45,18 +45,28 @@ const allInOneDockerfile = read('docker/all-in-one.Dockerfile');
 const allInOneEntrypoint = read('docker/all-in-one/entrypoint.sh');
 const allInOneHealthcheck = read('docker/all-in-one/healthcheck.sh');
 const readmeDoc = read('README.md');
-const deployDoc = read('docs/DEPLOY.md');
-const releaseDoc = read('docs/RELEASE.md');
+const deployDoc = read('docs/ops/deploy.md');
+const releaseDoc = read('docs/ops/release.md');
 const agentsDoc = read('AGENTS.md');
 const claudeDoc = read('CLAUDE.md');
-const hostDebugDoc = read('docs/host-debug.md');
-const quickDebugDoc = read('docs/quick-debug.md');
-const testEnvDoc = read('docs/test-env.md');
 const releaseEnv = read('deploy/.env.release.example');
 const packageJson = JSON.parse(read('package.json'));
-const cloudflareDoc = read('docs/cloudflare-cache.md');
-const cloudflareRules = JSON.parse(read('docs/cloudflare-cache-rules.example.json'));
-const cloudflareWorker = read('docs/cloudflare-worker-cache-normalize.js');
+const cloudflareDoc = read('docs/ops/cloudflare/README.md');
+const cloudflareRules = JSON.parse(read('docs/ops/cloudflare/cache-rules.example.json'));
+const cloudflareWorker = read('docs/ops/cloudflare/worker-cache-normalize.js');
+
+const collectMarkdownFiles = (dir) => {
+  const results = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = nodePath.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectMarkdownFiles(fullPath));
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      results.push(fullPath);
+    }
+  }
+  return results.sort();
+};
 const publicCacheMiddleware = read(
   'packages/server/src/provider/public-cache/public-cache.middleware.ts',
 );
@@ -206,6 +216,15 @@ test('docker compose defines the split runtime services', () => {
   assert.match(compose, /docker\/server\.Dockerfile/);
   assert.match(compose, /docker\/website\.Dockerfile/);
   assert.match(compose, /docker\/admin\.Dockerfile/);
+  assert.match(compose, /docker\/postgres\.Dockerfile/);
+  assert.ok(exists('docker/postgres.Dockerfile'), 'docker/postgres.Dockerfile should exist');
+  const postgresDockerfile = read('docker/postgres.Dockerfile');
+  assert.match(postgresDockerfile, /^FROM postgres:16-alpine$/m);
+  assert.match(postgresDockerfile, /with_llvm=no/);
+  assert.match(postgresDockerfile, /pgvector/);
+  assert.match(composeImage, /\$\{VANBLOG_POSTGRES_IMAGE:-postgres:16-alpine\}/);
+  assert.match(composeLatest, /\$\{VANBLOG_POSTGRES_IMAGE:-postgres:16-alpine\}/);
+  assert.match(releaseEnv, /VANBLOG_POSTGRES_IMAGE=/);
   for (const file of [compose, composeImage]) {
     assert.match(file, /VANBLOG_SECRET_DIR:-\.\/secrets}:\s*\/run\/secrets\/vanblog/);
   }
@@ -237,6 +256,8 @@ test('all-in-one compose defines a single non-AI service', () => {
 });
 
 test('all-in-one runtime uses localhost fan-out and no AI terminal flags', () => {
+  assert.match(allInOneDockerfile, /FROM node:22\.22\.2-alpine AS pgvector-builder/);
+  assert.match(allInOneDockerfile, /COPY --from=pgvector-builder \/pgvector-out\/ \//);
   assert.match(allInOneDockerfile, /VANBLOG_IMAGE_NAME="vanblog-all-in-one"/);
   assert.match(allInOneDockerfile, /COPY docker\/all-in-one\/Caddyfile \/etc\/caddy\/Caddyfile/);
   assert.match(allInOneDockerfile, /COPY docker\/all-in-one\/entrypoint\.sh/);
@@ -709,20 +730,98 @@ test('manual compose fixture stays on the split runtime topology', () => {
 });
 
 test('current top-level docs no longer mention removed admin AI workspace', () => {
+  const docsFiles = collectMarkdownFiles('docs').map((filePath) => [filePath, read(filePath)]);
   for (const [label, content] of [
     ['README.md', readmeDoc],
-    ['docs/DEPLOY.md', deployDoc],
-    ['docs/RELEASE.md', releaseDoc],
     ['AGENTS.md', agentsDoc],
     ['CLAUDE.md', claudeDoc],
-    ['docs/cloudflare-cache.md', cloudflareDoc],
-    ['docs/host-debug.md', hostDebugDoc],
-    ['docs/quick-debug.md', quickDebugDoc],
-    ['docs/test-env.md', testEnvDoc],
     ['deploy/.env.release.example', releaseEnv],
+    ...docsFiles,
   ]) {
     assertNoAiContent(content, label);
   }
+});
+
+test('docs directory enforces layered structure, skill frontmatter, and offline architecture diagram', () => {
+  const rootEntries = fs.readdirSync('docs', { withFileTypes: true });
+  const rootFiles = rootEntries
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .sort();
+  const rootDirs = rootEntries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort();
+
+  assert.deepEqual(rootFiles, ['CHANGELOG.md', 'README.md']);
+  const allowedDirs = new Set(['ai', 'architecture', 'dev', 'knowledge', 'ops']);
+  for (const dir of rootDirs) {
+    assert.ok(allowedDirs.has(dir), `Unexpected subdirectory docs/${dir}`);
+  }
+
+  for (const legacyPath of [
+    'docs/DEPLOY.md',
+    'docs/RELEASE.md',
+    'docs/SECURITY.md',
+    'docs/AI-MCP.md',
+    'docs/host-debug.md',
+    'docs/quick-debug.md',
+    'docs/test-env.md',
+    'docs/cloudflare-cache.md',
+    'docs/cloudflare-cache-rules.example.json',
+    'docs/cloudflare-worker-cache-normalize.js',
+    'docs/skills/vanblog-publish-article.md',
+    'docs/theme-system-redesign-plan.md',
+    'docs/archive',
+  ]) {
+    assert.equal(exists(legacyPath), false, `${legacyPath} should be moved or removed`);
+  }
+
+  for (const knowledgeFile of [
+    'README.md',
+    'pipeline.md',
+    'collaborator.md',
+    'media-and-storage.md',
+    'documents-and-mindmap.md',
+    'custom-pages.md',
+    'public-mask-and-privacy.md',
+    'backup-and-migration.md',
+    'comments-and-ai-tagging.md',
+    'style-and-customization.md',
+  ]) {
+    assert.equal(
+      exists(`docs/knowledge/${knowledgeFile}`),
+      true,
+      `docs/knowledge/${knowledgeFile} must exist`,
+    );
+  }
+
+  const skillEntries = fs.readdirSync('docs/ai/skills', {
+    withFileTypes: true,
+  });
+  const skillDirs = skillEntries.filter((entry) => entry.isDirectory());
+  assert.ok(skillDirs.length >= 1, 'Expected at least one skill under docs/ai/skills/');
+  for (const skillDir of skillDirs) {
+    const skillPath = `docs/ai/skills/${skillDir.name}/SKILL.md`;
+    assert.equal(exists(skillPath), true, `${skillPath} must exist`);
+    const content = read(skillPath);
+    const fmMatch = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    assert.ok(fmMatch, `${skillPath} must start with YAML frontmatter`);
+    assert.match(fmMatch[1], /^name:\s*\S+/m, `${skillPath} frontmatter must define name`);
+    assert.match(
+      fmMatch[1],
+      /^description:\s*\S+/m,
+      `${skillPath} frontmatter must define description`,
+    );
+  }
+
+  const diagramHtml = read('docs/architecture/diagram.html');
+  assert.doesNotMatch(diagramHtml, /<script[^>]+src=/i, 'diagram.html must remain self-contained');
+  assert.doesNotMatch(
+    diagramHtml,
+    /<link[^>]+href=["']https?:/i,
+    'diagram.html must not load external stylesheets',
+  );
 });
 
 test('docs still describe supported deployment paths', () => {

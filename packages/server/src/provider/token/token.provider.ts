@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { ApiTokenScope, normalizeApiTokenScopes } from 'src/types/access/tokenScopes';
 
 export const API_TOKEN_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 90;
+const TOKEN_LAST_USED_THROTTLE_MS = 60 * 1000;
 
 function getStoredToken(token: string) {
   return `sha256:${createHash('sha256').update(token).digest('hex')}`;
@@ -19,6 +20,7 @@ function getStoredToken(token: string) {
 export class TokenProvider {
   logger = new Logger(TokenProvider.name);
   timer = null;
+  private readonly lastTouchAtMap = new Map<string, number>();
   constructor(
     @InjectModel('Token') private tokenModel: Model<TokenDocument>,
     private readonly jwtService: JwtService,
@@ -201,6 +203,31 @@ export class TokenProvider {
       tokenType: isApiToken ? ('api' as const) : ('session' as const),
       scopes,
     };
+  }
+
+  async touchTokenLastUsed(storedToken: string) {
+    if (!storedToken) {
+      return;
+    }
+    const nowMs = Date.now();
+    const lastTouchedAt = this.lastTouchAtMap.get(storedToken);
+    if (lastTouchedAt !== undefined && nowMs - lastTouchedAt < TOKEN_LAST_USED_THROTTLE_MS) {
+      return;
+    }
+    if (this.lastTouchAtMap.size > 1000) {
+      this.lastTouchAtMap.clear();
+    }
+    this.lastTouchAtMap.set(storedToken, nowMs);
+    const now = new Date(nowMs);
+    try {
+      await Promise.all([
+        this.tokenModel?.updateOne?.({ token: storedToken }, { lastUsedAt: now }),
+        this.structuredDataService?.updateTokenLastUsedAt?.(storedToken, now),
+      ]);
+    } catch (error) {
+      this.lastTouchAtMap.delete(storedToken);
+      this.logger.warn(`Failed to update API token lastUsedAt: ${error?.message || error}`);
+    }
   }
 
   async getValidTokenPayload(token: string) {

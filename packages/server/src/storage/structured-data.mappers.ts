@@ -292,6 +292,7 @@ export function mapTokenRow(row: any) {
     scopes: Array.isArray(row.scopes)
       ? row.scopes.filter((scope: unknown): scope is string => typeof scope === 'string')
       : undefined,
+    lastUsedAt: row.last_used_at || undefined,
   };
 }
 

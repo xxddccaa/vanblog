@@ -1,15 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiHeader, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { config } from 'src/config';
 import { CreateArticleDto, UpdateArticleDto } from 'src/types/article.dto';
@@ -18,6 +7,7 @@ import { ArticleProvider } from 'src/provider/article/article.provider';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { PipelineProvider } from 'src/provider/pipeline/pipeline.provider';
+import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 @ApiTags('article')
 @ApiToken
@@ -28,6 +18,7 @@ export class ArticleController {
     private readonly articleProvider: ArticleProvider,
     private readonly isrProvider: ISRProvider,
     private readonly pipelineProvider: PipelineProvider,
+    @Optional() private readonly searchIndexProvider?: SearchIndexProvider,
   ) {}
 
   private normalizePositiveInt(value: string | number | undefined, fallback: number, max: number) {
@@ -36,6 +27,13 @@ export class ArticleController {
       return fallback;
     }
     return Math.min(parsed, max);
+  }
+
+  private triggerSearchSyncAsync(task: Promise<any> | undefined, reason: string) {
+    if (!task) return;
+    void Promise.resolve(task).catch((error) => {
+      console.error(`[SearchSync] ${reason} failed:`, error?.message || error);
+    });
   }
 
   private triggerIsrAsync(task: Promise<any>, reason: string) {
@@ -189,6 +187,10 @@ export class ArticleController {
       this.isrProvider.activeArticleById(articleId, 'update', beforeObj),
       'Article revision restore',
     );
+    this.triggerSearchSyncAsync(
+      this.searchIndexProvider?.syncSource('article', articleId, 'article revision restore'),
+      'Article revision restore',
+    );
     this.refreshTagPagesAsync('Article revision restore');
 
     return {
@@ -254,6 +256,10 @@ export class ArticleController {
 
     // 使用精确的增量渲染，而不是全量渲染
     this.triggerIsrAsync(this.isrProvider.activeArticleById(articleId, 'update', beforeObj), '文章更新');
+    this.triggerSearchSyncAsync(
+      this.searchIndexProvider?.syncSource('article', articleId, 'article update'),
+      'Article update',
+    );
 
     this.refreshTagPagesAsync('文章更新');
 
@@ -298,6 +304,10 @@ export class ArticleController {
 
     // 使用精确的增量渲染，而不是全量渲染
     this.triggerIsrAsync(this.isrProvider.activeArticleById(data.id, 'create'), '文章创建');
+    this.triggerSearchSyncAsync(
+      this.searchIndexProvider?.syncSource('article', data.id, 'article create'),
+      'Article create',
+    );
 
     this.refreshTagPagesAsync('文章创建');
 
@@ -339,6 +349,10 @@ export class ArticleController {
 
     // 删除文章后按受影响页面做定向刷新，避免整站缓存联动失效
     this.triggerIsrAsync(this.isrProvider.activeArticleById(articleId, 'delete', beforeObj), '文章删除');
+    this.triggerSearchSyncAsync(
+      this.searchIndexProvider?.deleteSource('article', articleId),
+      'Article delete',
+    );
 
     this.refreshTagPagesAsync('文章删除');
 
@@ -362,6 +376,10 @@ export class ArticleController {
 
       // 触发全量ISR更新，因为文章ID都变了
       this.isrProvider.activeAll('文章重排', undefined, { forceActice: true });
+      this.triggerSearchSyncAsync(
+        this.searchIndexProvider?.rebuildAll({ backfillEmbeddings: true }),
+        'Article reorder',
+      );
 
       this.refreshTagPagesAsync('文章重排');
 
@@ -391,6 +409,10 @@ export class ArticleController {
       this.isrProvider.activeAll('修复负数文章 ID 触发增量渲染！', undefined, {
         forceActice: true,
       });
+      this.triggerSearchSyncAsync(
+        this.searchIndexProvider?.rebuildAll({ backfillEmbeddings: true }),
+        'Fix negative IDs',
+      );
 
       return {
         statusCode: 200,
@@ -418,6 +440,10 @@ export class ArticleController {
       this.isrProvider.activeAll('清理临时文章 ID 触发增量渲染！', undefined, {
         forceActice: true,
       });
+      this.triggerSearchSyncAsync(
+        this.searchIndexProvider?.rebuildAll({ backfillEmbeddings: true }),
+        'Cleanup temp IDs',
+      );
 
       return {
         statusCode: 200,
@@ -445,6 +471,10 @@ export class ArticleController {
       this.isrProvider.activeAll('清理重复路径名触发增量渲染！', undefined, {
         forceActice: true,
       });
+      this.triggerSearchSyncAsync(
+        this.searchIndexProvider?.syncPublicArticlesForMaskOrCategoryChange('cleanup duplicate pathnames'),
+        'Cleanup duplicate pathnames',
+      );
 
       return {
         statusCode: 200,

@@ -347,8 +347,24 @@ export async function getAllCategories(withAllData = false) {
     method: 'GET',
   });
 }
-export async function getLog(type, page, pageSize = 10) {
-  return request(`/api/admin/log?event=${type}&pageSize=${pageSize}&page=${page}`, {
+export async function getLog(type, page, pageSize = 10, filters = {}) {
+  const query = new URLSearchParams({
+    event: String(type),
+    pageSize: String(pageSize),
+    page: String(page),
+  });
+  if (filters && typeof filters === 'object') {
+    const tokenName =
+      typeof filters.tokenName === 'string' ? filters.tokenName.trim() : '';
+    const method = typeof filters.method === 'string' ? filters.method.trim() : '';
+    if (tokenName) {
+      query.set('tokenName', tokenName);
+    }
+    if (method) {
+      query.set('method', method);
+    }
+  }
+  return request(`/api/admin/log?${query.toString()}`, {
     method: 'GET',
   });
 }
@@ -1052,5 +1068,52 @@ export async function searchMindMap(value) {
 export async function incrementMindMapView(id) {
   return request(`/api/admin/mindmap/${id}/view`, {
     method: 'POST',
+  });
+}
+
+// Search & Semantic Vector API
+export async function getSearchSetting() {
+  return request('/api/admin/setting/search', {
+    method: 'GET',
+  });
+}
+
+export async function updateSearchSetting(body) {
+  return request('/api/admin/setting/search', {
+    method: 'PUT',
+    data: body,
+  });
+}
+
+export async function testSearchEmbedding(body) {
+  return request('/api/admin/search/test', {
+    method: 'POST',
+    data: body,
+  });
+}
+
+export async function getSearchStatus() {
+  return request('/api/admin/search/status', {
+    method: 'GET',
+  });
+}
+
+export async function getSearchReindexStatus() {
+  return request('/api/admin/search/reindex', {
+    method: 'GET',
+  });
+}
+
+export async function triggerSearchReindex(body) {
+  return request('/api/admin/search/reindex', {
+    method: 'POST',
+    data: body,
+  });
+}
+
+export async function searchAllContent(params) {
+  return request('/api/admin/search/all', {
+    method: 'GET',
+    params,
   });
 }

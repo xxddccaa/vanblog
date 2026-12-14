@@ -79,4 +79,104 @@ describe('tokenScopes', () => {
       isRouteAllowedForApiTokenScopes('post-/api/admin/draft/:id/schedule', ['content:read']),
     ).toBe(false);
   });
+
+  it('allows scoped public-mask preview for content:write while blocking mask settings and scan', () => {
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/setting/public-mask/preview', [
+        'content:write',
+      ]),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/setting/public-mask/preview', [
+        'content:read',
+      ]),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/setting/public-mask', ['content:write']),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes('put-/api/admin/setting/public-mask', ['content:write']),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/setting/public-mask/scan', [
+        'content:write',
+      ]),
+    ).toBe(false);
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/setting/login', ['content:write'])).toBe(
+      false,
+    );
+  });
+
+  it('supports pipeline:read, pipeline:draft, and nav:write without exposing delete/trigger/admin routes', () => {
+    expect(normalizeApiTokenScopes(['nav:write', 'pipeline:read', 'pipeline:draft'])).toEqual([
+      'pipeline:read',
+      'pipeline:draft',
+      'nav:write',
+    ]);
+
+    expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/pipeline', ['pipeline:read']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/pipeline/config', ['pipeline:read']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/pipeline/:id', ['pipeline:read']),
+    ).toBe(true);
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/log', ['pipeline:read'])).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/pipeline', ['pipeline:read']),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes('delete-/api/admin/pipeline/:id', ['pipeline:read']),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/pipeline/trigger/:id', ['pipeline:read']),
+    ).toBe(false);
+
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/pipeline', ['pipeline:draft']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('put-/api/admin/pipeline/:id', ['pipeline:draft']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('delete-/api/admin/pipeline/:id', ['pipeline:draft']),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes('post-/api/admin/pipeline/trigger/:id', ['pipeline:draft']),
+    ).toBe(false);
+
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/nav-category', ['nav:write'])).toBe(
+      true,
+    );
+    expect(isRouteAllowedForApiTokenScopes('post-/api/admin/nav-category', ['nav:write'])).toBe(
+      true,
+    );
+    expect(
+      isRouteAllowedForApiTokenScopes('put-/api/admin/nav-category/sort/update', ['nav:write']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('delete-/api/admin/nav-tool/:id', ['nav:write']),
+    ).toBe(true);
+    expect(
+      isRouteAllowedForApiTokenScopes('put-/api/admin/nav-tool/sort/update', ['nav:write']),
+    ).toBe(true);
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/icon', ['nav:write'])).toBe(false);
+    expect(isRouteAllowedForApiTokenScopes('delete-/api/admin/log', ['pipeline:read'])).toBe(
+      false,
+    );
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/search/all', ['content:read'])).toBe(
+      false,
+    );
+    expect(isRouteAllowedForApiTokenScopes('post-/api/admin/search/reindex', ['content:write'])).toBe(
+      false,
+    );
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/setting/search', ['content:read'])).toBe(
+      false,
+    );
+    expect(isRouteAllowedForApiTokenScopes('post-/api/admin/search/reindex', ['admin:full'])).toBe(
+      true,
+    );
+  });
 });

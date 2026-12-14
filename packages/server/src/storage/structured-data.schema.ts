@@ -1,5 +1,6 @@
 import { PostgresStoreService } from './postgres-store.service';
 import { getArticleSearchVectorValueSql } from './structured-data.sql';
+import { SEARCH_DEFAULT_DIMENSIONS, SEARCH_DIMENSION_MAX, SEARCH_DIMENSION_MIN } from 'src/types/search.dto';
 
 export const NUMERIC_ID_SEQUENCES = [
   { name: 'vanblog_users_id_seq', table: 'vanblog_users', column: 'id' },
@@ -62,6 +63,150 @@ async function ensureCommentSchema(store: PostgresStoreService) {
   for (const sql of indexes) {
     await store.query(sql);
   }
+}
+
+async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<boolean> {
+  let pgvectorAvailable = false;
+  try {
+    await store.query('CREATE EXTENSION IF NOT EXISTS vector');
+    const extCheck = await store.query(
+      `SELECT 1 FROM pg_type WHERE typname = 'halfvec' LIMIT 1`,
+    );
+    pgvectorAvailable = Array.isArray(extCheck?.rows) && extCheck.rows.length > 0;
+  } catch {
+    pgvectorAvailable = false;
+  }
+
+  await store.query(`
+      CREATE TABLE IF NOT EXISTS vanblog_search_chunks (
+        id BIGSERIAL PRIMARY KEY,
+        visibility TEXT NOT NULL,
+        source_type TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        chunk_index INTEGER NOT NULL,
+        pathname TEXT,
+        title TEXT NOT NULL DEFAULT '',
+        heading TEXT,
+        heading_anchor TEXT,
+        category TEXT,
+        categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
+        tags TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
+        content_plain TEXT NOT NULL DEFAULT '',
+        search_vector TSVECTOR NOT NULL DEFAULT ''::tsvector,
+        content_hash TEXT NOT NULL DEFAULT '',
+        embedding_profile TEXT,
+        source_created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        source_updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  await store.query(
+    'ALTER TABLE vanblog_search_chunks ADD COLUMN IF NOT EXISTS embedding_profile TEXT',
+  );
+
+  const chunkIndexes = [
+    'CREATE UNIQUE INDEX IF NOT EXISTS uq_vanblog_search_chunks_source ON vanblog_search_chunks (visibility, source_type, source_id, chunk_index)',
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_vis_type ON vanblog_search_chunks (visibility, source_type, source_updated_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_vector ON vanblog_search_chunks USING GIN (search_vector)',
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_title_trgm ON vanblog_search_chunks USING GIN (title gin_trgm_ops)',
+  ];
+  for (const sql of chunkIndexes) {
+    await store.query(sql);
+  }
+
+  if (pgvectorAvailable) {
+    let targetDimensions = SEARCH_DEFAULT_DIMENSIONS;
+    try {
+      const settingRes = await store.query(
+        `SELECT (setting_value->>'dimensions')::int AS dimensions FROM vanblog_settings WHERE setting_type = 'search' LIMIT 1`,
+      );
+      const parsed = Number(settingRes?.rows?.[0]?.dimensions);
+      if (
+        Number.isInteger(parsed) &&
+        parsed >= SEARCH_DIMENSION_MIN &&
+        parsed <= SEARCH_DIMENSION_MAX
+      ) {
+        targetDimensions = parsed;
+      }
+    } catch {
+      // Keep default vector dimensions when search setting is absent or malformed.
+    }
+    await ensureSearchChunkVectorColumn(store, targetDimensions);
+  }
+
+  return pgvectorAvailable;
+}
+
+export async function ensureSearchChunkVectorColumn(
+  store: PostgresStoreService,
+  rawDimensions: number,
+): Promise<{ pgvectorAvailable: boolean; dimensionsChanged: boolean; dimensions: number }> {
+  const dimensions = Math.min(
+    SEARCH_DIMENSION_MAX,
+    Math.max(SEARCH_DIMENSION_MIN, Math.trunc(rawDimensions || SEARCH_DEFAULT_DIMENSIONS)),
+  );
+
+  let pgvectorAvailable = false;
+  try {
+    const extCheck = await store.query(
+      `SELECT 1 FROM pg_type WHERE typname = 'halfvec' LIMIT 1`,
+    );
+    pgvectorAvailable = Array.isArray(extCheck?.rows) && extCheck.rows.length > 0;
+    if (!pgvectorAvailable) {
+      await store.query('CREATE EXTENSION IF NOT EXISTS vector');
+      const retryCheck = await store.query(
+        `SELECT 1 FROM pg_type WHERE typname = 'halfvec' LIMIT 1`,
+      );
+      pgvectorAvailable = Array.isArray(retryCheck?.rows) && retryCheck.rows.length > 0;
+    }
+  } catch {
+    pgvectorAvailable = false;
+  }
+
+  if (!pgvectorAvailable) {
+    return { pgvectorAvailable: false, dimensionsChanged: false, dimensions };
+  }
+
+  const colCheck = await store.query(
+    `
+      SELECT format_type(a.atttypid, a.atttypmod) AS column_type
+      FROM pg_attribute a
+      JOIN pg_class c ON c.oid = a.attrelid
+      WHERE c.relname = 'vanblog_search_chunks'
+        AND a.attname = 'embedding'
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+      LIMIT 1
+    `,
+  );
+
+  const currentType = String(colCheck?.rows?.[0]?.column_type || '').trim();
+  const expectedType = `halfvec(${dimensions})`;
+  let dimensionsChanged = false;
+
+  if (!currentType) {
+    await store.query(
+      `ALTER TABLE vanblog_search_chunks ADD COLUMN IF NOT EXISTS embedding halfvec(${dimensions})`,
+    );
+  } else if (currentType !== expectedType) {
+    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw');
+    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_public');
+    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_admin');
+    await store.query('ALTER TABLE vanblog_search_chunks DROP COLUMN IF EXISTS embedding');
+    await store.query(`ALTER TABLE vanblog_search_chunks ADD COLUMN embedding halfvec(${dimensions})`);
+    await store.query('UPDATE vanblog_search_chunks SET embedding_profile = NULL');
+    dimensionsChanged = true;
+  }
+
+  await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw');
+  await store.query(
+    `CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_hnsw_public ON vanblog_search_chunks USING hnsw (embedding halfvec_cosine_ops) WHERE visibility = 'public'`,
+  );
+  await store.query(
+    `CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_hnsw_admin ON vanblog_search_chunks USING hnsw (embedding halfvec_cosine_ops) WHERE visibility = 'admin'`,
+  );
+
+  return { pgvectorAvailable: true, dimensionsChanged, dimensions };
 }
 
 export async function ensureStructuredDataSchema(store: PostgresStoreService) {
@@ -309,6 +454,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         disabled BOOLEAN NOT NULL DEFAULT FALSE,
         scopes JSONB,
+        last_used_at TIMESTAMPTZ,
         source_record_id TEXT UNIQUE
       )
     `);
@@ -387,6 +533,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
     `);
 
   await ensureCommentSchema(store);
+  await ensureSearchChunksSchema(store);
 
   await store.query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[]`,
@@ -399,6 +546,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   );
   await store.query(
     `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS scopes JSONB`,
+  );
+  await store.query(
+    `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ`,
   );
   await store.query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ`,

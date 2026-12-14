@@ -1860,4 +1860,65 @@ describe('PublicController', () => {
     expect(commentProvider.countForArticle).toHaveBeenCalledWith(7);
     expect(res.headers.get('Last-Modified')).toBe('Thu, 09 Apr 2026 00:00:00 GMT');
   });
+
+  it('delegates public search to SearchIndexProvider with mode and clamped limit when injected', async () => {
+    const searchIndexProvider = {
+      searchPublic: jest.fn().mockResolvedValue({
+        total: 1,
+        data: [
+          {
+            id: 7,
+            type: 'article',
+            pathname: 'hybrid-search',
+            title: 'Hybrid Search',
+            snippet: 'pgvector hybrid retrieval',
+            snippetSegments: [{ text: 'pgvector', highlight: true }],
+            matchType: 'hybrid',
+            score: 0.04,
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-02T00:00:00.000Z',
+          },
+        ],
+        mode: 'hybrid',
+        semanticEnabled: true,
+        pgvectorAvailable: true,
+      }),
+    };
+
+    const controller = new PublicController(
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      undefined,
+      undefined,
+      undefined,
+      searchIndexProvider as any,
+    );
+
+    const result = await controller.searchArticle('pgvector', 'hybrid', '999');
+
+    expect(searchIndexProvider.searchPublic).toHaveBeenCalledWith({
+      value: 'pgvector',
+      mode: 'hybrid',
+      limit: 100,
+    });
+    expect(result).toEqual({
+      statusCode: 200,
+      data: expect.objectContaining({
+        total: 1,
+        mode: 'hybrid',
+        semanticEnabled: true,
+        pgvectorAvailable: true,
+      }),
+    });
+  });
 });

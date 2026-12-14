@@ -1,0 +1,163 @@
+import { StructuredDataSearchChunksRepository } from './structured-data.search-chunks';
+
+describe('StructuredDataSearchChunksRepository', () => {
+  it('reuses existing content_hash embeddings across chunk replacements and skips embedding columns when pgvector is absent', async () => {
+    const store = {
+      query: jest
+        .fn()
+        // isPgvectorAvailable() -> true
+        .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+        // existing preservedVectors SELECT
+        .mockResolvedValueOnce({
+          rows: [{ content_hash: 'hash-1', embedding_text: '[0.1,0.2]' }],
+        })
+        // DELETE + INSERT
+        .mockResolvedValue({ rows: [] }),
+    };
+
+    const repo = new StructuredDataSearchChunksRepository(store as any);
+    await repo.replaceSourceChunks('public', 'article', '12', [
+      {
+        visibility: 'public',
+        sourceType: 'article',
+        sourceId: '12',
+        chunkIndex: 0,
+        pathname: 'hello',
+        title: 'Hello World',
+        heading: 'Intro',
+        headingAnchor: 'Intro',
+        category: 'Tech',
+        categories: ['Tech'],
+        tags: ['pg'],
+        author: 'admin',
+        contentPlain: 'Intro body',
+        tokenizedTitle: 'hello world',
+        tokenizedMeta: 'tech pg admin',
+        tokenizedHeading: 'intro',
+        tokenizedContent: 'intro body',
+        contentHash: 'hash-1',
+        sourceCreatedAt: new Date('2026-01-01T00:00:00.000Z'),
+        sourceUpdatedAt: new Date('2026-01-02T00:00:00.000Z'),
+      },
+    ]);
+
+    const insertCall = store.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO vanblog_search_chunks'),
+    );
+    expect(insertCall).toBeDefined();
+    expect(String(insertCall![0])).toContain('$18::halfvec');
+    expect(insertCall![1]).toContain('[0.1,0.2]');
+
+    // When pgvector is absent, inserts omit the embedding column completely.
+    const noVecStore = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    const noVecRepo = new StructuredDataSearchChunksRepository(noVecStore as any);
+    await noVecRepo.replaceSourceChunks('admin', 'draft', '5', [
+      {
+        visibility: 'admin',
+        sourceType: 'draft',
+        sourceId: '5',
+        chunkIndex: 0,
+        pathname: null,
+        title: 'Draft Title',
+        heading: null,
+        headingAnchor: null,
+        category: null,
+        categories: [],
+        tags: [],
+        author: null,
+        contentPlain: 'Draft body',
+        tokenizedTitle: 'draft title',
+        tokenizedMeta: '',
+        tokenizedHeading: '',
+        tokenizedContent: 'draft body',
+        contentHash: 'hash-2',
+        sourceCreatedAt: new Date('2026-01-01T00:00:00.000Z'),
+        sourceUpdatedAt: new Date('2026-01-02T00:00:00.000Z'),
+      },
+    ]);
+    const noVecInsert = noVecStore.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO vanblog_search_chunks'),
+    );
+    expect(String(noVecInsert![0])).not.toContain('halfvec');
+  });
+
+  it('builds single-CTE RRF query enforcing public visibility filters, LIKE escaping, and partial HNSW index compatibility', async () => {
+    const store = {
+      query: jest
+        .fn()
+        // isPgvectorAvailable() -> true
+        .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+        .mockResolvedValueOnce({ rows: [] }),
+    };
+    const repo = new StructuredDataSearchChunksRepository(store as any);
+
+    await repo.searchHybridChunks({
+      visibility: 'public',
+      rawQuery: '100%_test\\',
+      tsQueryInput: '100 test',
+      queryVector: [0.1, 0.2, 0.3],
+      embeddingProfile: 'https://api.example.com/v1|BAAI/bge-m3|1024',
+      limit: 15,
+      minSemanticSimilarity: 0.3,
+    });
+
+    const [sql, params] = store.query.mock.calls[1];
+    expect(sql).toContain('c.visibility = $1');
+    expect(sql).toContain('a.deleted = FALSE');
+    expect(sql).toContain('a.hidden = FALSE');
+    expect(sql).toContain('a.private_flag = FALSE');
+    expect(sql).toContain('cat.private_flag = TRUE');
+    expect(sql).toContain('vanblog_moments');
+    expect(sql).toContain("ESCAPE '\\'");
+    expect(sql).toContain('FULL OUTER JOIN sem_ranked');
+    expect(sql).toContain('sc.vec_distance <=');
+    expect(sql).toContain('DISTINCT ON (c.source_type, c.source_id)');
+    expect(params[0]).toBe('public');
+    expect(params).toContain('100\\%\\_test\\\\');
+    expect(params).toContain('[0.1,0.2,0.3]');
+    expect(params).toContain('https://api.example.com/v1|BAAI/bge-m3|1024');
+    expect(params).toContain(0.7);
+  });
+
+  it('skips invalid or zero-magnitude vectors instead of throwing on SQL cast', async () => {
+    const store = {
+      query: jest.fn().mockResolvedValueOnce({ rows: [] }),
+    };
+    const repo = new StructuredDataSearchChunksRepository(store as any);
+
+    await repo.searchHybridChunks({
+      visibility: 'admin',
+      rawQuery: 'deploy',
+      tsQueryInput: 'deploy',
+      queryVector: [0, 0, 0],
+      limit: 10,
+    });
+
+    const [sql] = store.query.mock.calls[0];
+    expect(sql).toContain('SELECT NULL::bigint AS chunk_id, 0::double precision AS sem_score');
+  });
+
+  it('gracefully runs keyword-only CTE when queryVector is null or pgvector is unavailable', async () => {
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    const repo = new StructuredDataSearchChunksRepository(store as any);
+
+    await repo.searchHybridChunks({
+      visibility: 'admin',
+      rawQuery: 'deploy',
+      tsQueryInput: 'deploy',
+      queryVector: [0.1, 0.2],
+      sourceTypes: ['article', 'document'],
+      limit: 10,
+    });
+
+    const [sql, params] = store.query.mock.calls[1];
+    expect(sql).toContain('SELECT NULL::bigint AS chunk_id, 0::double precision AS sem_score');
+    expect(sql).toContain('c.source_type = ANY(');
+    expect(sql).not.toContain('a.private_flag = FALSE');
+    expect(params).toContainEqual(['article', 'document']);
+  });
+});

@@ -6,6 +6,9 @@ export const API_TOKEN_SCOPES = [
   'media:upload',
   'comment:moderate',
   'meta:write',
+  'pipeline:read',
+  'pipeline:draft',
+  'nav:write',
   'admin:full',
 ] as const;
 
@@ -102,7 +105,10 @@ const HIGH_RISK_ROUTE_PREFIXES = [
   'put-/api/admin/ai-tagging',
   'delete-/api/admin/ai-tagging',
   'get-/api/admin/analysis',
-  'get-/api/admin/search/all',
+  'get-/api/admin/search',
+  'post-/api/admin/search',
+  'put-/api/admin/search',
+  'delete-/api/admin/search',
   'get-/api/admin/icon',
   'post-/api/admin/icon',
   'put-/api/admin/icon',
@@ -176,6 +182,7 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'put-/api/admin/document/:id/move',
     'delete-/api/admin/document/:id',
     'post-/api/admin/document/:id/convert-to-draft',
+    'post-/api/admin/setting/public-mask/preview',
   ]),
   'media:upload': new Set([
     'post-/api/admin/img/upload',
@@ -221,6 +228,30 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'get-/api/admin/meta/site',
     'put-/api/admin/meta/site',
   ]),
+  'pipeline:read': new Set([
+    'get-/api/admin/pipeline',
+    'get-/api/admin/pipeline/config',
+    'get-/api/admin/pipeline/:id',
+    'get-/api/admin/log',
+  ]),
+  'pipeline:draft': new Set([
+    'post-/api/admin/pipeline',
+    'put-/api/admin/pipeline/:id',
+  ]),
+  'nav:write': new Set([
+    'get-/api/admin/nav-category',
+    'get-/api/admin/nav-category/:id',
+    'post-/api/admin/nav-category',
+    'put-/api/admin/nav-category/:id',
+    'delete-/api/admin/nav-category/:id',
+    'put-/api/admin/nav-category/sort/update',
+    'get-/api/admin/nav-tool',
+    'get-/api/admin/nav-tool/:id',
+    'post-/api/admin/nav-tool',
+    'put-/api/admin/nav-tool/:id',
+    'delete-/api/admin/nav-tool/:id',
+    'put-/api/admin/nav-tool/sort/update',
+  ]),
 };
 
 export const isRouteAllowedForApiTokenScopes = (
@@ -240,14 +271,19 @@ export const isRouteAllowedForApiTokenScopes = (
   if (scopes.includes('admin:full')) {
     return true;
   }
-  if (HIGH_RISK_ROUTE_PREFIXES.some((prefix) => normalizedRouteKey.startsWith(prefix))) {
-    return false;
-  }
-  return scopes.some((scope) => {
+  const isAllowedByHeldScope = scopes.some((scope) => {
     if (scope === 'admin:full') {
       return true;
     }
     const allowedRoutes = SCOPE_ROUTE_ALLOWLIST[scope as Exclude<ApiTokenScope, 'admin:full'>];
     return Boolean(allowedRoutes?.has(normalizedRouteKey));
   });
+  if (isAllowedByHeldScope) {
+    return true;
+  }
+  // Explicitly reject high-risk prefixes and fail closed for every non-allowlisted route.
+  if (HIGH_RISK_ROUTE_PREFIXES.some((prefix) => normalizedRouteKey.startsWith(prefix))) {
+    return false;
+  }
+  return false;
 };

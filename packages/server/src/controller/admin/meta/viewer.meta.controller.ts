@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Optional, Put, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
@@ -9,6 +9,7 @@ import { config } from 'src/config';
 import { UpdateSiteViewerDto, BatchUpdateViewerDto } from 'src/types/viewer.dto';
 import { ApiToken } from 'src/provider/swagger/token';
 import { PublicDataCacheProvider } from 'src/provider/public-data-cache/public-data-cache.provider';
+import { StatsBufferProvider } from 'src/provider/stats-buffer/stats-buffer.provider';
 
 @ApiTags('viewer')
 @UseGuards(...AdminGuard)
@@ -21,6 +22,7 @@ export class ViewerMetaController {
     private readonly visitProvider: VisitProvider,
     private readonly isrProvider: ISRProvider,
     private readonly publicDataCacheProvider: PublicDataCacheProvider,
+    @Optional() private readonly statsBufferProvider?: StatsBufferProvider,
   ) {}
 
   private normalizeNonNegativeInt(value: number | string | undefined, fallback = 0, max = 1000000000) {
@@ -39,7 +41,15 @@ export class ViewerMetaController {
     return parsed;
   }
 
+  private async flushBufferedViewersBeforeMutation() {
+    if (this.statsBufferProvider) {
+      await this.statsBufferProvider.flushViewers('admin-override');
+      this.statsBufferProvider.invalidateSiteBaseCache();
+    }
+  }
+
   private async refreshViewerFacingPages() {
+    this.statsBufferProvider?.invalidateSiteBaseCache();
     await this.publicDataCacheProvider.clearViewerData();
     this.isrProvider.activeUrl('/', false);
     this.isrProvider.activeUrl('/about', false);
@@ -48,6 +58,7 @@ export class ViewerMetaController {
 
   @Get()
   async get() {
+    await this.flushBufferedViewersBeforeMutation();
     const siteData = await this.metaProvider.getViewer();
     const articles = await this.articleProvider.getAll('list', true);
     const articlesViewer = articles
@@ -76,7 +87,8 @@ export class ViewerMetaController {
         message: '演示站禁止修改此项！',
       };
     }
-    
+
+    await this.flushBufferedViewersBeforeMutation();
     await this.metaProvider.update({
       viewer: this.normalizeNonNegativeInt(updateDto.viewer),
       visited: this.normalizeNonNegativeInt(updateDto.visited),
@@ -102,6 +114,7 @@ export class ViewerMetaController {
     const viewer = this.normalizeNonNegativeInt(updateDto.viewer);
     const visited = this.normalizeNonNegativeInt(updateDto.visited);
 
+    await this.flushBufferedViewersBeforeMutation();
     // 更新Article表中的浏览量
     await this.articleProvider.updateById(articleId, {
       viewer,
@@ -127,7 +140,8 @@ export class ViewerMetaController {
         message: '演示站禁止修改此项！',
       };
     }
-    
+
+    await this.flushBufferedViewersBeforeMutation();
     // 更新网站总浏览量
     await this.metaProvider.update({
       viewer: this.normalizeNonNegativeInt(updateDto.siteViewer),
@@ -176,7 +190,8 @@ export class ViewerMetaController {
     const safeMaxIncrease = this.normalizeNonNegativeInt(maxIncrease, safeMinIncrease, 1000000);
     const normalizedMaxIncrease = Math.max(safeMinIncrease, safeMaxIncrease);
     const safeSiteMultiplier = this.normalizeNonNegativeInt(siteMultiplier, 0, 1000);
-    
+
+    await this.flushBufferedViewersBeforeMutation();
     // 获取所有文章
     const articles = await this.articleProvider.getAll('list', true);
     const validArticles = articles.filter(article => !article.deleted && !article.hidden);

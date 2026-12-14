@@ -43,6 +43,24 @@ export function redactLogValue(value: any, depth = 0): any {
   return value;
 }
 
+export interface ApiTokenLogEntry {
+  tokenName: string;
+  method: string;
+  path: string;
+  routeKey?: string;
+  target?: string;
+  statusCode?: number;
+  success: boolean;
+  ip?: string;
+  error?: string;
+  scopes?: string[];
+}
+
+export interface LogSearchFilters {
+  tokenName?: string;
+  method?: string;
+}
+
 @Injectable()
 export class LogProvider {
   logger = null;
@@ -101,6 +119,27 @@ export class LogProvider {
       success,
     });
   }
+
+  logApiTokenAction(entry: ApiTokenLogEntry) {
+    if (!this.logger) {
+      return;
+    }
+    this.logger.info(
+      redactLogValue({
+        event: EventType.API_TOKEN,
+        tokenName: String(entry.tokenName || 'unknown'),
+        method: String(entry.method || '').toUpperCase(),
+        path: String(entry.path || ''),
+        ...(entry.routeKey ? { routeKey: entry.routeKey } : {}),
+        ...(entry.target ? { target: String(entry.target) } : {}),
+        ...(typeof entry.statusCode === 'number' ? { statusCode: entry.statusCode } : {}),
+        success: Boolean(entry.success),
+        ...(entry.ip ? { ip: entry.ip } : {}),
+        ...(entry.error ? { error: String(entry.error) } : {}),
+        ...(Array.isArray(entry.scopes) ? { scopes: entry.scopes } : {}),
+      }),
+    );
+  }
   private getReadableLogPath(eventType: EventType) {
     const candidates =
       eventType === EventType.SYSTEM
@@ -122,10 +161,18 @@ export class LogProvider {
     );
   }
 
-  private async readLogFile(filePath: string, eventType: EventType, all: number) {
+  private async readLogFile(
+    filePath: string,
+    eventType: EventType,
+    all: number,
+    filters?: LogSearchFilters,
+  ) {
     if (!filePath) {
       return { data: [], total: 0 };
     }
+
+    const tokenNameFilter = filters?.tokenName?.trim().toLowerCase() || '';
+    const methodFilter = filters?.method?.trim().toUpperCase() || '';
 
     return await new Promise<{ data: any[]; total: number }>((resolve) => {
       const data: any[] = [];
@@ -164,6 +211,20 @@ export class LogProvider {
 
         if (eventType !== EventType.SYSTEM && item?.event !== eventType) {
           return;
+        }
+
+        if (eventType === EventType.API_TOKEN) {
+          if (
+            tokenNameFilter &&
+            !String(item?.tokenName || '')
+              .toLowerCase()
+              .includes(tokenNameFilter)
+          ) {
+            return;
+          }
+          if (methodFilter && String(item?.method || '').toUpperCase() !== methodFilter) {
+            return;
+          }
         }
 
         total += 1;
@@ -439,11 +500,16 @@ export class LogProvider {
     }
   }
 
-  async searchLog(page: number, pageSize: number, eventType: EventType) {
+  async searchLog(
+    page: number,
+    pageSize: number,
+    eventType: EventType,
+    filters?: LogSearchFilters,
+  ) {
     const skip = page * pageSize - pageSize;
     const all = page * pageSize;
     const filePath = this.getReadableLogPath(eventType);
-    let { data, total } = await this.readLogFile(filePath, eventType, all);
+    let { data, total } = await this.readLogFile(filePath, eventType, all, filters);
     total = total;
     data = data.reverse();
     // 看一下 res 的数量够不够

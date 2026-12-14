@@ -12,6 +12,24 @@ import { Alert, Button, Card, Modal, Space, Tag, Typography, message } from 'ant
 import dayjs from 'dayjs';
 import { useEffect, useRef, useState } from 'react';
 
+export const buildMcpClientConfigJson = (originUrl: string, token: string) =>
+  JSON.stringify(
+    {
+      mcpServers: {
+        vanblog: {
+          command: 'node',
+          args: ['/abs/path/to/vanblog/packages/mcp/bin/vanblog-mcp.mjs'],
+          env: {
+            VANBLOG_URL: originUrl,
+            VANBLOG_TOKEN: token,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
 const DEFAULT_API_TOKEN_SCOPES = [
   'content:read',
   'content:write',
@@ -19,13 +37,13 @@ const DEFAULT_API_TOKEN_SCOPES = [
   'comment:moderate',
 ];
 
-const API_TOKEN_SCOPE_OPTIONS = [
+export const API_TOKEN_SCOPE_OPTIONS = [
   {
     label: '读取内容 (content:read) — 读取文章、草稿、动态、文档、分类与标签',
     value: 'content:read',
   },
   {
-    label: '管理内容 (content:write) — 创建、编辑、发布与删除文章、草稿、动态与文档',
+    label: '管理内容 (content:write) — 创建、编辑、发布与删除文章、草稿、动态与文档，以及发前脱敏预检',
     value: 'content:write',
   },
   {
@@ -41,17 +59,32 @@ const API_TOKEN_SCOPE_OPTIONS = [
     value: 'meta:write',
   },
   {
+    label: '读取流水线 (pipeline:read) — 读取流水线脚本与流水线运行日志',
+    value: 'pipeline:read',
+  },
+  {
+    label: '流水线草稿 (pipeline:draft) — 创建或修改禁用态流水线草稿（启用需人工操作）',
+    value: 'pipeline:draft',
+  },
+  {
+    label: '导航工具箱 (nav:write) — 管理 /nav 导航分类与工具条目',
+    value: 'nav:write',
+  },
+  {
     label: '完整管理员权限 (admin:full) — 包含备份导入、账密修改与系统设置（高危）',
     value: 'admin:full',
   },
 ];
 
-const SCOPE_META: Record<string, { label: string; color: string }> = {
+export const SCOPE_META: Record<string, { label: string; color: string }> = {
   'content:read': { label: '内容只读', color: 'blue' },
   'content:write': { label: '内容写入', color: 'cyan' },
   'media:upload': { label: '图片上传', color: 'green' },
   'comment:moderate': { label: '评论管理', color: 'purple' },
   'meta:write': { label: '元数据配置', color: 'gold' },
+  'pipeline:read': { label: '流水线只读', color: 'geekblue' },
+  'pipeline:draft': { label: '流水线草稿', color: 'volcano' },
+  'nav:write': { label: '导航管理', color: 'lime' },
   'admin:full': { label: '完全权限', color: 'red' },
 };
 
@@ -99,6 +132,13 @@ const columns = [
     title: '创建时间',
     width: 180,
     render: (val: any) => (val ? dayjs(val).format('YYYY-MM-DD HH:mm:ss') : '-'),
+  },
+  {
+    dataIndex: 'lastUsedAt',
+    title: '最近使用',
+    width: 180,
+    render: (_: any, record: any) =>
+      record?.lastUsedAt ? dayjs(record.lastUsedAt).format('YYYY-MM-DD HH:mm:ss') : '暂未使用',
   },
   {
     title: '操作',
@@ -151,6 +191,44 @@ export default function () {
   const originUrl =
     typeof window !== 'undefined' ? window.location.origin : 'https://your-blog.example.com';
 
+  const mcpConfigJson = createdTokenInfo
+    ? buildMcpClientConfigJson(originUrl, createdTokenInfo.token)
+    : '';
+
+  const handleCopyMcpConfig = async () => {
+    if (!mcpConfigJson) {
+      return;
+    }
+    try {
+      let copied = false;
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(mcpConfigJson);
+          copied = true;
+        } catch {
+          // Fall back to execCommand copy when Clipboard API is unavailable or denied.
+        }
+      }
+      if (!copied && typeof document !== 'undefined') {
+        const textarea = document.createElement('textarea');
+        textarea.value = mcpConfigJson;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+        document.body.removeChild(textarea);
+      }
+      if (copied) {
+        message.success('已复制 MCP 客户端配置 JSON');
+      } else {
+        message.error('复制失败，请手动复制');
+      }
+    } catch {
+      message.error('复制失败，请手动复制');
+    }
+  };
+
   return (
     <>
       <Card
@@ -166,8 +244,11 @@ export default function () {
               trigger={<Button type="primary">新建</Button>}
               onFinish={async (vals: any) => {
                 const res: any = await createApiToken(vals);
-                actionRef.current?.reload();
-                fetchTokens();
+                if (mobile) {
+                  await fetchTokens();
+                } else {
+                  actionRef.current?.reload();
+                }
                 if (typeof res?.data === 'string' && res.data) {
                   setCreatedTokenInfo({
                     name: String(vals?.name || '').trim(),
@@ -252,8 +333,16 @@ node /path/to/vanblog/packages/mcp/bin/vanblog-mcp.mjs`}</pre>
                     <Tag>{formatExpiresIn(record.expiresIn)}</Tag>
                   </div>
                   <div style={{ margin: '8px 0' }}>{renderScopeTags(record.scopes)}</div>
-                  <div className="admin-mobile-record-copy" style={{ marginBottom: 0 }}>
-                    创建时间：{record.createdAt ? dayjs(record.createdAt).format('YYYY-MM-DD HH:mm') : '-'}
+                  <div className="admin-mobile-record-meta" style={{ marginBottom: 0 }}>
+                    <span>
+                      创建时间：{record.createdAt ? dayjs(record.createdAt).format('YYYY-MM-DD HH:mm') : '-'}
+                    </span>
+                    <span>
+                      最近使用：
+                      {record.lastUsedAt
+                        ? dayjs(record.lastUsedAt).format('YYYY-MM-DD HH:mm:ss')
+                        : '暂未使用'}
+                    </span>
                   </div>
                   <div className="admin-mobile-record-actions">
                     <Button
@@ -348,6 +437,31 @@ node /path/to/vanblog/packages/mcp/bin/vanblog-mcp.mjs`}</pre>
                 }}
               >
                 {`VANBLOG_URL=${originUrl}\nVANBLOG_TOKEN=${createdTokenInfo.token}`}
+              </Typography.Paragraph>
+            </div>
+            <div>
+              <Space
+                style={{ width: '100%', justifyContent: 'space-between', marginBottom: 6 }}
+                wrap
+              >
+                <strong>MCP 客户端配置（一键复制 JSON）：</strong>
+                <Button size="small" type="primary" ghost onClick={handleCopyMcpConfig}>
+                  一键复制 JSON
+                </Button>
+              </Space>
+              <Typography.Paragraph
+                copyable={{ text: mcpConfigJson }}
+                code
+                style={{
+                  marginTop: 0,
+                  marginBottom: 0,
+                  maxHeight: 240,
+                  overflow: 'auto',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-all',
+                }}
+              >
+                {mcpConfigJson}
               </Typography.Paragraph>
             </div>
           </Space>
