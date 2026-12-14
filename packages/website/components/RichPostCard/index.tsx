@@ -24,7 +24,6 @@ const MarkdownClient = dynamic(() => import('../Markdown'), {
 
 export default function RichPostCard(props: {
   previewNav?: ArticleNavigation;
-  focus?: boolean;
   /** Article pathname or id, used for links and fragments. */
   id: number | string;
   /** Numeric article id; comment threads are always keyed by it. */
@@ -80,11 +79,11 @@ export default function RichPostCard(props: {
   }, [lock, props.hideDonate, props.pay, props.showDonateInAbout, props.type]);
 
   const showToc = useMemo(() => {
-    if (props.type !== 'article' || lock || props.focus) {
+    if (props.type !== 'article' || lock) {
       return false;
     }
     return hasToc(content);
-  }, [content, lock, props.type, props.focus]);
+  }, [content, lock, props.type]);
 
   const shouldUseClientMarkdown =
     usedClientFallback || !props.initialRenderedHtml || content !== props.initialContent;

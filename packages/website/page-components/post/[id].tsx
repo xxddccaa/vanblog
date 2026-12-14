@@ -53,8 +53,8 @@ export default function PostPages(props: PostPagesProps) {
       </Head>
       <ReadingProgressBar />
       <RichPostCard
+        key={articlePath}
         previewNav={props.previewNav}
-        focus={postLayout === 'focus'}
         showEditButton={props.layoutProps.showEditButton === 'true'}
         showExpirationReminder={props.layoutProps.showExpirationReminder == 'true'}
         copyrightAggreement={props.layoutProps.copyrightAggreement}

@@ -55,9 +55,8 @@ vi.mock('../components/ReadingProgressBar', () => ({
   default: () => null,
 }));
 
-vi.mock('../components/RichPostCard', () => ({
-  default: ({ title }: { title: string }) =>
-    React.createElement('article', { 'data-testid': 'rich-post' }, title),
+vi.mock('../components/TocMobile', () => ({
+  default: () => React.createElement('div', { 'data-testid': 'mobile-toc' }),
 }));
 
 const sampleArticles = [
@@ -249,6 +248,7 @@ describe('style-engine website layout variants and visitor switcher', () => {
     );
     expect(focusHtml).toContain('data-has-sidebar="false"');
     expect(focusHtml).not.toContain('data-testid="toc-sidebar"');
+    expect(focusHtml).toContain('data-testid="mobile-toc"');
   });
 
   it('respects locked mode in ThemeButton and allows live preset switching in presets mode', async () => {

@@ -64,6 +64,19 @@ vi.mock("../components/RunningTime", () => ({
 }));
 
 describe("layout cache shell", () => {
+  it('leaves the outer content container uncapped for full width reading', async () => {
+    const { default: Layout } = await import('../components/Layout');
+    const render = (contentWidthMode: string) => renderToStaticMarkup(
+      React.createElement(Layout, {
+        option: { defaultTheme: 'light', menus: [], categories: [] },
+        contentWidthMode,
+        children: 'body',
+      } as any),
+    );
+    expect(render('standard')).toContain('max-width:var(--vb-container-max');
+    expect(render('full')).not.toContain('max-width:var(--vb-container-max');
+  });
+
   it("keeps footer viewer counters at the default SSR placeholder values", async () => {
     const { default: Layout } = await import("../components/Layout");
 

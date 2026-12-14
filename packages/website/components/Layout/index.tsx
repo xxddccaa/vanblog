@@ -255,7 +255,7 @@ export default function (props: {
 
             <div
               className="mx-auto w-full lg:px-6 md:py-4 py-2 px-2 md:px-4 text-vb-ink"
-              style={{ maxWidth: "var(--vb-container-max, 76rem)" }}
+              style={{ maxWidth: props.contentWidthMode === 'full' ? 'none' : 'var(--vb-container-max, 76rem)' }}
             >
               <LayoutBody
                 children={props.children}

@@ -10,10 +10,18 @@ export default function (props: {
 }) {
   const [value, setValue] = useState("");
   const [loading, setLoading] = useState(false);
+  const manualRequest = useRef<Promise<unknown> | null>(null);
   const pending = useRef<{
     id: number | string;
     request: ReturnType<typeof getArticleByIdOrPathnameWithAdminToken>;
   } | null>(null);
+
+  useEffect(() => {
+    setValue('');
+    return () => {
+      manualRequest.current = null;
+    };
+  }, [props.id]);
 
   // 检查admin token并尝试自动解锁
   useEffect(() => {
@@ -56,39 +64,26 @@ export default function (props: {
       className: "toast",
     });
   };
-  const fetchArticle = async () => {
-    try {
-      const res = await getArticleByIdOrPathnameWithPassword(props.id, value);
-      if (!res) {
-        onError("密码错误！请重试！");
-        return false;
-      }
-      return res;
-    } catch (err) {
-      onError("密码错误！请重试！");
-      return false;
-    }
-  };
   const handleClick = async () => {
+    if (manualRequest.current) return;
     if (value == "") {
       onError("输入不能为空！");
       return;
     }
     setLoading(true);
-    try {
-      const article = await fetchArticle();
-      if (article) {
-        setLoading(false);
-        onSuccess("解锁成功！");
-        props.setContent(article.content);
-        props.setLock(false);
-      } else {
-        setLoading(false);
-      }
-    } catch (err) {
-      onError("解锁失败！");
-      setLoading(false);
+    const request = getArticleByIdOrPathnameWithPassword(props.id, value);
+    manualRequest.current = request;
+    const article = await request.catch(() => null);
+    if (manualRequest.current !== request) return;
+    manualRequest.current = null;
+    setLoading(false);
+    if (!article) {
+      onError("密码错误！请重试！");
+      return;
     }
+    onSuccess("解锁成功！");
+    props.setContent(article.content);
+    props.setLock(false);
   };
   return (
     <>
