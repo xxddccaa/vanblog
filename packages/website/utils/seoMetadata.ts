@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { PublicMetaProp } from "../api/getAllData";
 import type { Article } from "../types/article";
 import { getArticlePath } from "./getArticlePath";
+import { stripFencedCodeBlocks } from "./htmlPreviewMeta";
 
 export interface SeoMetadataOverrides {
   title?: string;
@@ -66,16 +67,18 @@ export const stripMarkdownToPlainText = (
   markdown: string,
   maxLength = 160,
 ): string => {
-  const source = String(markdown || "");
+  const raw = String(markdown || "");
+  if (!raw.trim()) {
+    return "";
+  }
+  const source = stripFencedCodeBlocks(raw);
   if (!source.trim()) {
     return "";
   }
 
   let text = source
-    // Remove HTML comments and fenced code blocks before collapsing inline formatting.
+    // Remove HTML comments after CommonMark AST fenced-block removal.
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/~~~[\s\S]*?~~~/g, " ")
     // Strip markdown images completely and unwrap markdown links to their readable text.
     .replace(/!\[[^\]]*\]\([^)]+\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
@@ -121,8 +124,12 @@ const isSafePublicImageUrl = (candidate?: string): string | undefined => {
 };
 
 export const extractFirstPublicImage = (markdown: string): string | undefined => {
-  const source = String(markdown || "");
-  if (!source) {
+  const raw = String(markdown || "");
+  if (!raw) {
+    return undefined;
+  }
+  const source = stripFencedCodeBlocks(raw, { keepPreviewTitle: false });
+  if (!source.trim()) {
     return undefined;
   }
 

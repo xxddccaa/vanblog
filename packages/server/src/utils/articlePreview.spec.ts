@@ -114,4 +114,52 @@ describe('buildArticleMarkdownPreview (保留 Markdown，供首页卡片渲染)'
 
     expect(buildArticleMarkdownPreview(content)).toBe('1. 第一项\n2. 第二项');
   });
+
+  it('strips html-preview fences while preserving standard html code fences', () => {
+    const longBody = 'a\n'.repeat(20);
+    const content = [
+      'Intro paragraph.',
+      '',
+      '````html-preview title="Interactive Chart"',
+      '```html',
+      '<div id="nested">secret-html-preview-payload</div>',
+      '```',
+      '<script>console.log("nested-preview-secret");</script>',
+      '````',
+      '',
+      '> ~~~html-preview title="Quoted Widget"',
+      '> <p>blockquote-preview-secret</p>',
+      '> ~~~',
+      '',
+      '```html',
+      '<p>ordinary-code-snippet</p>',
+      '```',
+      '',
+      longBody,
+    ].join('\n');
+
+    const preview = buildArticleMarkdownPreview(content, 160);
+    expect(preview).toContain('Intro paragraph.');
+    expect(preview).toContain('Interactive Chart');
+    expect(preview).toContain('Quoted Widget');
+    expect(preview).toContain('```html\n<p>ordinary-code-snippet</p>\n```');
+    expect(preview).not.toContain('secret-html-preview-payload');
+    expect(preview).not.toContain('nested-preview-secret');
+    expect(preview).not.toContain('blockquote-preview-secret');
+    expect(preview).not.toContain('html-preview');
+
+    const truncatedBeforeFenceEnd = [
+      'Short lead',
+      '',
+      '```html-preview title="Oversized Widget"',
+      `<script>${'x'.repeat(400)}</script>`,
+      '```',
+      'Trailing paragraph after widget.',
+    ].join('\n');
+    const clipped = buildArticleMarkdownPreview(truncatedBeforeFenceEnd, 80);
+    expect(clipped).toContain('Short lead');
+    expect(clipped).toContain('Oversized Widget');
+    expect(clipped).not.toContain('x'.repeat(20));
+    expect(clipped).not.toContain('```');
+  });
 });

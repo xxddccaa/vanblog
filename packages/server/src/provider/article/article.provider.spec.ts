@@ -685,6 +685,39 @@ describe('ArticleProvider', () => {
       expect(visible.map((article: any) => article.id)).toEqual([2]);
     });
 
+    it('excludes raw html content when re-checking masked search hits', async () => {
+      const htmlMaskText = (text: string) => text.replace(/maskedsecret/gi, 'X-MASKED-X');
+      const provider = createSearchProvider([
+        {
+          id: 10,
+          title: 'Public Canvas Demo',
+          contentFormat: 'html',
+          tags: ['canvas'],
+          categories: ['demos'],
+          content: '<html><body><script>const k = "htmlbodyonlytoken";</script></body></html>',
+          createdAt: 10,
+        },
+        {
+          id: 11,
+          title: 'Matched HTML Title',
+          contentFormat: 'html',
+          tags: [],
+          categories: [],
+          content: '<html><body>maskedsecret</body></html>',
+          createdAt: 11,
+        },
+      ]);
+
+      await expect(
+        provider.searchByString('htmlbodyonlytoken', false, { maskText: htmlMaskText }),
+      ).resolves.toEqual([]);
+
+      const titleHit = await provider.searchByString('matched html title', false, {
+        maskText: htmlMaskText,
+      });
+      expect(titleHit.map((article: any) => article.id)).toEqual([11]);
+    });
+
     it('builds previews and word counts from masked content', async () => {
       const longBody = `${'intro line\n'.repeat(3)}acmecore lives here\n`;
       const provider = new ArticleProvider(
@@ -694,8 +727,24 @@ describe('ArticleProvider', () => {
         {} as any,
         {
           queryArticles: jest.fn().mockResolvedValue({
-            articles: [{ id: 5, title: 'T', content: longBody, categories: [], tags: [] }],
-            total: 1,
+            articles: [
+              { id: 5, title: 'T', content: longBody, categories: [], tags: [] },
+              {
+                id: 6,
+                title: 'Card Preview Post',
+                contentFormat: 'markdown',
+                content: [
+                  'Summary before card.',
+                  '',
+                  '```html-preview title="Demo Card"',
+                  '<script>const leak = "publicPreviewSecret";</script>',
+                  '```',
+                ].join('\n'),
+                categories: [],
+                tags: [],
+              },
+            ],
+            total: 2,
           }),
           getCategoriesByNames: jest.fn().mockResolvedValue([]),
           isInitialized: jest.fn().mockReturnValue(true),
@@ -710,6 +759,9 @@ describe('ArticleProvider', () => {
 
       expect(JSON.stringify(preview)).not.toContain('acmecore');
       expect((preview.articles[0] as any).content).toContain('X-CUSTOM-X');
+      expect((preview.articles[1] as any).content).toContain('Demo Card');
+      expect(JSON.stringify(preview)).not.toContain('publicPreviewSecret');
+      expect(JSON.stringify(preview)).not.toContain('<script>');
     });
   });
 

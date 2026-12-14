@@ -75,9 +75,10 @@ export function buildHtmlPreviewPlaceholderText(title?: string): string {
  */
 export function stripFencedCodeBlocks(
   content: string,
-  options?: { onlyHtmlPreview?: boolean },
+  options?: { onlyHtmlPreview?: boolean; keepPreviewTitle?: boolean },
 ): string {
   const onlyHtmlPreview = Boolean(options?.onlyHtmlPreview);
+  const keepPreviewTitle = options?.keepPreviewTitle !== false;
   const normalized = String(content || '').replace(/\r\n/g, '\n');
   if (!normalized) {
     return '';
@@ -105,7 +106,7 @@ export function stripFencedCodeBlocks(
     }
 
     let value = '';
-    if (isHtmlPreview) {
+    if (isHtmlPreview && keepPreviewTitle) {
       const parsed = parseHtmlPreviewMeta(node?.meta);
       if (parsed.title || onlyHtmlPreview) {
         value = `[${buildHtmlPreviewPlaceholderText(parsed.title)}]`;

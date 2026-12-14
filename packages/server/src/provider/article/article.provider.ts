@@ -311,9 +311,11 @@ export class ArticleProvider {
 
   /** Copies the fields public search matches against, masked. */
   private maskArticleSearchFields(article: any, maskText: PublicTextMasker) {
+    const contentFormat = normalizeContentFormat(article?.contentFormat);
     return {
       title: maskText(String(article?.title || '')),
-      content: this.maskArticleContent(article, maskText),
+      contentFormat,
+      content: contentFormat === 'html' ? '' : this.maskArticleContent(article, maskText),
       category: maskText(String(article?.category || '')),
       categories: this.getArticleCategories(article).map((item) => maskText(item)),
       tags: (Array.isArray(article?.tags) ? article.tags : []).map((item: string) =>

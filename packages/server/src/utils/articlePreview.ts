@@ -101,9 +101,14 @@ function normalizePreviewListIndentation(content: string) {
  * - 否则按行边界截断，并感知代码围栏，避免把 ``` 代码块 / 行内链接图片切坏。
  */
 export function buildArticleMarkdownPreview(content = '', maxLength = MARKDOWN_PREVIEW_LENGTH) {
-  const source = content.includes(MORE_TAG) ? content.split(MORE_TAG)[0] : content;
+  const sanitized = stripFencedBlocksWithMarkdownIt(content, {
+    onlyHtmlPreview: true,
+    keepPreviewTitle: true,
+  });
+  const hasMoreTag = sanitized.includes(MORE_TAG);
+  const source = hasMoreTag ? sanitized.split(MORE_TAG)[0] : sanitized;
   const trimmed = normalizePreviewListIndentation(source).trim();
-  if (content.includes(MORE_TAG)) {
+  if (hasMoreTag) {
     return trimmed;
   }
   if (trimmed.length <= maxLength) {

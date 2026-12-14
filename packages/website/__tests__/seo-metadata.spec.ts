@@ -195,6 +195,61 @@ describe("seoMetadata helpers", () => {
     expect(buildArticleJsonLd(privateMeta, article)).toBeNull();
   });
 
+  it("strips multi-backtick, tilde, blockquote, and list-nested fences from SEO text and public images", () => {
+    const publicMeta = createPublicMeta();
+    const markdown = [
+      "Prose intro for metadata.",
+      "",
+      '````html-preview title="Outer Widget"',
+      "```html",
+      '<img src="https://evil.example.com/four-backtick.png" />',
+      "const secretFourBacktick = true;",
+      "```",
+      "<script>const leakFourBacktick = 'secret';</script>",
+      "````",
+      "",
+      '> ~~~html-preview title="https://evil.example.com/title.png"',
+      '> ![fenced-md](https://evil.example.com/quoted.png)',
+      "> <script>const leakQuoted = 'secret';</script>",
+      "> ~~~",
+      "",
+      '- ~~~html-preview title="List Demo"',
+      '  <img src="https://evil.example.com/list.png" />',
+      "  ~~~",
+      "",
+      "![Real Hero](https://cdn.example.com/real-hero.webp)",
+    ].join("\n");
+
+    const plainText = stripMarkdownToPlainText(markdown, 300);
+    expect(plainText).toContain("Prose intro for metadata.");
+    expect(plainText).toContain("Outer Widget");
+    expect(plainText).not.toContain("secretFourBacktick");
+    expect(plainText).not.toContain("leakFourBacktick");
+    expect(plainText).not.toContain("leakQuoted");
+    expect(plainText).not.toContain("evil.example.com/list.png");
+
+    expect(extractFirstPublicImage(markdown)).toBe("https://cdn.example.com/real-hero.webp");
+
+    const fencedOnly = [
+      "````html-preview",
+      "![hidden](https://evil.example.com/hidden-a.png)",
+      "````",
+      '> ~~~html-preview title="![](https://evil.example.com/hidden-b.png)"',
+      '> <img src="https://evil.example.com/hidden-c.png" />',
+      "> ~~~",
+    ].join("\n");
+    expect(extractFirstPublicImage(fencedOnly)).toBeUndefined();
+
+    const article = createArticle({ content: markdown });
+    const postMetadata = buildPostMetadata(publicMeta, article);
+    expect(postMetadata.description).not.toContain("leakFourBacktick");
+    expect(postMetadata.openGraph?.images).toEqual([
+      { url: "https://cdn.example.com/real-hero.webp" },
+    ]);
+    const articleJsonLd = buildArticleJsonLd(publicMeta, article);
+    expect(articleJsonLd?.image).toEqual(["https://cdn.example.com/real-hero.webp"]);
+  });
+
   it("builds named route metadata and safely decodes malformed route params", () => {
     const publicMeta = createPublicMeta();
     expect(safeDecodeRouteParam("%E7%B3%BB%E7%BB%9F")).toBe("系统");
