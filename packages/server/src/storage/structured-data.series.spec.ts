@@ -118,6 +118,9 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
       if (sql.includes('DELETE FROM vanblog_series_items WHERE article_id')) {
         return { rows: [{ series_id: '4' }] };
       }
+      if (sql.includes('FROM vanblog_series') && sql.includes('FOR UPDATE')) {
+        return { rows: [{ id: '4' }] };
+      }
       if (sql.includes('SELECT DISTINCT ON (series_id, article_id)')) {
         return {
           rows: [
@@ -142,6 +145,14 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
       [99],
     );
 
+    const lockIdx = txQueries.findIndex(
+      (q) => q.sql.includes('FROM vanblog_series') && q.sql.includes('FOR UPDATE'),
+    );
+    const snapshotIdx = txQueries.findIndex((q) =>
+      q.sql.includes('SELECT DISTINCT ON (series_id, article_id)'),
+    );
+    expect(lockIdx).toBeGreaterThan(-1);
+    expect(lockIdx).toBeLessThan(snapshotIdx);
     const insertCall = txQueries.find(
       (q) =>
         q.sql.includes('INSERT INTO vanblog_series_items') && q.sql.includes('unnest('),
@@ -152,7 +163,7 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
     expect(insertCall!.params[2]).toEqual([1, 2]);
   });
 
-  it('remaps valid article IDs and skips ambiguous old IDs during restoreSeriesForBackup', async () => {
+  it('remaps valid article IDs, clears items for empty restored series, and honors replaceAll', async () => {
     const txQueries: Array<{ sql: string; params: any[] }> = [];
     const txQuery = jest.fn(async (sql: string, params: any[] = []) => {
       txQueries.push({ sql, params });
@@ -171,11 +182,15 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
     const service = new StructuredDataService(store as any);
 
     const res = await service.restoreSeriesForBackup(
-      [{ id: 3, slug: 'restored-series', title: 'Restored', status: 'published', sortOrder: 1 }],
+      [
+        { id: 3, slug: 'restored-series', title: 'Restored', status: 'published', sortOrder: 1 },
+        { id: 4, slug: 'cleared-series', title: 'Cleared', status: 'draft', sortOrder: 2 },
+      ],
       [
         { seriesId: 3, articleId: 1, position: 1 },
         { seriesId: 3, articleId: 9, position: 2 },
         { seriesId: 3, articleId: 2, position: 3 },
+        { seriesId: 4, articleId: 9, position: 1 },
       ],
       {
         articleIdMap: new Map([
@@ -183,15 +198,26 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
           [2, 102],
         ]),
         ambiguousOldIds: new Set([9]),
+        replaceAll: true,
       },
     );
 
-    expect(res).toEqual({ seriesCount: 1, itemCount: 2, skippedItems: 1 });
+    expect(res).toEqual({ seriesCount: 2, itemCount: 2, skippedItems: 2 });
+    expect(txQueries.some((q) => q.sql === 'DELETE FROM vanblog_series')).toBe(true);
+    const clearedItemsCall = txQueries.find((q) =>
+      q.sql.includes('DELETE FROM vanblog_series_items WHERE series_id = ANY($1::bigint[])'),
+    );
+    expect(clearedItemsCall?.params[0]).toEqual([3, 4]);
     const insertItems = txQueries.find((q) =>
       q.sql.includes('INSERT INTO vanblog_series_items'),
     );
     expect(insertItems).toBeDefined();
     expect(insertItems!.params[1]).toEqual([101, 102]);
     expect(insertItems!.params[2]).toEqual([1, 2]);
+
+    txQueries.length = 0;
+    const emptyRes = await service.restoreSeriesForBackup([], [], { replaceAll: true });
+    expect(emptyRes).toEqual({ seriesCount: 0, itemCount: 0, skippedItems: 0 });
+    expect(txQueries.some((q) => q.sql.includes('DELETE FROM vanblog_series'))).toBe(true);
   });
 });

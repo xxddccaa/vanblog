@@ -95,6 +95,7 @@ describe('SiteMapProvider', () => {
         '/timeline',
         '/about',
         '/link',
+        '/series',
         '/post/stable-post',
         '/archive',
         '/archive/2026',
@@ -158,5 +159,40 @@ describe('SiteMapProvider', () => {
       '/tag/X-CUSTOM-X-ops/archive/2026',
       '/tag/golang',
     ]);
+  });
+
+  it('includes public series urls in getSiteUrls and drops masked series slugs in toPublicSiteUrls', async () => {
+    const masker = compilePublicMask({
+      ...defaultPublicMaskSetting,
+      enabled: true,
+      rules: [{ id: 'kw', enabled: true, type: 'keyword', pattern: 'internal-series' }],
+    });
+    const provider = new SiteMapProvider(
+      {
+        getAll: jest.fn().mockResolvedValue([]),
+        getArchiveSummary: jest.fn().mockResolvedValue({ years: [] }),
+      } as any,
+      { getAllCategories: jest.fn().mockResolvedValue([]) } as any,
+      { getAllTags: jest.fn().mockResolvedValue([]) } as any,
+      { getAll: jest.fn().mockResolvedValue([]) } as any,
+      { getSiteInfo: jest.fn().mockResolvedValue({ homePageSize: 5 }) } as any,
+      undefined,
+      {
+        listPublicSeries: jest.fn().mockResolvedValue([
+          { slug: 'public-guide' },
+          { slug: 'internal-series-roadmap' },
+        ]),
+      } as any,
+    );
+
+    const urls = await provider.getSiteUrls();
+    expect(urls).toContain('/series');
+    expect(urls).toContain('/series/public-guide');
+    expect(urls).toContain('/series/internal-series-roadmap');
+
+    const publicUrls = await provider.toPublicSiteUrls(urls, masker);
+    expect(publicUrls).toContain('/series');
+    expect(publicUrls).toContain('/series/public-guide');
+    expect(publicUrls).not.toContain('/series/internal-series-roadmap');
   });
 });

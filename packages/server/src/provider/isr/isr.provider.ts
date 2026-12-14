@@ -494,6 +494,7 @@ export class ISRProvider {
     await this.activeUrls(urls, false);
     const tags = [
       'public-api',
+      'html-series',
       'series-list',
       'series-detail',
       'series-items',
@@ -501,6 +502,7 @@ export class ISRProvider {
       ...cleanSlugs.map((slug) => toCacheTag('series', slug)),
       ...cleanPostPaths.map((pathSegment) => toCacheTag('post', pathSegment)),
     ];
+    this.sitemapProvider.generateSiteMap(reason, 1000);
     await this.cloudflareCacheProvider.purgeByTagsAndUrls(tags, urls, reason);
   }
   async activePath(type: 'archive' | 'category' | 'tag' | 'post', postId?: number) {

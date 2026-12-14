@@ -687,4 +687,40 @@ describe('ISRProvider', () => {
       'full-refresh',
     );
   });
+
+  it('purges html-series tag and triggers sitemap rebuild during activeSeries', async () => {
+    const sitemapProvider = {
+      generateSiteMap: jest.fn(),
+    };
+    const cloudflareCacheProvider = createCloudflareCacheProvider();
+    const provider = new ISRProvider(
+      {} as any,
+      { generateRssFeed: jest.fn() } as any,
+      sitemapProvider as any,
+      {} as any,
+      { generateSearchIndex: jest.fn() } as any,
+      { clearArticleRelatedData: jest.fn() } as any,
+      cloudflareCacheProvider as any,
+    );
+    const activeUrls = jest.spyOn(provider, 'activeUrls').mockResolvedValue(undefined);
+
+    await provider.activeSeries(['guide-a'], ['post-1'], 'series-update');
+
+    expect(activeUrls).toHaveBeenCalledWith(['/series', '/series/guide-a', '/post/post-1'], false);
+    expect(sitemapProvider.generateSiteMap).toHaveBeenCalledWith('series-update', 1000);
+    expect(cloudflareCacheProvider.purgeByTagsAndUrls).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        'public-api',
+        'html-series',
+        'series-list',
+        'series-detail',
+        'series-items',
+        'article-series',
+        'series:guide-a',
+        'post:post-1',
+      ]),
+      ['/series', '/series/guide-a', '/post/post-1'],
+      'series-update',
+    );
+  });
 });

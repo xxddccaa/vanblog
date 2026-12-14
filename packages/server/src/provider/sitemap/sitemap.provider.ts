@@ -11,6 +11,7 @@ import path from 'path';
 import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { recordPublicMaskArtifact, writeFileAtomic } from '../public-mask/public-mask-artifacts';
 import { INACTIVE_PUBLIC_MASKER, PublicMasker } from 'src/utils/publicMask';
+import { StructuredDataService } from 'src/storage/structured-data.service';
 
 const safeDecode = (value: string) => {
   try {
@@ -31,6 +32,7 @@ export class SiteMapProvider {
     private readonly customPageProvider: CustomPageProvider,
     private readonly metaProvider: MetaProvider,
     @Optional() private readonly publicMaskProvider?: PublicMaskProvider,
+    @Optional() private readonly structuredDataService?: StructuredDataService,
   ) {}
 
   async generateSiteMap(info?: string, delay?: number) {
@@ -221,13 +223,25 @@ export class SiteMapProvider {
     return urls;
   }
 
+  async getSeriesUrls(): Promise<string[]> {
+    if (typeof this.structuredDataService?.listPublicSeries !== 'function') {
+      return [];
+    }
+    const seriesList = await this.structuredDataService.listPublicSeries();
+    return seriesList
+      .map((entry) => String(entry?.slug || '').trim())
+      .filter(Boolean)
+      .map((slug) => `/series/${encodeURIComponent(slug)}`);
+  }
+
   async getSiteUrls() {
-    let urlList = ['/', '/category', '/tag', '/timeline', '/about', '/link'];
+    let urlList = ['/', '/category', '/tag', '/timeline', '/about', '/link', '/series'];
     urlList = urlList.concat(await this.getArticleUrls());
     urlList = urlList.concat(await this.getArchiveSummaryUrls());
     urlList = urlList.concat(await this.getCategoryArchiveUrls());
     urlList = urlList.concat(await this.getTagArchiveUrls());
     urlList = urlList.concat(await this.getCustomUrls());
+    urlList = urlList.concat(await this.getSeriesUrls());
     return urlList;
   }
 

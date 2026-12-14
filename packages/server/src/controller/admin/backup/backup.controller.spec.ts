@@ -246,6 +246,9 @@ describe('BackupController import mode', () => {
       deleteAllSettings: jest.fn().mockResolvedValue(undefined),
       deleteAllStatics: jest.fn().mockResolvedValue(undefined),
       deleteUsersExcept: jest.fn().mockResolvedValue(undefined),
+      clearAllSeries: jest.fn().mockResolvedValue(0),
+      countAllSeries: jest.fn().mockResolvedValue(0),
+      restoreSeriesForBackup: jest.fn().mockResolvedValue({ seriesCount: 0, itemCount: 0, skippedItems: 0 }),
       upsertMeta: jest.fn().mockResolvedValue(undefined),
       upsertDraft: jest.fn().mockResolvedValue(undefined),
       upsertMoment: jest.fn().mockResolvedValue(undefined),
@@ -991,6 +994,35 @@ describe('BackupController import mode', () => {
     expect(tokenProvider.disableAll).toHaveBeenCalled();
     expect(structuredDataService.deleteUsersExcept).toHaveBeenCalledWith([]);
     expect(structuredDataService.deleteAllSettings).toHaveBeenCalled();
+    expect(structuredDataService.clearAllSeries).toHaveBeenCalled();
     expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('clear-all');
+  });
+
+  it('treats targets with existing series only as non-empty and runs full replace series cleanup', async () => {
+    const { controller, structuredDataService } = createController({
+      structuredDataService: {
+        countAllSeries: jest.fn().mockResolvedValue(2),
+        restoreSeriesForBackup: jest
+          .fn()
+          .mockResolvedValue({ seriesCount: 0, itemCount: 0, skippedItems: 0 }),
+      },
+    });
+
+    const result = await controller.importAllSync({
+      buffer: Buffer.from(
+        JSON.stringify({
+          backupInfo: { version: '4.1.0', formatVersion: '4.1.0' },
+          articles: [{ id: 1, title: 'Article A', content: 'alpha', category: 'Tech', tags: [] }],
+        }),
+      ),
+    } as any);
+
+    expect(result.statusCode).toBe(200);
+    expect(structuredDataService.clearStructuredDataForRestore).toHaveBeenCalled();
+    expect(structuredDataService.restoreSeriesForBackup).toHaveBeenCalledWith(
+      [],
+      [],
+      expect.objectContaining({ replaceAll: true }),
+    );
   });
 });

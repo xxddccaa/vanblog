@@ -55,6 +55,8 @@ describe("website cache headers", () => {
     const tagRule = rules.find((rule: any) => rule.source === "/tag/:path*");
     const tagMonthRule = rules.find((rule: any) => rule.source === "/tag/:tag/archive/:year/:month");
     const timelineRule = rules.find((rule: any) => rule.source === "/timeline");
+    const seriesRule = rules.find((rule: any) => rule.source === "/series");
+    const seriesDetailRule = rules.find((rule: any) => rule.source === "/series/:path*");
     const dynamicRule = rules.find((rule: any) => rule.source === "/(moment|nav)");
     const nextStaticRule = rules.find((rule: any) => rule.source === "/_next/static/:path*");
     const fixedAssetRule = rules.find(
@@ -77,13 +79,25 @@ describe("website cache headers", () => {
       expect.arrayContaining([{ key: "Cache-Tag", value: "html-public,html-listing,home" }]),
     );
 
-    for (const rule of [archiveRule, archiveWildcardRule, categoryRule, tagRule, timelineRule]) {
+    for (const rule of [
+      archiveRule,
+      archiveWildcardRule,
+      categoryRule,
+      tagRule,
+      timelineRule,
+      seriesRule,
+      seriesDetailRule,
+    ]) {
       expectListingHeaders(rule.headers);
       expectThemeVary(rule.headers);
       expect(rule.headers).toEqual(
         expect.arrayContaining([{ key: "Cache-Tag", value: expect.stringContaining("html-listing") }]),
       );
     }
+    expect(seriesRule.headers).toEqual(
+      expect.arrayContaining([{ key: "Cache-Tag", value: "html-public,html-listing,html-series" }]),
+    );
+    expect(seriesDetailRule.headers).toEqual(seriesRule.headers);
 
     for (const rule of [archiveMonthRule, categoryMonthRule, tagMonthRule]) {
       expectStableHeaders(rule.headers);

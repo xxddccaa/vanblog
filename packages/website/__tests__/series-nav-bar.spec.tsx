@@ -154,4 +154,95 @@ describe('SeriesNavBar', () => {
     });
     expect(container!.querySelector('[data-testid="series-toc-drawer"]')).toBeNull();
   });
+
+  it('ignores stale out-of-order TOC responses when switching series while a request is pending', async () => {
+    let resolveSeriesOne!: (value: Response) => void;
+    const seriesOnePromise = new Promise<Response>((resolve) => {
+      resolveSeriesOne = resolve;
+    });
+
+    const fetchMock = vi.fn(async (input: string) => {
+      const url = String(input);
+      if (url.includes('/api/public/article/20/series')) {
+        return jsonOk({
+          series: [
+            {
+              id: 1,
+              slug: 'slow-series',
+              title: 'Slow Series',
+              chapter: 1,
+              total: 1,
+              previous: null,
+              next: null,
+            },
+            {
+              id: 2,
+              slug: 'fast-series',
+              title: 'Fast Series',
+              chapter: 1,
+              total: 1,
+              previous: null,
+              next: null,
+            },
+          ],
+        });
+      }
+      if (url.includes('/api/public/series/slow-series/items')) {
+        return await seriesOnePromise;
+      }
+      if (url.includes('/api/public/series/fast-series/items')) {
+        return jsonOk({
+          series: { id: 2, slug: 'fast-series', title: 'Fast Series', publishedCount: 1 },
+          items: [
+            { id: 202, title: 'Fast Chapter Two', pathname: 'fast-2', contentFormat: 'markdown', position: 1 },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 30,
+        });
+      }
+      return new Response(JSON.stringify({ statusCode: 404 }), { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await mount(20);
+
+    const openBtn = container!.querySelector('[data-testid="series-toc-open-btn"]') as HTMLButtonElement;
+    await act(async () => {
+      openBtn.click();
+    });
+
+    const switcher = container!.querySelector('[data-testid="series-nav-switcher"]') as HTMLSelectElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      setter?.call(switcher, '2');
+      switcher.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await flushAsync();
+
+    const drawer = container!.querySelector('[data-testid="series-toc-drawer"]');
+    expect(drawer?.textContent).toContain('Fast Chapter Two');
+
+    await act(async () => {
+      resolveSeriesOne(
+        jsonOk({
+          series: { id: 1, slug: 'slow-series', title: 'Slow Series', publishedCount: 1 },
+          items: [
+            { id: 101, title: 'Slow Chapter One', pathname: 'slow-1', contentFormat: 'markdown', position: 1 },
+          ],
+          total: 1,
+          page: 1,
+          pageSize: 30,
+        }),
+      );
+    });
+    await flushAsync();
+
+    expect(container!.querySelector('[data-testid="series-toc-drawer"]')?.textContent).toContain(
+      'Fast Chapter Two',
+    );
+    expect(container!.querySelector('[data-testid="series-toc-drawer"]')?.textContent).not.toContain(
+      'Slow Chapter One',
+    );
+  });
 });

@@ -37,6 +37,7 @@ export class BackupRestoreCleaner {
         tokens: 0,
         documents: 0,
         comments: 0,
+        series: 0,
       };
 
       try {
@@ -170,6 +171,16 @@ export class BackupRestoreCleaner {
       }
 
       try {
+        clearResults.series =
+          typeof this.deps.structuredDataService?.clearAllSeries === 'function'
+            ? await this.deps.structuredDataService.clearAllSeries()
+            : 0;
+        this.deps.logger.log(`Series cleared: ${clearResults.series}`);
+      } catch (error) {
+        this.deps.logger.error(`Failed to clear series: ${error?.message || error}`);
+      }
+
+      try {
         const categories = (await this.deps.categoryProvider.getAllCategories(true)) as any[];
         for (const category of categories) {
           try {
@@ -237,6 +248,9 @@ export class BackupRestoreCleaner {
 
       try {
         await this.deps.isrProvider.activeAll();
+        if (typeof (this.deps.isrProvider as any).activeSeries === 'function') {
+          await (this.deps.isrProvider as any).activeSeries([], [], 'clear-all');
+        }
         this.deps.logger.log('触发全量渲染完成');
       } catch (error) {
         this.deps.logger.error('触发全量渲染失败:', error.message);
@@ -294,6 +308,7 @@ export class BackupRestoreCleaner {
       documents,
       mindMaps,
       comments,
+      seriesCount,
     ] = await Promise.all([
       this.deps.articleProvider.getTotalNum(true),
       this.deps.draftProvider.getAll().then((items) => items.length),
@@ -307,6 +322,9 @@ export class BackupRestoreCleaner {
       this.deps.documentProvider.getByOption({ page: 1, pageSize: 1 }).then((result) => result.total),
       this.deps.mindMapProvider.getByOption({ page: 1, pageSize: 1 }).then((result) => result.total),
       this.deps.commentProvider.countAll(),
+      typeof this.deps.structuredDataService?.countAllSeries === 'function'
+        ? this.deps.structuredDataService.countAllSeries()
+        : Promise.resolve(0),
     ]);
 
     return (
@@ -319,7 +337,8 @@ export class BackupRestoreCleaner {
       (navCategories?.length || 0) === 0 &&
       (documents || 0) === 0 &&
       (mindMaps || 0) === 0 &&
-      (comments || 0) === 0
+      (comments || 0) === 0 &&
+      (seriesCount || 0) === 0
     );
   }
 

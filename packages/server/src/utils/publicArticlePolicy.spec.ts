@@ -14,6 +14,8 @@ describe('publicArticlePolicy', () => {
     expect(sql).toContain("NULLIF(BTRIM(COALESCE(art.password, '')), '') IS NULL");
     expect(sql).toContain('FROM vanblog_categories c');
     expect(sql).toContain('c.private_flag = TRUE');
+    expect(sql).toContain('c.name = art.category');
+    expect(sql).toContain('c.name = ANY(COALESCE(art.categories');
   });
 
   it('fails closed when category privacy set is missing or article belongs to any restricted state', () => {
@@ -41,6 +43,12 @@ describe('publicArticlePolicy', () => {
         withSecretCat,
       ),
     ).toBe(false);
+    expect(
+      isArticlePublicDiscoverable(
+        { id: 1, category: 'SecretNotes', categories: ['Tech'] },
+        withSecretCat,
+      ),
+    ).toBe(false);
 
     expect(
       isArticlePublicDiscoverable(
@@ -49,6 +57,10 @@ describe('publicArticlePolicy', () => {
       ),
     ).toBe(true);
     expect(extractArticleCategoryNames({ category: 'Legacy', categories: [] })).toEqual(['Legacy']);
+    expect(extractArticleCategoryNames({ category: 'Legacy', categories: ['Public'] })).toEqual([
+      'Public',
+      'Legacy',
+    ]);
   });
 
   it('allows only safe static or http(s) URLs in sanitizePublicImageUrl', () => {

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -25,6 +25,7 @@ import { AliyunpanProvider } from 'src/provider/aliyunpan/aliyunpan.provider';
 import { DocumentProvider } from 'src/provider/document/document.provider';
 import { MindMapProvider } from 'src/provider/mindmap/mindmap.provider';
 import { MongoBackupProvider } from 'src/provider/mongo-backup/mongo-backup.provider';
+import { StructuredDataService } from 'src/storage/structured-data.service';
 import { config } from 'src/config';
 import { writeEncryptedBackupFile } from 'src/utils/backupCrypto';
 
@@ -72,6 +73,7 @@ export class AutoBackupTask {
     private readonly documentProvider: DocumentProvider,
     private readonly mindMapProvider: MindMapProvider,
     private readonly mongoBackupProvider: MongoBackupProvider,
+    @Optional() private readonly structuredDataService?: StructuredDataService,
   ) {
     this.logger.log(`初始化自动备份任务实例: ${this.instanceId}`);
     this.ensureBackupDirectoryExists();
@@ -329,9 +331,8 @@ export class AutoBackupTask {
           .then((result) => result.documents),
         this.mindMapProvider.getAllForBackup(),
         this.mongoBackupProvider.exportAllCollections(),
-        typeof (this.articleProvider as any)?.structuredDataService?.exportAllSeriesForBackup ===
-        'function'
-          ? (this.articleProvider as any).structuredDataService.exportAllSeriesForBackup()
+        typeof this.structuredDataService?.exportAllSeriesForBackup === 'function'
+          ? this.structuredDataService.exportAllSeriesForBackup()
           : Promise.resolve({ series: [], seriesItems: [] }),
       ]);
 

@@ -631,8 +631,10 @@ export class BackupProvider {
       );
       await completeStage('structuredData', '结构化数据同步完成');
 
-      if (prepared.series.length > 0) {
-        await startStage('series', `正在恢复 ${prepared.series.length} 个专栏`);
+      if (prepared.series.length > 0 || !prepared.canRestoreProtectedData) {
+        if (prepared.series.length > 0) {
+          await startStage('series', `正在恢复 ${prepared.series.length} 个专栏`);
+        }
         if (typeof this.structuredDataService?.restoreSeriesForBackup === 'function') {
           const restoredSeries = await this.structuredDataService.restoreSeriesForBackup(
             prepared.series,
@@ -650,11 +652,13 @@ export class BackupProvider {
               `Skipped ${restoredSeries.skippedItems} unmapped or invalid series items during restore`,
             );
           }
-          await completeStage(
-            'series',
-            `已恢复 ${restoredSeries.seriesCount} 个专栏（${restoredSeries.itemCount} 个章节关联）`,
-          );
-        } else {
+          if (prepared.series.length > 0) {
+            await completeStage(
+              'series',
+              `已恢复 ${restoredSeries.seriesCount} 个专栏（${restoredSeries.itemCount} 个章节关联）`,
+            );
+          }
+        } else if (prepared.series.length > 0) {
           await skipStage('series', '当前存储驱动不支持专栏恢复');
         }
       }
@@ -667,7 +671,10 @@ export class BackupProvider {
         this.isrProvider.activeUrl('/tag', false);
         this.isrProvider.activePath('tag');
         this.isrProvider.activeUrl('/series', false);
-        if (prepared.series.length > 0 && typeof (this.isrProvider as any).activeSeries === 'function') {
+        if (
+          (prepared.series.length > 0 || !prepared.canRestoreProtectedData) &&
+          typeof (this.isrProvider as any).activeSeries === 'function'
+        ) {
           const slugs = prepared.series.map((s: any) => String(s?.slug || '').trim()).filter(Boolean);
           void Promise.resolve((this.isrProvider as any).activeSeries(slugs, [], 'backup-import')).catch(
             () => undefined,

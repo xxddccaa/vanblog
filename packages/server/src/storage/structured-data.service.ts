@@ -1452,6 +1452,14 @@ export class StructuredDataService implements OnModuleInit {
     return await this.systemRepo.deleteAllTokens();
   }
 
+  async countAllSeries() {
+    return await this.seriesRepo.countAllSeries();
+  }
+
+  async clearAllSeries() {
+    return await this.seriesRepo.clearAllSeries();
+  }
+
   async listSeriesAdmin(
     options: { page?: number; pageSize?: number; status?: SeriesStatus | 'all'; keyword?: string } = {},
   ) {

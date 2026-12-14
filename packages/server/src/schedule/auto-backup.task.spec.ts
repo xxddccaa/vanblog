@@ -83,6 +83,7 @@ describe('AutoBackupTask', () => {
       { getByOption: jest.fn().mockResolvedValue({ documents: [] }), ...overrides.documentProvider } as any,
       { getAllForBackup: jest.fn().mockResolvedValue([]), ...overrides.mindMapProvider } as any,
       { exportAllCollections: jest.fn().mockResolvedValue({}), ...overrides.mongoBackupProvider } as any,
+      overrides.structuredDataService as any,
     );
 
   it('stores automatic backups under the non-public log directory', () => {
@@ -165,5 +166,24 @@ describe('AutoBackupTask', () => {
       message:
         '备份已使用 AES-256-GCM 加密；登录会话 Token 和 API Token 仍不会导出，恢复后需重新登录并重新创建 API Token。',
     });
+  });
+
+  it('exports series from the directly injected StructuredDataService', async () => {
+    const exportAllSeriesForBackup = jest.fn().mockResolvedValue({
+      series: [{ id: 1, slug: 'notes', title: 'Notes', status: 'published' }],
+      seriesItems: [{ seriesId: 1, articleId: 10, position: 1 }],
+    });
+    const task = createTask({
+      structuredDataService: {
+        exportAllSeriesForBackup,
+      },
+    });
+
+    await task.executeBackup();
+
+    expect(exportAllSeriesForBackup).toHaveBeenCalledTimes(1);
+    const payload = writeEncryptedBackupFileMock.mock.calls[0][1];
+    expect(payload.series).toEqual([{ id: 1, slug: 'notes', title: 'Notes', status: 'published' }]);
+    expect(payload.seriesItems).toEqual([{ seriesId: 1, articleId: 10, position: 1 }]);
   });
 });

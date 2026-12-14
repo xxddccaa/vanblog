@@ -751,6 +751,22 @@ export class StructuredDataSeriesRepository {
     );
   }
 
+  async countAllSeries(): Promise<number> {
+    const res = await this.store.query<{ total: string }>(
+      'SELECT COUNT(*)::text AS total FROM vanblog_series',
+    );
+    return Number(res.rows[0]?.total || 0);
+  }
+
+  async clearAllSeries(): Promise<number> {
+    return await this.runInTransaction(async (query) => {
+      const deletedRes = await query<{ id: string }>(
+        'DELETE FROM vanblog_series RETURNING id::text AS id',
+      );
+      return deletedRes.rows.length;
+    });
+  }
+
   async deleteSeriesItemsByArticleIds(articleIds: number[] = []): Promise<void> {
     const normalizedIds = Array.from(
       new Set(
@@ -763,6 +779,20 @@ export class StructuredDataSeriesRepository {
       return;
     }
     await this.runInTransaction(async (query) => {
+      await query(
+        `
+          SELECT id
+          FROM vanblog_series
+          WHERE id IN (
+            SELECT DISTINCT series_id
+            FROM vanblog_series_items
+            WHERE article_id = ANY($1::bigint[])
+          )
+          ORDER BY id ASC
+          FOR UPDATE
+        `,
+        [normalizedIds],
+      );
       const removed = await query<{ series_id: string }>(
         'DELETE FROM vanblog_series_items WHERE article_id = ANY($1::bigint[]) RETURNING series_id::text AS series_id',
         [normalizedIds],
@@ -796,6 +826,26 @@ export class StructuredDataSeriesRepository {
     const sourceOldIds = changes.map((c) => c.oldId);
 
     await this.runInTransaction(async (query) => {
+      // Lock affected series before snapshotting items so concurrent admin reorders serialize cleanly.
+      const lockedSeriesRes = await query<{ id: string }>(
+        `
+          SELECT id::text AS id
+          FROM vanblog_series
+          WHERE id IN (
+            SELECT DISTINCT series_id
+            FROM vanblog_series_items
+            WHERE article_id = ANY($1::bigint[])
+          )
+          ORDER BY id ASC
+          FOR UPDATE
+        `,
+        [sourceOldIds],
+      );
+      const lockedSeriesIds = lockedSeriesRes.rows.map((row) => Number(row.id));
+      if (!lockedSeriesIds.length) {
+        return;
+      }
+
       const existingRowsRes = await query<{
         series_id: string;
         article_id: string;
@@ -809,14 +859,10 @@ export class StructuredDataSeriesRepository {
             position,
             created_at
           FROM vanblog_series_items
-          WHERE series_id IN (
-            SELECT DISTINCT series_id
-            FROM vanblog_series_items
-            WHERE article_id = ANY($1::bigint[])
-          )
+          WHERE series_id = ANY($1::bigint[])
           ORDER BY series_id ASC, article_id ASC, position ASC
         `,
-        [sourceOldIds],
+        [lockedSeriesIds],
       );
       if (!existingRowsRes.rows.length) {
         return;
@@ -916,7 +962,11 @@ export class StructuredDataSeriesRepository {
   ): Promise<{ seriesCount: number; itemCount: number; skippedItems: number }> {
     const normalizedSeries = Array.isArray(seriesRows) ? seriesRows : [];
     const normalizedItems = Array.isArray(seriesItemRows) ? seriesItemRows : [];
+    const replaceAll = Boolean(options.replaceAll);
     if (!normalizedSeries.length && !normalizedItems.length) {
+      if (replaceAll) {
+        await this.clearAllSeries();
+      }
       return { seriesCount: 0, itemCount: 0, skippedItems: 0 };
     }
 
@@ -924,7 +974,13 @@ export class StructuredDataSeriesRepository {
     const ambiguousOldIds = options.ambiguousOldIds || new Set<number>();
 
     const summary = await this.runInTransaction(async (query) => {
+      if (replaceAll) {
+        await query('DELETE FROM vanblog_series_items');
+        await query('DELETE FROM vanblog_series');
+      }
+
       const seriesIdMap = new Map<number, number>();
+      const restoredSeriesIds = new Set<number>();
       const usedSlugsRes = await query<{ id: string; slug: string }>(
         'SELECT id::text AS id, slug FROM vanblog_series',
       );
@@ -1001,10 +1057,17 @@ export class StructuredDataSeriesRepository {
           );
         }
 
+        restoredSeriesIds.add(targetSeriesId);
         if (oldSeriesId !== null && oldSeriesId > 0) {
           seriesIdMap.set(oldSeriesId, targetSeriesId);
         }
         seriesCount += 1;
+      }
+
+      if (restoredSeriesIds.size > 0) {
+        await query('DELETE FROM vanblog_series_items WHERE series_id = ANY($1::bigint[])', [
+          Array.from(restoredSeriesIds),
+        ]);
       }
 
       const validArticlesRes = await query<{ id: string }>(
@@ -1052,7 +1115,6 @@ export class StructuredDataSeriesRepository {
 
       let itemCount = 0;
       for (const [targetSeriesId, items] of groupedBySeries.entries()) {
-        await query('DELETE FROM vanblog_series_items WHERE series_id = $1', [targetSeriesId]);
         items.sort((a, b) => a.position - b.position || a.articleId - b.articleId);
         const seenArticles = new Set<number>();
         const sIds: number[] = [];
@@ -1083,7 +1145,7 @@ export class StructuredDataSeriesRepository {
         }
       }
 
-      return { seriesCount, itemCount, skippedItems, restoredIds: [...seriesIdMap.values()] };
+      return { seriesCount, itemCount, skippedItems, restoredIds: Array.from(restoredSeriesIds) };
     });
 
     const maxRestoredId = summary.restoredIds.length ? Math.max(...summary.restoredIds) : 0;

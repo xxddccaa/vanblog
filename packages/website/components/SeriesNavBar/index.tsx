@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "../Link";
 import { getTarget } from "../Link/tools";
 import { getArticlePath } from "../../utils/getArticlePath";
@@ -24,12 +24,15 @@ export default function SeriesNavBar(props: {
   const [drawerTotal, setDrawerTotal] = useState(0);
   const [drawerPage, setDrawerPage] = useState(1);
   const [drawerLoading, setDrawerLoading] = useState(false);
+  const tocRequestSeqRef = useRef(0);
 
   useEffect(() => {
     let active = true;
+    tocRequestSeqRef.current += 1;
     setDrawerOpen(false);
     setDrawerItems([]);
     setDrawerPage(1);
+    setDrawerLoading(false);
 
     void getPublicArticleSeriesNav(props.articleId).then((entries) => {
       if (!active) return;
@@ -39,6 +42,7 @@ export default function SeriesNavBar(props: {
 
     return () => {
       active = false;
+      tocRequestSeqRef.current += 1;
     };
   }, [props.articleId]);
 
@@ -46,14 +50,21 @@ export default function SeriesNavBar(props: {
     seriesList.find((entry) => entry.id === selectedSeriesId) ?? seriesList[0] ?? null;
 
   const loadTocPage = async (slug: string, page: number) => {
+    const requestSeq = tocRequestSeqRef.current + 1;
+    tocRequestSeqRef.current = requestSeq;
     setDrawerLoading(true);
     try {
       const res = await getPublicSeriesItems(slug, page, TOC_PAGE_SIZE);
+      if (tocRequestSeqRef.current !== requestSeq) {
+        return;
+      }
       setDrawerItems(res.items);
       setDrawerTotal(res.total);
       setDrawerPage(res.page);
     } finally {
-      setDrawerLoading(false);
+      if (tocRequestSeqRef.current === requestSeq) {
+        setDrawerLoading(false);
+      }
     }
   };
 
@@ -63,6 +74,8 @@ export default function SeriesNavBar(props: {
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        tocRequestSeqRef.current += 1;
+        setDrawerLoading(false);
         setDrawerOpen(false);
       }
     };
@@ -193,6 +206,8 @@ export default function SeriesNavBar(props: {
           className="fixed inset-0 z-[120] flex justify-end bg-black/45"
           onClick={(event) => {
             if (event.target === event.currentTarget) {
+              tocRequestSeqRef.current += 1;
+              setDrawerLoading(false);
               setDrawerOpen(false);
             }
           }}
@@ -209,7 +224,11 @@ export default function SeriesNavBar(props: {
                 type="button"
                 aria-label="关闭目录"
                 data-testid="series-toc-close-btn"
-                onClick={() => setDrawerOpen(false)}
+                onClick={() => {
+                  tocRequestSeqRef.current += 1;
+                  setDrawerLoading(false);
+                  setDrawerOpen(false);
+                }}
                 className="rounded-md border border-vb-border px-2.5 py-1 text-xs text-vb-ink-secondary hover:text-vb-ink"
               >
                 关闭
