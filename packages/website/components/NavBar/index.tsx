@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "../Link";
 import dynamic from "next/dynamic";
 import Headroom from "headroom.js";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +23,7 @@ const SearchCard = dynamic(() => import("../SearchCard"), {
 });
 
 export default function (props: {
+  preview?: boolean;
   logo: string;
   logoDark: string;
   categories: string[];
@@ -77,6 +78,7 @@ export default function (props: {
   }, []);
 
   useEffect(() => {
+    if (props.preview) return;
     const onKeyDown = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
         ev.preventDefault();
@@ -93,7 +95,7 @@ export default function (props: {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [props.preview]);
 
   const navbarStyle = effectiveStyle.layout.navbar;
   const visitorSwitch =
@@ -117,10 +119,10 @@ export default function (props: {
       >
         {/* Top bar */}
         <div
-          className="flex items-center w-full h-14"
-          style={{ height: 56 }}
+          className="mx-auto flex w-full items-center px-3 md:px-6"
+          style={{ height: 56, maxWidth: "var(--vb-container-max, 76rem)" }}
         >
-          <div className="mx-4 flex items-center">
+          <div className="mr-3 flex shrink-0 items-center md:mr-4">
             <div
               className="cursor-pointer block md:hidden"
               onClick={() => {
@@ -161,14 +163,14 @@ export default function (props: {
           </div>
           {props.headerLeftContent == "siteName" && (
             <Link href="/">
-              <div className="text-vb-ink font-vb-heading cursor-pointer select-none text-lg lg:text-xl font-medium mr-4 hidden md:block">
+              <div className="text-vb-ink font-vb-heading cursor-pointer select-none whitespace-nowrap tracking-tight text-lg lg:text-xl font-semibold mr-6 hidden md:block">
                 {props.siteName}
               </div>
             </Link>
           )}
           {/* Nav content & actions */}
           <div className="flex justify-between items-center h-full flex-grow min-w-0 nav-content">
-            <div className="cursor-pointer md:hidden flex-1 min-w-0 text-center flex items-center justify-center select-none text-vb-ink px-2">
+            <div className="cursor-pointer md:hidden flex-1 min-w-0 text-center flex items-center justify-center select-none font-medium text-vb-ink px-2">
               <Link href="/" className="truncate max-w-full">
                 <div className="truncate">{props.siteName}</div>
               </Link>
@@ -178,7 +180,7 @@ export default function (props: {
                 return <Item key={m.id} item={m} />;
               })}
             </ul>
-            <div className="flex items-center nav-action">
+            <div className="flex shrink-0 items-center gap-0.5 nav-action md:gap-1">
               <div
                 onClick={() => {
                   setShowSearch(true);
@@ -226,7 +228,10 @@ export default function (props: {
           </div>
         </div>
         {Boolean(props.categories.length) && props.showSubMenu == "true" && (
-          <div className="min-h-9 items-center hidden md:flex py-1.5 px-4">
+          <div
+            className="mx-auto min-h-9 w-full items-center hidden md:flex py-1.5 px-3 md:px-6"
+            style={{ maxWidth: "var(--vb-container-max, 76rem)" }}
+          >
             <div
               className="shrink-0"
               style={{ width: Math.max(0, 36 + props.subMenuOffset) }}

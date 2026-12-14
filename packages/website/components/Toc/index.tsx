@@ -23,7 +23,7 @@ export default function (props: { content: string; showSubMenu: 'true' | 'false'
     <div ref={cardRef} className="sticky" id="toc-card">
       <div
         id="toc-container"
-        className="vb-surface-card w-60 card-shadow dark:card-shadow-dark ml-2 overflow-y-auto pb-2"
+        className="vb-surface-card w-full card-shadow overflow-y-auto pb-2"
         style={{ maxHeight: 'calc(100vh - 200px)' }}
       >
         <MarkdownTocBar content={props.content} headingOffset={56} />

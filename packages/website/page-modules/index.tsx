@@ -5,6 +5,7 @@ import { Article } from '../types/article';
 import { LayoutProps } from '../utils/getLayoutProps';
 import { getIndexPageProps } from '../utils/getPageProps';
 import { revalidate } from '../utils/loadConfig';
+import { renderHomeArticles } from '../utils/renderMarkdown';
 
 export interface IndexPageProps {
   layoutProps: LayoutProps;
@@ -15,7 +16,7 @@ export interface IndexPageProps {
 }
 
 const Home = (props: IndexPageProps) => {
-  return <HomeFeed {...props} />;
+  return <HomeFeed {...props} articles={renderHomeArticles(props.articles, props.layoutProps.codeMaxLines)} />;
 };
 
 export default Home;

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import Link from "../Link";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import Headroom from "headroom.js";
 import { SocialItem } from "../../api/getAllData";
@@ -23,10 +23,15 @@ export interface AuthorCardProps {
   showRSS: "true" | "false";
 }
 
-export default function (props: { option: AuthorCardProps }) {
+export default function (props: {
+  option: AuthorCardProps;
+  staticStats?: SiteStatsData;
+}) {
   const cardRef = useRef<HTMLDivElement>(null);
   const { theme } = useContext(ThemeContext);
-  const [siteStats, setSiteStats] = useState<SiteStatsData | null>(null);
+  const [siteStats, setSiteStats] = useState<SiteStatsData | null>(
+    props.staticStats || null,
+  );
 
   const logoUrl = useMemo(() => {
     if (
@@ -57,6 +62,11 @@ export default function (props: { option: AuthorCardProps }) {
   }, [props.option.showSubMenu]);
 
   useEffect(() => {
+    if (props.staticStats) {
+      setSiteStats(props.staticStats);
+      return;
+    }
+
     let active = true;
 
     void getSiteStats()
@@ -84,7 +94,12 @@ export default function (props: { option: AuthorCardProps }) {
     return () => {
       active = false;
     };
-  }, [props.option.catelogNum, props.option.postNum, props.option.tagNum]);
+  }, [
+    props.option.catelogNum,
+    props.option.postNum,
+    props.option.tagNum,
+    props.staticStats,
+  ]);
 
   const postNum = siteStats?.postNum ?? "--";
   const categoryNum = siteStats?.categoryNum ?? "--";
@@ -92,24 +107,24 @@ export default function (props: { option: AuthorCardProps }) {
 
   return (
     <div ref={cardRef} id="author-card" className="sticky ">
-      <div className="w-52 flex flex-col justify-center items-center vb-surface-card pt-6 pb-4 card-shadow ml-2 dark:card-shadow-dark">
-        <div className="px-10 flex flex-col justify-center items-center">
+      <div className="flex w-full flex-col items-center vb-surface-card py-6 card-shadow">
+        <div className="flex w-full flex-col items-center px-5 text-center [overflow-wrap:anywhere]">
           <ImageBox
             alt="author logo"
             className="rounded-full dark:filter-dark"
             src={logoUrl}
-            width={120}
-            height={120}
+            width={80}
+            height={80}
             lazyLoad={false}
           />
 
-          <div className="mt-2 font-semibold font-vb-heading text-vb-ink mb-2">
+          <div className="mb-1 mt-4 text-lg font-semibold font-vb-heading text-vb-ink">
             {props.option.author}
           </div>
-          <div className="text-sm text-vb-ink-muted mb-2 text-center">
+          <div className="text-sm leading-relaxed text-vb-ink-muted">
             {props.option.desc}
           </div>
-          <div className="flex">
+          <div className="mt-5 grid w-full grid-cols-3 gap-1 whitespace-nowrap">
             <Link href="/timeline">
               <div className="group flex flex-col justify-center items-center text-vb-ink-secondary text-sm px-2">
                 <div className="group-hover:text-vb-accent font-bold">

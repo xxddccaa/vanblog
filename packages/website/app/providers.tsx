@@ -26,6 +26,10 @@ export default function Providers({
   });
 
   useEffect(() => {
+    if (pathname === '/preview/theme') {
+      return;
+    }
+
     const reloadViewer = createReloadViewer({
       getWindow: () => (typeof window === 'undefined' ? undefined : window),
       getPageview,
@@ -42,11 +46,11 @@ export default function Providers({
 
   return (
     <CspNonceContext.Provider value={nonce}>
-      <StyleConfigProvider siteStyleConfig={siteStyleConfig}>
-        <GlobalContext.Provider value={{ state: globalState, setState: setGlobalState }}>
-          {children}
-        </GlobalContext.Provider>
-      </StyleConfigProvider>
+      <GlobalContext.Provider value={{ state: globalState, setState: setGlobalState }}>
+        {pathname === '/preview/theme' ? children : (
+          <StyleConfigProvider siteStyleConfig={siteStyleConfig}>{children}</StyleConfigProvider>
+        )}
+      </GlobalContext.Provider>
     </CspNonceContext.Provider>
   );
 }

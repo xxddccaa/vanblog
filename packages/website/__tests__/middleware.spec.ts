@@ -222,6 +222,42 @@ describe("website proxy private site gate", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([false, true])("isolates the preview on privateSite=%s", async (privateSite) => {
+    stubPrivateSiteAccess({ privateSite, allowed: true });
+    const nextUrl = new URL("https://example.com/preview/theme?utm_source=workbench");
+    const result = await proxy({
+      method: "GET", nextUrl, url: nextUrl.href,
+      headers: new Headers({ cookie: "vanblog_token=good; theme=dark" }),
+    } as any);
+    expect(result.status).toBe(200);
+    expect(result.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(result.headers.get("cache-control")).toContain("private, no-store");
+    expect(result.headers.get("cdn-cache-control")).toBe("no-store");
+    expect(result.headers.get("cloudflare-cdn-cache-control")).toBe("no-store");
+    expect(result.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
+    expect(result.headers.get("x-middleware-request-x-vanblog-preview")).toBe("theme");
+  });
+
+  it("keeps the private site login gate before preview rendering", async () => {
+    stubPrivateSiteAccess({ privateSite: true, allowed: false });
+    const nextUrl = new URL("https://example.com/preview/theme");
+    const result = await proxy({ method: "GET", nextUrl, url: nextUrl.href, headers: new Headers() } as any);
+    expect(result.status).toBe(307);
+    expect(result.headers.get("location")).toContain("/admin/user/login?return=%2Fpreview%2Ftheme");
+    expect(result.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("does not treat a path prefix or an incoming header as preview mode", async () => {
+    stubPrivateSiteAccess({ privateSite: false, allowed: true });
+    const nextUrl = new URL("https://example.com/preview/themes");
+    const result = await proxy({
+      method: "GET", nextUrl, url: nextUrl.href,
+      headers: new Headers({ "x-vanblog-preview": "theme" }),
+    } as any);
+    expect(result.headers.has("x-robots-tag")).toBe(false);
+    expect(result.headers.has("x-middleware-request-x-vanblog-preview")).toBe(false);
+  });
+
   it("redirects anonymous visitors of a private site to the admin login", async () => {
     stubPrivateSiteAccess({ privateSite: true, allowed: false });
     const result = await proxy({

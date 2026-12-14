@@ -30,7 +30,7 @@ export default function PostFragments(props: {
 
   if (!data && sections.length === 0) {
     return (
-      <div className="mt-6 border-t border-dashed border-gray-200 pt-4 text-sm text-gray-400 dark:border-dark-2 dark:text-dark-light">
+      <div className="mt-6 border-t border-vb-border pt-4 text-sm text-vb-ink-muted">
         正在加载文章碎片...
       </div>
     );
@@ -41,17 +41,17 @@ export default function PostFragments(props: {
   }
 
   return (
-    <div className="mt-6 border-t border-dashed border-gray-200 pt-4 dark:border-dark-2">
-      <div className="mb-3 text-sm text-gray-500 dark:text-dark-light">
+    <div className="mt-6 border-t border-vb-border pt-4">
+      <div className="mb-3 text-sm text-vb-ink-muted">
         当前文章评论数：{data?.commentCount ?? 0}
       </div>
       <div className="space-y-4">
         {sections.map((section) => (
           <div
             key={section.key}
-            className="rounded border border-gray-200 px-3 py-3 dark:border-dark-2"
+            className="border-l-2 border-vb-border-strong pl-3"
           >
-            <div className="mb-3 text-sm font-semibold text-gray-700 dark:text-dark">
+            <div className="mb-2 text-sm font-semibold text-vb-ink">
               {section.title}
             </div>
             <ArticleList

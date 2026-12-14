@@ -1,7 +1,7 @@
 "use client";
 
 import { slide as Menu } from "react-burger-menu";
-import Link from "next/link";
+import Link from "../Link";
 import { useCallback, useMemo } from "react";
 import { MenuItem } from "../../api/getAllData";
 import { usePathname } from "next/navigation";

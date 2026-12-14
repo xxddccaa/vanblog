@@ -16,7 +16,7 @@ import { getTarget } from "../Link/tools";
 import TocMobile from "../TocMobile";
 import { hasToc } from "../../utils/hasToc";
 import Markdown from "../Markdown";
-import { encodeQuerystring } from "../../utils/encode";
+import ArticleBody from "./ArticleBody";
 import { getOverviewPreview } from "./getOverviewPreview";
 import { buildPostCommentTarget } from "../../api/comments";
 
@@ -93,7 +93,8 @@ export default function (props: {
       <div
         style={{ position: "relative" }}
         id="post-card"
-        className="overflow-hidden post-card vb-surface-card card-shadow py-4 px-1 sm:px-3 md:py-6 md:px-5 dark:nav-shadow-dark"
+        data-vb-pinned={props.top !== 0 ? "true" : undefined}
+        className="overflow-hidden post-card vb-surface-card card-shadow"
       >
         {props.top != 0 && <TopPinIcon></TopPinIcon>}
         <Title
@@ -115,25 +116,10 @@ export default function (props: {
           enableComment={props.enableComment}
         />
         
-        {props.type === "article" && props.tags && props.tags.length > 0 && (
-          <div className="flex justify-center mt-3 mb-2">
-            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-2">
-              {props.tags.map((tag) => (
-                <Link
-                  key={`article-tag-${tag}`}
-                  href={`/tag/${encodeQuerystring(tag)}`}
-                  target={getTarget(props.openArticleLinksInNewWindow)}
-                >
-                  <span className="inline-block cursor-pointer rounded-vb-pill bg-vb-accent-soft px-2.5 py-0.5 text-xs font-medium text-vb-accent transition-colors duration-200 hover:bg-vb-accent hover:text-vb-accent-ink">
-                    {tag}
-                  </span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="text-sm md:text-base text-vb-ink-secondary mt-4 mx-2">
+        <ArticleBody
+          tags={props.type === 'article' ? props.tags : undefined}
+          openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
+        >
           {props.type == "article" && (
             <AlertCard
               showExpirationReminder={props.showExpirationReminder}
@@ -159,17 +145,16 @@ export default function (props: {
               )}
             </>
           )}
-        </div>
+        </ArticleBody>
 
         {props.type == "overview" && (
-          <div className="w-full flex justify-center mt-4 ">
+          <div className="mt-5 border-t border-vb-border/60 pt-3">
             <Link
               href={`/post/${props.id}`}
               target={getTarget(props.openArticleLinksInNewWindow)}
+              className="inline-flex items-center text-sm font-medium text-vb-accent transition-colors hover:text-vb-accent-hover"
             >
-              <div className="rounded-vb-sm border border-vb-accent px-3 py-1 text-sm md:text-base font-medium text-vb-accent transition-all hover:bg-vb-accent hover:text-vb-accent-ink">
-                阅读全文
-              </div>
+              阅读全文 →
             </Link>
           </div>
         )}

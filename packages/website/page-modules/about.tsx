@@ -60,6 +60,7 @@ const AboutPage = (props: AboutPageProps) => {
         id={0}
         private={false}
         title={"关于我"}
+        author={props.authorCardProps.author}
         updatedAt={new Date(props.about.updatedAt)}
         createdAt={new Date(props.about.updatedAt)}
         pay={props.pay}

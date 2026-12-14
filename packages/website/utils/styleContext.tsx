@@ -21,6 +21,7 @@ import { applyTheme } from './theme';
 export const VISITOR_PRESET_STORAGE_KEY = 'vb_visitor_preset';
 
 export interface StyleConfigContextValue {
+  preview?: boolean;
   siteStyleConfig: StyleConfigV1;
   activeVisitorPresetId: string | null;
   effectiveStyleConfig: StyleConfigV1;
@@ -53,8 +54,10 @@ export function applyCompiledStyleToDocument(config: StyleConfigV1, targetMode: 
 
 export function StyleConfigProvider({
   siteStyleConfig,
+  preview = false,
   children,
 }: {
+  preview?: boolean;
   siteStyleConfig?: StyleConfigV1;
   children?: React.ReactNode;
 }) {
@@ -66,7 +69,7 @@ export function StyleConfigProvider({
   const [activeVisitorPresetId, setActiveVisitorPresetId] = useState<string | null>(null);
 
   useLayoutEffect(() => {
-    if (normalizedSiteConfig.visitorSwitch !== 'presets' || typeof window === 'undefined') {
+    if (preview || normalizedSiteConfig.visitorSwitch !== 'presets' || typeof window === 'undefined') {
       setActiveVisitorPresetId(null);
       return;
     }
@@ -91,7 +94,7 @@ export function StyleConfigProvider({
     } catch {
       // Ignore storage access failures in restricted environments.
     }
-  }, [normalizedSiteConfig.visitorSwitch]);
+  }, [normalizedSiteConfig.visitorSwitch, preview]);
 
   const effectiveStyleConfig = useMemo<StyleConfigV1>(() => {
     if (normalizedSiteConfig.visitorSwitch === 'presets' && activeVisitorPresetId) {
@@ -110,7 +113,7 @@ export function StyleConfigProvider({
   const selectVisitorPreset = useCallback(
     (presetId: string): StyleMode => {
       const preset = getStylePresetById(presetId);
-      if (!preset) {
+      if (preview || !preset) {
         return normalizedSiteConfig.defaultMode;
       }
       const nextMode = preset.config.defaultMode;
@@ -125,11 +128,12 @@ export function StyleConfigProvider({
       setActiveVisitorPresetId(preset.id);
       return nextMode;
     },
-    [normalizedSiteConfig.defaultMode],
+    [normalizedSiteConfig.defaultMode, preview],
   );
 
   const resetVisitorPreset = useCallback((): StyleMode => {
     const nextMode = normalizedSiteConfig.defaultMode;
+    if (preview) return nextMode;
     try {
       window.localStorage.removeItem(VISITOR_PRESET_STORAGE_KEY);
       window.localStorage.setItem('theme', nextMode);
@@ -140,10 +144,11 @@ export function StyleConfigProvider({
     applyCompiledStyleToDocument(normalizedSiteConfig, nextMode);
     setActiveVisitorPresetId(null);
     return nextMode;
-  }, [normalizedSiteConfig]);
+  }, [normalizedSiteConfig, preview]);
 
   const contextValue = useMemo<StyleConfigContextValue>(
     () => ({
+      preview,
       siteStyleConfig: normalizedSiteConfig,
       activeVisitorPresetId,
       effectiveStyleConfig,
@@ -151,6 +156,7 @@ export function StyleConfigProvider({
       resetVisitorPreset,
     }),
     [
+      preview,
       activeVisitorPresetId,
       effectiveStyleConfig,
       normalizedSiteConfig,

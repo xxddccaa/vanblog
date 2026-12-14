@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
-import { compileStyleConfig } from '@vanblog/style-engine';
+import { compileStyleConfig, DEFAULT_STYLE_CONFIG } from '@vanblog/style-engine';
 import Providers from './providers';
 import { getPublicMeta } from '../api/getAllData';
 import '../styles/globals.css';
@@ -20,6 +20,7 @@ import { buildPresetBootBundles } from '../utils/presetBootBundles';
 import { buildSiteMetadata } from '../utils/seoMetadata';
 
 export async function generateMetadata(): Promise<Metadata> {
+  if ((await headers()).get('x-vanblog-preview') === 'theme') return {};
   const publicMeta = await getPublicMeta();
   return buildSiteMetadata(publicMeta);
 }
@@ -32,16 +33,16 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const publicMeta = await getPublicMeta();
-  const layoutProps = getLayoutProps(publicMeta);
-  const compiledStyle = compileStyleConfig(layoutProps.styleConfig, {
-    defaultTheme: layoutProps.defaultTheme,
+  const requestHeaders = await headers();
+  const isPreview = requestHeaders.get('x-vanblog-preview') === 'theme';
+  const layoutProps = isPreview ? null : getLayoutProps(await getPublicMeta());
+  const compiledStyle = compileStyleConfig(layoutProps?.styleConfig ?? DEFAULT_STYLE_CONFIG, {
+    defaultTheme: layoutProps?.defaultTheme,
   });
   const defaultTheme = compiledStyle.config.defaultMode;
-  const requestHeaders = await headers();
   const nonce = requestHeaders.get('x-nonce') || '';
   const preferredTheme =
-    compiledStyle.config.visitorSwitch === 'locked'
+    isPreview || compiledStyle.config.visitorSwitch === 'locked'
       ? defaultTheme
       : normalizeThemePreference(requestHeaders.get('x-vanblog-theme'));
   const initialTheme = getThemeSnapshot({
@@ -67,7 +68,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           suppressHydrationWarning
           dangerouslySetInnerHTML={{ __html: compiledStyle.cssText }}
         />
-        <script
+        {!isPreview && <script
           nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: getThemeBootstrapScript(defaultTheme, {
@@ -80,7 +81,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                   : undefined,
             }),
           }}
-        />
+        />}
       </head>
       <body
         suppressHydrationWarning

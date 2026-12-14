@@ -1,12 +1,13 @@
 import React from "react";
 import dayjs from "dayjs";
-import Link from "next/link";
+import Link from "../Link";
 import { useEffect, useMemo, useState } from "react";
 import { encodeQuerystring } from "../../utils/encode";
 import PostViewerStats from "../PostViewerStats";
 import { getTarget } from "../Link/tools";
 import { checkLogin } from "../../utils/auth";
 import { countWords, formatWordCount } from "../../utils/wordCount";
+import SectionHeading from '../SectionHeading';
 
 export function Title(props: {
   type: "article" | "about" | "overview";
@@ -14,12 +15,13 @@ export function Title(props: {
   title: string;
   openArticleLinksInNewWindow: boolean;
   showEditButton: boolean;
+  aboutMeta?: React.ReactNode;
 }) {
   // Defer client token check until after hydration so SSR and initial client HTML match.
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   useEffect(() => {
-    setIsLoggedIn(checkLogin());
-  }, []);
+    setIsLoggedIn(props.showEditButton && checkLogin());
+  }, [props.showEditButton]);
   const showEditButton = props.showEditButton && isLoggedIn;
   const newTab = useMemo(() => {
     if (props.type == "overview" && props.openArticleLinksInNewWindow) {
@@ -45,48 +47,35 @@ export function Title(props: {
   };
 
   return (
-    <div className="flex justify-center post-card-title ">
+    <div className="post-card-title flex items-start justify-between gap-3">
       {props.type === "about" ? (
-        <div
-          className={`text-2xl md:text-3xl font-vb-heading text-vb-ink text-center font-bold mb-4 ${
-            showEditButton ? "ml-12 mr-4" : ""
-          }`}
-        >
-          {props.title}
-        </div>
+        <SectionHeading kind="about" title={props.title} meta={props.aboutMeta} />
       ) : props.type === "article" ? (
         // Article detail page: non-link selectable title
-        <div style={{width:"90%"}} className="flex justify-center">
-          <div
-            className={`text-lg block font-vb-heading font-medium whitespace-normal break-words select-text cursor-text px-5 text-center mb-2 mt-2 text-vb-ink ${
-              showEditButton ? "ml-8" : ""
-            } md:text-2xl`}
-          >
-            {props.title}
-          </div>
-        </div>
+        <h1 className="vb-article-title mb-2 mt-1 block select-text font-vb-heading font-semibold text-vb-ink">
+          {props.title}
+        </h1>
       ) : (
         // Article list page: link title
-        <Link href={`/post/${props.id}`} target={getTarget(newTab)} style={{width:"90%"}} title={props.title}>
-          <div
-            className={`text-lg block font-vb-heading font-medium whitespace-normal break-words cursor-pointer px-5 text-center mb-2 mt-2 text-vb-ink ${
-              showEditButton ? "ml-8" : ""
-            } md:text-xl ua ua-link`}
-            onClick={handleTitleClick}
+        <Link
+          href={`/post/${props.id}`}
+          target={getTarget(newTab)}
+          title={props.title}
+          className="ua ua-link mb-2 mt-1 block cursor-pointer break-words font-vb-heading text-xl font-semibold leading-snug tracking-tight text-vb-ink md:text-2xl"
+          onClick={handleTitleClick}
+        >
+          <span
+            className="cursor-text select-text"
+            onMouseDown={(e) => e.stopPropagation()}
+            onMouseUp={(e) => e.stopPropagation()}
           >
-            <span 
-              className="cursor-text select-text"
-              onMouseDown={(e) => e.stopPropagation()}
-              onMouseUp={(e) => e.stopPropagation()}
-            >
-              {props.title}
-            </span>
-          </div>
+            {props.title}
+          </span>
         </Link>
       )}
       {showEditButton && (
         <a
-          className="flex items-center"
+          className="mt-2 flex shrink-0 items-center"
           href={
             props.type === "about"
               ? "/admin/editor?type=about"
@@ -94,7 +83,7 @@ export function Title(props: {
           }
           target="_blank"
         >
-          <div className="text-vb-accent hover:text-vb-accent-hover">
+          <div className="text-sm text-vb-accent hover:text-vb-accent-hover">
             <div>编辑</div>
           </div>
         </a>
@@ -102,6 +91,7 @@ export function Title(props: {
     </div>
   );
 }
+
 export function SubTitle(props: {
   type: "article" | "about" | "overview";
   updatedAt: Date;
@@ -112,11 +102,13 @@ export function SubTitle(props: {
   id: number | string;
   openArticleLinksInNewWindow: boolean;
   wordCountContent?: string;
+  showDynamicFragments?: boolean;
 }) {
   const iconSize = "16";
   const iconClass =
     "mr-1 fill-current text-vb-ink-muted group-hover:text-vb-ink";
-  const showDynamicFragments = props.type === "article";
+  const showDynamicFragments =
+    props.type === "article" && props.showDynamicFragments !== false;
   const wordStats = useMemo(
     () =>
       props.type === "article" && props.wordCountContent
@@ -131,8 +123,8 @@ export function SubTitle(props: {
         ? [props.catelog]
         : [];
   return (
-    <div className="text-center text-xs md:text-sm flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-vb-ink-muted post-card-sub-title">
-      <span className="inline-flex px-2 items-center">
+    <div className="post-card-sub-title flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-vb-ink-muted md:text-sm">
+      <span className="inline-flex items-center">
         <span className={iconClass}>
           <svg
             viewBox="0 0 1024 1024"
@@ -158,7 +150,7 @@ export function SubTitle(props: {
       </span>
 
       {props.type != "about" && categories.length > 0 && (
-        <span className="inline-flex px-2 items-center group dark:group cursor-pointer">
+        <span className="inline-flex items-center group dark:group cursor-pointer">
           <span className={iconClass}>
             <svg
               viewBox="0 0 1024 1024"
@@ -191,7 +183,7 @@ export function SubTitle(props: {
         </span>
       )}
       {wordStats && wordStats.total > 0 && (
-        <span className="inline-flex px-2 items-center whitespace-nowrap">
+        <span className="inline-flex items-center whitespace-nowrap">
           <span className={iconClass}>
             <svg
               viewBox="0 0 24 24"
@@ -213,7 +205,7 @@ export function SubTitle(props: {
         </span>
       )}
       {wordStats && wordStats.minutes > 0 && (
-        <span className="inline-flex px-2 items-center whitespace-nowrap">
+        <span className="inline-flex items-center whitespace-nowrap">
           <span className={iconClass}>
             <svg
               viewBox="0 0 24 24"

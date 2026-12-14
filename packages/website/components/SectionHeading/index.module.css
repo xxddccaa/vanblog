@@ -1,0 +1,27 @@
+.heading {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-bottom: min(var(--vb-space-section, 24px), 1.25rem);
+  color: var(--vb-color-ink);
+}
+
+:global(.post-card-title) > .heading {
+  margin-bottom: 0;
+}
+
+.heading h1 {
+  margin: 0;
+  color: inherit;
+  font-size: var(--vb-type-page);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.meta {
+  margin-top: 4px;
+  font-size: var(--vb-type-meta);
+  line-height: 1.55;
+  color: var(--vb-color-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}

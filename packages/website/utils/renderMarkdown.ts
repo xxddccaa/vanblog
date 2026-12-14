@@ -1,4 +1,5 @@
 import { getProcessor } from 'bytemd';
+import type { Article } from '../types/article';
 import gfm from '@bytemd/plugin-gfm';
 import highlight from '@bytemd/plugin-highlight-ssr';
 import math from '@bytemd/plugin-math-ssr';
@@ -38,4 +39,15 @@ const getServerMarkdownProcessor = (codeMaxLines = 15) =>
 
 export function renderMarkdownToHtml(content: string, codeMaxLines = 15) {
   return String(getServerMarkdownProcessor(codeMaxLines).processSync(content || ''));
+}
+
+export function renderHomeArticles(articles: Article[], codeMaxLines?: number) {
+  return articles.map((article) => {
+    const content = article.private ? '' : (article.content || '').trim();
+    return {
+      ...article,
+      content,
+      summaryHtml: content ? renderMarkdownToHtml(content, codeMaxLines) : '',
+    };
+  });
 }

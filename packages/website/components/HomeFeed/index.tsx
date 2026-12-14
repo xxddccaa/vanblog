@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import Link from 'next/link';
+import Link from '../Link';
 import Head from 'next/head';
 import AuthorCard, { AuthorCardProps } from '../AuthorCard';
 import Layout from '../Layout';
@@ -12,13 +12,16 @@ import { getArticlePath } from '../../utils/getArticlePath';
 import { LayoutProps } from '../../utils/getLayoutProps';
 import { getArticlesKeyWord } from '../../utils/keywords';
 import { useEffectiveStyleConfig } from '../../utils/styleContext';
+import type { SiteStatsData } from '../../api/getSiteStats';
 
 export interface HomeFeedProps {
   layoutProps: LayoutProps;
   authorCardProps: AuthorCardProps;
   currPage: number;
   totalPosts: number;
-  articles: Article[];
+  articles: (Article & { summaryHtml: string })[];
+  preview?: boolean;
+  previewStats?: SiteStatsData;
 }
 
 export default function HomeFeed(props: HomeFeedProps) {
@@ -26,15 +29,16 @@ export default function HomeFeed(props: HomeFeedProps) {
   const homeLayout = effectiveStyle.layout.home;
   const sideBar =
     homeLayout === 'classic-sidebar' ? (
-      <AuthorCard option={props.authorCardProps}></AuthorCard>
+      <AuthorCard
+        option={props.authorCardProps}
+        staticStats={props.previewStats}
+      />
     ) : null;
 
   const listClassName =
     homeLayout === 'magazine-grid'
-      ? 'grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6'
-      : homeLayout === 'minimal-list'
-        ? 'flex flex-col gap-4'
-        : 'flex flex-col gap-5 md:gap-6';
+      ? 'grid grid-cols-1 md:grid-cols-2'
+      : 'flex flex-col';
 
   return (
     <Layout
@@ -42,6 +46,7 @@ export default function HomeFeed(props: HomeFeedProps) {
       contentWidthMode={props.layoutProps.articleWidthMode}
       title={props.layoutProps.siteName}
       sideBar={sideBar}
+      preview={props.preview}
     >
       <Head>
         <meta
@@ -50,7 +55,21 @@ export default function HomeFeed(props: HomeFeedProps) {
         ></meta>
       </Head>
       <div className={homeLayout === 'minimal-list' ? 'mx-auto max-w-3xl' : undefined}>
-        <div className={listClassName} data-vb-home-feed={homeLayout}>
+        <header className="mb-4 flex items-baseline justify-between gap-4 border-b border-vb-border pb-2 md:mb-6">
+          <h1 className="font-vb-heading text-sm font-semibold uppercase tracking-[0.2em] text-vb-ink-secondary">
+            最新文章
+          </h1>
+          {props.totalPosts > 0 ? (
+            <span className="shrink-0 text-xs tabular-nums text-vb-ink-muted">
+              共 {props.totalPosts} 篇
+            </span>
+          ) : null}
+        </header>
+        <div
+          className={listClassName}
+          data-vb-home-feed={homeLayout}
+          style={{ gap: 'var(--vb-space-section, 1.25rem)' }}
+        >
         {props.articles.map((article, index) => {
           const cardVariant =
             homeLayout === 'minimal-list'
@@ -77,6 +96,7 @@ export default function HomeFeed(props: HomeFeedProps) {
               catelog={article.category}
               categories={article.categories}
               content={article.content || ''}
+              summaryHtml={article.summaryHtml}
               enableComment={props.layoutProps.enableComment}
               codeMaxLines={props.layoutProps.codeMaxLines}
               variant={cardVariant}
@@ -95,7 +115,7 @@ export default function HomeFeed(props: HomeFeedProps) {
           return card;
         })}
         </div>
-        <div className="mt-6 rounded-vb-md border border-dashed border-vb-border bg-vb-surface-muted/60 px-5 py-4 text-center">
+        <div className="mt-8 flex flex-col items-start gap-2 border-t border-vb-border pt-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="text-sm text-vb-ink-muted">
             首页只保留最新文章，历史内容已迁移到稳定归档页。
           </div>
@@ -104,9 +124,9 @@ export default function HomeFeed(props: HomeFeedProps) {
             target={getTarget(
               props.layoutProps.openArticleLinksInNewWindow == 'true',
             )}
-            className="mt-3 inline-flex items-center rounded-vb-sm bg-vb-accent px-4 py-2 text-sm font-medium text-vb-accent-ink transition hover:bg-vb-accent-hover"
+            className="inline-flex shrink-0 items-center text-sm font-medium text-vb-accent transition hover:text-vb-accent-hover"
           >
-            查看全部归档
+            查看全部归档 →
           </Link>
         </div>
       </div>

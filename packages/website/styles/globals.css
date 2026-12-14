@@ -2,6 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --vb-type-page: 1.375rem;
+  --vb-type-subheading: 1.25rem;
+  --vb-type-section: 1.125rem;
+  --vb-type-item: 1rem;
+  --vb-type-meta: 0.8125rem;
+  --vb-type-article: 1.625rem;
+}
+
+@media (max-width: 767px) {
+  :root {
+    --vb-type-page: 1.25rem;
+    --vb-type-subheading: 1.125rem;
+    --vb-type-section: 1.0625rem;
+    --vb-type-item: 0.9375rem;
+    --vb-type-article: 1.375rem;
+  }
+}
+
+.vb-article-title {
+  font-size: var(--vb-type-article);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 /* Embedded previews and moments are content fragments, not standalone document canvases. */
 #write.vb-embedded-markdown {
   max-width: none;
@@ -94,8 +119,10 @@
     list-style: unset;
   }
   a {
-    word-wrap: break-word;
-    word-break: break-all;
+    /* break-all splits ordinary English words mid-word inside links; anywhere only
+       wraps when a token cannot fit, which keeps prose readable and still stops
+       long URLs from forcing horizontal overflow on mobile. */
+    overflow-wrap: anywhere;
   }
 
   /* Mobile browsers repaint heavily with fixed full-page backgrounds. */
@@ -207,15 +234,13 @@
   }
   .vb-surface-card.card-shadow {
     box-shadow:
-      0 1px 2px rgba(15, 23, 42, 0.05),
-      0 6px 20px rgba(15, 23, 42, 0.06),
-      0 0 0 1px rgb(var(--vb-color-border-rgb) / 0.45);
+      var(--vb-shadow-card, 0 2px 8px rgba(15, 23, 42, 0.05)),
+      0 0 0 1px rgb(var(--vb-color-border-rgb) / 0.5);
   }
   .dark .vb-surface-card.card-shadow {
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.06),
-      0 8px 24px rgba(0, 0, 0, 0.42),
-      0 0 0 1px rgb(var(--vb-color-border-rgb) / 0.78);
+      var(--vb-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.3)),
+      0 0 0 1px rgb(var(--vb-color-border-rgb) / 0.8);
   }
   .vb-surface-card-subtle {
     background-color: var(--vb-color-surface-muted);
@@ -245,7 +270,7 @@
   }
 }
 .svg-gray {
-  color: rgb(30, 30, 30);
+  color: var(--vb-color-ink-secondary);
 }
 
 .headroom {
@@ -331,7 +356,7 @@ html.dark {
   bottom: 2px;
   width: 0;
   height: 2px;
-  background: var(--text-color-sm);
+  background: var(--vb-color-accent, var(--text-color-sm));
   transition: all 0.3s;
 }
 body .ua-link::before {
@@ -375,12 +400,14 @@ body .ua-link::before {
 }
 
 /* 改善文本选择时的视觉反馈 */
-.post-card-title a > div > span::selection {
+.post-card-title a > div > span::selection,
+.post-card-title a > span::selection {
   background-color: var(--vb-color-selection-bg, rgba(59, 130, 246, 0.3));
   color: var(--vb-color-selection-ink, inherit);
 }
 
-.dark .post-card-title a > div > span::selection {
+.dark .post-card-title a > div > span::selection,
+.dark .post-card-title a > span::selection {
   background-color: var(--vb-color-selection-bg, rgba(59, 130, 246, 0.4));
   color: var(--vb-color-selection-ink, inherit);
 }
@@ -423,10 +450,35 @@ html[data-vb-elevation="flat"] .vb-surface-card-subtle {
   border: 1px solid rgb(var(--vb-color-border-rgb) / 0.72);
 }
 
+.post-card.vb-surface-card[data-vb-featured="true"] {
+  border-left: 2px solid var(--vb-color-accent);
+}
+
+/* Unlayered rules outrank Tailwind utilities, so the card owns its own padding
+   instead of letting per-page px/py utilities fight the density tokens. */
+.post-card {
+  padding: calc(var(--vb-space-card-y, 1.25rem) * 0.8) 1rem;
+}
+
+.post-card[data-vb-pinned="true"] > :nth-child(2) {
+  padding-top: 1.75rem;
+}
+
 @media (min-width: 768px) {
   .post-card {
     padding: var(--vb-space-card-y, 1.25rem) var(--vb-space-card-x, 1.5rem);
   }
+
+  .post-card[data-vb-pinned="true"] > :nth-child(2) {
+    padding-top: 2rem;
+  }
+}
+
+/* Long code identifiers and URLs must never push a card wider than the viewport. */
+.post-card,
+.post-card-title {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* System accessibility fallbacks matching desktop HIG conventions. */

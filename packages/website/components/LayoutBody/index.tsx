@@ -20,15 +20,15 @@ export default function (props: {
 
   return (
     <>
-      <div className="flex mx-auto justify-center">
+      <div className="mx-auto flex justify-center gap-[var(--vb-space-section)]">
         <main
           id="main-content"
-          className={`flex-shrink flex-grow w-full vanblog-main ${mainWidthClass} ${widthModeClass} ${sidebarClass}`}
+          className={`min-w-0 flex-shrink flex-grow w-full vanblog-main ${mainWidthClass} ${widthModeClass} ${sidebarClass}`}
         >
           {props.children}
         </main>
         <aside
-          className={`hidden lg:block flex-shrink-0 flex-grow-0 vanblog-sider ${hasSidebar ? "w-52" : ""}`}
+          className={`hidden shrink-0 vanblog-sider ${hasSidebar ? "lg:block w-60" : ""}`}
         >
           {props.sideBar}
         </aside>

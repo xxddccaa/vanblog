@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { VisitorSwitchMode } from "@vanblog/style-engine";
 import Core from "./core";
+import { useStyleConfig } from "../../utils/styleContext";
 import type { ThemePreference } from "../../utils/themeBoot";
 
 const PlaceholderIcon = ({ theme }: { theme: ThemePreference }) =>
@@ -34,6 +35,7 @@ export default function (props: {
   visitorSwitch?: VisitorSwitchMode;
 }) {
   const [showChild, setShowChild] = useState(false);
+  const preview = useStyleConfig()?.preview;
 
   // Wait until after client-side hydration to show
   useEffect(() => {
@@ -41,10 +43,10 @@ export default function (props: {
   }, []);
 
   if (props.visitorSwitch === "locked") {
-    return showChild ? <Core {...props} /> : null;
+    return showChild && !preview ? <Core {...props} /> : null;
   }
 
-  if (!showChild) {
+  if (preview || !showChild) {
     return (
       <div className="flex items-center mr-4 ml-4 sm:ml-2 lg:ml-6">
         <div className="text-vb-ink-secondary fill-current">

@@ -14,6 +14,8 @@ import {
   readAccessCookie,
 } from "./utils/privateSiteGate";
 
+const STYLE_PREVIEW_PATH = "/preview/theme";
+
 export const buildContentSecurityPolicy = (
   nonce: string,
   isDev = process.env.NODE_ENV === "development",
@@ -65,6 +67,11 @@ export async function proxy(request: NextRequest) {
   const nonce = btoa(crypto.randomUUID());
   const contentSecurityPolicy = buildContentSecurityPolicy(nonce);
   const securedRequestHeaders = new Headers(request.headers);
+  const isPreview = request.nextUrl.pathname === STYLE_PREVIEW_PATH;
+  securedRequestHeaders.delete("x-vanblog-preview");
+  if (isPreview) {
+    securedRequestHeaders.set("x-vanblog-preview", "theme");
+  }
   securedRequestHeaders.set("x-nonce", nonce);
   securedRequestHeaders.set("content-security-policy", contentSecurityPolicy);
   const next = (requestHeaders = securedRequestHeaders) =>
@@ -97,8 +104,16 @@ export async function proxy(request: NextRequest) {
           applyContentSecurityPolicy(redirect, contentSecurityPolicy),
         );
       }
-      return applyPrivateCacheHeaders(next());
+      if (!isPreview) {
+        return applyPrivateCacheHeaders(next());
+      }
     }
+  }
+
+  if (isPreview) {
+    const previewResponse = applyPrivateCacheHeaders(next());
+    previewResponse.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return previewResponse;
   }
 
   if (!["GET", "HEAD"].includes(request.method)) {

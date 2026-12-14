@@ -70,45 +70,45 @@
 
 .markdown-navigation .title-level1 {
   color: var(--vb-color-ink, #0f172a);
-  font-size: 1.05em;
+  font-size: 1em;
   padding-left: 8px;
   font-weight: 500;
 }
 
 .markdown-navigation .title-level2 {
   color: var(--vb-color-ink-secondary, #334155);
-  font-size: 0.96em;
+  font-size: var(--vb-type-meta);
   padding-left: 1.5em;
   font-weight: 400;
 }
 
 .markdown-navigation .title-level3 {
   color: var(--vb-color-ink-muted, #475569);
-  font-size: 0.86em;
+  font-size: var(--vb-type-meta);
   padding-left: 2.8em;
   font-weight: 400;
 }
 
 .markdown-navigation .title-level4 {
   color: var(--vb-color-ink-muted, #475569);
-  font-size: 0.78em;
+  font-size: var(--vb-type-meta);
   padding-left: 4em;
 }
 
 .markdown-navigation .title-level5 {
   color: var(--vb-color-ink-muted, #475569);
-  font-size: 0.75em;
+  font-size: var(--vb-type-meta);
   padding-left: 5.2em;
 }
 
 .markdown-navigation .title-level6 {
   color: var(--vb-color-ink-muted, #475569);
-  font-size: 0.75em;
+  font-size: var(--vb-type-meta);
   padding-left: 6.4em;
 }
 
 .toc-mobile .markdown-navigation {
-  font-size: 16px;
+  font-size: var(--vb-type-item);
 }
 
 .toc-mobile .markdown-navigation .title-anchor {

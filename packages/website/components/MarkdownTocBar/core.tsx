@@ -189,17 +189,12 @@ export default function (props: {
     <>
       <div className="relative" style={{ position: "relative" }}>
         {props.mobile ? (
-          <>
-            <h2
-              style={{ fontWeight: 600, fontSize: "1.5em", marginBottom: 4 }}
-              className="text-gray-700 dark:text-dark "
-            >
-              目录
-            </h2>
-          </>
+          <h2 className="mb-1 text-[length:var(--vb-type-section)] font-semibold text-vb-ink">
+            目录
+          </h2>
         ) : (
           <div
-            className="text-center text-lg font-medium mt-4 text-gray-700 dark:text-dark cursor-pointer"
+            className="mt-4 cursor-pointer text-center text-base font-medium text-vb-ink"
             onClick={() => {
               scrollTo(window, {
                 top: 0,

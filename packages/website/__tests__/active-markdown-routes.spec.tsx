@@ -78,6 +78,14 @@ vi.mock("../utils/getPageProps", () => ({
 
 describe("active route markdown boundaries", () => {
   it("renders homepage previews from server-produced html", async () => {
+    const { renderHomeArticles } = await import('../utils/renderMarkdown');
+    const article = {
+      id: 1, title: 'Server markdown', createdAt: '2026-08-30', updatedAt: '2026-08-31',
+      category: 'Performance', tags: [], content: '**server rendered**', private: false,
+    };
+    const [summary, hidden] = renderHomeArticles([article, { ...article, private: true }], 12);
+    expect(hidden.content).toBe('');
+    expect(hidden.summaryHtml).toBe('');
     const { default: OverviewPostCard } = await import(
       "../components/OverviewPostCard"
     );
@@ -88,7 +96,8 @@ describe("active route markdown boundaries", () => {
         updatedAt: new Date("2026-08-31T00:00:00.000Z"),
         createdAt: new Date("2026-08-30T00:00:00.000Z"),
         catelog: "Performance",
-        content: "**server rendered**",
+        content: summary.content,
+        summaryHtml: summary.summaryHtml,
         private: false,
         top: 0,
         enableComment: "true",
@@ -197,6 +206,7 @@ describe("active route markdown boundaries", () => {
     );
 
     expect(overview).not.toMatch(/import Markdown from/);
+    expect(overview).not.toContain('utils/renderMarkdown');
     expect(link).not.toMatch(/import Markdown from/);
     expect(moment).not.toMatch(/import Markdown from/);
     expect(moment).toContain("dynamic(() => import('../components/Markdown')");

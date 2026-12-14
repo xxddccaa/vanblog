@@ -81,6 +81,28 @@
   font-size: 1em;
 }
 
+.vanblog-prose #write:not(.vb-embedded-markdown) h1 {
+  font-size: var(--vb-prose-h1, var(--vb-type-page));
+}
+
+.vanblog-prose #write:not(.vb-embedded-markdown) h2 {
+  font-size: var(--vb-prose-h2, var(--vb-type-subheading));
+}
+
+.vanblog-prose #write:not(.vb-embedded-markdown) h3 {
+  font-size: var(--vb-prose-h3, var(--vb-type-section));
+}
+
+.vanblog-prose #write:not(.vb-embedded-markdown) h4 {
+  font-size: 1rem;
+}
+
+.post-card:has([data-section='about']) .vanblog-prose {
+  --vb-prose-h1: var(--vb-type-subheading);
+  --vb-prose-h2: var(--vb-type-section);
+  --vb-prose-h3: 1rem;
+}
+
 .markdown-body :is(h1, h2) {
   border-bottom-color: var(--vb-color-border);
 }
@@ -114,11 +136,8 @@
 }
 
 .markdown-body pre,
+.markdown-body .highlight pre,
 .markdown-body .code-block-wrapper {
-  border-radius: var(--vb-radius-md, 8px);
-}
-
-.markdown-body pre .code-block-wrapper {
   border-radius: var(--vb-radius-md, 8px);
 }
 

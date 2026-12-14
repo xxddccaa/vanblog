@@ -71,6 +71,7 @@ export default function (props: {
   sideBar: any;
   children: any;
   contentWidthMode?: LayoutProps["articleWidthMode"];
+  preview?: boolean;
 }) {
   // console.log("css", props.option.customCss);
   // console.log("html", props.option.customHtml);
@@ -85,6 +86,11 @@ export default function (props: {
     }),
     [theme],
   );
+  useEffect(() => {
+    if (props.preview) {
+      setTheme(props.option.defaultTheme);
+    }
+  }, [props.option.defaultTheme, props.preview]);
   const handleClose = () => {
     console.log("关闭或刷新页面");
     localStorage.removeItem("saidHello");
@@ -92,6 +98,10 @@ export default function (props: {
   
   // 全站隐私检查
   useEffect(() => {
+    if (props.preview) {
+      return;
+    }
+
     const checkPrivateSite = async () => {
       if (props.option.privateSite === "true") {
         const isLoggedIn = await checkLoginAsync();
@@ -110,9 +120,13 @@ export default function (props: {
     };
     
     checkPrivateSite();
-  }, [props.option.privateSite]);
+  }, [props.option.privateSite, props.preview]);
   
   useEffect(() => {
+    if (props.preview) {
+      return;
+    }
+
     if (!current.hasInit && !localStorage.getItem("saidHello")) {
       current.hasInit = true;
       localStorage.setItem("saidHello", "true");
@@ -140,7 +154,11 @@ export default function (props: {
       "description",
       props.option.description || props.option.siteDesc || "",
     );
-    upsertHeadMeta(MANAGED_ROBOTS_META, "robots", "index, follow");
+    upsertHeadMeta(
+      MANAGED_ROBOTS_META,
+      "robots",
+      props.preview ? "noindex, nofollow" : "index, follow",
+    );
 
     const root = document.documentElement;
     root.style.setProperty(
@@ -160,6 +178,7 @@ export default function (props: {
     props.option.description,
     props.option.favicon,
     props.option.siteDesc,
+    props.preview,
     props.title,
   ]);
 
@@ -169,22 +188,29 @@ export default function (props: {
         <title>{props.title}</title>
         <link rel="icon" href={props.option.favicon}></link>
         <meta name="description" content={props.option.description}></meta>
-        <meta name="robots" content="index, follow"></meta>
+        <meta
+          name="robots"
+          content={props.preview ? "noindex, nofollow" : "index, follow"}
+        ></meta>
         <style>{`
           :root {
-            --bg-image: url('${props.option.backgroundImage || ''}');
-            --bg-image-dark: url('${props.option.backgroundImageDark || props.option.backgroundImage || ''}');
+            --bg-image: ${props.option.backgroundImage ? `url('${props.option.backgroundImage}')` : 'none'};
+            --bg-image-dark: ${
+              props.option.backgroundImageDark || props.option.backgroundImage
+                ? `url('${props.option.backgroundImageDark || props.option.backgroundImage}')`
+                : 'none'
+            };
           }
         `}</style>
       </Head>
       <a
         href="#main-content"
-        className="sr-only fixed left-4 top-4 z-[120] rounded-md bg-white px-3 py-2 text-sm text-gray-900 shadow focus:not-sr-only dark:bg-gray-900 dark:text-gray-100"
+        className="sr-only fixed left-4 top-4 z-[120] rounded-vb-sm border border-vb-border-strong bg-vb-surface px-3 py-2 text-sm text-vb-ink shadow-vb-md focus:not-sr-only"
       >
         跳到正文
       </a>
       <BackToTopBtn></BackToTopBtn>
-      <MusicPlayer />
+      {!props.preview && <MusicPlayer />}
       {props.option.baiduAnalysisID != "" &&
         process.env.NODE_ENV != "development" && (
           <BaiduAnalysis id={props.option.baiduAnalysisID}></BaiduAnalysis>
@@ -199,6 +225,7 @@ export default function (props: {
           <Toaster />
           {/* <ImageProvider> */}
             <NavBar
+              preview={props.preview}
               openArticleLinksInNewWindow={
                 props.option.openArticleLinksInNewWindow == "true"
               }
@@ -227,7 +254,8 @@ export default function (props: {
             />
 
             <div
-              className="mx-auto lg:px-6 md:py-4 py-2 px-2 md:px-4 text-vb-ink"
+              className="mx-auto w-full lg:px-6 md:py-4 py-2 px-2 md:px-4 text-vb-ink"
+              style={{ maxWidth: "var(--vb-container-max, 76rem)" }}
             >
               <LayoutBody
                 children={props.children}
@@ -250,7 +278,7 @@ export default function (props: {
       </ThemeContext.Provider>
       {/* 字体设置恒生效，不受 enableCustomizing 门控（字体是核心设置） */}
       <FontStyle font={props.option.font} />
-      {props.option.enableCustomizing == "true" && (
+      {!props.preview && props.option.enableCustomizing == "true" && (
         <CustomLayout
           customCss={props.option.customCss}
           customHtml={props.option.customHtml}

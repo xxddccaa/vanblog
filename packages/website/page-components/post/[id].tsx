@@ -5,6 +5,7 @@ import Head from 'next/head';
 import Layout from '../../components/Layout';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
 import RichPostCard from '../../components/RichPostCard';
+import type { ArticleNavigation } from '../../components/PostCard/bottom';
 import Toc from '../../components/Toc';
 import { Article } from '../../types/article';
 import { getArticlePath } from '../../utils/getArticlePath';
@@ -15,6 +16,7 @@ import { useEffectiveStyleConfig } from '../../utils/styleContext';
 import Custom404 from '../../page-modules/404';
 
 export interface PostPagesProps {
+  previewNav?: ArticleNavigation;
   layoutProps: LayoutProps;
   article: Article;
   pay: string[];
@@ -36,6 +38,7 @@ export default function PostPages(props: PostPagesProps) {
 
   return (
     <Layout
+      preview={!!props.previewNav}
       option={props.layoutProps}
       title={props.article.title}
       sideBar={
@@ -50,6 +53,8 @@ export default function PostPages(props: PostPagesProps) {
       </Head>
       <ReadingProgressBar />
       <RichPostCard
+        previewNav={props.previewNav}
+        focus={postLayout === 'focus'}
         showEditButton={props.layoutProps.showEditButton === 'true'}
         showExpirationReminder={props.layoutProps.showExpirationReminder == 'true'}
         copyrightAggreement={props.layoutProps.copyrightAggreement}
