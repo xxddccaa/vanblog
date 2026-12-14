@@ -185,6 +185,12 @@ describe('StructuredDataService', () => {
       `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS search_vector TSVECTOR`,
     );
     expect(schemaSql).toContain(
+      `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS search_content TEXT NOT NULL DEFAULT ''`,
+    );
+    expect(schemaSql).toContain(
+      `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS search_content TEXT NOT NULL DEFAULT ''`,
+    );
+    expect(schemaSql).toContain(
       `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS categories_text TEXT`,
     );
     expect(schemaSql).toContain('SET\n        categories_text = array_to_string(categories');
@@ -194,6 +200,12 @@ describe('StructuredDataService', () => {
     expect(schemaSql).toContain('search_vector IS DISTINCT FROM');
     expect(schemaSql).toContain(
       'idx_vanblog_articles_search_vector ON vanblog_articles USING GIN (search_vector)',
+    );
+    expect(schemaSql).toContain(
+      'idx_vanblog_articles_search_content_trgm ON vanblog_articles USING GIN (search_content gin_trgm_ops)',
+    );
+    expect(schemaSql).toContain(
+      'idx_vanblog_drafts_search_content_trgm ON vanblog_drafts USING GIN (search_content gin_trgm_ops)',
     );
     expect(schemaSql).toContain(
       'idx_vanblog_articles_category_trgm ON vanblog_articles USING GIN (category gin_trgm_ops)',
@@ -239,15 +251,78 @@ describe('StructuredDataService', () => {
     expect(articleWrites).toHaveLength(2);
     for (const sql of articleWrites) {
       expect(sql).toContain('categories_text, search_vector');
+      expect(sql).toContain('search_content');
       expect(sql).toContain(`array_to_string($5::text[], ' ')`);
       expect(sql).toContain(`setweight(to_tsvector('simple', COALESCE($2, '')), 'A')`);
       expect(sql).toContain(
-        `setweight(to_tsvector('simple', COALESCE(CASE WHEN $20::text = 'html' THEN '' ELSE $3 END, '')), 'D')`,
+        `setweight(to_tsvector('simple', COALESCE(CASE WHEN $20::text = 'html' THEN '' ELSE $21 END, '')), 'D')`,
       );
       expect(sql).toContain('content_format');
     }
     expect(articleWrites[0]).toContain('categories_text = EXCLUDED.categories_text');
     expect(articleWrites[0]).toContain('search_vector = EXCLUDED.search_vector');
+    expect(articleWrites[0]).toContain('search_content = EXCLUDED.search_content');
+  });
+
+  it('excludes blockquote html-preview source from search_content and search queries for articles and drafts', async () => {
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+    };
+    const service = new StructuredDataService(store as any);
+    jest.spyOn(service as any, 'ensureSequenceAtLeast').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'replaceArticleTags').mockResolvedValue(undefined);
+    jest.spyOn(service as any, 'rebuildTagAggregates').mockResolvedValue(undefined);
+
+    const content = [
+      'Visible guide prose.',
+      '> ```html-preview title="Safe Card Title"',
+      '> <script>const secretPreviewOnlyToken = 1;</script>',
+      '> ```',
+    ].join('\n');
+
+    await service.upsertArticle({
+      id: 88,
+      title: 'Markdown With Preview',
+      content,
+      contentFormat: 'markdown',
+      category: 'Tech',
+      categories: ['Tech'],
+      createdAt: '2026-12-10T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    });
+
+    await service.upsertDraft({
+      id: 89,
+      title: 'Draft With Preview',
+      content,
+      contentFormat: 'markdown',
+      category: 'Tech',
+      createdAt: '2026-12-10T00:00:00.000Z',
+      updatedAt: '2026-12-10T00:00:00.000Z',
+    });
+
+    const articleCall = store.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO vanblog_articles'),
+    );
+    expect(articleCall).toBeDefined();
+    expect(articleCall![1][2]).toBe(content);
+    expect(articleCall![1][20]).toContain('Visible guide prose.');
+    expect(articleCall![1][20]).toContain('Safe Card Title');
+    expect(articleCall![1][20]).not.toContain('secretPreviewOnlyToken');
+
+    const draftCall = store.query.mock.calls.find(([sql]) =>
+      String(sql).includes('INSERT INTO vanblog_drafts'),
+    );
+    expect(draftCall).toBeDefined();
+    expect(draftCall![1][2]).toBe(content);
+    expect(draftCall![1][4]).toContain('Visible guide prose.');
+    expect(draftCall![1][4]).not.toContain('secretPreviewOnlyToken');
+
+    store.query.mockClear();
+    await service.searchDrafts('rare draft query', 20);
+    const [draftSearchSql] = store.query.mock.calls[0];
+    expect(draftSearchSql).toContain('search_content ILIKE');
+    expect(draftSearchSql).not.toContain('ELSE COALESCE(content');
   });
 
   it('builds indexed article candidate unions before ranking the joined rows', async () => {
@@ -264,7 +339,7 @@ describe('StructuredDataService', () => {
     expect(String(sql).match(/\sUNION\s/g) || []).toHaveLength(6);
     expect(sql).toContain('a.search_vector @@ q.query');
     expect(sql).toContain(`a.title ILIKE '%' || $1 || '%'`);
-    expect(sql).toContain(`a.content ILIKE '%' || $1 || '%'`);
+    expect(sql).toContain(`a.search_content ILIKE '%' || $1 || '%'`);
     expect(sql).toContain(`a.category ILIKE '%' || $1 || '%'`);
     expect(sql).toContain(`a.categories_text ILIKE '%' || $1 || '%'`);
     expect(sql).toContain(`a.author ILIKE '%' || $1 || '%'`);
@@ -658,6 +733,7 @@ describe('StructuredDataService', () => {
       'Scheduled rebuild draft',
       'Body',
       'markdown',
+      'Body',
       ['sched'],
       null,
       'Engineering',

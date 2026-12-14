@@ -1,8 +1,29 @@
+export const HTML_SANDBOX_HOST_PATH = '/sandbox/html-host';
 export const HTML_SANDBOX_RUNNER_PATH = '/sandbox/html-runner';
 export const HTML_SANDBOX_MIN_HEIGHT = 180;
 export const HTML_SANDBOX_MAX_HEIGHT = 2400;
 
 export type SandboxThemeMode = 'light' | 'dark';
+
+export function sanitizeSandboxNonce(raw: unknown): string {
+  if (typeof raw === 'string' && /^[A-Za-z0-9+/=_-]{16,128}$/.test(raw)) {
+    return raw;
+  }
+  return btoa(crypto.randomUUID());
+}
+
+export const buildHtmlSandboxHostContentSecurityPolicy = (nonce: string) =>
+  [
+    "default-src 'none'",
+    `script-src 'nonce-${sanitizeSandboxNonce(nonce)}'`,
+    "style-src 'unsafe-inline'",
+    "frame-src 'self'",
+    "connect-src 'none'",
+    "form-action 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+  ].join('; ');
 
 export const buildHtmlSandboxContentSecurityPolicy = () =>
   [
@@ -117,6 +138,11 @@ const SANDBOX_PRELUDE_BODY = [
   'scheduleHeight();',
   '});',
   'window.addEventListener("load",scheduleHeight);',
+  'window.addEventListener("keydown",function(ev){',
+  'if(ev&&ev.key==="Escape"&&livePort){',
+  'livePort.postMessage({type:"vb-sandbox-escape"});',
+  '}',
+  '});',
   'window.parent.postMessage({type:"vb-sandbox-mounted",token:SANDBOX_TOKEN},"*");',
 ].join('');
 
@@ -219,6 +245,88 @@ export function buildHtmlSandboxRunnerDocument(): string {
     '</head>',
     '<body>',
     `<script>${runnerScript}</script>`,
+    '</body>',
+    '</html>',
+  ].join('');
+}
+
+function escapeHtmlAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * Builds the trusted host frame served at /sandbox/html-host.
+ * It locks subframe navigation down to the exact /sandbox/html-runner URL before
+ * mounting the inner opaque sandbox iframe, then tightens frame-src to 'none'
+ * once the bootstrapper signals readiness and bridges handshake channels cleanly.
+ */
+export function buildHtmlSandboxHostDocument(nonce: string): string {
+  const safeNonce = sanitizeSandboxNonce(nonce);
+  const safeRunnerPath = escapeInlineJson(HTML_SANDBOX_RUNNER_PATH);
+  const hostScript = [
+    '(function(){',
+    'if(window.self===window.top)return;',
+    'var selfOrigin=window.location.origin;',
+    `var RUNNER_PATH=${safeRunnerPath};`,
+    'var initialMeta=document.createElement("meta");',
+    'initialMeta.httpEquiv="Content-Security-Policy";',
+    'initialMeta.content="frame-src "+selfOrigin+RUNNER_PATH;',
+    'document.head.appendChild(initialMeta);',
+    'var inner=document.createElement("iframe");',
+    'inner.setAttribute("sandbox","allow-scripts");',
+    'inner.setAttribute("referrerpolicy","no-referrer");',
+    'inner.setAttribute("style","display:block;width:100%;height:100%;border:0;margin:0;padding:0;background:transparent;");',
+    'inner.src=RUNNER_PATH;',
+    'document.body.appendChild(inner);',
+    'var bootForwarded=false;',
+    'window.addEventListener("message",function(event){',
+    'var data=event.data;',
+    'if(!data||typeof data!=="object")return;',
+    'if(event.source===inner.contentWindow){',
+    'if(data.type==="vb-sandbox-boot"&&!bootForwarded){',
+    'bootForwarded=true;',
+    'var lockMeta=document.createElement("meta");',
+    'lockMeta.httpEquiv="Content-Security-Policy";',
+    'lockMeta.content="frame-src \'none\'";',
+    'document.head.appendChild(lockMeta);',
+    'window.parent.postMessage({type:"vb-sandbox-boot"},selfOrigin);',
+    'return;',
+    '}',
+    'if(data.type==="vb-sandbox-mounted"&&typeof data.token==="string"&&data.token.length>=16){',
+    'window.parent.postMessage({type:"vb-sandbox-mounted",token:data.token},selfOrigin);',
+    '}',
+    'return;',
+    '}',
+    'if(event.source===window.parent&&event.origin===selfOrigin){',
+    'var port=event.ports&&event.ports[0];',
+    'if(!port||!inner.contentWindow)return;',
+    'if(data.type==="vb-sandbox-init"){',
+    'inner.contentWindow.postMessage({type:"vb-sandbox-init"},"*",[port]);',
+    'return;',
+    '}',
+    'if(data.type==="vb-sandbox-live-init"&&typeof data.token==="string"&&data.token.length>=16){',
+    'inner.contentWindow.postMessage({type:"vb-sandbox-live-init",token:data.token},"*",[port]);',
+    '}',
+    '}',
+    '});',
+    '})();',
+  ].join('');
+
+  return [
+    '<!doctype html>',
+    '<html>',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="referrer" content="no-referrer">',
+    '<meta name="robots" content="noindex, nofollow">',
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}</style>',
+    '</head>',
+    '<body>',
+    `<script nonce="${escapeHtmlAttribute(safeNonce)}">${hostScript}</script>`,
     '</body>',
     '</html>',
   ].join('');

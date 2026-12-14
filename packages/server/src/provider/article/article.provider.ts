@@ -23,6 +23,7 @@ import { MetaProvider } from '../meta/meta.provider';
 import { VisitProvider } from '../visit/visit.provider';
 import { CategoryDocument } from 'src/scheme/category.schema';
 import { buildArticleMarkdownPreview } from 'src/utils/articlePreview';
+import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
 import {
   assertValidContentFormat,
   HTML_ARTICLE_PREVIEW_TEXT,
@@ -283,10 +284,13 @@ export class ArticleProvider {
       return true;
     }
 
-    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
+    const searchableContent = extractSearchableMarkdownContent(
+      article?.content,
+      article?.contentFormat,
+    );
     const haystacks = [
       article?.title,
-      isHtml ? undefined : article?.content,
+      searchableContent || undefined,
       article?.category,
       ...this.getArticleCategories(article),
       ...(Array.isArray(article?.tags) ? article.tags : []),
@@ -1914,7 +1918,11 @@ export class ArticleProvider {
         })
         .exec();
       const titleData = rawData.filter((each) => each.title.toLocaleLowerCase().includes(normalizedSearch));
-      const contentData = rawData.filter((each) => each.content.toLocaleLowerCase().includes(normalizedSearch));
+      const contentData = rawData.filter((each) =>
+        extractSearchableMarkdownContent(each.content, each.contentFormat)
+          .toLocaleLowerCase()
+          .includes(normalizedSearch),
+      );
       const categoryData = rawData.filter((each) =>
         this.getArticleCategories(each).some((category) =>
           category.toLocaleLowerCase().includes(normalizedSearch),

@@ -1,3 +1,5 @@
+import { getProcessor } from 'bytemd';
+import { visit } from 'unist-util-visit';
 import { clampSandboxHeight } from './htmlSandbox';
 
 export const HTML_PREVIEW_LANGUAGE = 'html-preview';
@@ -68,68 +70,59 @@ export function buildHtmlPreviewPlaceholderText(title?: string): string {
 }
 
 /**
- * Strips fenced code blocks line-by-line without regex backtracking.
- * When onlyHtmlPreview is true, regular code blocks stay intact while
- * html-preview blocks are replaced with a static placeholder string.
+ * Replaces fenced code blocks using the CommonMark/remark AST so blockquote
+ * and list-nested fences (both backtick and tilde) match the Markdown renderer.
  */
 export function stripFencedCodeBlocks(
   content: string,
   options?: { onlyHtmlPreview?: boolean },
 ): string {
   const onlyHtmlPreview = Boolean(options?.onlyHtmlPreview);
-  const lines = String(content || '').replace(/\r\n/g, '\n').split('\n');
-  const output: string[] = [];
-  let activeFence: { markerChar: '`' | '~'; markerLength: number; strip: boolean } | null = null;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!activeFence) {
-      const openMatch = trimmed.match(/^(`{3,}|~{3,})(.*)$/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const markerChar = marker[0] as '`' | '~';
-        const rest = (openMatch[2] || '').trim();
-        if (markerChar === '`' && rest.includes('`')) {
-          output.push(line);
-          continue;
-        }
-        const spaceIdx = rest.search(/\s/);
-        const lang = spaceIdx === -1 ? rest : rest.slice(0, spaceIdx);
-        const meta = spaceIdx === -1 ? '' : rest.slice(spaceIdx + 1);
-        const isHtmlPreview = isHtmlPreviewLanguage(lang);
-        const strip = isHtmlPreview || !onlyHtmlPreview;
-        activeFence = {
-          markerChar,
-          markerLength: marker.length,
-          strip,
-        };
-        if (isHtmlPreview) {
-          const parsed = parseHtmlPreviewMeta(meta);
-          if (parsed.title || onlyHtmlPreview) {
-            output.push(`[${buildHtmlPreviewPlaceholderText(parsed.title)}]`);
-          }
-        } else if (!strip) {
-          output.push(line);
-        }
-        continue;
-      }
-      output.push(line);
-      continue;
-    }
-
-    const closeMatch = trimmed.match(/^(`{3,}|~{3,})\s*$/);
-    const closed = Boolean(
-      closeMatch &&
-        closeMatch[1][0] === activeFence.markerChar &&
-        closeMatch[1].length >= activeFence.markerLength,
-    );
-    if (!activeFence.strip) {
-      output.push(line);
-    }
-    if (closed) {
-      activeFence = null;
-    }
+  const normalized = String(content || '').replace(/\r\n/g, '\n');
+  if (!normalized) {
+    return '';
   }
 
-  return output.join('\n');
+  const tree = getProcessor({}).parse(normalized);
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+
+  visit(tree, 'code', (node: any) => {
+    const start = node?.position?.start?.offset;
+    const end = node?.position?.end?.offset;
+    if (typeof start !== 'number' || typeof end !== 'number' || end < start) {
+      return;
+    }
+
+    const slice = normalized.slice(start, end);
+    const isFenced = /^(`{3,}|~{3,})/.test(slice);
+    if (!isFenced) {
+      return;
+    }
+
+    const isHtmlPreview = isHtmlPreviewLanguage(node?.lang);
+    if (onlyHtmlPreview && !isHtmlPreview) {
+      return;
+    }
+
+    let value = '';
+    if (isHtmlPreview) {
+      const parsed = parseHtmlPreviewMeta(node?.meta);
+      if (parsed.title || onlyHtmlPreview) {
+        value = `[${buildHtmlPreviewPlaceholderText(parsed.title)}]`;
+      }
+    }
+
+    replacements.push({ start, end, value });
+  });
+
+  if (replacements.length === 0) {
+    return normalized;
+  }
+
+  replacements.sort((a, b) => b.start - a.start);
+  let result = normalized;
+  for (const item of replacements) {
+    result = `${result.slice(0, item.start)}${item.value}${result.slice(item.end)}`;
+  }
+  return result;
 }

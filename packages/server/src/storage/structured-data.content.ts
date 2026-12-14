@@ -1,4 +1,5 @@
 import { normalizeContentFormat } from 'src/types/content-format';
+import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
 import { PostgresStoreService } from './postgres-store.service';
 import {
   asDate,
@@ -44,19 +45,22 @@ export class StructuredDataContentRepository {
       const scheduledOptionsValue = draft.scheduledOptions
         ? JSON.stringify(draft.scheduledOptions)
         : null;
+      const contentFormat = normalizeContentFormat(draft.contentFormat);
+      const searchContent = extractSearchableMarkdownContent(draft.content, contentFormat);
       await this.store.query(
         `
           INSERT INTO vanblog_drafts (
-            id, title, content, content_format, tags, author, category, deleted,
+            id, title, content, content_format, search_content, tags, author, category, deleted,
             scheduled_at, scheduled_options, schedule_error,
             created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5::text[],$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)
+          ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)
         `,
         [
           draftId,
           draft.title,
           draft.content || '',
-          normalizeContentFormat(draft.contentFormat),
+          contentFormat,
+          searchContent,
           (draft.tags || []).filter(Boolean),
           draft.author || null,
           draft.category || null,
@@ -82,17 +86,20 @@ export class StructuredDataContentRepository {
     const scheduledOptionsValue = draft.scheduledOptions
       ? JSON.stringify(draft.scheduledOptions)
       : null;
+    const contentFormat = normalizeContentFormat(draft.contentFormat);
+    const searchContent = extractSearchableMarkdownContent(draft.content, contentFormat);
     await this.store.query(
       `
         INSERT INTO vanblog_drafts (
-          id, title, content, content_format, tags, author, category, deleted,
+          id, title, content, content_format, search_content, tags, author, category, deleted,
           scheduled_at, scheduled_options, schedule_error,
           created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5::text[],$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14)
+        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           content = EXCLUDED.content,
           content_format = EXCLUDED.content_format,
+          search_content = EXCLUDED.search_content,
           tags = EXCLUDED.tags,
           author = EXCLUDED.author,
           category = EXCLUDED.category,
@@ -108,7 +115,8 @@ export class StructuredDataContentRepository {
         draft.id,
         draft.title,
         draft.content || '',
-        normalizeContentFormat(draft.contentFormat),
+        contentFormat,
+        searchContent,
         (draft.tags || []).filter(Boolean),
         draft.author || null,
         draft.category || null,
@@ -311,7 +319,7 @@ export class StructuredDataContentRepository {
           AND (
             ${searchVectorSql} @@ ${tsQuerySql}
             OR title ILIKE '%' || $1 || '%'
-            OR (content_format <> 'html' AND content ILIKE '%' || $1 || '%')
+            OR (content_format <> 'html' AND search_content ILIKE '%' || $1 || '%')
             OR COALESCE(category, '') ILIKE '%' || $1 || '%'
             OR COALESCE(author, '') ILIKE '%' || $1 || '%'
             OR EXISTS (
@@ -324,7 +332,7 @@ export class StructuredDataContentRepository {
           ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
           GREATEST(
             similarity(COALESCE(title, ''), $1),
-            similarity(CASE WHEN content_format = 'html' THEN '' ELSE COALESCE(content, '') END, $1),
+            similarity(CASE WHEN content_format = 'html' THEN '' ELSE COALESCE(search_content, '') END, $1),
             similarity(COALESCE(category, ''), $1),
             similarity(COALESCE(author, ''), $1)
           ) DESC,

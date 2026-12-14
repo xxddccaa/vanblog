@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { getOverviewPreview } from '../components/PostCard/getOverviewPreview';
-import { buildHtmlPreviewPlaceholderText, parseHtmlPreviewMeta } from '../utils/htmlPreviewMeta';
+import {
+  buildHtmlPreviewPlaceholderText,
+  parseHtmlPreviewMeta,
+  stripFencedCodeBlocks,
+} from '../utils/htmlPreviewMeta';
 import { renderHomeArticles, renderMarkdownToHtml } from '../utils/renderMarkdown';
 import { buildArticleJsonLd, buildPostMetadata } from '../utils/seoMetadata';
 
@@ -174,5 +178,62 @@ describe('Feature B single-file HTML post safeguards', () => {
     const privateMeta = buildPostMetadata(publicMeta, { ...htmlArticle, private: true });
     expect(privateMeta.description).toBe('Personal notes');
     expect(buildArticleJsonLd(publicMeta, { ...htmlArticle, private: true })).toBeNull();
+  });
+
+  it('strips blockquote-nested and list-nested html-preview fences identically to Remark AST', () => {
+    const markdown = [
+      'Opening prose.',
+      '',
+      '> Quoted explanation',
+      '> > ```html-preview title="Quoted Demo"',
+      '> > <div id="q-dom">QuotedLeakDom</div>',
+      '> > <script>window.__quotedLeak = 1;</script>',
+      '> > ```',
+      '',
+      '- Bullet item',
+      '  ~~~html-preview title="List Demo"',
+      '  <script>window.__listLeak = 2;</script>',
+      '  ~~~',
+      '',
+      '> ```html',
+      '> <div id="keep-ordinary">QuotedOrdinaryCode</div>',
+      '> ```',
+    ].join('\n');
+
+    const strippedPreviewOnly = stripFencedCodeBlocks(markdown, { onlyHtmlPreview: true });
+    expect(strippedPreviewOnly).toContain('[交互式 HTML 演示：Quoted Demo]');
+    expect(strippedPreviewOnly).toContain('[交互式 HTML 演示：List Demo]');
+    expect(strippedPreviewOnly).toContain('QuotedOrdinaryCode');
+    expect(strippedPreviewOnly).not.toContain('QuotedLeakDom');
+    expect(strippedPreviewOnly).not.toContain('__quotedLeak');
+    expect(strippedPreviewOnly).not.toContain('__listLeak');
+
+    const [rendered] = renderHomeArticles(
+      [
+        {
+          id: 205,
+          title: 'Nested Html Preview Post',
+          content: markdown,
+          private: false,
+          createdAt: '2026-12-10T00:00:00.000Z',
+          updatedAt: '2026-12-10T00:00:00.000Z',
+          tags: [],
+          category: 'Tech',
+          top: 0,
+        } as any,
+      ],
+      10,
+    );
+
+    expect(rendered.content).not.toContain('__quotedLeak');
+    expect(rendered.content).not.toContain('__listLeak');
+    expect(rendered.summaryHtml).not.toContain('__quotedLeak');
+    expect(rendered.summaryHtml).not.toContain('__listLeak');
+
+    const overview = getOverviewPreview(markdown);
+    expect(overview).toContain('[交互式 HTML 演示：Quoted Demo]');
+    expect(overview).not.toContain('__quotedLeak');
+    expect(overview).not.toContain('__listLeak');
+    expect(overview).not.toContain('QuotedOrdinaryCode');
   });
 });

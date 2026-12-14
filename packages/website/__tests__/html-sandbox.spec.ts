@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildHtmlSandboxContentSecurityPolicy,
+  buildHtmlSandboxHostContentSecurityPolicy,
+  buildHtmlSandboxHostDocument,
   buildHtmlSandboxRunnerDocument,
   injectSandboxPrelude,
+  sanitizeSandboxNonce,
 } from '../utils/htmlSandbox';
+import { GET as getHtmlHost } from '../app/sandbox/html-host/route';
 import { GET as getHtmlRunner } from '../app/sandbox/html-runner/route';
 
 describe('HTML sandbox protocol and route handler', () => {
@@ -68,6 +72,40 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(body).toContain('vb-sandbox-boot');
     expect(body).toContain('vb-sandbox-init');
     expect(body).toContain('vb-sandbox-render');
+    expect(body).toContain('vb-sandbox-escape');
     expect(buildHtmlSandboxRunnerDocument()).toBe(body);
+  });
+
+  it('serves a strict nonce-protected host shell that locks child navigation to html-runner and then none', async () => {
+    const validNonce = 'YWJjZGVmMDEyMzQ1Njc4OQ==';
+    const hostReq = new Request('http://127.0.0.1:3001/sandbox/html-host', {
+      headers: { 'x-nonce': validNonce },
+    });
+    const hostRes = await getHtmlHost(hostReq);
+
+    expect(hostRes.status).toBe(200);
+    expect(hostRes.headers.get('content-security-policy')).toBe(
+      buildHtmlSandboxHostContentSecurityPolicy(validNonce),
+    );
+    expect(hostRes.headers.get('content-security-policy')).toContain(`script-src 'nonce-${validNonce}'`);
+    expect(hostRes.headers.get('content-security-policy')).toContain("frame-src 'self'");
+    expect(hostRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(hostRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(hostRes.headers.get('cache-control')).toBe('no-store');
+
+    const hostBody = await hostRes.text();
+    expect(hostBody).toContain(`<script nonce="${validNonce}">`);
+    expect(hostBody).toContain('sandbox","allow-scripts"');
+    expect(hostBody).toContain('frame-src "+selfOrigin+RUNNER_PATH');
+    expect(hostBody).toContain("frame-src 'none'");
+    expect(hostBody).toContain('event.origin===selfOrigin');
+
+    const badNonce = sanitizeSandboxNonce('bad\r\nContent-Security-Policy: script-src *');
+    expect(badNonce).not.toContain('Content-Security-Policy');
+    expect(badNonce).toMatch(/^[A-Za-z0-9+/=_-]{16,128}$/);
+
+    const prelude = injectSandboxPrelude('<p>Hi</p>', 'light', '0123456789abcdef');
+    expect(prelude).toContain('vb-sandbox-escape');
+    expect(buildHtmlSandboxHostDocument(validNonce)).toBe(hostBody);
   });
 });

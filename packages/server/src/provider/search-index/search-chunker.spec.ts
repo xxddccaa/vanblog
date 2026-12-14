@@ -142,4 +142,42 @@ describe('search-chunker', () => {
     expect(combined).not.toContain('SecretWidgetBody');
     expect(combined).not.toContain('secretScriptVariable');
   });
+
+  it('excludes blockquote-nested and list-nested html-preview sources from sections and chunks', () => {
+    const markdown = [
+      '# Section One',
+      '',
+      '> Context text',
+      '> > ```html-preview title="Quoted Chart"',
+      '> > # FakeHeadingInsideQuote',
+      '> > <script>const quotedLeakToken = "nope";</script>',
+      '> > ```',
+      '',
+      '- Bullet item',
+      '  ~~~html-preview title="List Tilde Card"',
+      '  <div id="listLeakDom">listLeakValue</div>',
+      '  ~~~',
+      '',
+      '```ts',
+      'export const ordinaryCodeToken = true;',
+      '```',
+    ].join('\n');
+
+    const chunks = buildSearchChunksForSource({
+      visibility: 'public',
+      sourceType: 'article',
+      sourceId: '102',
+      title: 'Nested Fences',
+      content: markdown,
+    });
+
+    const combined = chunks.map((chunk) => `${chunk.heading || ''}\n${chunk.contentPlain}`).join('\n');
+    expect(combined).toContain('Quoted Chart');
+    expect(combined).toContain('List Tilde Card');
+    expect(combined).toContain('ordinaryCodeToken');
+    expect(combined).not.toContain('FakeHeadingInsideQuote');
+    expect(combined).not.toContain('quotedLeakToken');
+    expect(combined).not.toContain('listLeakDom');
+    expect(combined).not.toContain('listLeakValue');
+  });
 });

@@ -8,6 +8,8 @@ import {
 } from "./utils/cacheKeyNormalization";
 import {
   buildHtmlSandboxContentSecurityPolicy,
+  buildHtmlSandboxHostContentSecurityPolicy,
+  HTML_SANDBOX_HOST_PATH,
   HTML_SANDBOX_RUNNER_PATH,
 } from "./utils/htmlSandbox";
 import {
@@ -68,6 +70,23 @@ const applyPrivateCacheHeaders = (response: NextResponse) => {
 };
 
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === HTML_SANDBOX_HOST_PATH) {
+    const nonce = btoa(crypto.randomUUID());
+    const hostCsp = buildHtmlSandboxHostContentSecurityPolicy(nonce);
+    const securedRequestHeaders = new Headers(request.headers);
+    securedRequestHeaders.set("x-nonce", nonce);
+    const response = NextResponse.next({
+      request: {
+        headers: securedRequestHeaders,
+      },
+    });
+    response.headers.set("Content-Security-Policy", hostCsp);
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
+
   if (request.nextUrl.pathname === HTML_SANDBOX_RUNNER_PATH) {
     const sandboxCsp = buildHtmlSandboxContentSecurityPolicy();
     const response = NextResponse.next();

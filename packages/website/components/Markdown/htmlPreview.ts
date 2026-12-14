@@ -10,7 +10,7 @@ import {
   parseHtmlPreviewMeta,
 } from '../../utils/htmlPreviewMeta';
 import {
-  HTML_SANDBOX_RUNNER_PATH,
+  HTML_SANDBOX_HOST_PATH,
   SandboxThemeMode,
   clampSandboxHeight,
   normalizeSandboxTheme,
@@ -184,12 +184,10 @@ function createHtmlPreviewCard(
     activeToken = createHandshakeToken();
     const iframe = document.createElement('iframe');
     iframe.className = 'vb-html-preview-iframe';
-    // Never add allow-same-origin; isolation relies on an opaque sandbox origin.
-    iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.setAttribute('loading', 'lazy');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.setAttribute('title', title || '交互式 HTML 预览');
-    iframe.src = HTML_SANDBOX_RUNNER_PATH;
+    iframe.src = HTML_SANDBOX_HOST_PATH;
 
     activeIframe = iframe;
     stageEl.appendChild(iframe);
@@ -248,7 +246,12 @@ function createHtmlPreviewCard(
   };
 
   const onWindowMessage = (event: MessageEvent) => {
-    if (destroyed || !activeIframe || event.source !== activeIframe.contentWindow) {
+    if (
+      destroyed ||
+      !activeIframe ||
+      event.source !== activeIframe.contentWindow ||
+      event.origin !== window.location.origin
+    ) {
       return;
     }
     const data = event.data;
@@ -260,7 +263,9 @@ function createHtmlPreviewCard(
       closePort(activeInitPort);
       const initChannel = new MessageChannel();
       activeInitPort = initChannel.port1;
-      activeIframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, '*', [initChannel.port2]);
+      activeIframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, window.location.origin, [
+        initChannel.port2,
+      ]);
       initChannel.port1.postMessage({
         type: 'vb-sandbox-render',
         html: source,
@@ -287,11 +292,16 @@ function createHtmlPreviewCard(
               stageEl.style.height = `${currentHeight}px`;
             }
           }
+          return;
+        }
+        if (msg.type === 'vb-sandbox-escape' && isFullscreen) {
+          setFullscreen(false);
+          fullscreenBtn.focus();
         }
       };
       activeIframe.contentWindow?.postMessage(
         { type: 'vb-sandbox-live-init', token: activeToken },
-        '*',
+        window.location.origin,
         [liveChannel.port2],
       );
       liveChannel.port1.postMessage({ type: 'vb-sandbox-theme', theme: currentTheme });

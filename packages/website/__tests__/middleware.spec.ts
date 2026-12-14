@@ -336,5 +336,26 @@ describe("website proxy private site gate", () => {
     expect(homeCsp).toMatch(/script-src 'self' 'nonce-[^']+' 'strict-dynamic'/);
     expect(homeCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
   });
+
+  it("serves /sandbox/html-host with nonce frame-src 'self' CSP and bypasses private-site redirect", async () => {
+    stubPrivateSiteAccess({ privateSite: true, allowed: false });
+    const result = await proxy({
+      method: "GET",
+      url: "https://example.com/sandbox/html-host",
+      nextUrl: new URL("https://example.com/sandbox/html-host"),
+      headers: new Headers(),
+    } as any);
+
+    expect(result.status).toBe(200);
+    const csp = result.headers.get("content-security-policy") || "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9+/=_-]+'/);
+    expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+    expect(csp).toContain("frame-src 'self'");
+    expect(csp).not.toMatch(/frame-src[^;]*https:/);
+    expect(result.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(result.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(result.headers.get("cache-control")).toBe("no-store");
+  });
 });
 

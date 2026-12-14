@@ -1,8 +1,14 @@
+import { stripFencedBlocksWithMarkdownIt } from './htmlPreviewMarkdown';
+
 const MORE_TAG = '<!-- more -->';
 const DEFAULT_PREVIEW_LENGTH = 220;
 
 function stripMarkdown(content: string) {
-  return content
+  const withoutFences = stripFencedBlocksWithMarkdownIt(content, {
+    onlyHtmlPreview: false,
+    keepPreviewTitle: false,
+  });
+  return withoutFences
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')

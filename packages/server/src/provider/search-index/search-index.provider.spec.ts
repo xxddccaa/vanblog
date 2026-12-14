@@ -881,6 +881,50 @@ describe('SearchIndexProvider', () => {
         expect(parsed[0].searchText).not.toContain('<script');
       });
 
+      it('excludes tilde and blockquote-nested html-preview scripts from static search-index.json', async () => {
+        const provider = new SearchIndexProvider(
+          {
+            getPublicSearchIndexArticles: jest.fn().mockResolvedValue([
+              {
+                id: 74,
+                pathname: 'tilde-preview-post',
+                title: 'Tilde Preview Post',
+                category: 'Visual',
+                tags: ['Canvas'],
+                contentFormat: 'markdown',
+                content: [
+                  'Safe article summary text.',
+                  '',
+                  '~~~html-preview title="Tilde Card"',
+                  '<div>tildeLeakDomToken</div>',
+                  '<script>const tildeLeakVar = "forbidden";</script>',
+                  '~~~',
+                  '',
+                  '> ```html-preview title="Quoted Card"',
+                  '> <script>const quotedLeakVar = "forbidden";</script>',
+                  '> ```',
+                ].join('\n'),
+                createdAt: new Date('2026-12-10T00:00:00.000Z'),
+                updatedAt: new Date('2026-12-11T00:00:00.000Z'),
+              },
+            ]),
+          } as any,
+          { getByOption: jest.fn().mockResolvedValue({ moments: [] }) } as any,
+          {} as any,
+          {} as any,
+          {} as any,
+        );
+
+        await provider.generateSearchIndexFn('test');
+
+        const parsed = readWrittenIndex();
+        expect(parsed).toHaveLength(1);
+        expect(parsed[0].preview).toContain('Safe article summary text.');
+        expect(parsed[0].searchText).not.toContain('tildeleakdomtoken');
+        expect(parsed[0].searchText).not.toContain('tildeleakvar');
+        expect(parsed[0].searchText).not.toContain('quotedleakvar');
+      });
+
       it('omits raw HTML/script bodies from public and admin search chunks for articles and drafts', async () => {
         const { provider, structuredDataService } = createMockHarness({
           articleProvider: {

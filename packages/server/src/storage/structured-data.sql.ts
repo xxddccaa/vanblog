@@ -221,7 +221,7 @@ export function getDraftSearchVectorSql(alias = '') {
     { expr: `${prefix}author`, weight: 'C' },
     { expr: `array_to_string(${prefix}tags, ' ')`, weight: 'C' },
     {
-      expr: `CASE WHEN ${prefix}content_format = 'html' THEN '' ELSE ${prefix}content END`,
+      expr: `CASE WHEN ${prefix}content_format = 'html' THEN '' ELSE ${prefix}search_content END`,
       weight: 'D',
     },
   ]);

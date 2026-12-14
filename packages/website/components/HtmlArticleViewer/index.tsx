@@ -7,7 +7,7 @@ import toast from 'react-hot-toast';
 import { normalizeMermaidThemeMode } from '../Markdown/mermaidTheme';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
-  HTML_SANDBOX_RUNNER_PATH,
+  HTML_SANDBOX_HOST_PATH,
   SandboxThemeMode,
   clampSandboxHeight,
   normalizeSandboxTheme,
@@ -46,6 +46,12 @@ export default function HtmlArticleViewer(props: {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [mountVersion, setMountVersion] = useState(0);
 
+  const isFullscreenRef = useRef(isFullscreen);
+  isFullscreenRef.current = isFullscreen;
+  const htmlRef = useRef(html);
+  htmlRef.current = html;
+  const prevHtmlRef = useRef(html);
+
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
   const livePortRef = useRef<MessagePort | null>(null);
@@ -54,6 +60,13 @@ export default function HtmlArticleViewer(props: {
   useEffect(() => {
     setHeight(clampSandboxHeight(initialHeight));
   }, [html, initialHeight]);
+
+  useEffect(() => {
+    if (html !== prevHtmlRef.current) {
+      prevHtmlRef.current = html;
+      setMountVersion((prev) => prev + 1);
+    }
+  }, [html]);
 
   useEffect(() => {
     return () => {
@@ -109,7 +122,11 @@ export default function HtmlArticleViewer(props: {
     };
 
     const onWindowMessage = (event: MessageEvent) => {
-      if (disposed || event.source !== iframe.contentWindow) {
+      if (
+        disposed ||
+        event.source !== iframe.contentWindow ||
+        event.origin !== window.location.origin
+      ) {
         return;
       }
       const data = event.data;
@@ -121,10 +138,12 @@ export default function HtmlArticleViewer(props: {
         closePort(initPort);
         const initChannel = new MessageChannel();
         initPort = initChannel.port1;
-        iframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, '*', [initChannel.port2]);
+        iframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, window.location.origin, [
+          initChannel.port2,
+        ]);
         initChannel.port1.postMessage({
           type: 'vb-sandbox-render',
-          html: html || '',
+          html: htmlRef.current || '',
           theme: themeRef.current,
           token,
         });
@@ -144,11 +163,16 @@ export default function HtmlArticleViewer(props: {
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'vb-sandbox-height' && typeof msg.height === 'number') {
             setHeight(clampSandboxHeight(msg.height));
+            return;
+          }
+          if (msg.type === 'vb-sandbox-escape' && isFullscreenRef.current) {
+            setIsFullscreen(false);
+            window.requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
           }
         };
         iframe.contentWindow?.postMessage(
           { type: 'vb-sandbox-live-init', token },
-          '*',
+          window.location.origin,
           [liveChannel.port2],
         );
         liveChannel.port1.postMessage({ type: 'vb-sandbox-theme', theme: themeRef.current });
@@ -168,7 +192,7 @@ export default function HtmlArticleViewer(props: {
         livePortRef.current = null;
       }
     };
-  }, [html, mountVersion]);
+  }, [mountVersion]);
 
   const handleCopy = useCallback(() => {
     copy(html || '');
@@ -262,10 +286,9 @@ export default function HtmlArticleViewer(props: {
             key={mountVersion}
             ref={iframeRef}
             className="vb-html-preview-iframe"
-            sandbox="allow-scripts"
             referrerPolicy="no-referrer"
             title={title || '单页交互 HTML 作品'}
-            src={HTML_SANDBOX_RUNNER_PATH}
+            src={HTML_SANDBOX_HOST_PATH}
           />
         </div>
 

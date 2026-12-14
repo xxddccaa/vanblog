@@ -18,6 +18,7 @@ import {
   buildArticleOrderSql,
 } from './structured-data.sql';
 import { normalizeContentFormat, type ContentFormat } from 'src/types/content-format';
+import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
 import type { SearchArticleOption } from 'src/types/article.dto';
 import type { RecordDeduper } from './structured-data.comments';
 
@@ -114,13 +115,14 @@ export class StructuredDataArticlesRepository {
       const categories = normalizeArticleCategories(article.categories, article.category);
       const category = categories[0] || article.category || null;
       const contentFormat = normalizeContentFormat(article.contentFormat);
+      const searchContent = extractSearchableMarkdownContent(article.content, contentFormat);
       await this.store.query(
         `
           INSERT INTO vanblog_articles (
             id, title, content, category, categories, categories_text, search_vector,
             top_value, hidden, private_flag, deleted,
             viewer, visited, author, password, pathname, copyright,
-            last_visited_time, created_at, updated_at, source_record_id, content_format
+            last_visited_time, created_at, updated_at, source_record_id, content_format, search_content
           ) VALUES (
             $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
             ${getArticleSearchVectorValueSql({
@@ -128,11 +130,11 @@ export class StructuredDataArticlesRepository {
               categories: '$5::text[]',
               category: '$4',
               author: '$12',
-              content: "CASE WHEN $20::text = 'html' THEN '' ELSE $3 END",
+              content: "CASE WHEN $20::text = 'html' THEN '' ELSE $21 END",
             })},
             $6,$7,$8,$9,
             $10,$11,$12,$13,$14,$15,
-            $16,$17,$18,$19,$20
+            $16,$17,$18,$19,$20,$21
           )
         `,
         [
@@ -156,6 +158,7 @@ export class StructuredDataArticlesRepository {
           asDate(article.updatedAt),
           article._id || null,
           contentFormat,
+          searchContent,
         ],
       );
       for (const tag of article.tags || []) {
@@ -184,13 +187,14 @@ export class StructuredDataArticlesRepository {
     const categories = normalizeArticleCategories(article.categories, article.category);
     const category = categories[0] || article.category || null;
     const contentFormat = normalizeContentFormat(article.contentFormat);
+    const searchContent = extractSearchableMarkdownContent(article.content, contentFormat);
     await this.store.query(
       `
         INSERT INTO vanblog_articles (
           id, title, content, category, categories, categories_text, search_vector,
           top_value, hidden, private_flag, deleted,
           viewer, visited, author, password, pathname, copyright,
-          last_visited_time, created_at, updated_at, source_record_id, content_format
+          last_visited_time, created_at, updated_at, source_record_id, content_format, search_content
         ) VALUES (
           $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
           ${getArticleSearchVectorValueSql({
@@ -198,11 +202,11 @@ export class StructuredDataArticlesRepository {
             categories: '$5::text[]',
             category: '$4',
             author: '$12',
-            content: "CASE WHEN $20::text = 'html' THEN '' ELSE $3 END",
+            content: "CASE WHEN $20::text = 'html' THEN '' ELSE $21 END",
           })},
           $6,$7,$8,$9,
           $10,$11,$12,$13,$14,$15,
-          $16,$17,$18,$19,$20
+          $16,$17,$18,$19,$20,$21
         )
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
@@ -225,7 +229,8 @@ export class StructuredDataArticlesRepository {
           created_at = EXCLUDED.created_at,
           updated_at = EXCLUDED.updated_at,
           source_record_id = EXCLUDED.source_record_id,
-          content_format = EXCLUDED.content_format
+          content_format = EXCLUDED.content_format,
+          search_content = EXCLUDED.search_content
       `,
       [
         article.id,
@@ -248,6 +253,7 @@ export class StructuredDataArticlesRepository {
         asDate(article.updatedAt),
         article._id || null,
         contentFormat,
+        searchContent,
       ],
     );
     await this.runExclusive('tagAggregateQueue', async () => {
@@ -1469,7 +1475,7 @@ export class StructuredDataArticlesRepository {
     const fuzzyScoreSql = `
       GREATEST(
         similarity(COALESCE(a.title, ''), $${keywordParamIndex}),
-        similarity(CASE WHEN a.content_format = 'html' THEN '' ELSE COALESCE(a.content, '') END, $${keywordParamIndex}),
+        similarity(CASE WHEN a.content_format = 'html' THEN '' ELSE COALESCE(a.search_content, '') END, $${keywordParamIndex}),
         similarity(COALESCE(a.category, ''), $${keywordParamIndex}),
         similarity(COALESCE(a.categories_text, ''), $${keywordParamIndex}),
         similarity(COALESCE(a.author, ''), $${keywordParamIndex})
@@ -1498,7 +1504,7 @@ export class StructuredDataArticlesRepository {
           SELECT a.id
           FROM vanblog_articles a
           WHERE a.content_format <> 'html'
-            AND a.content ILIKE '%' || $${keywordParamIndex} || '%'
+            AND a.search_content ILIKE '%' || $${keywordParamIndex} || '%'
 
           UNION
 

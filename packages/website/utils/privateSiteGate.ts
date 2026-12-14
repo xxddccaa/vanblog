@@ -1,5 +1,5 @@
 import { getServerBaseUrl } from "./loadConfig";
-import { HTML_SANDBOX_RUNNER_PATH } from "./htmlSandbox";
+import { HTML_SANDBOX_HOST_PATH, HTML_SANDBOX_RUNNER_PATH } from "./htmlSandbox";
 
 /** Cookie the admin writes on login so site pages can see the session. */
 export const PRIVATE_SITE_ACCESS_COOKIE = "vanblog_token";
@@ -22,7 +22,11 @@ export const isPrivateSitePagePath = (pathname: string) => {
   if (!pathname || pathname.startsWith("/_next/") || pathname.startsWith("/api/")) {
     return false;
   }
-  if (pathname.startsWith("/admin") || pathname === HTML_SANDBOX_RUNNER_PATH) {
+  if (
+    pathname.startsWith("/admin") ||
+    pathname === HTML_SANDBOX_RUNNER_PATH ||
+    pathname === HTML_SANDBOX_HOST_PATH
+  ) {
     return false;
   }
   // Public files (images, fonts, robots.txt...) do not contain post content.

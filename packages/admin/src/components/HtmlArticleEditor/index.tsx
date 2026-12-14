@@ -13,7 +13,7 @@ export interface HtmlArticleEditorProps {
 type SandboxThemeMode = 'light' | 'dark';
 type PreviewViewportMode = 'desktop' | 'mobile';
 
-const HTML_SANDBOX_RUNNER_PATH = '/sandbox/html-runner';
+const HTML_SANDBOX_HOST_PATH = '/sandbox/html-host';
 
 const STARTER_HTML_TEMPLATE = `<!doctype html>
 <html lang="zh-CN">
@@ -103,8 +103,11 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const [viewportMode, setViewportMode] = useState<PreviewViewportMode>('desktop');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(true);
-  const [debouncedHtml, setDebouncedHtml] = useState(value || '');
   const [mountVersion, setMountVersion] = useState(0);
+
+  const isFullscreenRef = useRef(isFullscreen);
+  isFullscreenRef.current = isFullscreen;
+  const debouncedHtmlRef = useRef(value || '');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -112,8 +115,13 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
+    const next = value || '';
+    if (next === debouncedHtmlRef.current) {
+      return;
+    }
     const timer = window.setTimeout(() => {
-      setDebouncedHtml(value || '');
+      debouncedHtmlRef.current = next;
+      setMountVersion((prev) => prev + 1);
     }, 350);
     return () => window.clearTimeout(timer);
   }, [value]);
@@ -164,7 +172,11 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
     };
 
     const onWindowMessage = (event: MessageEvent) => {
-      if (disposed || event.source !== iframe.contentWindow) {
+      if (
+        disposed ||
+        event.source !== iframe.contentWindow ||
+        event.origin !== window.location.origin
+      ) {
         return;
       }
       const data = event.data;
@@ -176,10 +188,12 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
         closePort(initPort);
         const initChannel = new MessageChannel();
         initPort = initChannel.port1;
-        iframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, '*', [initChannel.port2]);
+        iframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, window.location.origin, [
+          initChannel.port2,
+        ]);
         initChannel.port1.postMessage({
           type: 'vb-sandbox-render',
-          html: debouncedHtml || '',
+          html: debouncedHtmlRef.current || '',
           theme: themeRef.current,
           token,
         });
@@ -194,9 +208,17 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
         const liveChannel = new MessageChannel();
         livePort = liveChannel.port1;
         livePortRef.current = livePort;
+        liveChannel.port1.onmessage = (portEvent: MessageEvent) => {
+          const msg = portEvent.data;
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.type === 'vb-sandbox-escape' && isFullscreenRef.current) {
+            setIsFullscreen(false);
+            window.requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
+          }
+        };
         iframe.contentWindow?.postMessage(
           { type: 'vb-sandbox-live-init', token },
-          '*',
+          window.location.origin,
           [liveChannel.port2],
         );
         liveChannel.port1.postMessage({ type: 'vb-sandbox-theme', theme: themeRef.current });
@@ -216,7 +238,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
         livePortRef.current = null;
       }
     };
-  }, [debouncedHtml, mountVersion]);
+  }, [mountVersion]);
 
   const stats = useMemo(() => {
     const text = value || '';
@@ -279,7 +301,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   );
 
   const handleResetPreview = useCallback(() => {
-    setDebouncedHtml(value || '');
+    debouncedHtmlRef.current = value || '';
     setPreviewLoading(true);
     setMountVersion((prev) => prev + 1);
   }, [value]);
@@ -374,10 +396,9 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                   key={mountVersion}
                   ref={iframeRef}
                   className="vb-html-editor-iframe"
-                  sandbox="allow-scripts"
                   referrerPolicy="no-referrer"
                   title="单页 HTML 作品实时预览"
-                  src={HTML_SANDBOX_RUNNER_PATH}
+                  src={HTML_SANDBOX_HOST_PATH}
                 />
               </div>
             </div>

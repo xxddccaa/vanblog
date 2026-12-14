@@ -1,5 +1,9 @@
 import { createHash } from 'node:crypto';
 import { SearchChunkInput, SearchSnippetSegment, SearchSourceType, SearchVisibility } from 'src/types/search.dto';
+import {
+  parseHtmlPreviewFenceInfo,
+  stripFencedBlocksWithMarkdownIt,
+} from 'src/utils/htmlPreviewMarkdown';
 import { extractSearchQueryTerms, tokenizeSearchText } from './search-tokenizer';
 
 const DEFAULT_CHUNK_MAX_CHARS = 460;
@@ -75,26 +79,10 @@ function isFenceClose(trimmedLine: string, markerChar: '`' | '~', markerLength: 
 }
 
 function extractHtmlPreviewTitleForSearch(meta: string): string {
-  const source = String(meta || '').trim();
-  if (!source) {
-    return '';
-  }
-  const quotedMatch = source.match(
-    /(?:^|\s)title=("((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')(?=\s|$)/,
-  );
-  let raw = '';
-  if (quotedMatch) {
-    raw = quotedMatch[2] ?? quotedMatch[3] ?? '';
-  } else {
-    const unquotedMatch = source.match(/(?:^|\s)title=([^\s"']+)(?=\s|$)/);
-    if (unquotedMatch) {
-      raw = unquotedMatch[1] || '';
-    }
-  }
-  return cleanInlineMarkdownForSearch(raw.replace(/\\(["'\\])/g, '$1'))
+  const { title } = parseHtmlPreviewFenceInfo(`html-preview ${meta || ''}`);
+  return cleanInlineMarkdownForSearch(title)
     .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 120);
+    .trim();
 }
 
 function cleanSectionBody(lines: string[]): string {
@@ -173,7 +161,10 @@ export interface MarkdownSection {
 }
 
 export function splitMarkdownSections(markdown: string): MarkdownSection[] {
-  const source = stripFrontmatterAndComments(markdown);
+  const source = stripFencedBlocksWithMarkdownIt(stripFrontmatterAndComments(markdown), {
+    onlyHtmlPreview: true,
+    keepPreviewTitle: true,
+  });
   const lines = source.split('\n');
   const sections: MarkdownSection[] = [];
 

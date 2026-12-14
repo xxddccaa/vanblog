@@ -1,5 +1,6 @@
 import { PostgresStoreService } from './postgres-store.service';
 import { getArticleSearchVectorValueSql } from './structured-data.sql';
+import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
 import { SEARCH_DEFAULT_DIMENSIONS, SEARCH_DIMENSION_MAX, SEARCH_DIMENSION_MIN } from 'src/types/search.dto';
 
 export const NUMERIC_ID_SEQUENCES = [
@@ -287,6 +288,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         title TEXT NOT NULL,
         content TEXT NOT NULL DEFAULT '',
         content_format TEXT NOT NULL DEFAULT 'markdown',
+        search_content TEXT NOT NULL DEFAULT '',
         category TEXT,
         categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
         categories_text TEXT NOT NULL DEFAULT '',
@@ -360,6 +362,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         title TEXT NOT NULL,
         content TEXT NOT NULL DEFAULT '',
         content_format TEXT NOT NULL DEFAULT 'markdown',
+        search_content TEXT NOT NULL DEFAULT '',
         tags TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
         author TEXT,
         category TEXT,
@@ -551,10 +554,16 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
   );
   await store.query(
+    `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS search_content TEXT NOT NULL DEFAULT ''`,
+  );
+  await store.query(
     `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
   );
   await store.query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
+  );
+  await store.query(
+    `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS search_content TEXT NOT NULL DEFAULT ''`,
   );
   await store.query(
     `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS scopes JSONB`,
@@ -574,6 +583,52 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await store.query(
     `UPDATE vanblog_articles SET categories = ARRAY[category]::text[] WHERE category IS NOT NULL AND category <> '' AND cardinality(categories) = 0`,
   );
+  await store.query(
+    `UPDATE vanblog_articles SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
+  );
+  await store.query(
+    `UPDATE vanblog_articles SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
+  );
+  const previewArticles = await store.query<{
+    id: number | string;
+    content: string;
+    content_format: string;
+    search_content: string;
+  }>(
+    `SELECT id, content, content_format, search_content FROM vanblog_articles WHERE content_format <> 'html' AND content ILIKE '%html-preview%'`,
+  );
+  for (const row of previewArticles.rows || []) {
+    const nextSearchContent = extractSearchableMarkdownContent(row.content, row.content_format);
+    if (nextSearchContent !== row.search_content) {
+      await store.query(`UPDATE vanblog_articles SET search_content = $2 WHERE id = $1`, [
+        row.id,
+        nextSearchContent,
+      ]);
+    }
+  }
+  await store.query(
+    `UPDATE vanblog_drafts SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
+  );
+  await store.query(
+    `UPDATE vanblog_drafts SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
+  );
+  const previewDrafts = await store.query<{
+    id: number | string;
+    content: string;
+    content_format: string;
+    search_content: string;
+  }>(
+    `SELECT id, content, content_format, search_content FROM vanblog_drafts WHERE content_format <> 'html' AND content ILIKE '%html-preview%'`,
+  );
+  for (const row of previewDrafts.rows || []) {
+    const nextSearchContent = extractSearchableMarkdownContent(row.content, row.content_format);
+    if (nextSearchContent !== row.search_content) {
+      await store.query(`UPDATE vanblog_drafts SET search_content = $2 WHERE id = $1`, [
+        row.id,
+        nextSearchContent,
+      ]);
+    }
+  }
   await store.query(`
       UPDATE vanblog_articles
       SET
@@ -583,7 +638,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
           categories: 'categories',
           category: 'category',
           author: 'author',
-          content: "CASE WHEN content_format = 'html' THEN '' ELSE content END",
+          content: "CASE WHEN content_format = 'html' THEN '' ELSE search_content END",
         })}
       WHERE
         categories_text IS DISTINCT FROM array_to_string(categories, ' ')
@@ -592,7 +647,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
           categories: 'categories',
           category: 'category',
           author: 'author',
-          content: "CASE WHEN content_format = 'html' THEN '' ELSE content END",
+          content: "CASE WHEN content_format = 'html' THEN '' ELSE search_content END",
         })}
     `);
   await store.query(
@@ -692,6 +747,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_content_trgm ON vanblog_articles USING GIN (content gin_trgm_ops)',
   );
   await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_search_content_trgm ON vanblog_articles USING GIN (search_content gin_trgm_ops)',
+  );
+  await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_search_vector ON vanblog_articles USING GIN (search_vector)',
   );
   await store.query(
@@ -711,6 +769,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_content_trgm ON vanblog_drafts USING GIN (content gin_trgm_ops)',
+  );
+  await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_search_content_trgm ON vanblog_drafts USING GIN (search_content gin_trgm_ops)',
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_category_trgm ON vanblog_drafts USING GIN (category gin_trgm_ops)',
