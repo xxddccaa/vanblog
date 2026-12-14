@@ -14,6 +14,13 @@ import {
   syncAdminAccessCookie,
 } from '@/utils/adminSession';
 import { getInitialSiderWidth } from '@/utils/adminSiderWidth';
+import {
+  ADMIN_DEFAULT_VIEWPORT_WIDTH,
+  ADMIN_SIDER_NARROW_BREAKPOINT,
+  getInitialSiderCollapsed,
+  readDesktopCollapsedPreference,
+  writeDesktopCollapsedPreference,
+} from '@/utils/siderCollapse';
 import { getStoredUser } from '@/utils/getStoredUser';
 import {
   HomeOutlined,
@@ -51,9 +58,6 @@ import {
   storeAdminThemeConfig,
 } from './utils/adminTheme';
 const loginPath = ADMIN_LOGIN_PATH;
-const ADMIN_SIDER_COLLAPSE_STORAGE_KEY = 'vanblog.admin.sider.collapsed';
-const ADMIN_SIDER_NARROW_BREAKPOINT = 768;
-const ADMIN_DEFAULT_VIEWPORT_WIDTH = 1280;
 
 // 图标映射
 const iconMapping = {
@@ -109,22 +113,6 @@ const AdminBrandSync = ({ siteInfo }) => {
 
 const getViewportWidth = () =>
   typeof window === 'undefined' ? ADMIN_DEFAULT_VIEWPORT_WIDTH : window.innerWidth;
-
-const readDesktopCollapsedPreference = () => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  return window.localStorage.getItem(ADMIN_SIDER_COLLAPSE_STORAGE_KEY) === 'true';
-};
-
-const writeDesktopCollapsedPreference = (collapsed) => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
-  window.localStorage.setItem(ADMIN_SIDER_COLLAPSE_STORAGE_KEY, String(Boolean(collapsed)));
-};
 
 const ThemeLightIcon = ({ size = 16, className = '' }) => (
   <span role="img" aria-label="light icon" className={`anticon ${className}`.trim()}>
@@ -805,7 +793,7 @@ export const layout = ({ initialState, setInitialState }) => {
       );
     },
     token: getAdminLayoutToken(themeMode, initialState?.adminThemeConfig),
-    defaultCollapsed: false,
+    defaultCollapsed: getInitialSiderCollapsed(getViewportWidth()),
     ...initialState?.settings,
     logo: adminLogo,
     // Overrides the generated layout's fixed 256px with a width fitted to the menu.
