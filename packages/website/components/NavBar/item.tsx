@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "../Link";
-import { usePathname } from "next/navigation";
+import { useNavPathname } from './useNavPathname';
 import { MouseEventHandler, useState } from "react";
 import { MenuItem } from "../../api/getAllData";
 import { hasActiveChildMenu, isMenuItemActive } from "./navState";
@@ -149,7 +149,7 @@ function LinkItemWithChildren(props: {
 
 export default function (props: { item: MenuItem }) {
   const { item } = props;
-  const pathname = usePathname();
+  const pathname = useNavPathname();
 
   if (!item.children || item.children.length === 0) {
     return (

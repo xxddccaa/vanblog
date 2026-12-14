@@ -28,6 +28,19 @@ vi.mock("next/link", () => ({
 }));
 
 describe("NavBar tab matching and active indicator", () => {
+  it('highlights home only in the home view of the theme preview', async () => {
+    const { default: NavItem } = await import('../components/NavBar/item');
+    const { StyleConfigProvider } = await import('../utils/styleContext');
+    mockPathname = '/preview/theme';
+    const render = (previewPathname: string) => renderToStaticMarkup(
+      React.createElement(StyleConfigProvider, { preview: true, previewPathname },
+        React.createElement(NavItem, { item: { id: 1, name: 'Home', value: '/', level: 0 } }),
+      ),
+    );
+    expect(render('/')).toContain('aria-current="page"');
+    expect(render('/post/90001')).not.toContain('aria-current="page"');
+  });
+
   it("matches top-level routes, nested routes, and home pagination", () => {
     expect(isMenuItemActive("/", "/")).toBe(true);
     expect(isMenuItemActive("/", "/page/2")).toBe(true);

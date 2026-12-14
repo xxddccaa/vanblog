@@ -14,7 +14,7 @@ import { ThemeContext } from "../../utils/themeContext";
 import RssButton from "../RssButton";
 import Item from "./item";
 import { encodeQuerystring } from "../../utils/encode";
-import { usePathname } from "next/navigation";
+import { useNavPathname } from './useNavPathname';
 import { useEffectiveStyleConfig } from "../../utils/styleContext";
 import { isCategoryActive, normalizeDisplayMenus } from "./navState";
 
@@ -45,7 +45,7 @@ export default function (props: {
   const headroomRef = useRef<Headroom | null>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const { theme } = useContext(ThemeContext);
-  const pathname = usePathname();
+  const pathname = useNavPathname();
   const effectiveStyle = useEffectiveStyleConfig(props.styleConfig);
 
   const displayMenus = useMemo(
@@ -123,8 +123,11 @@ export default function (props: {
           style={{ height: 56, maxWidth: "var(--vb-container-max, 76rem)" }}
         >
           <div className="mr-3 flex shrink-0 items-center md:mr-4">
-            <div
-              className="cursor-pointer block md:hidden"
+            <button
+              type="button"
+              aria-label={props.isOpen ? '收起导航' : '展开导航'}
+              aria-expanded={props.isOpen}
+              className="-ml-2 grid size-10 place-items-center rounded-vb-sm lg:hidden"
               onClick={() => {
                 if (!props.isOpen) {
                   headroomRef.current?.pin();
@@ -148,9 +151,9 @@ export default function (props: {
                   ></path>
                 </svg>
               </span>
-            </div>
+            </button>
             {props.headerLeftContent == "siteLogo" && (
-              <div className="hidden md:block transform translate-x-2">
+              <div className="hidden lg:block transform translate-x-2">
                 <img
                   alt="site logo"
                   src={picUrl}
@@ -162,20 +165,20 @@ export default function (props: {
             )}
           </div>
           {props.headerLeftContent == "siteName" && (
-            <Link href="/">
-              <div className="text-vb-ink font-vb-heading cursor-pointer select-none whitespace-nowrap tracking-tight text-lg lg:text-xl font-semibold mr-6 hidden md:block">
+            <Link href="/" className="hidden lg:block">
+              <div className="text-vb-ink font-vb-heading cursor-pointer select-none whitespace-nowrap tracking-tight text-xl font-semibold mr-6">
                 {props.siteName}
               </div>
             </Link>
           )}
           {/* Nav content & actions */}
           <div className="flex justify-between items-center h-full flex-grow min-w-0 nav-content">
-            <div className="cursor-pointer md:hidden flex-1 min-w-0 text-center flex items-center justify-center select-none font-medium text-vb-ink px-2">
+            <div className="cursor-pointer lg:hidden flex-1 min-w-0 text-center flex items-center justify-center select-none font-medium text-vb-ink px-2">
               <Link href="/" className="truncate max-w-full">
                 <div className="truncate">{props.siteName}</div>
               </Link>
             </div>
-            <ul className="list-none m-0 p-0 md:flex h-full items-center text-sm text-vb-ink-secondary hidden">
+            <ul className="list-none m-0 p-0 lg:flex whitespace-nowrap h-full items-center text-sm text-vb-ink-secondary hidden">
               {displayMenus.map((m) => {
                 return <Item key={m.id} item={m} />;
               })}
@@ -229,7 +232,7 @@ export default function (props: {
         </div>
         {Boolean(props.categories.length) && props.showSubMenu == "true" && (
           <div
-            className="mx-auto min-h-9 w-full items-center hidden md:flex py-1.5 px-3 md:px-6"
+            className="mx-auto min-h-9 w-full items-center hidden lg:flex py-1.5 px-3 md:px-6"
             style={{ maxWidth: "var(--vb-container-max, 76rem)" }}
           >
             <div

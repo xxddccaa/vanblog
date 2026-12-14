@@ -22,6 +22,7 @@ export const VISITOR_PRESET_STORAGE_KEY = 'vb_visitor_preset';
 
 export interface StyleConfigContextValue {
   preview?: boolean;
+  previewPathname?: string;
   siteStyleConfig: StyleConfigV1;
   activeVisitorPresetId: string | null;
   effectiveStyleConfig: StyleConfigV1;
@@ -55,9 +56,11 @@ export function applyCompiledStyleToDocument(config: StyleConfigV1, targetMode: 
 export function StyleConfigProvider({
   siteStyleConfig,
   preview = false,
+  previewPathname,
   children,
 }: {
   preview?: boolean;
+  previewPathname?: string;
   siteStyleConfig?: StyleConfigV1;
   children?: React.ReactNode;
 }) {
@@ -149,6 +152,7 @@ export function StyleConfigProvider({
   const contextValue = useMemo<StyleConfigContextValue>(
     () => ({
       preview,
+      previewPathname: preview ? previewPathname : undefined,
       siteStyleConfig: normalizedSiteConfig,
       activeVisitorPresetId,
       effectiveStyleConfig,
@@ -157,6 +161,7 @@ export function StyleConfigProvider({
     }),
     [
       preview,
+      previewPathname,
       activeVisitorPresetId,
       effectiveStyleConfig,
       normalizedSiteConfig,

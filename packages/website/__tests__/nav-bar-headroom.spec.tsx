@@ -113,16 +113,13 @@ describe("NavBar Headroom lifecycle", () => {
     expect(headroomInstances).toHaveLength(1);
     expect(headroomInstances[0].destroy).not.toHaveBeenCalled();
 
-    const mobileToggle = Array.from(
-      container.querySelectorAll<HTMLDivElement>("div"),
-    ).find(
-      (element) =>
-        element.classList.contains("cursor-pointer") &&
-        element.classList.contains("block") &&
-        element.classList.contains("md:hidden"),
-    );
-
-    expect(mobileToggle).toBeTruthy();
+    const mobileToggle = container.querySelector<HTMLButtonElement>('#nav button[aria-expanded]');
+    expect(mobileToggle?.getAttribute('aria-expanded')).toBe('false');
+    expect(mobileToggle?.getAttribute('aria-label')).toBeTruthy();
+    expect(mobileToggle?.classList.contains('lg:hidden')).toBe(true);
+    const desktopMenu = container.querySelector('.nav-content > ul');
+    expect(desktopMenu?.classList.contains('lg:flex')).toBe(true);
+    expect(desktopMenu?.classList.contains('whitespace-nowrap')).toBe(true);
     await act(async () => {
       mobileToggle?.dispatchEvent(
         new MouseEvent("click", { bubbles: true }),

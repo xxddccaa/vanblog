@@ -152,7 +152,11 @@ export default function ThemePreviewClient(props: {
 
   const layoutProps = createPreviewLayoutProps(draft.siteName, draft.config, draft.mode);
   return (
-    <StyleConfigProvider siteStyleConfig={draft.config} preview>
+    <StyleConfigProvider
+      siteStyleConfig={draft.config}
+      preview
+      previewPathname={draft.view === 'home' ? '/' : `/post/${previewArticle.id}`}
+    >
       <div
         inert
         data-testid="style-preview-root"

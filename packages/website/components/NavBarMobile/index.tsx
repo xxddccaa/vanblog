@@ -4,7 +4,7 @@ import { slide as Menu } from "react-burger-menu";
 import Link from "../Link";
 import { useCallback, useMemo } from "react";
 import { MenuItem } from "../../api/getAllData";
-import { usePathname } from "next/navigation";
+import { useNavPathname } from '../NavBar/useNavPathname';
 import { isMenuItemActive, normalizeDisplayMenus } from "../NavBar/navState";
 
 export default function (props: {
@@ -14,7 +14,7 @@ export default function (props: {
   showAdminButton: "true" | "false";
   menus: MenuItem[];
 }) {
-  const pathname = usePathname();
+  const pathname = useNavPathname();
   
   const displayMenus = useMemo(
     () => normalizeDisplayMenus(props.menus, pathname),
