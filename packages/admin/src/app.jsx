@@ -17,7 +17,7 @@ import { getInitialSiderWidth } from '@/utils/adminSiderWidth';
 import {
   ADMIN_DEFAULT_VIEWPORT_WIDTH,
   ADMIN_SIDER_NARROW_BREAKPOINT,
-  getInitialSiderCollapsed,
+  getAdminSiderLayoutProps,
   readDesktopCollapsedPreference,
   writeDesktopCollapsedPreference,
 } from '@/utils/siderCollapse';
@@ -793,7 +793,7 @@ export const layout = ({ initialState, setInitialState }) => {
       );
     },
     token: getAdminLayoutToken(themeMode, initialState?.adminThemeConfig),
-    defaultCollapsed: getInitialSiderCollapsed(getViewportWidth()),
+    ...getAdminSiderLayoutProps(getViewportWidth()),
     ...initialState?.settings,
     logo: adminLogo,
     // Overrides the generated layout's fixed 256px with a width fitted to the menu.

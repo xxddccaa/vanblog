@@ -59,3 +59,17 @@ export function getInitialSiderCollapsed(
   }
   return readDesktopCollapsedPreference(storage);
 }
+
+export function getAdminSiderLayoutProps(
+  viewportWidth: number = typeof window === 'undefined'
+    ? ADMIN_DEFAULT_VIEWPORT_WIDTH
+    : window.innerWidth,
+  storage: Pick<Storage, 'getItem'> | null = getSafeStorage(),
+): { defaultCollapsed: boolean; breakpoint: false } {
+  return {
+    defaultCollapsed: getInitialSiderCollapsed(viewportWidth, storage),
+    // Disable ProLayout's default 'lg' Sider breakpoint so desktop mounts do not
+    // override defaultCollapsed=true before SiderCollapseSync runs.
+    breakpoint: false,
+  };
+}
