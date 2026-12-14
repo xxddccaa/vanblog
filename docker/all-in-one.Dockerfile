@@ -56,8 +56,8 @@ RUN if [ -n "$ALPINE_MIRROR_HOST" ]; then sed -i "s/dl-cdn.alpinelinux.org/${ALP
     && mkdir -p /tmp/pgvector-src \
     && tar -xzf /tmp/pgvector.tar.gz -C /tmp/pgvector-src --strip-components=1 \
     && cd /tmp/pgvector-src \
-    && make OPTFLAGS="" with_llvm=no \
-    && make with_llvm=no DESTDIR=/pgvector-out install \
+    && make OPTFLAGS="" with_llvm=no PG_CONFIG=/usr/libexec/postgresql16/pg_config \
+    && make with_llvm=no PG_CONFIG=/usr/libexec/postgresql16/pg_config DESTDIR=/pgvector-out install \
     && cd / \
     && rm -rf /tmp/pgvector.tar.gz /tmp/pgvector-src
 
