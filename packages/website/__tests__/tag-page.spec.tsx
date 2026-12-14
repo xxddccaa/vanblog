@@ -109,6 +109,7 @@ describe('tag page cache shell', () => {
     expect(html).toContain('Cloudflare');
     expect(html).toContain('Cache');
     expect(html).toContain('/tag/Cache%20%26%20CDN');
+    expect(html).not.toContain('>#<');
     expect(html).not.toContain('data-featured');
     expect(html).toContain('>12<');
     expect(html).toContain('>7<');

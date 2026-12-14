@@ -95,11 +95,6 @@
     background 0.18s;
 }
 
-.hash {
-  color: var(--vb-color-accent);
-  font-weight: 600;
-}
-
 .name {
   overflow-wrap: anywhere;
 }

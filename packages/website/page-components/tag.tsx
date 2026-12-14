@@ -147,9 +147,6 @@ export default function TagPage(props: TagPageProps) {
                 target={getTarget(props.layoutProps.openArticleLinksInNewWindow === 'true')}
                 className={styles.tag}
               >
-                <span className={styles.hash} aria-hidden="true">
-                  #
-                </span>
                 <span className={styles.name}>{tag.name}</span>
                 {tag.articleCount != null && (
                   <span className={styles.count} aria-label={`${tag.articleCount} 篇文章`}>
