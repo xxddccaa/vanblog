@@ -752,6 +752,8 @@ describe('StructuredDataService', () => {
       '2026-12-01T00:00:00.000Z',
       '2026-12-02T00:00:00.000Z',
       null,
+      null,
+      null,
     ]);
   });
 

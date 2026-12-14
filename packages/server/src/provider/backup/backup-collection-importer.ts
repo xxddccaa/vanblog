@@ -1,4 +1,5 @@
 import { normalizeContentFormat } from 'src/types/content-format';
+import { sanitizeArticleSummary, sanitizePublicImageUrl } from 'src/utils/publicArticlePolicy';
 import {
   getImportConcurrency,
   runWithConcurrency,
@@ -94,6 +95,8 @@ export class BackupCollectionImporter {
           ...createDto,
           id: targetId,
           contentFormat: normalizeContentFormat(createDto.contentFormat),
+          coverImage: sanitizePublicImageUrl(createDto.coverImage),
+          summary: sanitizeArticleSummary(createDto.summary),
           deleted: createDto.deleted ?? false,
           createdAt: createDto.createdAt || new Date(),
           updatedAt: createDto.updatedAt || createDto.createdAt || new Date(),
@@ -387,6 +390,8 @@ export class BackupCollectionImporter {
           ...createDto,
           id: targetId,
           contentFormat: normalizeContentFormat(createDto.contentFormat),
+          coverImage: sanitizePublicImageUrl(createDto.coverImage),
+          summary: sanitizeArticleSummary(createDto.summary),
           deleted: createDto.deleted ?? false,
           pathname: createDto.pathname || '',
           createdAt: createDto.createdAt || new Date(),

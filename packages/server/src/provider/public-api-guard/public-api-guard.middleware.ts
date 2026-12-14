@@ -19,6 +19,7 @@ const INTERACTIVE_GET_EXACT_PATHS = new Set([
   '/api/public/private-site/access',
   '/api/public/viewer',
   '/api/public/search',
+  '/api/public/works',
   '/api/public/tags/paginated',
   '/api/public/nav/data',
   '/api/public/icon',

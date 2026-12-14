@@ -8,6 +8,8 @@ export class PublishDraftDto {
   password?: string;
   copyright?: string;
   top?: number;
+  coverImage?: string | null;
+  summary?: string | null;
 }
 export class ScheduleDraftDto extends PublishDraftDto {
   scheduledAt: string | Date | null;
@@ -22,6 +24,8 @@ export class CreateDraftDto {
   draft?: string;
   scheduledAt?: string | Date | null;
   scheduledOptions?: PublishDraftDto | null;
+  coverImage?: string | null;
+  summary?: string | null;
 }
 export class UpdateDraftDto {
   title?: string;
@@ -35,6 +39,8 @@ export class UpdateDraftDto {
   scheduledAt?: string | Date | null;
   scheduledOptions?: PublishDraftDto | null;
   scheduleError?: string | null;
+  coverImage?: string | null;
+  summary?: string | null;
 }
 export class SearchDraftOption {
   page: number;

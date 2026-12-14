@@ -57,6 +57,12 @@ export class Article extends Document {
   @Prop()
   copyright?: string;
 
+  @Prop({ default: null })
+  coverImage?: string | null;
+
+  @Prop({ default: null })
+  summary?: string | null;
+
   @Prop()
   lastVisitedTime: Date;
 

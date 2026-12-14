@@ -45,16 +45,26 @@ export function renderMarkdownToHtml(content: string, codeMaxLines = 15) {
 }
 
 const HTML_ARTICLE_SUMMARY_TEXT = '单页交互 HTML 作品，点击查看体验';
-const HTML_ARTICLE_SUMMARY_HTML = `<div class="vb-html-preview-summary"><span class="vb-html-preview-summary-badge">HTML 作品</span><span class="vb-html-preview-summary-text">${HTML_ARTICLE_SUMMARY_TEXT}</span></div>`;
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 
 export function renderHomeArticles(articles: Article[], codeMaxLines?: number) {
   const processor = getServerMarkdownProcessor(codeMaxLines, true);
   return articles.map((article) => {
     if (!article.private && article.contentFormat === 'html') {
+      const customSummary =
+        typeof article.summary === 'string' ? article.summary.trim() : '';
+      const displayText = customSummary || HTML_ARTICLE_SUMMARY_TEXT;
       return {
         ...article,
-        content: HTML_ARTICLE_SUMMARY_TEXT,
-        summaryHtml: HTML_ARTICLE_SUMMARY_HTML,
+        content: displayText,
+        summaryHtml: `<div class="vb-html-preview-summary"><span class="vb-html-preview-summary-badge">HTML 作品</span><span class="vb-html-preview-summary-text">${escapeHtml(displayText)}</span></div>`,
       };
     }
     const content = article.private ? '' : (article.content || '').trim();

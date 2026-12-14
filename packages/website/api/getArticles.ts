@@ -110,6 +110,12 @@ const toArticleShell = (article: any): Article => ({
   content: article?.content,
   contentFormat: article?.contentFormat === 'html' ? 'html' : 'markdown',
   private: Boolean(article?.private),
+  ...(article?.hidden !== undefined ? { hidden: Boolean(article.hidden) } : {}),
+  ...(article?.publicDiscoverable !== undefined
+    ? { publicDiscoverable: Boolean(article.publicDiscoverable) }
+    : {}),
+  ...(article?.coverImage !== undefined ? { coverImage: article.coverImage } : {}),
+  ...(article?.summary !== undefined ? { summary: article.summary } : {}),
   tags: Array.isArray(article?.tags) ? article.tags : [],
   author: article?.author,
   copyright: article?.copyright,

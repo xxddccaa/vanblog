@@ -19,6 +19,11 @@ import {
 } from './structured-data.sql';
 import { normalizeContentFormat, type ContentFormat } from 'src/types/content-format';
 import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
+import {
+  buildPublicDiscoverableArticleSql,
+  sanitizeArticleSummary,
+  sanitizePublicImageUrl,
+} from 'src/utils/publicArticlePolicy';
 import type { SearchArticleOption } from 'src/types/article.dto';
 import type { RecordDeduper } from './structured-data.comments';
 
@@ -116,13 +121,16 @@ export class StructuredDataArticlesRepository {
       const category = categories[0] || article.category || null;
       const contentFormat = normalizeContentFormat(article.contentFormat);
       const searchContent = extractSearchableMarkdownContent(article.content, contentFormat);
+      const coverImage = sanitizePublicImageUrl(article.coverImage);
+      const summary = sanitizeArticleSummary(article.summary);
       await this.store.query(
         `
           INSERT INTO vanblog_articles (
             id, title, content, category, categories, categories_text, search_vector,
             top_value, hidden, private_flag, deleted,
             viewer, visited, author, password, pathname, copyright,
-            last_visited_time, created_at, updated_at, source_record_id, content_format, search_content
+            last_visited_time, created_at, updated_at, source_record_id, content_format, search_content,
+            cover_image, summary
           ) VALUES (
             $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
             ${getArticleSearchVectorValueSql({
@@ -134,7 +142,8 @@ export class StructuredDataArticlesRepository {
             })},
             $6,$7,$8,$9,
             $10,$11,$12,$13,$14,$15,
-            $16,$17,$18,$19,$20,$21
+            $16,$17,$18,$19,$20,$21,
+            $22,$23
           )
         `,
         [
@@ -159,6 +168,8 @@ export class StructuredDataArticlesRepository {
           article._id || null,
           contentFormat,
           searchContent,
+          coverImage,
+          summary,
         ],
       );
       for (const tag of article.tags || []) {
@@ -188,13 +199,16 @@ export class StructuredDataArticlesRepository {
     const category = categories[0] || article.category || null;
     const contentFormat = normalizeContentFormat(article.contentFormat);
     const searchContent = extractSearchableMarkdownContent(article.content, contentFormat);
+    const coverImage = sanitizePublicImageUrl(article.coverImage);
+    const summary = sanitizeArticleSummary(article.summary);
     await this.store.query(
       `
         INSERT INTO vanblog_articles (
           id, title, content, category, categories, categories_text, search_vector,
           top_value, hidden, private_flag, deleted,
           viewer, visited, author, password, pathname, copyright,
-          last_visited_time, created_at, updated_at, source_record_id, content_format, search_content
+          last_visited_time, created_at, updated_at, source_record_id, content_format, search_content,
+          cover_image, summary
         ) VALUES (
           $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
           ${getArticleSearchVectorValueSql({
@@ -206,7 +220,8 @@ export class StructuredDataArticlesRepository {
           })},
           $6,$7,$8,$9,
           $10,$11,$12,$13,$14,$15,
-          $16,$17,$18,$19,$20,$21
+          $16,$17,$18,$19,$20,$21,
+          $22,$23
         )
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
@@ -230,7 +245,9 @@ export class StructuredDataArticlesRepository {
           updated_at = EXCLUDED.updated_at,
           source_record_id = EXCLUDED.source_record_id,
           content_format = EXCLUDED.content_format,
-          search_content = EXCLUDED.search_content
+          search_content = EXCLUDED.search_content,
+          cover_image = EXCLUDED.cover_image,
+          summary = EXCLUDED.summary
       `,
       [
         article.id,
@@ -254,6 +271,8 @@ export class StructuredDataArticlesRepository {
         article._id || null,
         contentFormat,
         searchContent,
+        coverImage,
+        summary,
       ],
     );
     await this.runExclusive('tagAggregateQueue', async () => {
@@ -620,6 +639,8 @@ export class StructuredDataArticlesRepository {
             NULL::text AS password,
             a.pathname,
             a.copyright,
+            a.cover_image,
+            a.summary,
             a.last_visited_time,
             a.created_at,
             a.updated_at,
@@ -669,6 +690,8 @@ export class StructuredDataArticlesRepository {
             a.author,
             a.pathname,
             a.copyright,
+            a.cover_image,
+            a.summary,
             a.last_visited_time,
             a.created_at,
             a.updated_at,
@@ -723,6 +746,8 @@ export class StructuredDataArticlesRepository {
           password,
           pathname,
           copyright,
+          cover_image,
+          summary,
           last_visited_time,
           created_at,
           updated_at,
@@ -1766,6 +1791,8 @@ export class StructuredDataArticlesRepository {
       top?: number;
       hidden?: boolean;
       private?: boolean;
+      coverImage?: string | null;
+      summary?: string | null;
       source?: string;
       wordCount?: number;
     },
@@ -1775,14 +1802,16 @@ export class StructuredDataArticlesRepository {
     const categories = normalizeArticleCategories(revision.categories, revision.category);
     const primaryCategory = revision.category || categories[0] || null;
     const contentFormat = normalizeContentFormat(revision.contentFormat);
+    const coverImage = sanitizePublicImageUrl(revision.coverImage);
+    const summary = sanitizeArticleSummary(revision.summary);
     const safeLimit = Math.max(1, Math.min(100, Math.floor(maxPerArticle || 30)));
     const inserted = await this.store.query(
       `
         INSERT INTO vanblog_article_revisions (
           id, article_id, title, content, content_format, category, categories, tags,
           pathname, author, copyright, top_value, hidden, private_flag,
-          source, word_count, created_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8::text[],$9,$10,$11,$12,$13,$14,$15,$16,$17)
+          cover_image, summary, metadata_version, source, word_count, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7::text[],$8::text[],$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
         RETURNING *
       `,
       [
@@ -1800,6 +1829,9 @@ export class StructuredDataArticlesRepository {
         Number(revision.top || 0),
         Boolean(revision.hidden),
         Boolean(revision.private),
+        coverImage,
+        summary,
+        2,
         revision.source || 'update',
         Number(revision.wordCount || 0),
         new Date().toISOString(),
@@ -1832,7 +1864,7 @@ export class StructuredDataArticlesRepository {
         SELECT
           id, article_id, title, content_format, category, categories, tags,
           pathname, author, copyright, top_value, hidden, private_flag,
-          source, word_count, created_at
+          cover_image, summary, metadata_version, source, word_count, created_at
         FROM vanblog_article_revisions
         WHERE article_id = $1
         ORDER BY created_at DESC, id DESC
@@ -1961,6 +1993,86 @@ export class StructuredDataArticlesRepository {
       }
     }
     return normalizedIds.map((itemId) => byId.get(itemId)).filter(Boolean);
+  }
+
+  async listPublicWorks(
+    options: { page?: number; pageSize?: number; tag?: string; category?: string } = {},
+  ) {
+    const page = Math.max(1, Math.floor(Number(options.page || 1) || 1));
+    const pageSize = Math.max(1, Math.min(60, Math.floor(Number(options.pageSize || 18) || 18)));
+    const offset = (page - 1) * pageSize;
+    const tag = String(options.tag || '').trim();
+    const category = String(options.category || '').trim();
+
+    const params: any[] = [];
+    const clauses: string[] = [
+      "a.content_format = 'html'",
+      buildPublicDiscoverableArticleSql('a'),
+    ];
+    if (tag) {
+      params.push(tag);
+      clauses.push(
+        `EXISTS (SELECT 1 FROM vanblog_article_tags ft WHERE ft.article_id = a.id AND ft.tag_name = $${params.length})`,
+      );
+    }
+    if (category) {
+      params.push(category);
+      clauses.push(
+        `(a.category = $${params.length} OR $${params.length} = ANY(COALESCE(a.categories, ARRAY[]::text[])))`,
+      );
+    }
+    const whereClause = clauses.join(' AND ');
+
+    const countResult = await this.store.query(
+      `SELECT COUNT(*)::int AS total FROM vanblog_articles a WHERE ${whereClause}`,
+      params,
+    );
+    const total = Number(countResult.rows[0]?.total || 0);
+
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+    const listResult = await this.store.query(
+      `
+        SELECT
+          a.id,
+          a.title,
+          ''::text AS content,
+          a.content_format,
+          a.category,
+          a.categories,
+          a.top_value,
+          a.hidden,
+          a.private_flag,
+          a.deleted,
+          a.viewer,
+          a.visited,
+          a.author,
+          NULL::text AS password,
+          a.pathname,
+          a.copyright,
+          a.cover_image,
+          a.summary,
+          a.last_visited_time,
+          a.created_at,
+          a.updated_at,
+          a.source_record_id,
+          COALESCE(
+            (
+              SELECT array_agg(t.tag_name ORDER BY t.tag_name)
+              FROM vanblog_article_tags t
+              WHERE t.article_id = a.id
+            ),
+            ARRAY[]::text[]
+          ) AS tags
+        FROM vanblog_articles a
+        WHERE ${whereClause}
+        ORDER BY COALESCE(a.top_value, 0) DESC, a.created_at DESC, a.id DESC
+        LIMIT $${limitIdx} OFFSET $${offsetIdx}
+      `,
+      [...params, pageSize, offset],
+    );
+    const items = listResult.rows.map((row) => mapArticleRow(row)).filter(Boolean);
+    return { items, total, page, pageSize };
   }
 
 }

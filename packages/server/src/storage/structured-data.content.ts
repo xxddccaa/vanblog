@@ -1,5 +1,6 @@
 import { normalizeContentFormat } from 'src/types/content-format';
 import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
+import { sanitizeArticleSummary, sanitizePublicImageUrl } from 'src/utils/publicArticlePolicy';
 import { PostgresStoreService } from './postgres-store.service';
 import {
   asDate,
@@ -47,13 +48,15 @@ export class StructuredDataContentRepository {
         : null;
       const contentFormat = normalizeContentFormat(draft.contentFormat);
       const searchContent = extractSearchableMarkdownContent(draft.content, contentFormat);
+      const coverImage = sanitizePublicImageUrl(draft.coverImage);
+      const summary = sanitizeArticleSummary(draft.summary);
       await this.store.query(
         `
           INSERT INTO vanblog_drafts (
             id, title, content, content_format, search_content, tags, author, category, deleted,
             scheduled_at, scheduled_options, schedule_error,
-            created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)
+            created_at, updated_at, source_record_id, cover_image, summary
+          ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15,$16,$17)
         `,
         [
           draftId,
@@ -71,6 +74,8 @@ export class StructuredDataContentRepository {
           asDate(draft.createdAt),
           asDate(draft.updatedAt),
           draft._id || null,
+          coverImage,
+          summary,
         ],
       );
     }
@@ -88,13 +93,15 @@ export class StructuredDataContentRepository {
       : null;
     const contentFormat = normalizeContentFormat(draft.contentFormat);
     const searchContent = extractSearchableMarkdownContent(draft.content, contentFormat);
+    const coverImage = sanitizePublicImageUrl(draft.coverImage);
+    const summary = sanitizeArticleSummary(draft.summary);
     await this.store.query(
       `
         INSERT INTO vanblog_drafts (
           id, title, content, content_format, search_content, tags, author, category, deleted,
           scheduled_at, scheduled_options, schedule_error,
-          created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15)
+          created_at, updated_at, source_record_id, cover_image, summary
+        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15,$16,$17)
         ON CONFLICT (id) DO UPDATE SET
           title = EXCLUDED.title,
           content = EXCLUDED.content,
@@ -109,7 +116,9 @@ export class StructuredDataContentRepository {
           schedule_error = EXCLUDED.schedule_error,
           created_at = EXCLUDED.created_at,
           updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
+          source_record_id = EXCLUDED.source_record_id,
+          cover_image = EXCLUDED.cover_image,
+          summary = EXCLUDED.summary
       `,
       [
         draft.id,
@@ -127,6 +136,8 @@ export class StructuredDataContentRepository {
         asDate(draft.createdAt),
         asDate(draft.updatedAt),
         draft._id || null,
+        coverImage,
+        summary,
       ],
     );
   }

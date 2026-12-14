@@ -269,4 +269,132 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
     fireEvent.keyDown(updatedTextarea, { key: 'Tab' });
     expect(latestValue).toBe('  updated-line');
   });
+
+  it('ships 4 zero-network starter templates, sends reportErrors=true, and safely renders/dedups/clears console errors', async () => {
+    vi.useRealTimers();
+    const { HTML_STARTER_TEMPLATES } = await import('./starterTemplates');
+    expect(HTML_STARTER_TEMPLATES).toHaveLength(4);
+    for (const template of HTML_STARTER_TEMPLATES) {
+      expect(template.html).not.toMatch(/https?:\/\//i);
+      expect(template.html).not.toMatch(/\bfetch\s*\(|XMLHttpRequest|\bWebSocket\b/i);
+      expect(template.html).toContain('data-theme="dark"');
+    }
+
+    const confirmSpy = vi
+      .spyOn(Modal, 'confirm')
+      .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
+    let currentValue = '';
+    const onChange = vi.fn((next: string) => {
+      currentValue = next;
+    });
+
+    const { rerender } = render(<HtmlArticleEditor value={currentValue} onChange={onChange} />);
+
+    // Open template dropdown and apply first template into empty editor without confirm prompt.
+    fireEvent.click(screen.getByTestId('html-template-dropdown'));
+    const firstOption = await screen.findByTestId(`html-template-option-${HTML_STARTER_TEMPLATES[0].key}`);
+    fireEvent.click(firstOption);
+    expect(onChange).toHaveBeenCalledWith(HTML_STARTER_TEMPLATES[0].html);
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    // Replacing non-empty editor asks Modal.confirm first.
+    rerender(<HtmlArticleEditor value="<h1>Non Empty</h1>" onChange={onChange} />);
+    fireEvent.click(screen.getByTestId('html-template-dropdown'));
+    const secondOption = await screen.findByTestId(`html-template-option-${HTML_STARTER_TEMPLATES[1].key}`);
+    fireEvent.click(secondOption);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+    // Simulate handshake + vb-sandbox-error messages (error + unhandledrejection + dedup + text-only XSS safety).
+    const iframe = document.querySelector('iframe.vb-html-editor-iframe') as HTMLIFrameElement;
+    const postedToHost: any[] = [];
+    const mockHostWindow = {
+      postMessage: (msg: any, targetOrigin: string, transfer?: Transferable[]) => {
+        postedToHost.push({ msg, targetOrigin, transfer });
+      },
+    } as any;
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      value: mockHostWindow,
+    });
+
+    let initPort: MessagePort | null = null;
+    let livePort: MessagePort | null = null;
+    try {
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-boot' },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      initPort = postedToHost[0].transfer[0] as MessagePort;
+      let capturedToken = '';
+      let renderPayload: any = null;
+      initPort.onmessage = (ev: MessageEvent) => {
+        renderPayload = ev.data;
+        capturedToken = ev.data?.token || '';
+      };
+      await waitFor(() => {
+        expect(renderPayload?.reportErrors).toBe(true);
+      });
+
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-mounted', token: capturedToken },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      livePort = postedToHost[1].transfer[0] as MessagePort;
+
+      livePort.postMessage({
+        type: 'vb-sandbox-error',
+        version: 1,
+        kind: 'error',
+        message: 'ReferenceError: <script>alert(1)</script> is not defined',
+        line: 14,
+        column: 5,
+        count: 1,
+      });
+      livePort.postMessage({
+        type: 'vb-sandbox-error',
+        version: 1,
+        kind: 'error',
+        message: 'ReferenceError: <script>alert(1)</script> is not defined',
+        line: 14,
+        column: 5,
+        count: 2,
+      });
+      livePort.postMessage({
+        type: 'vb-sandbox-error',
+        version: 1,
+        kind: 'unhandledrejection',
+        message: 'Promise rejected intentionally',
+        line: null,
+        column: null,
+        count: 1,
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId('html-console-count').textContent).toBe('2');
+        expect(screen.getByTestId('html-console-list').textContent).toContain('Promise rejected intentionally');
+        expect(screen.getByTestId('html-console-list').textContent).toContain('×2');
+      });
+      // Ensure message renders purely as text nodes, never injected DOM <script>.
+      expect(screen.getByTestId('html-console-list').querySelector('script')).toBeNull();
+
+      // Clicking Clear empties drawer; Reset clears on remount.
+      fireEvent.click(screen.getByTestId('html-console-clear'));
+      expect(screen.getByTestId('html-console-count').textContent).toBe('0');
+    } finally {
+      initPort?.close();
+      livePort?.close();
+    }
+  });
 });

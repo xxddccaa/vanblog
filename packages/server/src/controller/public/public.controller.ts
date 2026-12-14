@@ -43,6 +43,7 @@ import { isPublicRssEnabled } from 'src/provider/public-api-guard/public-api-gua
 import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { StatsBufferProvider } from 'src/provider/stats-buffer/stats-buffer.provider';
 import { SearchMode } from 'src/types/search.dto';
+import { sanitizeArticleSummary, sanitizePublicImageUrl } from 'src/utils/publicArticlePolicy';
 
 @ApiTags('public')
 @Controller('/api/public/')
@@ -151,6 +152,18 @@ export class PublicController {
         new Set(categories.map((item) => String(item || '').trim()).filter(Boolean)),
       );
       payload.category = payload.category || payload.categories[0];
+    }
+    if (payload.private) {
+      payload.coverImage = null;
+      payload.summary = null;
+      payload.publicDiscoverable = false;
+    } else {
+      if (payload.coverImage !== undefined) {
+        payload.coverImage = sanitizePublicImageUrl(payload.coverImage);
+      }
+      if (payload.summary !== undefined) {
+        payload.summary = sanitizeArticleSummary(payload.summary);
+      }
     }
     for (const key of [
       'viewer',
@@ -400,6 +413,69 @@ export class PublicController {
     return {
       statusCode: 200,
       data,
+    };
+  }
+
+  @Get('/works')
+  async getPublicWorks(
+    @Query('page') page = 1,
+    @Query('pageSize') pageSize = 18,
+    @Query('tag') tag?: string,
+    @Query('category') category?: string,
+  ) {
+    const safePage = this.normalizePositiveInt(page as any, 1, 10_000);
+    const safePageSize = this.normalizePositiveInt(pageSize as any, 18, 60);
+    let masker = INACTIVE_PUBLIC_MASKER;
+    if (this.publicMaskProvider) {
+      try {
+        masker = await this.publicMaskProvider.getMasker();
+      } catch {
+        return {
+          statusCode: 200,
+          data: {
+            items: [],
+            total: 0,
+            page: safePage,
+            pageSize: safePageSize,
+          },
+        };
+      }
+    }
+    const resolvedTag =
+      tag && String(tag).trim()
+        ? await this.resolvePublicTaxonomyName('tag', String(tag).trim())
+        : undefined;
+    const resolvedCategory =
+      category && String(category).trim()
+        ? await this.resolvePublicTaxonomyName('category', String(category).trim())
+        : undefined;
+    const result = await this.articleProvider.getPublicWorks({
+      page: safePage,
+      pageSize: safePageSize,
+      tag: resolvedTag,
+      category: resolvedCategory,
+    });
+    const items = (result.items || []).map((item: any) => {
+      const cleanCover = sanitizePublicImageUrl(item.coverImage);
+      const coverImage =
+        cleanCover && !(masker.active && masker.hasHit(cleanCover)) ? cleanCover : null;
+      const publicPath = this.publicMaskProvider
+        ? this.publicMaskProvider.toPublicArticlePath(item, masker)
+        : item.pathname || String(item.id);
+      return {
+        ...item,
+        coverImage,
+        path: publicPath,
+      };
+    });
+    return {
+      statusCode: 200,
+      data: {
+        items,
+        total: result.total,
+        page: result.page,
+        pageSize: result.pageSize,
+      },
     };
   }
 

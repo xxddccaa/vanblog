@@ -171,6 +171,14 @@ export const TOOL_DEFINITIONS = [
         },
         tags: { type: 'array', items: { type: 'string' } },
         pathname: { type: 'string', description: 'Custom URL slug; cannot be digits-only' },
+        coverImage: {
+          type: ['string', 'null'],
+          description: 'Optional cover image path (/static/...) or http(s):// URL',
+        },
+        summary: {
+          type: ['string', 'null'],
+          description: 'Optional manual summary (plain text, up to 500 characters)',
+        },
         top: { type: 'number', default: 0 },
         hidden: { type: 'boolean', default: false },
         private: { type: 'boolean', default: false },
@@ -200,6 +208,14 @@ export const TOOL_DEFINITIONS = [
         },
         tags: { type: 'array', items: { type: 'string' } },
         pathname: { type: 'string' },
+        coverImage: {
+          type: ['string', 'null'],
+          description: 'Optional cover image path (/static/...) or http(s):// URL (null to clear)',
+        },
+        summary: {
+          type: ['string', 'null'],
+          description: 'Optional manual summary up to 500 characters (null to clear)',
+        },
         top: { type: 'number' },
         hidden: { type: 'boolean' },
         private: { type: 'boolean' },
@@ -304,6 +320,14 @@ export const TOOL_DEFINITIONS = [
           description: 'Content format: "markdown" (default) or "html" (single-file sandboxed HTML)',
         },
         tags: { type: 'array', items: { type: 'string' } },
+        coverImage: {
+          type: ['string', 'null'],
+          description: 'Optional cover image path (/static/...) or http(s):// URL',
+        },
+        summary: {
+          type: ['string', 'null'],
+          description: 'Optional manual summary (plain text, up to 500 characters)',
+        },
         scheduledAt: {
           type: ['string', 'null'],
           description: 'Optional ISO-8601 timestamp to schedule automatic publication',
@@ -312,6 +336,8 @@ export const TOOL_DEFINITIONS = [
           type: ['object', 'null'],
           properties: {
             pathname: { type: 'string' },
+            coverImage: { type: ['string', 'null'] },
+            summary: { type: ['string', 'null'] },
             hidden: { type: 'boolean' },
             private: { type: 'boolean' },
             password: { type: 'string' },
@@ -342,6 +368,14 @@ export const TOOL_DEFINITIONS = [
             'Optional content format ("markdown" or "html"). Omitting contentFormat preserves the existing format.',
         },
         tags: { type: 'array', items: { type: 'string' } },
+        coverImage: {
+          type: ['string', 'null'],
+          description: 'Optional cover image path (/static/...) or http(s):// URL (null to clear)',
+        },
+        summary: {
+          type: ['string', 'null'],
+          description: 'Optional manual summary up to 500 characters (null to clear)',
+        },
         scheduledAt: {
           type: ['string', 'null'],
           description: 'Optional ISO-8601 timestamp to set or clear (null) scheduled publish',
@@ -350,6 +384,8 @@ export const TOOL_DEFINITIONS = [
           type: ['object', 'null'],
           properties: {
             pathname: { type: 'string' },
+            coverImage: { type: ['string', 'null'] },
+            summary: { type: ['string', 'null'] },
             hidden: { type: 'boolean' },
             private: { type: 'boolean' },
             password: { type: 'string' },
@@ -371,6 +407,8 @@ export const TOOL_DEFINITIONS = [
       properties: {
         id: { type: 'integer', minimum: 1 },
         pathname: { type: 'string' },
+        coverImage: { type: ['string', 'null'] },
+        summary: { type: ['string', 'null'] },
         hidden: { type: 'boolean', default: false },
         private: { type: 'boolean', default: false },
         password: { type: 'string' },
@@ -393,6 +431,8 @@ export const TOOL_DEFINITIONS = [
           description: 'ISO-8601 publish timestamp, or null to cancel scheduling',
         },
         pathname: { type: 'string' },
+        coverImage: { type: ['string', 'null'] },
+        summary: { type: ['string', 'null'] },
         hidden: { type: 'boolean' },
         private: { type: 'boolean' },
         password: { type: 'string' },

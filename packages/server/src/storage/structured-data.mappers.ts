@@ -150,6 +150,8 @@ export function mapArticleRow(row: any) {
     password: row.password || undefined,
     pathname: row.pathname || undefined,
     copyright: row.copyright || undefined,
+    coverImage: row.cover_image || null,
+    summary: row.summary || null,
     lastVisitedTime: row.last_visited_time || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -185,6 +187,8 @@ export function mapDraftRow(row: any) {
     scheduledAt: row.scheduled_at || null,
     scheduledOptions: row.scheduled_options || undefined,
     scheduleError: row.schedule_error || undefined,
+    coverImage: row.cover_image || null,
+    summary: row.summary || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -408,6 +412,9 @@ export function mapArticleRevisionRow(row: any, includeContent = true) {
     source: row.source || 'update',
     wordCount: Number(row.word_count || 0),
     contentFormat: normalizeContentFormat(row.content_format),
+    coverImage: row.cover_image || null,
+    summary: row.summary || null,
+    metadataVersion: Number(row.metadata_version || 1),
     createdAt: row.created_at,
   };
   if (includeContent) {

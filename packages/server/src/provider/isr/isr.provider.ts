@@ -13,13 +13,14 @@ import { PublicDataCacheProvider } from '../public-data-cache/public-data-cache.
 import { CloudflareCacheProvider } from '../cloudflare-cache/cloudflare-cache.provider';
 import { toCacheTag } from 'src/utils/cacheTag';
 import { getSharedSecret } from 'src/utils/sharedSecret';
+import { normalizeContentFormat } from 'src/types/content-format';
 export interface ActiveConfig {
   postId?: number;
   forceActice?: boolean;
 }
 @Injectable()
 export class ISRProvider {
-  urlList = ['/', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'];
+  urlList = ['/', '/works', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'];
   base =
     process.env['VANBLOG_WEBSITE_ISR_BASE'] ||
     (process.env.NODE_ENV === 'production'
@@ -251,6 +252,10 @@ export class ISRProvider {
     return (
       beforeObj.title !== article.title ||
       beforeObj.content !== article.content ||
+      normalizeContentFormat((beforeObj as any)?.contentFormat) !==
+        normalizeContentFormat((article as any)?.contentFormat) ||
+      String((beforeObj as any)?.coverImage || '') !== String((article as any)?.coverImage || '') ||
+      String((beforeObj as any)?.summary || '') !== String((article as any)?.summary || '') ||
       !this.sameCategorySet(beforeObj, article) ||
       beforeObj.pathname !== article.pathname ||
       !this.sameTagSet(beforeObj.tags, article.tags)
@@ -465,6 +470,13 @@ export class ISRProvider {
       cacheTags.add('category-list');
       cacheTags.add('timeline-list');
     }
+    if (
+      normalizeContentFormat((article as any)?.contentFormat) === 'html' ||
+      normalizeContentFormat((beforeObj as any)?.contentFormat) === 'html'
+    ) {
+      cacheTags.add('html-works');
+      cacheTags.add('works-list');
+    }
 
     const tags = [...cacheTags];
 
@@ -602,6 +614,13 @@ export class ISRProvider {
       affectedUrls.add('/category');
     }
 
+    const involvesHtmlWork =
+      normalizeContentFormat((article as any)?.contentFormat) === 'html' ||
+      normalizeContentFormat((beforeObj as any)?.contentFormat) === 'html';
+    if (involvesHtmlWork) {
+      affectedUrls.add('/works');
+    }
+
     const targetedArchiveUrls = [...affectedUrls];
     if (targetedArchiveUrls.length) {
       await this.activeUrls(targetedArchiveUrls, false);
@@ -619,7 +638,13 @@ export class ISRProvider {
         .catch(() => undefined);
     }
     this.rssProvider.generateRssFeed(`文章 ${event} 触发 RSS 更新`, 1000);
-    this.sitemapProvider.generateSiteMap(`文章 ${event} 触发 SiteMap 更新`, 1000);
+    if (involvesHtmlWork && typeof (this.sitemapProvider as any).generateSiteMapFn === 'function') {
+      await (this.sitemapProvider as any)
+        .generateSiteMapFn(`Article ${event} triggered HTML works sitemap refresh`)
+        .catch(() => undefined);
+    } else {
+      this.sitemapProvider.generateSiteMap(`文章 ${event} 触发 SiteMap 更新`, 1000);
+    }
 
     if (paginationShapeChanged) {
       this.activeUrl(`/`, true);

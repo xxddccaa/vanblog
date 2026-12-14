@@ -1,7 +1,8 @@
 import { useModel } from '@umijs/max';
-import { Button, Modal, Segmented, Space, Spin, Typography, message } from 'antd';
+import { Button, Dropdown, Modal, Segmented, Space, Spin, Typography, message } from 'antd';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HTML_STARTER_TEMPLATES, type HtmlStarterTemplate } from './starterTemplates';
 import './index.less';
 
 export interface HtmlArticleEditorProps {
@@ -12,73 +13,20 @@ export interface HtmlArticleEditorProps {
 
 type SandboxThemeMode = 'light' | 'dark';
 type PreviewViewportMode = 'desktop' | 'mobile';
+type SandboxErrorKind = 'error' | 'unhandledrejection';
 
+interface SandboxErrorEntry {
+  key: string;
+  kind: SandboxErrorKind;
+  message: string;
+  line: number | null;
+  column: number | null;
+  count: number;
+}
+
+const MAX_SANDBOX_ERRORS = 100;
+const MAX_SANDBOX_ERROR_MESSAGE_LEN = 512;
 const HTML_SANDBOX_HOST_PATH = '/sandbox/html-host';
-
-const STARTER_HTML_TEMPLATE = `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>交互作品演示</title>
-  <style>
-    :root {
-      color-scheme: light dark;
-      --bg: #f8fafc;
-      --card: #ffffff;
-      --text: #0f172a;
-      --accent: #2563eb;
-    }
-    html[data-theme="dark"] {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --text: #f8fafc;
-      --accent: #60a5fa;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 24px;
-      font-family: system-ui, -apple-system, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-    }
-    .panel {
-      max-width: 680px;
-      margin: 0 auto;
-      padding: 24px;
-      border-radius: 14px;
-      background: var(--card);
-      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
-    }
-    button {
-      padding: 8px 16px;
-      border: 0;
-      border-radius: 8px;
-      background: var(--accent);
-      color: #fff;
-      font-size: 14px;
-      cursor: pointer;
-    }
-  </style>
-</head>
-<body>
-  <div class="panel">
-    <h1>单页交互 HTML 作品</h1>
-    <p>此页面在完全隔离的无网络沙箱中运行，可通过 <code>html[data-theme="dark"]</code> 自动适配暗色模式。</p>
-    <button id="demo-btn" type="button">点击测试交互 (0)</button>
-  </div>
-  <script>
-    let count = 0;
-    const btn = document.getElementById('demo-btn');
-    btn.addEventListener('click', () => {
-      count += 1;
-      btn.textContent = '点击测试交互 (' + count + ')';
-    });
-  </script>
-</body>
-</html>
-`;
 
 function createHandshakeToken(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -104,6 +52,8 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(true);
   const [mountVersion, setMountVersion] = useState(0);
+  const [sandboxErrors, setSandboxErrors] = useState<SandboxErrorEntry[]>([]);
+  const [consoleExpanded, setConsoleExpanded] = useState(false);
 
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
@@ -165,6 +115,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   }, [currentTheme]);
 
   useEffect(() => {
+    setSandboxErrors([]);
     const iframe = iframeRef.current;
     if (!iframe) {
       return;
@@ -210,6 +161,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
           html: debouncedHtmlRef.current || '',
           theme: themeRef.current,
           token,
+          reportErrors: true,
         });
         return;
       }
@@ -228,6 +180,56 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
           if (msg.type === 'vb-sandbox-escape' && isFullscreenRef.current) {
             setIsFullscreen(false);
             window.requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
+            return;
+          }
+          if (msg.type === 'vb-sandbox-error' && msg.version === 1) {
+            if (typeof msg.message !== 'string') return;
+            const cleanedMessage = msg.message
+              .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+              .trim()
+              .slice(0, MAX_SANDBOX_ERROR_MESSAGE_LEN);
+            if (!cleanedMessage) return;
+            const kind: SandboxErrorKind =
+              msg.kind === 'unhandledrejection' ? 'unhandledrejection' : 'error';
+            const line =
+              typeof msg.line === 'number' && Number.isFinite(msg.line) && msg.line > 0
+                ? Math.floor(msg.line)
+                : null;
+            const column =
+              typeof msg.column === 'number' && Number.isFinite(msg.column) && msg.column > 0
+                ? Math.floor(msg.column)
+                : null;
+            const reportedCount =
+              typeof msg.count === 'number' && Number.isFinite(msg.count) && msg.count >= 1
+                ? Math.floor(msg.count)
+                : 1;
+            const key = `${kind}\u0001${cleanedMessage}\u0001${line ?? ''}\u0001${column ?? ''}`;
+            setSandboxErrors((prev) => {
+              const existingIdx = prev.findIndex((item) => item.key === key);
+              if (existingIdx !== -1) {
+                const next = [...prev];
+                next[existingIdx] = {
+                  ...next[existingIdx],
+                  count: Math.max(next[existingIdx].count + 1, reportedCount),
+                };
+                return next;
+              }
+              if (prev.length >= MAX_SANDBOX_ERRORS) {
+                return prev;
+              }
+              return [
+                ...prev,
+                {
+                  key,
+                  kind,
+                  message: cleanedMessage,
+                  line,
+                  column,
+                  count: reportedCount,
+                },
+              ];
+            });
+            setConsoleExpanded(true);
           }
         };
         iframe.contentWindow?.postMessage(
@@ -319,23 +321,41 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
     [onChange],
   );
 
-  const handleInsertTemplate = useCallback(() => {
-    if (!String(value || '').trim()) {
-      onChange(STARTER_HTML_TEMPLATE);
-      message.success('已插入单页 HTML 模板');
-      return;
-    }
-    Modal.confirm({
-      title: '确认替换为单页 HTML 模板？',
-      content: '当前编辑器中已有内容，插入模板将覆盖现有源码。',
-      okText: '确认覆盖',
-      cancelText: '取消',
-      onOk: () => {
-        onChange(STARTER_HTML_TEMPLATE);
-        message.success('已替换为单页 HTML 模板');
-      },
-    });
-  }, [onChange, value]);
+  const applyStarterTemplate = useCallback(
+    (template: HtmlStarterTemplate) => {
+      if (!String(latestValueRef.current || '').trim()) {
+        onChange(template.html);
+        message.success(`已插入「${template.label}」模板`);
+        return;
+      }
+      Modal.confirm({
+        title: `确认替换为「${template.label}」？`,
+        content: '当前编辑器中已有内容，应用模板将覆盖现有源码。',
+        okText: '确认覆盖',
+        cancelText: '取消',
+        onOk: () => {
+          onChange(template.html);
+          message.success(`已替换为「${template.label}」`);
+        },
+      });
+    },
+    [onChange],
+  );
+
+  const templateMenuItems = useMemo(
+    () =>
+      HTML_STARTER_TEMPLATES.map((template) => ({
+        key: template.key,
+        label: (
+          <div data-testid={`html-template-option-${template.key}`}>
+            <div style={{ fontWeight: 500 }}>{template.label}</div>
+            <div style={{ fontSize: 12, opacity: 0.7 }}>{template.description}</div>
+          </div>
+        ),
+        onClick: () => applyStarterTemplate(template),
+      })),
+    [applyStarterTemplate],
+  );
 
   const handleFileChange = useCallback(
     async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -399,9 +419,11 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                 <Button size="small" onClick={() => fileInputRef.current?.click()}>
                   导入 .html
                 </Button>
-                <Button size="small" onClick={handleInsertTemplate}>
-                  插入模板
-                </Button>
+                <Dropdown menu={{ items: templateMenuItems }} trigger={['click']}>
+                  <Button size="small" data-testid="html-template-dropdown">
+                    插入模板 ▾
+                  </Button>
+                </Dropdown>
               </Space>
             </div>
             <textarea
@@ -471,6 +493,67 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                   src={HTML_SANDBOX_HOST_PATH}
                 />
               </div>
+            </div>
+            <div
+              className={`vb-html-console-drawer${
+                consoleExpanded ? ' vb-html-console-drawer--open' : ''
+              }`}
+              data-testid="html-console-drawer"
+            >
+              <div className="vb-html-console-header">
+                <button
+                  type="button"
+                  className="vb-html-console-toggle"
+                  data-testid="html-console-toggle"
+                  aria-expanded={consoleExpanded}
+                  onClick={() => setConsoleExpanded((prev) => !prev)}
+                >
+                  <span>沙箱错误控制台</span>
+                  <span
+                    className={`vb-html-console-badge${
+                      sandboxErrors.length > 0 ? ' vb-html-console-badge--has-errors' : ''
+                    }`}
+                    data-testid="html-console-count"
+                  >
+                    {sandboxErrors.length}
+                  </span>
+                </button>
+                {sandboxErrors.length > 0 ? (
+                  <Button
+                    size="small"
+                    type="text"
+                    data-testid="html-console-clear"
+                    onClick={() => setSandboxErrors([])}
+                  >
+                    清空
+                  </Button>
+                ) : null}
+              </div>
+              {consoleExpanded ? (
+                <div className="vb-html-console-body" data-testid="html-console-list">
+                  {sandboxErrors.length === 0 ? (
+                    <div className="vb-html-console-empty">当前沙箱运行无报错</div>
+                  ) : (
+                    sandboxErrors.map((entry) => (
+                      <div key={entry.key} className="vb-html-console-item">
+                        <span className="vb-html-console-kind">
+                          {entry.kind === 'unhandledrejection' ? 'Promise 异常' : 'JS 报错'}
+                        </span>
+                        <span className="vb-html-console-msg">{entry.message}</span>
+                        {entry.line !== null ? (
+                          <span className="vb-html-console-loc">
+                            L{entry.line}
+                            {entry.column !== null ? `:${entry.column}` : ''}
+                          </span>
+                        ) : null}
+                        {entry.count > 1 ? (
+                          <span className="vb-html-console-dup">×{entry.count}</span>
+                        ) : null}
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>

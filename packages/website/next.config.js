@@ -319,6 +319,21 @@ module.exports = withBundleAnalyzer({
         ]),
       },
       {
+        source: "/works",
+        headers: withThemeVariantVary([
+          { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },
+          { key: "Cache-Tag", value: "html-public,html-listing,html-works" },
+          {
+            key: "CDN-Cache-Control",
+            value: "public, s-maxage=3600, stale-while-revalidate=86400",
+          },
+          {
+            key: "Cloudflare-CDN-Cache-Control",
+            value: "public, s-maxage=3600, stale-while-revalidate=86400",
+          },
+        ]),
+      },
+      {
         source: "/series",
         headers: withThemeVariantVary([
           { key: "Cache-Control", value: "public, max-age=0, must-revalidate" },

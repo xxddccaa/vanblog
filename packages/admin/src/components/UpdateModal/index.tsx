@@ -6,7 +6,18 @@ import {
   updateDraft,
   updateDocument,
 } from '@/services/van-blog/api';
-import { ModalForm, ProFormDateTimePicker, ProFormSelect, ProFormText } from '@ant-design/pro-form';
+import {
+  normalizeOptionalMetaFieldForUpdate,
+  validateCoverImageField,
+  validateSummaryField,
+} from '@/utils/articleMetaValidation';
+import {
+  ModalForm,
+  ProFormDateTimePicker,
+  ProFormSelect,
+  ProFormText,
+  ProFormTextArea,
+} from '@ant-design/pro-form';
 import { Form, message, Modal } from 'antd';
 import moment from 'moment';
 import { useEffect } from 'react';
@@ -60,8 +71,17 @@ export default function (props: {
       const categories = normalizeCategories(values?.categories || values?.category);
       return {
         ...values,
+        coverImage: normalizeOptionalMetaFieldForUpdate(values?.coverImage),
+        summary: normalizeOptionalMetaFieldForUpdate(values?.summary),
         categories,
         category: categories[0],
+      };
+    }
+    if (type === 'draft') {
+      return {
+        ...values,
+        coverImage: normalizeOptionalMetaFieldForUpdate(values?.coverImage),
+        summary: normalizeOptionalMetaFieldForUpdate(values?.summary),
       };
     }
     return values;
@@ -70,6 +90,8 @@ export default function (props: {
     if (form && form.setFieldsValue) {
       form.setFieldsValue({
         ...currObj,
+        coverImage: currObj?.coverImage ?? '',
+        summary: currObj?.summary ?? '',
         categories:
           type === 'article'
             ? normalizeCategories(currObj?.categories || currObj?.category)
@@ -110,7 +132,7 @@ export default function (props: {
             onFinish();
             message.success('修改文章成功！');
           } else if (type == 'draft') {
-            ensureSuccess(await updateDraft(currObj?.id, values), '修改草稿失败！');
+            ensureSuccess(await updateDraft(currObj?.id, submitValues), '修改草稿失败！');
             onFinish();
             message.success('修改草稿成功！');
           } else if (type == 'document') {
@@ -143,6 +165,27 @@ export default function (props: {
         rules={[{ required: true, message: '这是必填项' }]}
       />
       {type !== 'document' && <AuthorField />}
+      {(type === 'article' || type === 'draft') && (
+        <>
+          <ProFormText
+            width="md"
+            id="coverImage"
+            name="coverImage"
+            label="封面图"
+            placeholder="可选，支持 /static/... 或 http(s)://..."
+            rules={[{ validator: validateCoverImageField }]}
+          />
+          <ProFormTextArea
+            width="md"
+            id="summary"
+            name="summary"
+            label="自定义摘要"
+            placeholder="可选，用于作品卡片与社交分享简介（不超过 500 字）"
+            fieldProps={{ rows: 3, maxLength: 500, showCount: true }}
+            rules={[{ validator: validateSummaryField }]}
+          />
+        </>
+      )}
       {type !== 'document' && (
         <ProFormSelect
           width="md"

@@ -123,6 +123,31 @@ const isSafePublicImageUrl = (candidate?: string): string | undefined => {
   return undefined;
 };
 
+const sanitizeExplicitCoverImageUrl = (rawUrl: unknown): string | undefined => {
+  if (typeof rawUrl !== "string") {
+    return undefined;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    return undefined;
+  }
+  if (trimmed.startsWith("/static/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\")) {
+      return undefined;
+    }
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return undefined;
+    }
+    return trimmed;
+  } catch {
+    return undefined;
+  }
+};
+
 export const extractFirstPublicImage = (markdown: string): string | undefined => {
   const raw = String(markdown || "");
   if (!raw) {
@@ -272,7 +297,11 @@ export const buildPostMetadata = (
   const siteInfo = publicMeta?.meta?.siteInfo;
   const siteName = String(siteInfo?.siteName || "VanBlog").trim() || "VanBlog";
   const isPrivateSite = siteInfo?.privateSite === "true";
-  const isProtected = Boolean(article.private) || isPrivateSite;
+  const isProtected =
+    Boolean(article.private) ||
+    Boolean(article.hidden) ||
+    article.publicDiscoverable === false ||
+    isPrivateSite;
   const pathname = `/post/${getArticlePath(article)}`;
   const title = article.title ? `${article.title} - ${siteName}` : siteName;
   const fallbackDesc =
@@ -289,20 +318,31 @@ export const buildPostMetadata = (
       pathname,
       type: "article",
       image: fallbackLogo,
-      noIndex: isPrivateSite,
+      noIndex:
+        isPrivateSite ||
+        Boolean(article.hidden) ||
+        article.publicDiscoverable === false,
     });
   }
 
   const isHtmlArticle = article.contentFormat === "html";
+  const explicitSummary =
+    typeof article.summary === "string"
+      ? article.summary.trim().replace(/\s+/g, " ").slice(0, 160)
+      : "";
   const htmlExcerpt = article.title
     ? `${article.title} - 单页交互 HTML 作品`
     : fallbackDesc;
-  const excerpt = isHtmlArticle
-    ? htmlExcerpt
-    : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc;
-  const coverImage = isHtmlArticle
-    ? fallbackLogo
-    : extractFirstPublicImage(article.content || "") || fallbackLogo;
+  const excerpt =
+    explicitSummary ||
+    (isHtmlArticle
+      ? htmlExcerpt
+      : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc);
+  const explicitCover = sanitizeExplicitCoverImageUrl(article.coverImage);
+  const coverImage =
+    explicitCover ||
+    (isHtmlArticle ? undefined : extractFirstPublicImage(article.content || "")) ||
+    fallbackLogo;
   const authorName = String(article.author || siteInfo?.author || "").trim();
 
   return buildSiteMetadata(publicMeta, {
@@ -354,7 +394,13 @@ export const buildArticleJsonLd = (
   article: Article | null | undefined,
 ): Record<string, unknown> | null => {
   const siteInfo = publicMeta?.meta?.siteInfo;
-  if (!article || article.private || siteInfo?.privateSite === "true") {
+  if (
+    !article ||
+    article.private ||
+    article.hidden ||
+    article.publicDiscoverable === false ||
+    siteInfo?.privateSite === "true"
+  ) {
     return null;
   }
   const siteName = String(siteInfo?.siteName || "VanBlog").trim() || "VanBlog";
@@ -364,12 +410,20 @@ export const buildArticleJsonLd = (
   const fallbackDesc =
     String(siteInfo?.siteDesc || siteName).trim() || siteName;
   const isHtmlArticle = article.contentFormat === "html";
-  const excerpt = isHtmlArticle
-    ? article.title
-      ? `${article.title} - 单页交互 HTML 作品`
-      : fallbackDesc
-    : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc;
+  const explicitSummary =
+    typeof article.summary === "string"
+      ? article.summary.trim().replace(/\s+/g, " ").slice(0, 160)
+      : "";
+  const excerpt =
+    explicitSummary ||
+    (isHtmlArticle
+      ? article.title
+        ? `${article.title} - 单页交互 HTML 作品`
+        : fallbackDesc
+      : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc);
+  const explicitCover = sanitizeExplicitCoverImageUrl(article.coverImage);
   const coverImage =
+    explicitCover ||
     (isHtmlArticle ? undefined : extractFirstPublicImage(article.content || "")) ||
     String(siteInfo?.siteLogo || siteInfo?.authorLogo || "").trim() ||
     "/logo.svg";

@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { ArticleProvider } from './article.provider';
 import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
 
@@ -1081,5 +1082,192 @@ describe('ArticleProvider', () => {
     expect(structuredDataService.refreshArticlesFromRecordStore).toHaveBeenCalledWith(
       'article-reorder',
     );
+  });
+
+  it('validates coverImage/summary, preserves metadata on omitted update & v1 revision restore, and scrubs private works', async () => {
+    const savedDocs: any[] = [];
+    class MockArticleModel {
+      constructor(doc: any) {
+        Object.assign(this, doc);
+      }
+      id = 0;
+      async save() {
+        const snapshot = { ...this };
+        savedDocs.push(snapshot);
+        return { ...snapshot, toObject: () => snapshot };
+      }
+    }
+    const updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
+    (MockArticleModel as any).updateOne = updateOne;
+
+    const existingArticle = {
+      id: 41,
+      title: 'Canvas Particle Demo',
+      content: '<div>demo</div>',
+      contentFormat: 'html',
+      category: 'Demos',
+      categories: ['Demos'],
+      tags: ['canvas'],
+      pathname: 'particle-demo',
+      coverImage: '/static/img/p.png',
+      summary: 'Existing summary',
+      hidden: false,
+      private: false,
+      deleted: false,
+      top: 0,
+      createdAt: new Date('2026-12-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+    };
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      upsertArticle: jest.fn().mockResolvedValue(undefined),
+      getArticleById: jest.fn().mockResolvedValue(existingArticle),
+      getArticleByPathname: jest.fn().mockResolvedValue(existingArticle),
+      getCategoriesByNames: jest.fn().mockImplementation(async (names: string[]) =>
+        names.includes('SecretCat') ? [{ name: 'SecretCat', private: true }] : [{ name: 'Demos', private: false }],
+      ),
+      createArticleRevision: jest.fn().mockResolvedValue(undefined),
+      getArticleRevision: jest
+        .fn()
+        .mockResolvedValueOnce({
+          id: 1,
+          articleId: 41,
+          title: 'Legacy V1',
+          content: '# old',
+          contentFormat: 'markdown',
+          category: 'Demos',
+          categories: ['Demos'],
+          tags: [],
+          metadataVersion: 1,
+          coverImage: null,
+          summary: null,
+        })
+        .mockResolvedValueOnce({
+          id: 2,
+          articleId: 41,
+          title: 'V2 Clear',
+          content: '<div>v2</div>',
+          contentFormat: 'html',
+          category: 'Demos',
+          categories: ['Demos'],
+          tags: ['canvas'],
+          metadataVersion: 2,
+          coverImage: '/static/img/v2.png',
+          summary: 'V2 summary',
+        }),
+      listPublicWorks: jest.fn().mockResolvedValue({
+        items: [
+          {
+            id: 41,
+            title: 'Canvas Particle Demo',
+            pathname: 'particle-demo',
+            content: 'LEAK_CHECK',
+            contentFormat: 'html',
+            coverImage: '/static/img/p.png',
+            summary: 'Interactive particles',
+            category: 'Demos',
+            categories: ['Demos'],
+            tags: ['canvas'],
+            top: 2,
+            viewer: 99,
+            password: 'hash',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            updatedAt: '2026-12-02T00:00:00.000Z',
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 18,
+      }),
+    };
+    const provider = new ArticleProvider(
+      MockArticleModel as any,
+      {} as any,
+      { updateTotalWords: jest.fn(), getSiteInfo: jest.fn().mockResolvedValue({}) } as any,
+      {} as any,
+      structuredDataService as any,
+    );
+    provider.getNewId = jest.fn().mockResolvedValue(42);
+
+    await expect(
+      provider.create({
+        title: 'Bad Cover',
+        category: 'Demos',
+        coverImage: 'javascript:alert(1)',
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      provider.create({
+        title: 'Long Summary',
+        category: 'Demos',
+        summary: 'a'.repeat(501),
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    await provider.create({
+      title: 'Valid Work',
+      category: 'Demos',
+      contentFormat: 'html',
+      coverImage: '/static/img/work.png',
+      summary: '  Clean gallery blurb  ',
+    } as any);
+    expect(savedDocs[0].coverImage).toBe('/static/img/work.png');
+    expect(savedDocs[0].summary).toBe('Clean gallery blurb');
+
+    // Omitting coverImage/summary preserves existing values cleanly without triggering false changes.
+    await provider.updateById(41, { title: 'Renamed Work' } as any);
+    expect(updateOne).toHaveBeenCalledWith(
+      { id: 41 },
+      expect.not.objectContaining({ coverImage: expect.anything(), summary: expect.anything() }),
+    );
+    expect(structuredDataService.createArticleRevision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        coverImage: '/static/img/p.png',
+        summary: 'Existing summary',
+      }),
+    );
+
+    // Restoring a v1 snapshot omits coverImage/summary to preserve current metadata.
+    await provider.restoreRevision(41, 1);
+    expect(updateOne).toHaveBeenLastCalledWith(
+      { id: 41 },
+      expect.not.objectContaining({ coverImage: null, summary: null }),
+    );
+
+    // Restoring a v2 snapshot restores coverImage/summary.
+    await provider.restoreRevision(41, 2);
+    expect(updateOne).toHaveBeenLastCalledWith(
+      { id: 41 },
+      expect.objectContaining({ coverImage: '/static/img/v2.png', summary: 'V2 summary' }),
+    );
+
+    // Private categories scrub coverImage/summary & mark publicDiscoverable=false.
+    structuredDataService.getArticleByPathname.mockResolvedValueOnce({
+      ...existingArticle,
+      categories: ['Open', 'SecretCat'],
+    });
+    const privPub = await provider.getPublicArticleByIdOrPathname('particle-demo', 'public');
+    expect(privPub.private).toBe(true);
+    expect((privPub as any).coverImage).toBeNull();
+    expect((privPub as any).summary).toBeNull();
+    expect((privPub as any).publicDiscoverable).toBe(false);
+
+    // getPublicWorks omits raw content, credentials, and engagement metrics.
+    const works = await provider.getPublicWorks({ page: 1, pageSize: 18 });
+    expect(works.items[0]).toEqual({
+      id: 41,
+      title: 'Canvas Particle Demo',
+      pathname: 'particle-demo',
+      contentFormat: 'html',
+      coverImage: '/static/img/p.png',
+      summary: 'Interactive particles',
+      category: 'Demos',
+      categories: ['Demos'],
+      tags: ['canvas'],
+      top: 2,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-02T00:00:00.000Z',
+    });
   });
 });

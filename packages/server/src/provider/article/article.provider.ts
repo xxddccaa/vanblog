@@ -32,6 +32,12 @@ import {
   HTML_ARTICLE_PREVIEW_TEXT,
   normalizeContentFormat,
 } from 'src/types/content-format';
+import {
+  normalizeOptionalArticleSummary,
+  normalizeOptionalCoverImage,
+  sanitizeArticleSummary,
+  sanitizePublicImageUrl,
+} from 'src/utils/publicArticlePolicy';
 import type { PublicTextMasker } from 'src/utils/publicMask/types';
 
 export interface PublicArticleOutputOptions {
@@ -106,6 +112,8 @@ export class ArticleProvider {
     author: 1,
     copyright: 1,
     pathname: 1,
+    coverImage: 1,
+    summary: 1,
   };
 
   adminView = {
@@ -129,6 +137,8 @@ export class ArticleProvider {
     author: 1,
     copyright: 1,
     pathname: 1,
+    coverImage: 1,
+    summary: 1,
   };
 
   listView = {
@@ -150,6 +160,8 @@ export class ArticleProvider {
     author: 1,
     copyright: 1,
     pathname: 1,
+    coverImage: 1,
+    summary: 1,
   };
 
   overviewView = {
@@ -159,6 +171,7 @@ export class ArticleProvider {
 
   toPublic(oldArticles: Article[]) {
     return oldArticles.map((item) => {
+      const isPrivate = Boolean((item as any)?.private);
       return {
         title: item.title,
         content: item.content,
@@ -166,6 +179,8 @@ export class ArticleProvider {
         tags: item.tags,
         category: item.category,
         categories: this.getArticleCategories(item),
+        coverImage: isPrivate ? null : sanitizePublicImageUrl((item as any).coverImage),
+        summary: isPrivate ? null : sanitizeArticleSummary((item as any).summary),
         updatedAt: item.updatedAt,
         createdAt: item.createdAt,
         id: item.id,
@@ -179,12 +194,27 @@ export class ArticleProvider {
       return article;
     }
     const payload = this.withNormalizedCategoryFields({ ...(article?._doc || article) });
+    const hasPassword = Boolean(String(payload.password || '').trim());
     if (view === 'list') {
       delete payload.content;
       delete payload.password;
     }
     if (view === 'public') {
       delete payload.password;
+    }
+    if (view === 'public' || view === 'list') {
+      if (payload.private || hasPassword) {
+        payload.coverImage = null;
+        payload.summary = null;
+        payload.publicDiscoverable = false;
+      } else {
+        payload.coverImage = sanitizePublicImageUrl(payload.coverImage);
+        payload.summary = sanitizeArticleSummary(payload.summary);
+        payload.publicDiscoverable =
+          payload.publicDiscoverable === undefined
+            ? !payload.deleted && !payload.hidden && !payload.private
+            : Boolean(payload.publicDiscoverable) && !payload.deleted && !payload.hidden;
+      }
     }
     return payload;
   }
@@ -270,17 +300,26 @@ export class ArticleProvider {
       const isPrivateInCategory = this.getArticleCategories(payload).some((category) =>
         Boolean(categoryPrivateMap.get(category)),
       );
+      const hasPassword = Boolean(String(payload.password || '').trim());
       delete payload.password;
 
-      if (isPrivateInArticle || isPrivateInCategory) {
+      if (isPrivateInArticle || isPrivateInCategory || hasPassword) {
         return {
           ...payload,
           content: undefined,
+          coverImage: null,
+          summary: null,
           private: true,
+          publicDiscoverable: false,
         };
       }
 
-      return payload;
+      return {
+        ...payload,
+        coverImage: sanitizePublicImageUrl(payload.coverImage),
+        summary: sanitizeArticleSummary(payload.summary),
+        publicDiscoverable: !payload.deleted && !payload.hidden,
+      };
     });
   }
 
@@ -378,10 +417,16 @@ export class ArticleProvider {
     id?: number,
   ): Promise<Article> {
     const validatedFormat = assertValidContentFormat(createArticleDto.contentFormat);
-    const normalizedDto = {
+    const normalizedDto: any = {
       ...this.normalizeArticleCategoryPayload(createArticleDto, true),
       contentFormat: validatedFormat || 'markdown',
     };
+    if (createArticleDto.coverImage !== undefined) {
+      normalizedDto.coverImage = normalizeOptionalCoverImage(createArticleDto.coverImage);
+    }
+    if (createArticleDto.summary !== undefined) {
+      normalizedDto.summary = normalizeOptionalArticleSummary(createArticleDto.summary);
+    }
     if (normalizedDto.password && !isArgonPasswordHash(normalizedDto.password)) {
       normalizedDto.password = await hashPasswordCredential(normalizedDto.password);
     }
@@ -972,6 +1017,79 @@ export class ArticleProvider {
       }
     }
     return uniqueSemantic;
+  }
+
+  private projectPublicWorkItem(item: any) {
+    const categories = this.normalizeCategoryList(item);
+    const pathname = item?.pathname ? String(item.pathname).trim() : undefined;
+    return {
+      id: Number(item.id),
+      title: String(item.title || ''),
+      ...(pathname ? { pathname } : {}),
+      contentFormat: 'html' as const,
+      coverImage: sanitizePublicImageUrl(item?.coverImage),
+      summary: sanitizeArticleSummary(item?.summary),
+      category: item?.category || categories[0],
+      categories,
+      tags: Array.isArray(item?.tags) ? item.tags.filter(Boolean) : [],
+      top: Number(item?.top || 0),
+      createdAt: item?.createdAt,
+      updatedAt: item?.updatedAt,
+    };
+  }
+
+  async getPublicWorks(
+    options: { page?: number; pageSize?: number; tag?: string; category?: string } = {},
+  ) {
+    const page = Math.max(1, Math.floor(Number(options.page || 1) || 1));
+    const pageSize = Math.max(1, Math.min(60, Math.floor(Number(options.pageSize || 18) || 18)));
+    if (!this.structuredDataService?.isInitialized?.()) {
+      const { articles } = await this.getByOption(
+        {
+          page: 1,
+          pageSize: -1,
+          toListView: true,
+          regMatch: false,
+        },
+        true,
+      );
+      const tag = String(options.tag || '').trim();
+      const category = String(options.category || '').trim();
+      const filtered = (articles || []).filter((item: any) => {
+        if (normalizeContentFormat(item?.contentFormat) !== 'html') {
+          return false;
+        }
+        if (item?.deleted || item?.hidden || item?.private || item?.publicDiscoverable === false) {
+          return false;
+        }
+        if (tag && !(Array.isArray(item?.tags) && item.tags.includes(tag))) {
+          return false;
+        }
+        if (category && !this.hasCategory(item, category)) {
+          return false;
+        }
+        return true;
+      });
+      const start = (page - 1) * pageSize;
+      return {
+        items: filtered.slice(start, start + pageSize).map((item: any) => this.projectPublicWorkItem(item)),
+        total: filtered.length,
+        page,
+        pageSize,
+      };
+    }
+
+    const result = await this.structuredDataService.listPublicWorks({
+      ...options,
+      page,
+      pageSize,
+    });
+    return {
+      items: (result.items || []).map((item: any) => this.projectPublicWorkItem(item)),
+      total: Number(result.total || 0),
+      page: Number(result.page || page),
+      pageSize: Number(result.pageSize || pageSize),
+    };
   }
 
   async getRelatedPublicArticles(id: string | number, limit: number = 5) {
@@ -1779,6 +1897,9 @@ export class ArticleProvider {
     }
     if (curArticle.private) {
       curArticle.content = undefined;
+      (curArticle as any).coverImage = null;
+      (curArticle as any).summary = null;
+      (curArticle as any).publicDiscoverable = false;
       return curArticle;
     }
 
@@ -1794,6 +1915,18 @@ export class ArticleProvider {
     if ((categoryDocs || []).some((category: any) => category?.private)) {
       curArticle.private = true;
       curArticle.content = undefined;
+      (curArticle as any).coverImage = null;
+      (curArticle as any).summary = null;
+      (curArticle as any).publicDiscoverable = false;
+    } else {
+      (curArticle as any).coverImage = sanitizePublicImageUrl((curArticle as any).coverImage);
+      (curArticle as any).summary = sanitizeArticleSummary((curArticle as any).summary);
+      (curArticle as any).publicDiscoverable =
+        (curArticle as any).publicDiscoverable !== undefined
+          ? Boolean((curArticle as any).publicDiscoverable) &&
+            !curArticle.hidden &&
+            !curArticle.private
+          : !curArticle.hidden && !curArticle.private;
     }
 
     return curArticle;
@@ -2062,6 +2195,8 @@ export class ArticleProvider {
       JSON.stringify([...beforeTags].sort()) !== JSON.stringify([...afterTags].sort()) ||
       String(before?.pathname || '') !== String(after?.pathname || '') ||
       String(before?.copyright || '') !== String(after?.copyright || '') ||
+      String(before?.coverImage || '') !== String(after?.coverImage || '') ||
+      String(before?.summary || '') !== String(after?.summary || '') ||
       Number(before?.top || 0) !== Number(after?.top || 0) ||
       Boolean(before?.hidden) !== Boolean(after?.hidden) ||
       Boolean(before?.private) !== Boolean(after?.private)
@@ -2075,17 +2210,31 @@ export class ArticleProvider {
     revisionOptions?: { source?: string; skipRevision?: boolean },
   ) {
     const validatedFormat = assertValidContentFormat(updateArticleDto.contentFormat);
+    const normalizedCoverImage =
+      updateArticleDto.coverImage !== undefined
+        ? normalizeOptionalCoverImage(updateArticleDto.coverImage)
+        : undefined;
+    const normalizedSummary =
+      updateArticleDto.summary !== undefined
+        ? normalizeOptionalArticleSummary(updateArticleDto.summary)
+        : undefined;
     return await this.withIdLock(async () => {
       // 获取原始文章以比较标签变化
       const originalArticle = await this.getById(id, 'admin');
       const originalSnapshot = originalArticle ? { ...(originalArticle?._doc || originalArticle) } : null;
 
-      const normalizedUpdateDto = this.normalizeArticleCategoryPayload(
+      const normalizedUpdateDto: any = this.normalizeArticleCategoryPayload(
         validatedFormat !== undefined
           ? { ...updateArticleDto, contentFormat: validatedFormat }
           : updateArticleDto,
         updateArticleDto.categories !== undefined || updateArticleDto.category !== undefined,
       );
+      if (normalizedCoverImage !== undefined) {
+        normalizedUpdateDto.coverImage = normalizedCoverImage;
+      }
+      if (normalizedSummary !== undefined) {
+        normalizedUpdateDto.summary = normalizedSummary;
+      }
       if (normalizedUpdateDto.password) {
         normalizedUpdateDto.password = isArgonPasswordHash(normalizedUpdateDto.password)
           ? normalizedUpdateDto.password
@@ -2127,6 +2276,8 @@ export class ArticleProvider {
           top: Number(originalSnapshot.top || 0),
           hidden: Boolean(originalSnapshot.hidden),
           private: Boolean(originalSnapshot.private),
+          coverImage: originalSnapshot.coverImage ?? null,
+          summary: originalSnapshot.summary ?? null,
           source: revisionOptions?.source || 'update',
           wordCount: originalContentFormat === 'html' ? 0 : wordCount(originalSnapshot.content || ''),
         });
@@ -2317,6 +2468,7 @@ export class ArticleProvider {
         }
       }
 
+      const hasV2Metadata = Number(revision.metadataVersion || 1) >= 2;
       const restoredPayload: UpdateArticleDto = {
         title: revision.title,
         content: revision.content || '',
@@ -2330,6 +2482,12 @@ export class ArticleProvider {
         hidden: Boolean(revision.hidden),
         private: Boolean(revision.private),
         ...(revision.author ? { author: revision.author } : {}),
+        ...(hasV2Metadata
+          ? {
+              coverImage: revision.coverImage ?? null,
+              summary: revision.summary ?? null,
+            }
+          : {}),
       };
 
       await this.updateById(articleId, restoredPayload, false, { source: 'restore' });

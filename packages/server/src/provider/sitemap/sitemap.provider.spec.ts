@@ -186,11 +186,13 @@ describe('SiteMapProvider', () => {
     );
 
     const urls = await provider.getSiteUrls();
+    expect(urls).toContain('/works');
     expect(urls).toContain('/series');
     expect(urls).toContain('/series/public-guide');
     expect(urls).toContain('/series/internal-series-roadmap');
 
     const publicUrls = await provider.toPublicSiteUrls(urls, masker);
+    expect(publicUrls).toContain('/works');
     expect(publicUrls).toContain('/series');
     expect(publicUrls).toContain('/series/public-guide');
     expect(publicUrls).not.toContain('/series/internal-series-roadmap');

@@ -345,6 +345,8 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         password TEXT,
         pathname TEXT,
         copyright TEXT,
+        cover_image TEXT,
+        summary TEXT,
         last_visited_time TIMESTAMPTZ,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -378,6 +380,9 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         private_flag BOOLEAN NOT NULL DEFAULT FALSE,
         source TEXT NOT NULL DEFAULT 'update',
         word_count INTEGER NOT NULL DEFAULT 0,
+        cover_image TEXT,
+        summary TEXT,
+        metadata_version INTEGER NOT NULL DEFAULT 1,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
@@ -412,6 +417,8 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         scheduled_at TIMESTAMPTZ,
         scheduled_options JSONB,
         schedule_error TEXT,
+        cover_image TEXT,
+        summary TEXT,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         source_record_id TEXT UNIQUE
@@ -623,6 +630,17 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await store.query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS schedule_error TEXT`,
   );
+  await store.query(`ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS cover_image TEXT`);
+  await store.query(`ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS summary TEXT`);
+  await store.query(`ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS cover_image TEXT`);
+  await store.query(`ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS summary TEXT`);
+  await store.query(
+    `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS cover_image TEXT`,
+  );
+  await store.query(`ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS summary TEXT`);
+  await store.query(
+    `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS metadata_version INTEGER NOT NULL DEFAULT 1`,
+  );
   await store.query(
     `UPDATE vanblog_articles SET categories = ARRAY[category]::text[] WHERE category IS NOT NULL AND category <> '' AND cardinality(categories) = 0`,
   );
@@ -711,6 +729,14 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_public_list ON vanblog_articles (deleted, hidden, top_value DESC, created_at DESC)',
   );
+  await store.query(`
+    CREATE INDEX IF NOT EXISTS idx_articles_public_html_created
+      ON vanblog_articles (created_at DESC, id DESC)
+      WHERE content_format = 'html'
+        AND deleted = FALSE
+        AND hidden = FALSE
+        AND private_flag = FALSE
+  `);
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_pathname ON vanblog_articles (pathname)',
   );

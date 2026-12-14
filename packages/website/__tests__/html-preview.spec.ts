@@ -276,4 +276,26 @@ describe('Feature B single-file HTML post safeguards', () => {
     expect(previewMatches).toHaveLength(1);
     expect(rendered).toContain('data-vb-html-title="Real AST Fence"');
   });
+
+  it('uses escaped manual summary on public HTML work home cards without interpreting HTML tags', () => {
+    const [rendered] = renderHomeArticles([
+      {
+        id: 299,
+        title: 'XSS Guarded Work',
+        contentFormat: 'html',
+        summary: '<script>alert(1)</script> & clean preview',
+        content: '<div>ignored body</div>',
+        private: false,
+        createdAt: '2026-12-12T00:00:00.000Z',
+        updatedAt: '2026-12-12T00:00:00.000Z',
+        tags: [],
+        category: 'Interactive',
+        top: 0,
+      } as any,
+    ]);
+
+    expect(rendered.summaryHtml).toContain('&lt;script&gt;alert(1)&lt;/script&gt; &amp; clean preview');
+    expect(rendered.summaryHtml).not.toContain('<script>alert(1)</script>');
+    expect(rendered.content).toBe('<script>alert(1)</script> & clean preview');
+  });
 });

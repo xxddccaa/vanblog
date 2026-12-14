@@ -17,6 +17,8 @@ export class CreateArticleDto {
   author?: string;
   copyright?: string;
   pathname?: string;
+  coverImage?: string | null;
+  summary?: string | null;
 }
 export class UpdateArticleDto {
   title?: string;
@@ -36,6 +38,8 @@ export class UpdateArticleDto {
   author?: string;
   copyright?: string;
   pathname?: string;
+  coverImage?: string | null;
+  summary?: string | null;
 }
 export class SearchArticleOption {
   page: number;

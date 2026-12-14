@@ -13,7 +13,9 @@ import type { MomentPageProps } from "../page-components/moment";
 import type { NavPageProps } from "../page-components/nav";
 import type { SeriesListPageProps } from "../page-components/series";
 import type { SeriesDetailPageProps } from "../page-components/series-detail";
+import type { WorksPageProps } from "../page-components/works";
 import { getPublicSeriesItems, getPublicSeriesList } from "../api/series";
+import { getPublicWorks } from "../api/works";
 import {
   getArchiveMonthArticles,
   getArchiveSummary,
@@ -54,6 +56,12 @@ const toStableArticleShell = (article: Partial<Article> | null | undefined): Art
   content: article?.content || "",
   contentFormat: article?.contentFormat === "html" ? "html" : "markdown",
   private: Boolean(article?.private),
+  ...(article?.hidden !== undefined ? { hidden: Boolean(article.hidden) } : {}),
+  ...(article?.publicDiscoverable !== undefined
+    ? { publicDiscoverable: Boolean(article.publicDiscoverable) }
+    : {}),
+  ...(article?.coverImage !== undefined ? { coverImage: article.coverImage } : {}),
+  ...(article?.summary !== undefined ? { summary: article.summary } : {}),
   tags: Array.isArray(article?.tags) ? article.tags : [],
   author: article?.author,
   copyright: article?.copyright,
@@ -447,5 +455,30 @@ export async function getSeriesDetailPageProps(
     total: detail.total,
     page: detail.page,
     pageSize: detail.pageSize,
+  };
+}
+
+export async function getWorksPageProps(
+  options: { page?: number; pageSize?: number; tag?: string; category?: string } = {},
+): Promise<WorksPageProps> {
+  const [{ layoutProps, authorCardProps }, worksData] = await Promise.all([
+    getCommonLayoutPayload(),
+    getPublicWorks({
+      page: options.page || 1,
+      pageSize: options.pageSize || 18,
+      tag: options.tag,
+      category: options.category,
+    }),
+  ]);
+  return {
+    layoutProps,
+    authorCardProps,
+    items: worksData.items,
+    total: worksData.total,
+    page: worksData.page,
+    pageSize: worksData.pageSize,
+    activeTag: options.tag ? String(options.tag).trim() : undefined,
+    activeCategory: options.category ? String(options.category).trim() : undefined,
+    unavailable: worksData.unavailable,
   };
 }

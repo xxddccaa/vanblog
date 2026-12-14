@@ -16,6 +16,10 @@ import { ArticleProvider } from '../article/article.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { escapeRegExp } from 'src/utils/escapeRegExp';
 import { hashPasswordCredential, isArgonPasswordHash } from 'src/utils/crypto';
+import {
+  normalizeOptionalArticleSummary,
+  normalizeOptionalCoverImage,
+} from 'src/utils/publicArticlePolicy';
 
 export type DraftView = 'admin' | 'public' | 'list';
 
@@ -88,6 +92,8 @@ export class DraftProvider {
     contentFormat: 1,
     tags: 1,
     category: 1,
+    coverImage: 1,
+    summary: 1,
     updatedAt: 1,
     createdAt: 1,
     scheduledAt: 1,
@@ -104,6 +110,8 @@ export class DraftProvider {
     contentFormat: 1,
     tags: 1,
     category: 1,
+    coverImage: 1,
+    summary: 1,
     updatedAt: 1,
     createdAt: 1,
     scheduledAt: 1,
@@ -119,6 +127,8 @@ export class DraftProvider {
     contentFormat: 1,
     tags: 1,
     category: 1,
+    coverImage: 1,
+    summary: 1,
     updatedAt: 1,
     createdAt: 1,
     scheduledAt: 1,
@@ -207,6 +217,18 @@ export class DraftProvider {
       if (existingOptions.pathname !== undefined && String(existingOptions.pathname).trim()) {
         next.pathname = String(existingOptions.pathname).trim();
       }
+      if (existingOptions.coverImage !== undefined) {
+        next.coverImage =
+          existingOptions.coverImage === null
+            ? null
+            : normalizeOptionalCoverImage(existingOptions.coverImage);
+      }
+      if (existingOptions.summary !== undefined) {
+        next.summary =
+          existingOptions.summary === null
+            ? null
+            : normalizeOptionalArticleSummary(existingOptions.summary);
+      }
       if (typeof existingOptions.password === 'string' && existingOptions.password) {
         next.password = existingOptions.password;
       }
@@ -252,6 +274,12 @@ export class DraftProvider {
         delete next.pathname;
       }
     }
+    if (options.coverImage !== undefined) {
+      next.coverImage = normalizeOptionalCoverImage(options.coverImage);
+    }
+    if (options.summary !== undefined) {
+      next.summary = normalizeOptionalArticleSummary(options.summary);
+    }
 
     const rawPassword = typeof options.password === 'string' ? options.password : '';
     if (rawPassword) {
@@ -288,14 +316,28 @@ export class DraftProvider {
 
   async create(createDraftDto: CreateDraftDto): Promise<Draft> {
     const validatedFormat = assertValidContentFormat(createDraftDto.contentFormat);
+    const normalizedCoverImage =
+      createDraftDto.coverImage !== undefined
+        ? normalizeOptionalCoverImage(createDraftDto.coverImage)
+        : undefined;
+    const normalizedSummary =
+      createDraftDto.summary !== undefined
+        ? normalizeOptionalArticleSummary(createDraftDto.summary)
+        : undefined;
     const scheduleNormalized =
       createDraftDto.scheduledAt !== undefined || createDraftDto.scheduledOptions !== undefined
         ? await this.normalizeDraftScheduleMutation(createDraftDto as any)
         : createDraftDto;
-    const normalizedPayload = {
+    const normalizedPayload: any = {
       ...scheduleNormalized,
       contentFormat: validatedFormat || 'markdown',
     };
+    if (normalizedCoverImage !== undefined) {
+      normalizedPayload.coverImage = normalizedCoverImage;
+    }
+    if (normalizedSummary !== undefined) {
+      normalizedPayload.summary = normalizedSummary;
+    }
     const createdData = new this.draftModel(normalizedPayload);
     const newId = await this.getNewId();
     createdData.id = newId;
@@ -416,11 +458,19 @@ export class DraftProvider {
         tags: draft.tags,
         category: draft.category,
         author: draft.author,
+        ...(draft.coverImage !== undefined ? { coverImage: draft.coverImage } : {}),
+        ...(draft.summary !== undefined ? { summary: draft.summary } : {}),
       };
       for (const [k, v] of Object.entries(options || {})) {
         if (v !== undefined) {
           createArticleDto[k] = v;
         }
+      }
+      if (options?.coverImage !== undefined) {
+        createArticleDto.coverImage = normalizeOptionalCoverImage(options.coverImage);
+      }
+      if (options?.summary !== undefined) {
+        createArticleDto.summary = normalizeOptionalArticleSummary(options.summary);
       }
       delete (createArticleDto as any).hasPassword;
 
@@ -565,10 +615,24 @@ export class DraftProvider {
 
   async updateById(id: number, updateDraftDto: UpdateDraftDto) {
     const validatedFormat = assertValidContentFormat(updateDraftDto.contentFormat);
-    const dtoWithFormat =
+    const normalizedCoverImage =
+      updateDraftDto.coverImage !== undefined
+        ? normalizeOptionalCoverImage(updateDraftDto.coverImage)
+        : undefined;
+    const normalizedSummary =
+      updateDraftDto.summary !== undefined
+        ? normalizeOptionalArticleSummary(updateDraftDto.summary)
+        : undefined;
+    const dtoWithFormat: any =
       validatedFormat !== undefined
         ? { ...updateDraftDto, contentFormat: validatedFormat }
-        : updateDraftDto;
+        : { ...updateDraftDto };
+    if (normalizedCoverImage !== undefined) {
+      dtoWithFormat.coverImage = normalizedCoverImage;
+    }
+    if (normalizedSummary !== undefined) {
+      dtoWithFormat.summary = normalizedSummary;
+    }
     return await this.withDraftLock(id, async () => {
       const needsExistingForSchedule =
         dtoWithFormat.scheduledAt !== undefined || dtoWithFormat.scheduledOptions !== undefined;

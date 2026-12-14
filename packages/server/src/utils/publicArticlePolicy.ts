@@ -1,6 +1,8 @@
+import { BadRequestException } from '@nestjs/common';
 import type { Article } from 'src/scheme/article.schema';
 
 const MAX_PUBLIC_IMAGE_URL_LENGTH = 2048;
+const MAX_ARTICLE_SUMMARY_LENGTH = 500;
 
 /**
  * Normalizes an article's effective category list across legacy `category` and `categories[]`.
@@ -97,4 +99,64 @@ export function sanitizePublicImageUrl(rawUrl: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Validates optional coverImage on admin writes.
+ * Null or whitespace clears to null; invalid URLs raise BadRequestException.
+ */
+export function normalizeOptionalCoverImage(rawUrl: unknown): string | null {
+  if (rawUrl === null) {
+    return null;
+  }
+  if (typeof rawUrl !== 'string') {
+    throw new BadRequestException('coverImage must be a string URL or null');
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const sanitized = sanitizePublicImageUrl(trimmed);
+  if (!sanitized) {
+    throw new BadRequestException(
+      'Invalid coverImage URL; expected a /static/... path or http(s):// URL under 2048 characters',
+    );
+  }
+  return sanitized;
+}
+
+/**
+ * Sanitizes optional summary text without throwing for storage/import compatibility.
+ */
+export function sanitizeArticleSummary(rawSummary: unknown): string | null {
+  if (rawSummary === null || rawSummary === undefined) {
+    return null;
+  }
+  const cleaned = String(rawSummary).replace(/\r\n/g, '\n').trim();
+  if (!cleaned) {
+    return null;
+  }
+  return cleaned.length > MAX_ARTICLE_SUMMARY_LENGTH
+    ? cleaned.slice(0, MAX_ARTICLE_SUMMARY_LENGTH)
+    : cleaned;
+}
+
+/**
+ * Validates optional summary text on admin writes (trimmed plain text, max 500 chars).
+ */
+export function normalizeOptionalArticleSummary(rawSummary: unknown): string | null {
+  if (rawSummary === null) {
+    return null;
+  }
+  if (typeof rawSummary !== 'string') {
+    throw new BadRequestException('summary must be a string or null');
+  }
+  const cleaned = rawSummary.replace(/\r\n/g, '\n').trim();
+  if (!cleaned) {
+    return null;
+  }
+  if (cleaned.length > MAX_ARTICLE_SUMMARY_LENGTH) {
+    throw new BadRequestException(`summary cannot exceed ${MAX_ARTICLE_SUMMARY_LENGTH} characters`);
+  }
+  return cleaned;
 }

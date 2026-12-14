@@ -227,4 +227,17 @@ describe("website cache headers", () => {
       delete require.cache[configPath];
     }
   });
+
+  it("tags /works with html-public,html-listing,html-works and Vary x-vanblog-theme", async () => {
+    const nextConfig = require("../next.config.js");
+    const rules = await nextConfig.headers();
+    const worksRule = rules.find((rule: any) => rule.source === "/works");
+    expect(worksRule).toBeTruthy();
+    expect(worksRule.headers).toEqual(
+      expect.arrayContaining([
+        { key: "Cache-Tag", value: "html-public,html-listing,html-works" },
+        { key: "Vary", value: "x-vanblog-theme" },
+      ]),
+    );
+  });
 });

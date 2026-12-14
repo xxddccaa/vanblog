@@ -259,6 +259,9 @@ const getPublicCacheTags = (path: string, query: Record<string, unknown> = {}) =
   if (lowerPath === '/api/public/series') {
     tags.push('series-list');
   }
+  if (lowerPath === '/api/public/works') {
+    tags.push('works-list');
+  }
   if (seriesDetailMatch) {
     tags.push('series-detail', toCacheTag('series', decodeCacheSegment(seriesDetailMatch[1])));
   }

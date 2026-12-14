@@ -235,7 +235,7 @@ export class SiteMapProvider {
   }
 
   async getSiteUrls() {
-    let urlList = ['/', '/category', '/tag', '/timeline', '/about', '/link', '/series'];
+    let urlList = ['/', '/works', '/category', '/tag', '/timeline', '/about', '/link', '/series'];
     urlList = urlList.concat(await this.getArticleUrls());
     urlList = urlList.concat(await this.getArchiveSummaryUrls());
     urlList = urlList.concat(await this.getCategoryArchiveUrls());

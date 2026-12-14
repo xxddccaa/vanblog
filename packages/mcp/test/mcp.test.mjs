@@ -1306,6 +1306,8 @@ test('MCP article and draft tools pass valid contentFormat and reject invalid en
       category: 'Demos',
       content: '<h1>Hello</h1>',
       contentFormat: 'html',
+      coverImage: '/static/img/work.png',
+      summary: 'Interactive HTML showcase',
     });
     assert.notEqual(createArt.result.isError, true);
 
@@ -1313,6 +1315,8 @@ test('MCP article and draft tools pass valid contentFormat and reject invalid en
       id: 77,
       content: '<h1>Updated</h1>',
       contentFormat: 'html',
+      coverImage: null,
+      summary: null,
     });
     assert.notEqual(updateArt.result.isError, true);
 
@@ -1321,14 +1325,24 @@ test('MCP article and draft tools pass valid contentFormat and reject invalid en
       category: 'Demos',
       content: '<p>Draft</p>',
       contentFormat: 'html',
+      coverImage: '/static/img/draft.png',
+      summary: 'Draft work blurb',
     });
     assert.notEqual(createDraft.result.isError, true);
 
     const updateDraft = await callRaw('update_draft', {
       id: 77,
       contentFormat: 'markdown',
+      coverImage: null,
     });
     assert.notEqual(updateDraft.result.isError, true);
+
+    const publishDraft = await callRaw('publish_draft', {
+      id: 77,
+      coverImage: '/static/img/pub.png',
+      summary: 'Published blurb',
+    });
+    assert.notEqual(publishDraft.result.isError, true);
 
     const invalidFormat = await callRaw('create_article', {
       title: 'Bad',
@@ -1339,9 +1353,17 @@ test('MCP article and draft tools pass valid contentFormat and reject invalid en
     assert.match(invalidFormat.result.content[0].text, /contentFormat must be one of: markdown, html/);
 
     assert.equal(recordedRequests[0].body.contentFormat, 'html');
+    assert.equal(recordedRequests[0].body.coverImage, '/static/img/work.png');
+    assert.equal(recordedRequests[0].body.summary, 'Interactive HTML showcase');
     assert.equal(recordedRequests[1].body.contentFormat, 'html');
+    assert.equal(recordedRequests[1].body.coverImage, null);
+    assert.equal(recordedRequests[1].body.summary, null);
     assert.equal(recordedRequests[2].body.contentFormat, 'html');
+    assert.equal(recordedRequests[2].body.coverImage, '/static/img/draft.png');
     assert.equal(recordedRequests[3].body.contentFormat, 'markdown');
+    assert.equal(recordedRequests[3].body.coverImage, null);
+    assert.equal(recordedRequests[4].body.coverImage, '/static/img/pub.png');
+    assert.equal(recordedRequests[4].body.summary, 'Published blurb');
   } finally {
     await mock.close();
   }

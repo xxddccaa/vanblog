@@ -88,6 +88,100 @@ const SANDBOX_PRELUDE_BODY = [
   'ensureSafeStorage("localStorage");',
   'ensureSafeStorage("sessionStorage");',
   'var livePort=null;',
+  'var ERR_ENABLED=typeof REPORT_ERRORS!=="undefined"&&REPORT_ERRORS===true;',
+  'var ERR_MAX_MSG=512;',
+  'var ERR_PRE_MAX=10;',
+  'var ERR_MAX_TOTAL=100;',
+  'var ERR_RATE_MAX=5;',
+  'var ERR_RATE_WINDOW=1000;',
+  'var errCounts=Object.create(null);',
+  'var errUnique=0;',
+  'var preErrQueue=[];',
+  'var sentErrCount=0;',
+  'var rateTimestamps=[];',
+  'var flushTimer=null;',
+  'function sanitizeErrText(val){',
+  'try{',
+  'var str=String(val==null?"":val).replace(/[\\u0000-\\u001f\\u007f]+/g," ").trim();',
+  'return str.length>ERR_MAX_MSG?str.slice(0,ERR_MAX_MSG-3)+"...":str;',
+  '}catch(_){return "Unknown error";}',
+  '}',
+  'function toPositiveIntOrNull(val){',
+  'return typeof val==="number"&&isFinite(val)&&val>0?Math.floor(val):null;',
+  '}',
+  'function canSendErrorNow(){',
+  'if(sentErrCount>=ERR_MAX_TOTAL)return false;',
+  'var now=Date.now();',
+  'while(rateTimestamps.length&&now-rateTimestamps[0]>=ERR_RATE_WINDOW){rateTimestamps.shift();}',
+  'if(rateTimestamps.length>=ERR_RATE_MAX)return false;',
+  'rateTimestamps.push(now);',
+  'sentErrCount+=1;',
+  'return true;',
+  '}',
+  'function scheduleErrorFlush(){',
+  'if(flushTimer||!preErrQueue.length||!livePort||sentErrCount>=ERR_MAX_TOTAL)return;',
+  'flushTimer=window.setTimeout(function(){flushTimer=null;flushBufferedErrors();},ERR_RATE_WINDOW+20);',
+  '}',
+  'function flushBufferedErrors(){',
+  'if(!ERR_ENABLED||!livePort||!preErrQueue.length)return;',
+  'while(preErrQueue.length&&canSendErrorNow()){',
+  'livePort.postMessage(preErrQueue.shift().payload);',
+  '}',
+  'if(preErrQueue.length&&sentErrCount<ERR_MAX_TOTAL){scheduleErrorFlush();}',
+  '}',
+  'function recordAndDispatchError(kind,msg,line,col){',
+  'if(!ERR_ENABLED)return;',
+  'var safeKind=kind==="unhandledrejection"?"unhandledrejection":"error";',
+  'var safeMsg=sanitizeErrText(msg||"Unknown error")||"Unknown error";',
+  'var safeLine=toPositiveIntOrNull(line);',
+  'var safeCol=toPositiveIntOrNull(col);',
+  'var key=JSON.stringify([safeKind,safeMsg,safeLine,safeCol]);',
+  'var isNew=!Object.prototype.hasOwnProperty.call(errCounts,key);',
+  'if(isNew){',
+  'if(errUnique>=ERR_MAX_TOTAL)return;',
+  'errUnique+=1;',
+  'errCounts[key]=1;',
+  '}else{',
+  'errCounts[key]+=1;',
+  '}',
+  'var payload={',
+  'type:"vb-sandbox-error",',
+  'version:1,',
+  'kind:safeKind,',
+  'message:safeMsg,',
+  'line:safeLine,',
+  'column:safeCol,',
+  'count:errCounts[key]',
+  '};',
+  'if(!livePort){',
+  'for(var qi=0;qi<preErrQueue.length;qi++){',
+  'if(preErrQueue[qi].key===key){preErrQueue[qi].payload=payload;return;}',
+  '}',
+  'if(preErrQueue.length<ERR_PRE_MAX){preErrQueue.push({key:key,payload:payload});}',
+  'return;',
+  '}',
+  'if(canSendErrorNow()){livePort.postMessage(payload);}',
+  '}',
+  'if(ERR_ENABLED){',
+  'window.addEventListener("error",function(ev){',
+  'try{',
+  'var msg=ev&&typeof ev.message==="string"&&ev.message?ev.message:(ev&&ev.error&&ev.error.message?ev.error.message:"Script execution error");',
+  'var line=ev&&typeof ev.lineno==="number"?ev.lineno:null;',
+  'var col=ev&&typeof ev.colno==="number"?ev.colno:null;',
+  'recordAndDispatchError("error",msg,line,col);',
+  '}catch(_){}',
+  '});',
+  'window.addEventListener("unhandledrejection",function(ev){',
+  'try{',
+  'var reason=ev?ev.reason:undefined;',
+  'var msg="Unhandled promise rejection";',
+  'if(typeof reason==="string"){msg=reason||msg;}',
+  'else if(reason&&typeof reason==="object"&&typeof reason.message==="string"){msg=reason.message||msg;}',
+  'else if(reason!==undefined){msg=sanitizeErrText(reason)||msg;}',
+  'recordAndDispatchError("unhandledrejection",msg,null,null);',
+  '}catch(_){}',
+  '});',
+  '}',
   'var lastSentHeight=0;',
   'var rafPending=false;',
   'function measureHeight(){',
@@ -131,6 +225,7 @@ const SANDBOX_PRELUDE_BODY = [
   '}',
   '};',
   'reportHeight();',
+  'flushBufferedErrors();',
   '}',
   'window.addEventListener("message",onLiveInit);',
   'if(typeof ResizeObserver==="function"&&root){',
@@ -160,6 +255,7 @@ function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
   let headEnd = -1;
   let htmlEnd = -1;
   let doctypeEnd = -1;
+  let firstScriptStart = -1;
 
   const isBoundary = (code: number) =>
     Number.isNaN(code) ||
@@ -212,6 +308,9 @@ function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
     if (k >= len) break;
     const tagEnd = k + 1;
     if (tagName === 'script' || tagName === 'style') {
+      if (tagName === 'script' && firstScriptStart === -1) {
+        firstScriptStart = i;
+      }
       const closeIdx = lower.indexOf(`</${tagName}`, tagEnd);
       if (closeIdx === -1) break;
       const closeEnd = lower.indexOf('>', closeIdx + 2 + tagName.length);
@@ -231,12 +330,21 @@ function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
   }
 
   if (headEnd !== -1) {
+    if (firstScriptStart !== -1 && firstScriptStart < headEnd) {
+      return source.slice(0, firstScriptStart) + preludeMarkup + source.slice(firstScriptStart);
+    }
     return source.slice(0, headEnd) + preludeMarkup + source.slice(headEnd);
   }
   if (htmlEnd !== -1) {
+    if (firstScriptStart !== -1 && firstScriptStart < htmlEnd) {
+      return source.slice(0, firstScriptStart) + preludeMarkup + source.slice(firstScriptStart);
+    }
     return `${source.slice(0, htmlEnd)}<head><meta charset="utf-8">${preludeMarkup}</head>${source.slice(htmlEnd)}`;
   }
   if (doctypeEnd !== -1) {
+    if (firstScriptStart !== -1 && firstScriptStart < doctypeEnd) {
+      return source.slice(0, firstScriptStart) + preludeMarkup + source.slice(firstScriptStart);
+    }
     return `${source.slice(0, doctypeEnd)}<html><head><meta charset="utf-8">${preludeMarkup}</head><body>${source.slice(doctypeEnd)}</body></html>`;
   }
 
@@ -247,12 +355,14 @@ export function injectSandboxPrelude(
   rawHtml: string,
   theme: SandboxThemeMode,
   token: string,
+  reportErrors = false,
 ): string {
   const safeTheme = escapeInlineJson(normalizeSandboxTheme(theme));
   const safeToken = escapeInlineJson(token);
+  const safeReport = reportErrors ? 'true' : 'false';
   const preludeMarkup =
     '<meta name="referrer" content="no-referrer">' +
-    `<script>(function(){var INITIAL_THEME=${safeTheme};var SANDBOX_TOKEN=${safeToken};${SANDBOX_PRELUDE_BODY}})();</script>`;
+    `<script>(function(){var INITIAL_THEME=${safeTheme};var SANDBOX_TOKEN=${safeToken};var REPORT_ERRORS=${safeReport};${SANDBOX_PRELUDE_BODY}})();</script>`;
   return insertPreludeMarkup(rawHtml, preludeMarkup);
 }
 
@@ -273,7 +383,7 @@ export function buildHtmlSandboxRunnerDocument(): string {
     '}',
     'function isBoundary(c){return c!==c||c===62||c===47||c===32||c===9||c===10||c===13||c===12;}',
     'function insertPrelude(source,prelude){',
-    'var lower=source.replace(/[A-Z]/g,function(ch){return String.fromCharCode(ch.charCodeAt(0)+32);}),len=lower.length,i=0,headEnd=-1,htmlEnd=-1,docEnd=-1;',
+    'var lower=source.replace(/[A-Z]/g,function(ch){return String.fromCharCode(ch.charCodeAt(0)+32);}),len=lower.length,i=0,headEnd=-1,htmlEnd=-1,docEnd=-1,firstScriptStart=-1;',
     'while(i<len){',
     'if(lower.indexOf("<!--",i)===i){var ce=lower.indexOf("-->",i+4);if(ce===-1)break;i=ce+3;continue;}',
     'if(lower.indexOf("<?",i)===i){var pe=lower.indexOf("?>",i+2);if(pe===-1)break;i=pe+2;continue;}',
@@ -284,14 +394,14 @@ export function buildHtmlSandboxRunnerDocument(): string {
     'while(k<len){var ch=lower.charCodeAt(k);if(quote){if(ch===quote)quote=0;}else if(ch===34||ch===39){quote=ch;}else if(ch===62){break;}k++;}',
     'if(k>=len)break;',
     'var end=k+1;',
-    'if(tag==="script"||tag==="style"){var ci=lower.indexOf("</"+tag,end);if(ci===-1)break;var ce2=lower.indexOf(">",ci+2+tag.length);i=ce2===-1?len:ce2+1;continue;}',
+    'if(tag==="script"||tag==="style"){if(tag==="script"&&firstScriptStart===-1){firstScriptStart=i;}var ci=lower.indexOf("</"+tag,end);if(ci===-1)break;var ce2=lower.indexOf(">",ci+2+tag.length);i=ce2===-1?len:ce2+1;continue;}',
     'if(tag==="head"){headEnd=end;break;}',
     'if(tag==="html"&&htmlEnd===-1){htmlEnd=end;}else if(tag==="!doctype"&&docEnd===-1){docEnd=end;}',
     'i=end;',
     '}',
-    'if(headEnd!==-1)return source.slice(0,headEnd)+prelude+source.slice(headEnd);',
-    'if(htmlEnd!==-1)return source.slice(0,htmlEnd)+"<head><meta charset=\\"utf-8\\">"+prelude+"</head>"+source.slice(htmlEnd);',
-    'if(docEnd!==-1)return source.slice(0,docEnd)+"<html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source.slice(docEnd)+"</body></html>";',
+    'if(headEnd!==-1){if(firstScriptStart!==-1&&firstScriptStart<headEnd){return source.slice(0,firstScriptStart)+prelude+source.slice(firstScriptStart);}return source.slice(0,headEnd)+prelude+source.slice(headEnd);}',
+    'if(htmlEnd!==-1){if(firstScriptStart!==-1&&firstScriptStart<htmlEnd){return source.slice(0,firstScriptStart)+prelude+source.slice(firstScriptStart);}return source.slice(0,htmlEnd)+"<head><meta charset=\\"utf-8\\">"+prelude+"</head>"+source.slice(htmlEnd);}',
+    'if(docEnd!==-1){if(firstScriptStart!==-1&&firstScriptStart<docEnd){return source.slice(0,firstScriptStart)+prelude+source.slice(firstScriptStart);}return source.slice(0,docEnd)+"<html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source.slice(docEnd)+"</body></html>";}',
     'return "<!doctype html><html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source+"</body></html>";',
     '}',
     'window.addEventListener("message",function onInit(event){',
@@ -309,9 +419,10 @@ export function buildHtmlSandboxRunnerDocument(): string {
     'if(typeof payload.html!=="string")return;',
     'if(payload.theme!=="light"&&payload.theme!=="dark")return;',
     'if(typeof payload.token!=="string"||payload.token.length<16)return;',
+    'var reportErrors=payload.reportErrors===true;',
     'port.onmessage=null;',
     'try{port.close();}catch(_){}',
-    'var prelude="<meta name=\\"referrer\\" content=\\"no-referrer\\"><script>(function(){var INITIAL_THEME="+escapeJson(payload.theme)+";var SANDBOX_TOKEN="+escapeJson(payload.token)+";"+RUNTIME_BODY+"})();<\\/script>";',
+    'var prelude="<meta name=\\"referrer\\" content=\\"no-referrer\\"><script>(function(){var INITIAL_THEME="+escapeJson(payload.theme)+";var SANDBOX_TOKEN="+escapeJson(payload.token)+";var REPORT_ERRORS="+(reportErrors?"true":"false")+";"+RUNTIME_BODY+"})();<\\/script>";',
     'var prepared=insertPrelude(payload.html,prelude);',
     'document.open();',
     'document.write(prepared);',

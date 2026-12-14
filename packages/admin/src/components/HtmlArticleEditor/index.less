@@ -140,6 +140,112 @@
   background: #0f172a;
 }
 
+.vb-html-console-drawer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--admin-surface-border, rgba(148, 163, 184, 0.24));
+  background: var(--admin-surface-bg-subtle, #f8fafc);
+}
+
+.vb-html-article-editor.dark .vb-html-console-drawer {
+  background: #111827;
+  border-top-color: rgba(148, 163, 184, 0.2);
+}
+
+.vb-html-console-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+  min-height: 34px;
+}
+
+.vb-html-console-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vb-html-console-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(148, 163, 184, 0.2);
+  color: inherit;
+}
+
+.vb-html-console-badge--has-errors {
+  background: rgba(239, 68, 68, 0.16);
+  color: #dc2626;
+}
+
+.vb-html-article-editor.dark .vb-html-console-badge--has-errors {
+  color: #f87171;
+}
+
+.vb-html-console-body {
+  max-height: 148px;
+  overflow-y: auto;
+  border-top: 1px solid var(--admin-surface-border, rgba(148, 163, 184, 0.18));
+  padding: 6px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.vb-html-console-empty {
+  color: #64748b;
+  padding: 4px 0;
+}
+
+.vb-html-console-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.16);
+}
+
+.vb-html-console-item:last-child {
+  border-bottom: 0;
+}
+
+.vb-html-console-kind {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+
+.vb-html-article-editor.dark .vb-html-console-kind {
+  color: #f87171;
+}
+
+.vb-html-console-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.vb-html-console-loc,
+.vb-html-console-dup {
+  flex-shrink: 0;
+  opacity: 0.7;
+  font-size: 11px;
+}
+
 @media (max-width: 960px) {
   .vb-html-article-editor {
     height: auto;

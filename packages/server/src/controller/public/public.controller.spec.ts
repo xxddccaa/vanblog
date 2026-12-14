@@ -1921,4 +1921,76 @@ describe('PublicController', () => {
       }),
     });
   });
+
+  it('serves /api/public/works with public mask resolution and safe fallback paths', async () => {
+    const { compilePublicMask, defaultPublicMaskSetting } = await import('src/utils/publicMask');
+    const masker = compilePublicMask({
+      ...defaultPublicMaskSetting,
+      enabled: true,
+      rules: [{ id: 'kw', enabled: true, type: 'keyword', pattern: 'internal' }],
+    });
+    const articleProvider = {
+      getPublicWorks: jest.fn().mockResolvedValue({
+        items: [
+          {
+            id: 91,
+            title: 'Public Visualizer',
+            pathname: 'internal-visualizer',
+            contentFormat: 'html',
+            coverImage: '/static/img/internal-cover.png',
+            summary: 'Smooth interactive toy',
+            category: 'Works',
+            categories: ['Works'],
+            tags: ['canvas'],
+            top: 1,
+            createdAt: '2026-12-10T00:00:00.000Z',
+            updatedAt: '2026-12-10T00:00:00.000Z',
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 18,
+      }),
+    };
+    const publicMaskProvider = {
+      getMasker: jest.fn().mockResolvedValue(masker),
+      resolvePublicTaxonomyName: jest.fn().mockResolvedValue(null),
+      toPublicArticlePath: jest.fn((item: any) =>
+        item.pathname && !masker.hasHit(item.pathname) ? item.pathname : String(item.id),
+      ),
+    };
+    const controller = new PublicController(
+      articleProvider as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      publicMaskProvider as any,
+    );
+
+    const res = await controller.getPublicWorks(1, 18, 'internal-tag', undefined);
+    expect(articleProvider.getPublicWorks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        page: 1,
+        pageSize: 18,
+        tag: expect.stringMatching(/^vanblog-masked-/),
+      }),
+    );
+    expect(res.data.items[0].coverImage).toBeNull();
+    expect(res.data.items[0].path).toBe('91');
+
+    publicMaskProvider.getMasker.mockRejectedValueOnce(new Error('mask unavailable'));
+    articleProvider.getPublicWorks.mockClear();
+    const failClosedRes = await controller.getPublicWorks(1, 18, undefined, undefined);
+    expect(articleProvider.getPublicWorks).not.toHaveBeenCalled();
+    expect(failClosedRes.data.items).toEqual([]);
+    expect(failClosedRes.data.total).toBe(0);
+  });
 });

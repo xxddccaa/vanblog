@@ -10,6 +10,10 @@ export interface Article {
   id: number;
   top?: number;
   private: boolean;
+  hidden?: boolean;
+  publicDiscoverable?: boolean;
+  coverImage?: string | null;
+  summary?: string | null;
   author?: string;
   copyright?: string;
   pathname?: string;

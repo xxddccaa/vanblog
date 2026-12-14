@@ -162,4 +162,36 @@ describe('HTML sandbox protocol and route handler', () => {
       '<!-- İstanbul --><html><head data-city="İzmir"><meta name="probe" content="1"><title>Hi</title></head><body>Hi</body></html>',
     );
   });
+
+  it('injects prelude before an early script tag and gates vb-sandbox-error reporting behind reportErrors=true', async () => {
+    const { buildHtmlSandboxRunnerDocument } = await import('../utils/htmlSandbox');
+    const earlyScriptHtml =
+      '<!doctype html><script>throw new Error("early fail");</script><html><head><title>Test</title></head><body>Hi</body></html>';
+
+    const silentPrelude = injectSandboxPrelude(earlyScriptHtml, 'light', '0123456789abcdef');
+    const runnerSilentIdx = silentPrelude.indexOf('REPORT_ERRORS=false');
+    const earlyIdx1 = silentPrelude.indexOf('<script>throw new Error("early fail");</script>');
+    expect(runnerSilentIdx).toBeGreaterThan(-1);
+    expect(runnerSilentIdx).toBeLessThan(earlyIdx1);
+
+    const debugPrelude = injectSandboxPrelude(earlyScriptHtml, 'dark', '0123456789abcdef', true);
+    const runnerDebugIdx = debugPrelude.indexOf('REPORT_ERRORS=true');
+    const earlyIdx2 = debugPrelude.indexOf('<script>throw new Error("early fail");</script>');
+    expect(runnerDebugIdx).toBeGreaterThan(-1);
+    expect(runnerDebugIdx).toBeLessThan(earlyIdx2);
+    expect(debugPrelude).toContain('vb-sandbox-error');
+
+    const runnerHtml = buildHtmlSandboxRunnerDocument();
+    expect(runnerHtml).toContain('payload.reportErrors===true');
+    const match = runnerHtml.match(/function isBoundary[\s\S]*?return "<!doctype html>[\s\S]*?\}/);
+    const runnerInsertPrelude = new Function(
+      'source',
+      'prelude',
+      `${match![0]}; return insertPrelude(source, prelude);`,
+    );
+    const out = runnerInsertPrelude(earlyScriptHtml, '<script>PRE()</script>');
+    expect(out.indexOf('<script>PRE()</script>')).toBeLessThan(
+      out.indexOf('<script>throw new Error("early fail");</script>'),
+    );
+  });
 });

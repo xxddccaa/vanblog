@@ -896,6 +896,12 @@ export class StructuredDataService implements OnModuleInit {
     return await this.articlesRepo.getArticlesByCategory(name, includeHidden);
   }
 
+  async listPublicWorks(
+    options: { page?: number; pageSize?: number; tag?: string; category?: string } = {},
+  ) {
+    return await this.articlesRepo.listPublicWorks(options);
+  }
+
   async createArticleRevision(
     revision: {
       articleId: number;
@@ -911,6 +917,8 @@ export class StructuredDataService implements OnModuleInit {
       top?: number;
       hidden?: boolean;
       private?: boolean;
+      coverImage?: string | null;
+      summary?: string | null;
       source?: string;
       wordCount?: number;
     },

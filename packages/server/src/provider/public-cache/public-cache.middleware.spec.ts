@@ -945,4 +945,17 @@ describe('PublicCacheMiddleware', () => {
     expect(res.headers.get('ETag')).toMatch(/^"[a-f0-9]+"$/);
     expect(res.headers.get('Last-Modified')).toBe('Sat, 11 Apr 2026 00:00:00 GMT');
   });
+
+  it('tags /api/public/works responses with works-list and public-api', () => {
+    const middleware = new PublicCacheMiddleware();
+    const res = createRes();
+    middleware.use(
+      { method: 'GET', path: '/api/public/works', headers: {} } as any,
+      res as any,
+      jest.fn(),
+    );
+    res.json({ statusCode: 200, data: { items: [], total: 0 } });
+    expect(String(res.headers.get('Cache-Tag') || '')).toContain('works-list');
+    expect(String(res.headers.get('Cache-Tag') || '')).toContain('public-api');
+  });
 });

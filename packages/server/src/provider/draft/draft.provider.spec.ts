@@ -408,5 +408,37 @@ describe('DraftProvider', () => {
         category: 'Demos',
       }),
     );
+
+    // coverImage & summary validate on create/update and flow cleanly through publish().
+    await expect(
+      provider.create({
+        title: 'Bad Cover Draft',
+        category: 'Demos',
+        coverImage: 'data:text/html,xss',
+      } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      provider.updateById(77, { summary: 'x'.repeat(501) } as any),
+    ).rejects.toThrow(BadRequestException);
+
+    provider.getById = jest.fn().mockResolvedValue({
+      id: 77,
+      title: 'HTML Draft',
+      content: '<div>demo</div>',
+      contentFormat: 'html',
+      tags: ['canvas'],
+      category: 'Demos',
+      author: 'alice',
+      coverImage: '/static/img/draft-cover.png',
+      summary: 'Draft gallery summary',
+    } as any);
+    await provider.publish(77, { summary: null } as any);
+    expect(articleProvider.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        coverImage: '/static/img/draft-cover.png',
+        summary: null,
+      }),
+    );
   });
 });

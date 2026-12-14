@@ -2,6 +2,7 @@ import { MenuItem } from "../../api/getAllData";
 
 const DETERMINISTIC_NAV_FALLBACK_ID = -9001;
 const DETERMINISTIC_SERIES_FALLBACK_ID = -9002;
+const DETERMINISTIC_WORKS_FALLBACK_ID = -9003;
 
 const safeDecodePath = (rawPath: string) => {
   try {
@@ -53,7 +54,7 @@ export const normalizeDisplayMenus = (
   pathname: string | null | undefined,
 ) => {
   const normalizedPath = normalizeNavPathname(pathname);
-  const nextMenus = [...menus];
+  const nextMenus = Array.isArray(menus) ? [...menus] : [];
 
   const insertBeforeAbout = (entry: MenuItem) => {
     const aboutIndex = nextMenus.findIndex((menu) => menu.value === "/about");
@@ -69,6 +70,18 @@ export const normalizeDisplayMenus = (
       id: DETERMINISTIC_SERIES_FALLBACK_ID,
       name: "专栏",
       value: "/series",
+      level: 0,
+    });
+  }
+
+  if (
+    (normalizedPath === "/works" || normalizedPath.startsWith("/works/")) &&
+    !nextMenus.some((menu) => menu.value === "/works")
+  ) {
+    insertBeforeAbout({
+      id: DETERMINISTIC_WORKS_FALLBACK_ID,
+      name: "作品",
+      value: "/works",
       level: 0,
     });
   }

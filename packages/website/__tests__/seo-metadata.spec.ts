@@ -390,4 +390,47 @@ describe("nested archive route generateMetadata", () => {
 
     vi.doUnmock("../api/getAllData");
   });
+
+  it("blocks hidden/non-discoverable SEO leaks while preferring validated coverImage and manual summary when discoverable", () => {
+    const publicMeta = createPublicMeta();
+    const hiddenArticle = createArticle({
+      hidden: true,
+      publicDiscoverable: false,
+      coverImage: "/static/img/secret-cover.png",
+      summary: "Hidden secret summary",
+      content: "Hidden content body",
+    });
+
+    const hiddenMeta = buildPostMetadata(publicMeta, hiddenArticle);
+    expect(hiddenMeta.robots).toEqual({ index: false, follow: false });
+    expect(hiddenMeta.description).toBe("Engineering notes on distributed systems");
+    expect(hiddenMeta.openGraph?.images).toEqual([{ url: "https://blog.example.com/logo.svg" }]);
+    expect(buildArticleJsonLd(publicMeta, hiddenArticle)).toBeNull();
+
+    const discoverableHtmlWork = createArticle({
+      contentFormat: "html",
+      hidden: false,
+      private: false,
+      publicDiscoverable: true,
+      coverImage: "/static/img/work-cover.webp",
+      summary: "  Interactive WebGL simulation with controls.  ",
+      content: "<script>const ignore = 1;</script>",
+    });
+    const htmlMeta = buildPostMetadata(publicMeta, discoverableHtmlWork);
+    expect(htmlMeta.robots).toEqual({ index: true, follow: true });
+    expect(htmlMeta.description).toBe("Interactive WebGL simulation with controls.");
+    expect(htmlMeta.openGraph?.images).toEqual([
+      { url: "https://blog.example.com/static/img/work-cover.webp" },
+    ]);
+
+    const unsafeCoverWork = createArticle({
+      contentFormat: "html",
+      publicDiscoverable: true,
+      coverImage: "javascript:alert(1)",
+      summary: "Safe blurb only",
+    });
+    const unsafeMeta = buildPostMetadata(publicMeta, unsafeCoverWork);
+    expect(unsafeMeta.openGraph?.images).toEqual([{ url: "https://blog.example.com/logo.svg" }]);
+    expect(unsafeMeta.description).toBe("Safe blurb only");
+  });
 });

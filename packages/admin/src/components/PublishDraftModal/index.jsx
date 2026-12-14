@@ -1,10 +1,16 @@
 import { publishDraft, scheduleDraft } from '@/services/van-blog/api';
 import {
+  normalizeOptionalMetaFieldForUpdate,
+  validateCoverImageField,
+  validateSummaryField,
+} from '@/utils/articleMetaValidation';
+import {
   ModalForm,
   ProFormDateTimePicker,
   ProFormDependency,
   ProFormSelect,
   ProFormText,
+  ProFormTextArea,
 } from '@ant-design/pro-components';
 import { message, Modal } from 'antd';
 import moment from 'moment';
@@ -38,6 +44,14 @@ export default function (props) {
           pathname: scheduledOptions.pathname,
           hidden: scheduledOptions.hidden ?? false,
           copyright: scheduledOptions.copyright,
+          coverImage:
+            scheduledOptions.coverImage !== undefined
+              ? scheduledOptions.coverImage || ''
+              : draft?.coverImage || '',
+          summary:
+            scheduledOptions.summary !== undefined
+              ? scheduledOptions.summary || ''
+              : draft?.summary || '',
         }}
         onFinish={async (values) => {
           if (location.hostname == 'blog-demo.mereith.com') {
@@ -62,6 +76,8 @@ export default function (props) {
               password: values.pc,
               top: values.Ctop,
               copyright: values.copyright,
+              coverImage: normalizeOptionalMetaFieldForUpdate(values.coverImage),
+              summary: normalizeOptionalMetaFieldForUpdate(values.summary),
             };
             if (isScheduleMode) {
               if (!values.scheduledAt) {
@@ -225,6 +241,23 @@ export default function (props) {
           label="版权声明"
           tooltip="设置后会替换掉文章页底部默认的版权声明文字，留空则根据系统设置中的相关选项进行展示"
           placeholder="设置后会替换掉文章底部默认的版权"
+        />
+        <ProFormText
+          width="md"
+          id="coverImage"
+          name="coverImage"
+          label="封面图"
+          placeholder="可选，支持 /static/... 或 http(s)://..."
+          rules={[{ validator: validateCoverImageField }]}
+        />
+        <ProFormTextArea
+          width="md"
+          id="summary"
+          name="summary"
+          label="自定义摘要"
+          placeholder="可选，用于作品卡片与社交分享简介（不超过 500 字）"
+          fieldProps={{ rows: 3, maxLength: 500, showCount: true }}
+          rules={[{ validator: validateSummaryField }]}
         />
       </ModalForm>
     </>

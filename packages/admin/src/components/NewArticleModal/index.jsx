@@ -1,9 +1,15 @@
 import { createArticle, createCategory, getAllCategories, getTags } from '@/services/van-blog/api';
 import {
+  normalizeOptionalMetaFieldForCreate,
+  validateCoverImageField,
+  validateSummaryField,
+} from '@/utils/articleMetaValidation';
+import {
   ModalForm,
   ProFormDateTimePicker,
   ProFormSelect,
   ProFormText,
+  ProFormTextArea,
 } from '@ant-design/pro-components';
 import { Button, Modal, message } from 'antd';
 import moment from 'moment';
@@ -58,6 +64,18 @@ export default function (props) {
         const washedValues = {};
         for (const [k, v] of Object.entries(values)) {
           washedValues[k.replace(/C$/, '')] = v;
+        }
+        const normalizedCover = normalizeOptionalMetaFieldForCreate(washedValues.coverImage);
+        if (normalizedCover !== undefined) {
+          washedValues.coverImage = normalizedCover;
+        } else {
+          delete washedValues.coverImage;
+        }
+        const normalizedSummary = normalizeOptionalMetaFieldForCreate(washedValues.summary);
+        if (normalizedSummary !== undefined) {
+          washedValues.summary = normalizedSummary;
+        } else {
+          delete washedValues.summary;
         }
 
         washedValues.categories = normalizeCategories(washedValues.categories);
@@ -226,6 +244,23 @@ export default function (props) {
         label="版权声明"
         tooltip="设置后会替换掉文章页底部默认的版权声明文字，留空则根据系统设置中的相关选项进行展示"
         placeholder="设置后会替换掉文章底部默认的版权"
+      />
+      <ProFormText
+        width="md"
+        id="coverImageC"
+        name="coverImageC"
+        label="封面图"
+        placeholder="可选，支持 /static/... 或 http(s)://..."
+        rules={[{ validator: validateCoverImageField }]}
+      />
+      <ProFormTextArea
+        width="md"
+        id="summaryC"
+        name="summaryC"
+        label="自定义摘要"
+        placeholder="可选，用于作品卡片与社交分享简介（不超过 500 字）"
+        fieldProps={{ rows: 3, maxLength: 500, showCount: true }}
+        rules={[{ validator: validateSummaryField }]}
       />
     </ModalForm>
   );

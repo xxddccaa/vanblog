@@ -566,7 +566,7 @@ describe('ISRProvider', () => {
     await provider.activeAllFn('manual');
 
     expect(activeUrls).toHaveBeenCalledWith(
-      ['/', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'],
+      ['/', '/works', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'],
       false,
     );
     expect(activePath).toHaveBeenCalledWith('post', undefined);
@@ -730,6 +730,67 @@ describe('ISRProvider', () => {
       ]),
       ['/series', '/sitemap.xml', '/series/guide-a', '/post/post-1'],
       'series-update',
+    );
+  });
+
+  it('regenerates sitemap before purging html-works, works-list, and artifact:sitemap on HTML work updates', async () => {
+    const callOrder: string[] = [];
+    const sitemapProvider = {
+      generateSiteMap: jest.fn(),
+      generateSiteMapFn: jest.fn(async () => {
+        callOrder.push('sitemap');
+      }),
+    };
+    const cloudflareCacheProvider = createCloudflareCacheProvider();
+    cloudflareCacheProvider.purgeByTagsAndUrls.mockImplementation(async () => {
+      callOrder.push('purge');
+    });
+    const htmlWork = {
+      id: 88,
+      title: 'Canvas Lab',
+      pathname: 'canvas-lab',
+      content: '<div>canvas</div>',
+      contentFormat: 'html',
+      categories: ['Interactive'],
+      category: 'Interactive',
+      tags: ['canvas'],
+      top: 0,
+      hidden: false,
+      deleted: false,
+      createdAt: '2026-12-12T00:00:00.000Z',
+    };
+    const articleProvider = {
+      getById: jest.fn().mockResolvedValue(htmlWork),
+      getArchiveSummary: jest.fn().mockResolvedValue({ years: [] }),
+      getByOption: jest.fn().mockResolvedValue({ articles: [htmlWork], total: 1 }),
+    };
+    const provider = new ISRProvider(
+      articleProvider as any,
+      { generateRssFeed: jest.fn() } as any,
+      {
+        ...sitemapProvider,
+        getHomePageSize: jest.fn().mockResolvedValue(5),
+      } as any,
+      {} as any,
+      { generateSearchIndex: jest.fn(), syncSource: jest.fn().mockResolvedValue(undefined) } as any,
+      { clearArticleRelatedData: jest.fn().mockResolvedValue(undefined) } as any,
+      cloudflareCacheProvider as any,
+    );
+    const activeUrls = jest.spyOn(provider, 'activeUrls').mockResolvedValue(undefined);
+    jest.spyOn(provider, 'activeUrl').mockResolvedValue(undefined);
+
+    await provider.activeArticleById(88, 'create');
+
+    expect(activeUrls).toHaveBeenCalledWith(
+      expect.arrayContaining(['/works']),
+      false,
+    );
+    expect(sitemapProvider.generateSiteMapFn).toHaveBeenCalled();
+    expect(callOrder).toEqual(['sitemap', 'purge']);
+    expect(cloudflareCacheProvider.purgeByTagsAndUrls).toHaveBeenCalledWith(
+      expect.arrayContaining(['html-works', 'works-list', 'artifact:sitemap']),
+      expect.arrayContaining(['/works', '/post/88', '/post/canvas-lab', '/sitemap.xml']),
+      'article-create-88',
     );
   });
 });

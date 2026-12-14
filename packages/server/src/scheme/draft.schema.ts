@@ -39,6 +39,12 @@ export class Draft extends Document {
   @Prop()
   scheduleError?: string | null;
 
+  @Prop({ default: null })
+  coverImage?: string | null;
+
+  @Prop({ default: null })
+  summary?: string | null;
+
   @Prop({
     index: true,
     default: () => {
