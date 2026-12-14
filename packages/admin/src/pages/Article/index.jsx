@@ -12,7 +12,6 @@ import {
 } from '@/services/van-blog/api';
 import { batchDelete, batchExport, downloadContentRecord } from '@/services/van-blog/batch';
 import { getPathname } from '@/services/van-blog/getPathname';
-import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useNum } from '@/services/van-blog/useNum';
 import { FilterOutlined, MoreOutlined, SearchOutlined } from '@ant-design/icons';

@@ -108,6 +108,8 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
   const debouncedHtmlRef = useRef(value || '');
+  const latestValueRef = useRef(value || '');
+  latestValueRef.current = value || '';
   const debounceTimerRef = useRef<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -279,10 +281,10 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
         return;
       }
 
-      const lineStart = current.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const lineStart = start === 0 ? 0 : current.lastIndexOf('\n', start - 1) + 1;
       const endAnchor = start !== end && end > 0 && current[end - 1] === '\n' ? end - 1 : end;
       const nextNewline = current.indexOf('\n', endAnchor);
-      const blockEnd = nextNewline === -1 ? current.length : nextNewline;
+      const blockEnd = Math.max(lineStart, nextNewline === -1 ? current.length : nextNewline);
       const selectedBlock = current.slice(lineStart, blockEnd);
       const lines = selectedBlock.split('\n');
 
@@ -314,7 +316,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
         target.selectionEnd = nextEnd;
       });
     },
-    [onChange, value],
+    [onChange],
   );
 
   const handleInsertTemplate = useCallback(() => {
@@ -342,7 +344,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
       if (!file) return;
       try {
         const text = await file.text();
-        if (!String(value || '').trim()) {
+        if (!String(latestValueRef.current || '').trim()) {
           onChange(text);
           message.success(`已导入 ${file.name}`);
           return;
@@ -361,7 +363,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
         message.error('读取 HTML 文件失败');
       }
     },
-    [onChange, value],
+    [onChange],
   );
 
   const handleResetPreview = useCallback(() => {

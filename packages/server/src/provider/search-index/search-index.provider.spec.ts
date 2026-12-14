@@ -1096,6 +1096,54 @@ describe('SearchIndexProvider', () => {
         await expect(provider.syncAllSourcesIfEmpty('second-boot')).resolves.toBe(false);
         expect(articleProvider.getAll).not.toHaveBeenCalled();
       });
+
+      it('does not advance chunker rules version when source reads fail so the next startup retries rebuild', async () => {
+        let storedVersion: any = null;
+        const getSetting = jest.fn(async () => (storedVersion ? { value: storedVersion } : null));
+        const upsertSetting = jest.fn(async (_type: string, val: any) => {
+          storedVersion = val;
+        });
+        const getArticlesAll = jest
+          .fn()
+          .mockRejectedValueOnce(new Error('temporary read failure'))
+          .mockResolvedValueOnce([
+            {
+              id: 91,
+              title: 'Recovered Post',
+              contentFormat: 'markdown',
+              content: 'Safe prose',
+              tags: [],
+              categories: ['Tech'],
+              createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            },
+          ]);
+
+        const { provider } = createMockHarness({
+          articleProvider: { getAll: getArticlesAll },
+          structuredDataService: {
+            getSearchChunkStats: jest.fn().mockResolvedValue({
+              pgvectorAvailable: true,
+              vectorDimensions: 1024,
+              totalChunks: 8,
+              publicChunks: 4,
+              adminChunks: 4,
+              embeddedChunks: 8,
+              pendingEmbeddingChunks: 0,
+            }),
+            getSetting,
+            upsertSetting,
+          },
+        });
+
+        await expect(provider.syncAllSourcesIfEmpty('transient-failure')).resolves.toBe(false);
+        expect(upsertSetting).not.toHaveBeenCalled();
+
+        await expect(provider.syncAllSourcesIfEmpty('retry-boot')).resolves.toBe(true);
+        expect(upsertSetting).toHaveBeenCalledWith(
+          'searchChunkerRulesVersion',
+          expect.objectContaining({ version: expect.any(String) }),
+        );
+      });
     });
   });
 });

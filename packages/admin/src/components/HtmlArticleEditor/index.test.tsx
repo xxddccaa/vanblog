@@ -200,4 +200,62 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
     });
     expect(onChange).toHaveBeenCalledWith('<h1>Imported File</h1>');
   });
+
+  it('preserves leading newline on Shift+Tab at index 0 and confirms overwrite if edited while awaiting file import', async () => {
+    vi.useRealTimers();
+    const confirmSpy = vi
+      .spyOn(Modal, 'confirm')
+      .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
+    let latestValue = '\nfoo';
+    const onChange = vi.fn((next: string) => {
+      latestValue = next;
+    });
+
+    const { rerender } = render(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+    const textarea = screen.getByTestId('html-article-textarea') as HTMLTextAreaElement;
+
+    // Leading newline at cursor index 0 must not duplicate line breaks on Shift+Tab.
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = 0;
+    fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true });
+    expect(latestValue).toBe('\nfoo');
+
+    // Indented leading line unindents cleanly without corrupting following lines.
+    latestValue = '  \nfoo';
+    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = 0;
+    fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true });
+    expect(latestValue).toBe('\nfoo');
+
+    // Start importing into an empty editor, then type before file.text() resolves.
+    latestValue = '';
+    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+    let resolveFileText: (content: string) => void = () => {};
+    const deferredText = new Promise<string>((resolve) => {
+      resolveFileText = resolve;
+    });
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const delayedFile = {
+      name: 'delayed.html',
+      text: () => deferredText,
+    };
+
+    fireEvent.change(fileInput, { target: { files: [delayedFile] } });
+    latestValue = '<p>Typed while reading</p>';
+    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+
+    await act(async () => {
+      resolveFileText('<h1>Delayed Import</h1>');
+      await Promise.resolve();
+    });
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalledWith('<h1>Delayed Import</h1>');
+
+    act(() => {
+      confirmSpy.mock.calls[0][0].onOk?.();
+    });
+    expect(onChange).toHaveBeenCalledWith('<h1>Delayed Import</h1>');
+  });
 });

@@ -5,7 +5,6 @@ import UpdateModal from '@/components/UpdateModal';
 import { genActiveObj } from '@/services/van-blog/activeColTools';
 import { deleteDraft, getDraftById, getTags, scheduleDraft } from '@/services/van-blog/api';
 import { downloadContentRecord } from '@/services/van-blog/batch';
-import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import { message, Modal, Space, Tag } from 'antd';
 import { SwapOutlined } from '@ant-design/icons';
 import { history } from '@umijs/max';

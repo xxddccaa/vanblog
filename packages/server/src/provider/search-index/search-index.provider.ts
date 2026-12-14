@@ -829,13 +829,26 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       }
       return false;
     }
-    const [articles, momentsRes, drafts, documentsRes, mindMaps] = await Promise.all([
-      this.articleProvider.getAll('admin', true, false).catch(() => []),
-      this.momentProvider.getByOption({ page: 1, pageSize: -1 }, false).catch(() => ({ moments: [] })),
-      this.draftProvider.getAll().catch(() => []),
-      this.documentProvider.getByOption({ page: 1, pageSize: -1 }).catch(() => ({ documents: [] })),
-      this.mindMapProvider.getAllForBackup().catch(() => []),
+    const sourceReads = await Promise.allSettled([
+      this.articleProvider.getAll('admin', true, false),
+      this.momentProvider.getByOption({ page: 1, pageSize: -1 }, false),
+      this.draftProvider.getAll(),
+      this.documentProvider.getByOption({ page: 1, pageSize: -1 }),
+      this.mindMapProvider.getAllForBackup(),
     ]);
+    if (sourceReads.some((entry) => entry.status === 'rejected')) {
+      this.logger.warn(
+        `Skipping initial search chunk sync (${reason}) because a source read failed`,
+      );
+      return false;
+    }
+    const articles = sourceReads[0].status === 'fulfilled' ? sourceReads[0].value : [];
+    const momentsRes =
+      sourceReads[1].status === 'fulfilled' ? sourceReads[1].value : { moments: [] };
+    const drafts = sourceReads[2].status === 'fulfilled' ? sourceReads[2].value : [];
+    const documentsRes =
+      sourceReads[3].status === 'fulfilled' ? sourceReads[3].value : { documents: [] };
+    const mindMaps = sourceReads[4].status === 'fulfilled' ? sourceReads[4].value : [];
     const hasAnySource =
       (articles?.length || 0) > 0 ||
       (momentsRes?.moments?.length || 0) > 0 ||
@@ -843,15 +856,19 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       (documentsRes?.documents?.length || 0) > 0 ||
       (mindMaps?.length || 0) > 0;
     if (!hasAnySource) {
-      if (canTrackRulesVersion && rulesOutdated) {
+      if (stats.totalChunks > 0 && rulesOutdated) {
+        const status = await this.rebuildAll({ backfillEmbeddings: true });
+        return status.phase === 'completed';
+      }
+      if (canTrackRulesVersion && rulesOutdated && stats.totalChunks === 0) {
         await this.structuredDataService
           .upsertSetting(SEARCH_CHUNKER_RULES_SETTING_KEY, { version: SEARCH_CHUNKER_RULES_VERSION })
           .catch(() => undefined);
       }
       return false;
     }
-    await this.rebuildAll({ backfillEmbeddings: true });
-    return true;
+    const status = await this.rebuildAll({ backfillEmbeddings: true });
+    return status.phase === 'completed';
   }
 
   async syncVectorDimensions(dimensions?: number): Promise<{

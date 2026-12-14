@@ -195,7 +195,8 @@ export const TOOL_DEFINITIONS = [
         contentFormat: {
           type: 'string',
           enum: ['markdown', 'html'],
-          description: 'Content format: "markdown" (default) or "html" (single-file sandboxed HTML)',
+          description:
+            'Optional content format ("markdown" or "html"). Omitting contentFormat preserves the existing format.',
         },
         tags: { type: 'array', items: { type: 'string' } },
         pathname: { type: 'string' },
@@ -326,7 +327,7 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'update_draft',
-    description: 'Update an existing draft by numeric ID.',
+    description: 'Update an existing draft by numeric ID. Omitting contentFormat preserves the draft existing format.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -337,7 +338,8 @@ export const TOOL_DEFINITIONS = [
         contentFormat: {
           type: 'string',
           enum: ['markdown', 'html'],
-          description: 'Content format: "markdown" (default) or "html" (single-file sandboxed HTML)',
+          description:
+            'Optional content format ("markdown" or "html"). Omitting contentFormat preserves the existing format.',
         },
         tags: { type: 'array', items: { type: 'string' } },
         scheduledAt: {

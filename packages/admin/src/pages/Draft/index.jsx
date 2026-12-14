@@ -13,7 +13,6 @@ import {
   getTags,
 } from '@/services/van-blog/api';
 import { batchDelete, batchExport, downloadContentRecord } from '@/services/van-blog/batch';
-import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useNum } from '@/services/van-blog/useNum';
 import { FilterOutlined, MoreOutlined, SearchOutlined } from '@ant-design/icons';

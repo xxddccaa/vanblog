@@ -5,7 +5,6 @@ import UpdateModal from '@/components/UpdateModal';
 import { deleteArticle, getArticleById, getTags } from '@/services/van-blog/api';
 import { downloadContentRecord } from '@/services/van-blog/batch';
 import { getPathname } from '@/services/van-blog/getPathname';
-import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import { message, Modal, Space, Tag } from 'antd';
 import { history } from '@umijs/max';
 import { genActiveObj } from '../../services/van-blog/activeColTools';

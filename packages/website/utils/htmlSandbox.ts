@@ -153,7 +153,8 @@ const SANDBOX_PRELUDE_BODY = [
 
 function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
   const source = typeof rawHtml === 'string' ? rawHtml : '';
-  const lower = source.toLowerCase();
+  // Lowercase ASCII only so 1:1 UTF-16 character offsets stay valid for non-ASCII letters like İ.
+  const lower = source.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
   const len = lower.length;
   let i = 0;
   let headEnd = -1;
@@ -272,7 +273,7 @@ export function buildHtmlSandboxRunnerDocument(): string {
     '}',
     'function isBoundary(c){return c!==c||c===62||c===47||c===32||c===9||c===10||c===13||c===12;}',
     'function insertPrelude(source,prelude){',
-    'var lower=source.toLowerCase(),len=lower.length,i=0,headEnd=-1,htmlEnd=-1,docEnd=-1;',
+    'var lower=source.replace(/[A-Z]/g,function(ch){return String.fromCharCode(ch.charCodeAt(0)+32);}),len=lower.length,i=0,headEnd=-1,htmlEnd=-1,docEnd=-1;',
     'while(i<len){',
     'if(lower.indexOf("<!--",i)===i){var ce=lower.indexOf("-->",i+4);if(ce===-1)break;i=ce+3;continue;}',
     'if(lower.indexOf("<?",i)===i){var pe=lower.indexOf("?>",i+2);if(pe===-1)break;i=pe+2;continue;}',

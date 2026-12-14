@@ -147,5 +147,19 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(
       runnerOutput.slice(0, runnerOutput.indexOf('-->') + 3),
     ).not.toContain('<meta name="probe" content="1">');
+
+    const unicodeHtml =
+      '<!-- İstanbul --><html><head data-city="İzmir"><title>Hi</title></head><body>Hi</body></html>';
+    const unicodeInjected = injectSandboxPrelude(unicodeHtml, 'light', '0123456789abcdef');
+    const headCloseMarker = '<head data-city="İzmir">';
+    const afterHeadIdx = unicodeInjected.indexOf(headCloseMarker) + headCloseMarker.length;
+    expect(unicodeInjected.slice(afterHeadIdx)).toMatch(
+      /^<meta name="referrer" content="no-referrer"><script>[\s\S]*<\/script><title>Hi<\/title>/,
+    );
+
+    const unicodeRunnerOut = runnerInsertPrelude(unicodeHtml, '<meta name="probe" content="1">');
+    expect(unicodeRunnerOut).toBe(
+      '<!-- İstanbul --><html><head data-city="İzmir"><meta name="probe" content="1"><title>Hi</title></head><body>Hi</body></html>',
+    );
   });
 });
