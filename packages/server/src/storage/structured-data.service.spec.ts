@@ -45,6 +45,16 @@ describe('StructuredDataService', () => {
     expect(store.query.mock.calls[1][0]).toContain('SELECT name, article_count');
   });
 
+  it('matches public tag searches literally in both the count and page queries', async () => {
+    const store = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    const service = new StructuredDataService(store as any);
+    await service.getTagPage(1, 100, 'name', 'asc', 'x_50%\\', false);
+    expect(store.query).toHaveBeenCalledTimes(2);
+    for (const [, params] of store.query.mock.calls) {
+      expect(params[0]).toBe('%x\\_50\\%\\\\%');
+    }
+  });
+
   it('clamps user sequence updates to at least 1 when restoring admin id 0', async () => {
     const store = {
       query: jest.fn().mockResolvedValue({ rows: [] }),

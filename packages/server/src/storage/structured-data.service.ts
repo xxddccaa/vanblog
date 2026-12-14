@@ -3200,7 +3200,8 @@ export class StructuredDataService implements OnModuleInit {
       clauses.push('public_article_count > 0');
     }
     if (search) {
-      params.push(`%${search}%`);
+      const pattern = includeHidden ? search : search.replace(/[\\%_]/g, '\\$&');
+      params.push(`%${pattern}%`);
       clauses.push(`name ILIKE $${params.length}`);
     }
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';

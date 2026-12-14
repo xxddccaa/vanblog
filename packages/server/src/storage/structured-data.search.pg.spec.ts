@@ -40,6 +40,45 @@ describeWithPostgres('StructuredDataService PostgreSQL article search', () => {
     await client.query('TRUNCATE TABLE vanblog_articles CASCADE');
   });
 
+  it('paginates tied public articles without gaps or duplicates', async () => {
+    const timestamp = '2026-08-01T00:00:00.000Z';
+    for (let id = 1; id <= 21; id++) {
+      await service.upsertArticle({
+        id,
+        title: `Entry ${id}`,
+        category: 'AI, ML',
+        categories: ['AI, ML'],
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        top: 1,
+        content: '',
+      });
+    }
+    const filter = { pageSize: 20, category: 'AI, ML', regMatch: false, toListView: true };
+    const first = await service.queryArticles({ ...filter, page: 1 }, true);
+    const second = await service.queryArticles({ ...filter, page: 2 }, true);
+    expect(first.total).toBe(21);
+    expect(first.articles).toHaveLength(20);
+    expect(second.articles).toHaveLength(1);
+    expect([...first.articles, ...second.articles].map((article) => article.id)).toEqual(
+      Array.from({ length: 21 }, (_, index) => 21 - index),
+    );
+  });
+
+  it('matches literal wildcards in a public directory with more than 100 tags', async () => {
+    await client.query(`
+      INSERT INTO vanblog_tags (name, article_count, public_article_count)
+      SELECT 'tag' || value, 1, 1 FROM generate_series(1, 100) AS value
+    `);
+    await client.query(`INSERT INTO vanblog_tags (name, article_count, public_article_count)
+                        VALUES ('x_50%', 1, 1)`);
+    for (const search of ['_', '%']) {
+      const result = await service.getTagPage(1, 100, 'name', 'asc', search, false);
+      expect(result.total).toBe(1);
+      expect(result.tags[0].name).toBe('x_50%');
+    }
+  });
+
   it('preserves weighted and substring matches across every public article field', async () => {
     const common = {
       createdAt: '2026-08-01T00:00:00.000Z',

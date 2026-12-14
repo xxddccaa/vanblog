@@ -362,7 +362,7 @@ export function buildArticleOrderSql(option: SearchArticleOption, isPublic: bool
     return `
         CASE WHEN a.top_value > 0 THEN 0 ELSE 1 END ASC,
         CASE WHEN a.top_value > 0 THEN a.top_value END DESC NULLS LAST,
-        ${baseOrder}
+        ${baseOrder}, a.id DESC
       `;
   }
 

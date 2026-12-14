@@ -1549,6 +1549,16 @@ describe('PublicController', () => {
     expect(res.headers.get('Last-Modified')).toBe('Sat, 11 Apr 2026 00:00:00 GMT');
   });
 
+  it('preserves the full category name while parsing a list of tags', async () => {
+    const { controller, articleProvider } = createController();
+    articleProvider.getByOption.mockResolvedValue({ total: 0, articles: [] });
+    await controller.getByOption(1, 20, true, false, false, false, 'AI, ML', 'JS, TS');
+    expect(articleProvider.getByOption.mock.calls[0][0]).toMatchObject({
+      category: 'AI, ML',
+      tags: 'JS,TS',
+    });
+  });
+
   it('caps oversized public article page sizes before querying the article provider', async () => {
     const { controller, articleProvider } = createController();
     const res = createRes();

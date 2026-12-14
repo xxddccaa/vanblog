@@ -100,6 +100,8 @@ describe('structured-data helpers', () => {
     const publicOrder = buildArticleOrderSql({ sortViewer: 'desc' } as any, true);
     expect(publicOrder).toContain('CASE WHEN a.top_value > 0 THEN 0 ELSE 1 END ASC');
     expect(publicOrder).toContain('a.viewer DESC');
+    expect(publicOrder.trim()).toMatch(/a\.created_at DESC, a\.id DESC$/);
+    expect(buildArticleOrderSql({} as any, true).trim()).toMatch(/a\.created_at DESC, a\.id DESC$/);
 
     const adminOrder = buildArticleOrderSql({ sortCreatedAt: 'asc' } as any, false);
     expect(adminOrder).toBe('a.created_at ASC');

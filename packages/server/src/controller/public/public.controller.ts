@@ -88,7 +88,7 @@ export class PublicController {
     return resolved ?? PUBLIC_MASK_UNMATCHABLE_INPUT;
   }
 
-  private async resolvePublicTaxonomyList(kind: 'tag' | 'category', value?: string) {
+  private async resolvePublicTagList(value?: string) {
     if (!value) {
       return value;
     }
@@ -97,7 +97,7 @@ export class PublicController {
         .split(',')
         .map((item) => item.trim())
         .filter(Boolean)
-        .map((item) => this.resolvePublicTaxonomyName(kind, item)),
+        .map((item) => this.resolvePublicTaxonomyName('tag', item)),
     );
     return names.join(',');
   }
@@ -661,8 +661,10 @@ export class PublicController {
     const option = {
       page: safePage,
       pageSize: safePageSize,
-      category: await this.resolvePublicTaxonomyList('category', category),
-      tags: await this.resolvePublicTaxonomyList('tag', tags),
+      category: category
+        ? await this.resolvePublicTaxonomyName('category', String(category).trim())
+        : category,
+      tags: await this.resolvePublicTagList(tags),
       toListView: isTrue(toListView as any),
       withPreviewContent: isTrue(withPreviewContent as any),
       regMatch: false,
