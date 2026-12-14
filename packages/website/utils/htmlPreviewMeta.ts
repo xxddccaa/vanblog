@@ -79,7 +79,7 @@ export function stripFencedCodeBlocks(
 ): string {
   const onlyHtmlPreview = Boolean(options?.onlyHtmlPreview);
   const keepPreviewTitle = options?.keepPreviewTitle !== false;
-  const normalized = String(content || '').replace(/\r\n/g, '\n');
+  const normalized = String(content || '').replace(/\r\n?/g, '\n');
   if (!normalized) {
     return '';
   }

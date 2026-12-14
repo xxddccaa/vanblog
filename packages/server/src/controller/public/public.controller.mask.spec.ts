@@ -1,7 +1,7 @@
 import { PublicController } from './public.controller';
 import { PublicMaskProvider } from 'src/provider/public-mask/public-mask.provider';
 import { PUBLIC_MASK_UNMATCHABLE_INPUT } from 'src/provider/public-mask/public-output.interceptor';
-import { defaultPublicMaskSetting } from 'src/utils/publicMask';
+import { compilePublicMask, defaultPublicMaskSetting } from 'src/utils/publicMask';
 
 const setting = {
   ...defaultPublicMaskSetting,
@@ -142,5 +142,26 @@ describe('PublicController with masking', () => {
     );
     expect(isPublic).toBe(true);
     expect(listOptions.maskText('acmecore')).toBe('X-CUSTOM-X');
+  });
+
+  it('preserves contentFormat enum values even when a public mask rule matches "html"', async () => {
+    const masker = compilePublicMask({
+      ...defaultPublicMaskSetting,
+      enabled: true,
+      replacements: { custom: 'X-CUSTOM-X', secret: 'X-S', email: 'X-E', ip: 'X-I' },
+      rules: [{ id: 'kw-html', enabled: true, type: 'keyword', pattern: 'html' }],
+    });
+    const { maskPublicPayload } = await import('src/utils/publicMask');
+    const masked = maskPublicPayload(
+      {
+        id: 55,
+        title: 'Build html widget',
+        contentFormat: 'html',
+        content: '单页交互 HTML 作品，点击查看体验',
+      },
+      masker,
+    );
+    expect(masked.contentFormat).toBe('html');
+    expect(masked.title).toBe('Build X-CUSTOM-X widget');
   });
 });

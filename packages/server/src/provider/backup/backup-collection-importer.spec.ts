@@ -82,4 +82,29 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
       expect.objectContaining({ id: 12, title: 'Corrupt Format Draft', contentFormat: 'markdown' }),
     );
   });
+
+  it('does not invent contentFormat on restored moments', async () => {
+    const savedMoments: any[] = [];
+    function MockMomentModel(this: any, payload: any) {
+      this.payload = payload;
+      this.save = async () => {
+        savedMoments.push(payload);
+        return payload;
+      };
+    }
+
+    const momentProvider: any = {
+      getNewId: jest.fn().mockResolvedValue(21),
+    };
+    momentProvider['momentModel'] = MockMomentModel;
+
+    const importer = new BackupCollectionImporter({
+      logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
+      momentProvider,
+    } as any);
+
+    await importer.importMomentsEnhanced([{ id: 3, content: 'Moment without format' }]);
+    expect(savedMoments).toHaveLength(1);
+    expect(savedMoments[0]).not.toHaveProperty('contentFormat');
+  });
 });

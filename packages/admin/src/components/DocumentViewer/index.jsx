@@ -38,17 +38,6 @@ const sanitize = (schema) => {
   schema.attributes['*'].push('frameborder');
   schema.attributes['*'].push('framespacing');
   schema.attributes['*'].push('allowfullscreen');
-  schema.attributes.code = Array.from(
-    new Set([
-      ...(schema.attributes.code || []),
-      'dataVbHtmlPreview',
-      'dataVbHtmlTitle',
-      'dataVbHtmlHeight',
-      'data-vb-html-preview',
-      'data-vb-html-title',
-      'data-vb-html-height',
-    ]),
-  );
   schema.strip = [];
   return schema;
 };

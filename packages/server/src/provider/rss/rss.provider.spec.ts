@@ -257,4 +257,63 @@ describe('RssProvider', () => {
     const item = feedInstance.addItem.mock.calls[0][0];
     expect(item.content).not.toContain(RSS_HTML_ARTICLE_NOTICE);
   });
+
+  it('strips html-preview fences and preserves contentFormat even when publicMask matches "html"', async () => {
+    const publicMaskProvider = new PublicMaskProvider({
+      getSetting: jest.fn().mockResolvedValue({
+        value: {
+          ...defaultPublicMaskSetting,
+          enabled: true,
+          replacements: {
+            custom: 'MASKED_TERM',
+            secret: 'X-SECRET-X',
+            email: 'X-EMAIL-X',
+            ip: 'X-IP-X',
+          },
+          rules: [{ id: 'kw', enabled: true, type: 'keyword', pattern: 'html' }],
+        },
+      }),
+    } as any);
+    const { provider, markdownProvider } = createProvider(
+      [
+        {
+          id: 41,
+          title: 'Single Page html Canvas',
+          pathname: 'single-page-canvas',
+          category: 'Visual',
+          contentFormat: 'html',
+          content: '<script>const leak = "rss_raw_html";</script>',
+          private: false,
+          createdAt: '2026-12-10T00:00:00.000Z',
+        },
+        {
+          id: 42,
+          title: 'Markdown With Preview Card',
+          pathname: 'md-preview-card',
+          category: 'Visual',
+          contentFormat: 'markdown',
+          content: [
+            'Intro with html text.',
+            '',
+            '```html-preview title="Interactive html Box"',
+            '<script>const previewLeak = "secret_preview_js";</script>',
+            '```',
+          ].join('\n'),
+          private: false,
+          createdAt: '2026-12-10T00:00:00.000Z',
+        },
+      ],
+      publicMaskProvider,
+    );
+
+    await provider.generateRssFeedFn('test');
+
+    const renderedAll = markdownProvider.renderMarkdown.mock.calls.map((c) => c[0]).join('\n');
+    expect(renderedAll).toContain('MASKED_TERM');
+    expect(renderedAll).not.toContain('secret_preview_js');
+    expect(renderedAll).not.toContain('rss_raw_html');
+    const feedInstance = FeedMock.mock.results.at(-1)!.value;
+    expect(feedInstance.addItem).toHaveBeenCalledTimes(2);
+    expect(feedInstance.addItem.mock.calls[0][0].description).toBe(RSS_HTML_ARTICLE_NOTICE);
+  });
 });

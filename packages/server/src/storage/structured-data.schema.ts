@@ -743,9 +743,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_title_trgm ON vanblog_articles USING GIN (title gin_trgm_ops)',
   );
-  await store.query(
-    'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_content_trgm ON vanblog_articles USING GIN (content gin_trgm_ops)',
-  );
+  await store.query('DROP INDEX IF EXISTS idx_vanblog_articles_content_trgm');
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_search_content_trgm ON vanblog_articles USING GIN (search_content gin_trgm_ops)',
   );
@@ -767,9 +765,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_title_trgm ON vanblog_drafts USING GIN (title gin_trgm_ops)',
   );
-  await store.query(
-    'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_content_trgm ON vanblog_drafts USING GIN (content gin_trgm_ops)',
-  );
+  await store.query('DROP INDEX IF EXISTS idx_vanblog_drafts_content_trgm');
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_search_content_trgm ON vanblog_drafts USING GIN (search_content gin_trgm_ops)',
   );

@@ -204,4 +204,31 @@ describe('DraftController', () => {
       },
     });
   });
+
+  it('rejects converting single-file HTML drafts into private documents and preserves the original draft', async () => {
+    const deleteById = jest.fn();
+    const docCreate = jest.fn();
+    const { controller } = createController({
+      draftProvider: {
+        getById: jest.fn().mockResolvedValue({
+          id: 88,
+          title: 'HTML Prototype Draft',
+          content: '<canvas id="app"></canvas>',
+          contentFormat: 'html',
+        }),
+        deleteById,
+      },
+      documentProvider: {
+        create: docCreate,
+      },
+    });
+
+    const result = await controller.convertToDocument('88' as any, { libraryId: 1 });
+    expect(result).toEqual({
+      statusCode: 400,
+      message: 'Single-file HTML drafts cannot be converted to private documents',
+    });
+    expect(docCreate).not.toHaveBeenCalled();
+    expect(deleteById).not.toHaveBeenCalled();
+  });
 });

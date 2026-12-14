@@ -617,6 +617,9 @@ export default function () {
               key: 'resetBtn',
               label: '重置',
               onClick: () => {
+                try {
+                  window.localStorage.removeItem(cacheKey);
+                } catch {}
                 setValue(currObj?.content || '');
                 if (supportsHtmlFormat) {
                   setContentFormat(normalizeContentFormat(currObj?.contentFormat));
@@ -661,6 +664,22 @@ export default function () {
                   id={currObj?.id}
                   draft={currObj}
                   trigger={<a key={'publishBtn' + currObj?.id}>发布草稿</a>}
+                  onBeforePublish={async () => {
+                    if (!currObj?.id) {
+                      return false;
+                    }
+                    ensureSuccess(
+                      await updateDraft(currObj.id, { content: value, contentFormat }),
+                      '保存草稿失败',
+                    );
+                    try {
+                      window.localStorage.removeItem(cacheKey);
+                    } catch {}
+                    setCurrObj((prev) =>
+                      prev ? { ...prev, content: value, contentFormat } : prev,
+                    );
+                    return true;
+                  }}
                   onFinish={(result) => {
                     if (result?.mode === 'schedule') {
                       fetchData(true);

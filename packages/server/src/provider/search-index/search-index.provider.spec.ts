@@ -989,6 +989,113 @@ describe('SearchIndexProvider', () => {
         expect(serialized).not.toContain('DraftHtmlLeakMarker');
         expect(serialized).not.toContain('draftLeak');
       });
+
+      it('strips html-preview fences before applying publicMask rules matching "html" in chunks and search-index.json', async () => {
+        const publicMaskProvider = new PublicMaskProvider({
+          getSetting: jest.fn().mockResolvedValue({
+            value: {
+              ...defaultPublicMaskSetting,
+              enabled: true,
+              replacements: {
+                custom: 'MASKED_WORD',
+                secret: 'X-S',
+                email: 'X-E',
+                ip: 'X-I',
+              },
+              rules: [{ id: 'kw-html', enabled: true, type: 'keyword', pattern: 'html' }],
+            },
+          }),
+        } as any);
+        const articleDoc = {
+          id: 75,
+          pathname: 'masked-html-preview',
+          title: 'Markdown html Demo',
+          category: 'Graphics',
+          categories: ['Graphics'],
+          tags: ['Web'],
+          contentFormat: 'markdown',
+          content: [
+            'Visible html prose.',
+            '',
+            '```html-preview title="Safe Widget Title"',
+            '<script>const maskOrderLeak = "secret_mask_order";</script>',
+            '```',
+          ].join('\n'),
+          hidden: false,
+          private: false,
+          deleted: false,
+          createdAt: '2026-12-10T00:00:00.000Z',
+          updatedAt: '2026-12-11T00:00:00.000Z',
+        };
+        const { provider, structuredDataService } = createMockHarness({
+          publicMaskProvider,
+          articleProvider: {
+            getById: jest.fn().mockResolvedValue(articleDoc),
+            getPublicSearchIndexArticles: jest.fn().mockResolvedValue([articleDoc]),
+          },
+        });
+
+        await provider.syncSource('article', 75);
+        const publicWrite = structuredDataService.replaceSearchChunks.mock.calls.find(
+          ([vis, type, id]) => vis === 'public' && type === 'article' && id === '75',
+        );
+        expect(JSON.stringify(publicWrite)).toContain('Safe Widget Title');
+        expect(JSON.stringify(publicWrite)).toContain('Visible MASKED_WORD prose.');
+        expect(JSON.stringify(publicWrite)).not.toContain('secret_mask_order');
+
+        await provider.generateSearchIndexFn('test');
+        const parsed = readWrittenIndex();
+        expect(parsed[0].preview).toContain('Safe Widget Title');
+        expect(parsed[0].searchText).not.toContain('secret_mask_order');
+      });
+
+      it('rebuilds non-empty legacy search chunks once when chunker rules version is missing or outdated', async () => {
+        let storedVersion: any = null;
+        const getSetting = jest.fn(async () => (storedVersion ? { value: storedVersion } : null));
+        const upsertSetting = jest.fn(async (_type: string, val: any) => {
+          storedVersion = val;
+        });
+
+        const { provider, articleProvider } = createMockHarness({
+          articleProvider: {
+            getAll: jest.fn().mockResolvedValue([
+              {
+                id: 90,
+                title: 'Existing Post',
+                contentFormat: 'markdown',
+                content: 'Body',
+                tags: [],
+                categories: ['Tech'],
+                createdAt: new Date('2026-01-01T00:00:00.000Z'),
+              },
+            ]),
+          },
+          structuredDataService: {
+            getSearchChunkStats: jest.fn().mockResolvedValue({
+              pgvectorAvailable: true,
+              vectorDimensions: 1024,
+              totalChunks: 12,
+              publicChunks: 6,
+              adminChunks: 6,
+              embeddedChunks: 12,
+              pendingEmbeddingChunks: 0,
+            }),
+            getSetting,
+            upsertSetting,
+          },
+        });
+
+        await expect(provider.syncAllSourcesIfEmpty('upgrade')).resolves.toBe(true);
+        expect(articleProvider.getAll).toHaveBeenCalled();
+        expect(upsertSetting).toHaveBeenCalledWith(
+          'searchChunkerRulesVersion',
+          expect.objectContaining({ version: expect.any(String) }),
+        );
+
+        articleProvider.getAll.mockClear();
+        await expect(provider.syncAllSourcesIfEmpty('second-boot')).resolves.toBe(false);
+        expect(articleProvider.getAll).not.toHaveBeenCalled();
+      });
     });
   });
 });

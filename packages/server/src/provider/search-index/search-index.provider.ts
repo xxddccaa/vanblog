@@ -20,6 +20,7 @@ import {
 } from 'src/types/search.dto';
 import { buildArticlePreview } from 'src/utils/articlePreview';
 import { HTML_ARTICLE_PREVIEW_TEXT, normalizeContentFormat } from 'src/types/content-format';
+import { stripFencedBlocksWithMarkdownIt } from 'src/utils/htmlPreviewMarkdown';
 import { INACTIVE_PUBLIC_MASKER, type PublicMasker } from 'src/utils/publicMask';
 import { normalizeStoredSearchSetting } from 'src/utils/searchSetting';
 import { ArticleProvider } from '../article/article.provider';
@@ -73,6 +74,8 @@ const EMBEDDING_BACKFILL_BATCH_SIZE = 16;
 const EMBEDDING_QUEUE_DEBOUNCE_MS = 1200;
 const EMBEDDING_MAX_ROUNDS_PER_PASS = 500;
 const EMBEDDING_CONTINUATION_DELAY_MS = 500;
+export const SEARCH_CHUNKER_RULES_VERSION = 'v2-html-sandbox-ast';
+const SEARCH_CHUNKER_RULES_SETTING_KEY = 'searchChunkerRulesVersion';
 
 @Injectable()
 export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
@@ -335,15 +338,24 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
 
   private buildMaskedPublicArticleChunks(article: any, masker: PublicMasker) {
     const maskText = (value: unknown) => (masker.active ? masker.mask(String(value ?? '')) : String(value ?? ''));
+    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
     const rawContent = String(article?.content || '');
+    const sanitizedMarkdown = isHtml
+      ? ''
+      : stripFencedBlocksWithMarkdownIt(rawContent, {
+          onlyHtmlPreview: true,
+          keepPreviewTitle: true,
+        });
     const maskedContent =
-      masker.active && this.publicMaskProvider
-        ? this.publicMaskProvider.maskCached(
-            masker,
-            `article:${article.id}:${article.updatedAt || article.createdAt || ''}`,
-            rawContent,
-          )
-        : maskText(rawContent);
+      isHtml
+        ? ''
+        : masker.active && this.publicMaskProvider
+          ? this.publicMaskProvider.maskCached(
+              masker,
+              `article:${article.id}:${article.updatedAt || article.createdAt || ''}:search-sanitized`,
+              sanitizedMarkdown,
+            )
+          : maskText(sanitizedMarkdown);
     const categories = this.getArticleCategories(article).map((item) => maskText(item));
     const category = article?.category ? maskText(article.category) : categories[0] || null;
     const tags = Array.isArray(article?.tags)
@@ -357,7 +369,6 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           : rawPathname
         : undefined;
 
-    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
     return buildSearchChunksForSource({
       visibility: 'public',
       sourceType: 'article',
@@ -497,14 +508,22 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     const searchIndex: SearchIndexItem[] = articles.map((article) => {
       // Mask before building the preview and lower-casing: a preview cut or a
       // case change must never leave part of a masked term behind.
-      const content = masker.active
-        ? this.publicMaskProvider.maskCached(
-            masker,
-            `article:${article.id}:${article.updatedAt || article.createdAt || ''}`,
-            article.content || '',
-          )
-        : article.content || '';
       const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
+      const sanitizedMarkdown = isHtml
+        ? ''
+        : stripFencedBlocksWithMarkdownIt(article.content || '', {
+            onlyHtmlPreview: true,
+            keepPreviewTitle: true,
+          });
+      const content = isHtml
+        ? ''
+        : masker.active
+          ? this.publicMaskProvider.maskCached(
+              masker,
+              `article:${article.id}:${article.updatedAt || article.createdAt || ''}:search-sanitized`,
+              sanitizedMarkdown,
+            )
+          : sanitizedMarkdown;
       const preview = isHtml ? HTML_ARTICLE_PREVIEW_TEXT : buildArticlePreview(content, 280);
       const title = masker.active ? mask(article.title) : article.title;
       const category = masker.active && article.category ? mask(article.category) : article.category;
@@ -790,7 +809,20 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       return false;
     }
     const stats = await this.structuredDataService.getSearchChunkStats();
-    if (stats.totalChunks > 0) {
+    const canTrackRulesVersion =
+      typeof this.structuredDataService?.getSetting === 'function' &&
+      typeof this.structuredDataService?.upsertSetting === 'function';
+    let rulesOutdated = false;
+    if (canTrackRulesVersion) {
+      const record = await this.structuredDataService
+        .getSetting(SEARCH_CHUNKER_RULES_SETTING_KEY)
+        .catch(() => null);
+      const currentVersion =
+        typeof record?.value?.version === 'string' ? record.value.version : null;
+      rulesOutdated = currentVersion !== SEARCH_CHUNKER_RULES_VERSION;
+    }
+
+    if (stats.totalChunks > 0 && !rulesOutdated) {
       const setting = await this.getSearchSetting();
       if (setting.semanticEnabled && stats.pgvectorAvailable && stats.pendingEmbeddingChunks > 0) {
         this.scheduleEmbeddingBackfill(reason);
@@ -811,6 +843,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       (documentsRes?.documents?.length || 0) > 0 ||
       (mindMaps?.length || 0) > 0;
     if (!hasAnySource) {
+      if (canTrackRulesVersion && rulesOutdated) {
+        await this.structuredDataService
+          .upsertSetting(SEARCH_CHUNKER_RULES_SETTING_KEY, { version: SEARCH_CHUNKER_RULES_VERSION })
+          .catch(() => undefined);
+      }
       return false;
     }
     await this.rebuildAll({ backfillEmbeddings: true });
@@ -1317,6 +1354,12 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       await this.structuredDataService!.deleteStaleSearchChunkSources('admin', 'mindmap', mindMapIds);
 
       await this.refreshReindexSnapshotFromStats(setting);
+
+      if (typeof this.structuredDataService?.upsertSetting === 'function') {
+        await this.structuredDataService
+          .upsertSetting(SEARCH_CHUNKER_RULES_SETTING_KEY, { version: SEARCH_CHUNKER_RULES_VERSION })
+          .catch(() => undefined);
+      }
 
       const shouldBackfill = options.backfillEmbeddings !== false;
       if (shouldBackfill && setting.semanticEnabled && dimResult.pgvectorAvailable) {

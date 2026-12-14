@@ -710,6 +710,7 @@ export class StructuredDataArticlesRepository {
           id,
           title,
           content,
+          content_format,
           category,
           categories,
           top_value,

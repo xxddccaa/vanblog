@@ -14,6 +14,7 @@ export interface MaskPayloadOptions {
 }
 
 export const DEFAULT_DROP_KEYS_ON_HIT = ['pathname'];
+const PRESERVED_SYSTEM_ENUM_KEYS = new Set(['contentFormat']);
 
 const mergeCollidingValues = (existing: unknown, incoming: unknown) => {
   if (Array.isArray(existing) && Array.isArray(incoming)) {
@@ -76,6 +77,13 @@ export const maskPublicPayload = <T>(
     const output: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
       if (child === undefined) {
+        continue;
+      }
+      if (
+        PRESERVED_SYSTEM_ENUM_KEYS.has(key) &&
+        (child === 'markdown' || child === 'html')
+      ) {
+        output[key] = child;
         continue;
       }
       if (dropKeys.has(key) && typeof child === 'string' && masker.hasHit(child)) {

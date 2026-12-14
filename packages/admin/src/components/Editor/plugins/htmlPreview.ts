@@ -281,6 +281,13 @@ function createHtmlPreviewCard(
         document.body.style.overflow = savedBodyOverflow;
         savedBodyOverflow = null;
       }
+      if (fixedHeight === null && activeLivePort) {
+        window.requestAnimationFrame(() => {
+          if (!destroyed && !isFullscreen) {
+            activeLivePort?.postMessage({ type: 'vb-sandbox-measure' });
+          }
+        });
+      }
       fullscreenBtn.textContent = '全屏';
       fullscreenBtn.title = '全屏预览';
       fullscreenBtn.setAttribute('aria-label', '全屏预览');
@@ -329,11 +336,9 @@ function createHtmlPreviewCard(
         const msg = portEvent.data;
         if (!msg || typeof msg !== 'object') return;
         if (msg.type === 'vb-sandbox-height' && typeof msg.height === 'number') {
-          if (fixedHeight === null) {
+          if (fixedHeight === null && !isFullscreen) {
             currentHeight = clampHeight(msg.height);
-            if (!isFullscreen) {
-              stageEl.style.height = `${currentHeight}px`;
-            }
+            stageEl.style.height = `${currentHeight}px`;
           }
           return;
         }
@@ -418,29 +423,64 @@ function createHtmlPreviewCard(
   };
 }
 
+interface AstHtmlPreviewEntry {
+  title?: string;
+  height?: number;
+  source: string;
+}
+
+const VB_HTML_PREVIEW_SENTINEL_PREFIX = '__VB_HTML_PREVIEW__:';
+
+function extractHastText(node: any): string {
+  if (!node) return '';
+  if (node.type === 'text' && typeof node.value === 'string') {
+    return node.value;
+  }
+  if (!Array.isArray(node.children)) {
+    return '';
+  }
+  return node.children.map((child: any) => extractHastText(child)).join('');
+}
+
 function remarkHtmlPreviewMeta() {
-  return (tree: any) => {
+  return () => (tree: any, file: any) => {
+    let previewMap: Map<string, AstHtmlPreviewEntry> | null = null;
+    let nonce = '';
+    let seq = 0;
+
     visit(tree, 'code', (node: any) => {
       if (!isHtmlPreviewLanguage(node.lang)) return;
-      node.lang = HTML_PREVIEW_LANGUAGE;
+      if (!previewMap) {
+        previewMap = new Map();
+        nonce = createHandshakeToken();
+        if (file) {
+          file.data = file.data || {};
+          file.data.vbHtmlPreviewMap = previewMap;
+        }
+      }
       const meta = parseHtmlPreviewMeta(node.meta);
-      const existingData = node.data || {};
-      const existingProps = existingData.hProperties || {};
-      node.data = {
-        ...existingData,
-        hProperties: {
-          ...existingProps,
-          'data-vb-html-preview': 'true',
-          ...(meta.title ? { 'data-vb-html-title': meta.title } : {}),
-          ...(meta.height ? { 'data-vb-html-height': String(meta.height) } : {}),
-        },
-      };
+      const source = typeof node.value === 'string' ? node.value : '';
+      const key = `${VB_HTML_PREVIEW_SENTINEL_PREFIX}${nonce}:${seq}`;
+      seq += 1;
+      previewMap.set(key, {
+        title: meta.title,
+        height: meta.height,
+        source,
+      });
+      node.lang = HTML_PREVIEW_LANGUAGE;
+      node.value = `${key}\n${source}`;
     });
   };
 }
 
 function rehypeHtmlPreviewBlocks() {
-  return () => (tree: any) => {
+  return () => (tree: any, file: any) => {
+    const previewMap: Map<string, AstHtmlPreviewEntry> | undefined =
+      file?.data?.vbHtmlPreviewMap;
+    if (!previewMap || previewMap.size === 0) {
+      return;
+    }
+
     visit(tree, 'element', (node: any) => {
       if (node.tagName !== 'pre' || !Array.isArray(node.children)) return;
       const codeNode = node.children.find(
@@ -448,14 +488,26 @@ function rehypeHtmlPreviewBlocks() {
       );
       if (!codeNode) return;
 
-      const props = codeNode.properties || {};
-      const classNames = Array.isArray(props.className) ? props.className : [];
-      const isHtmlPreview =
-        classNames.some((cls: unknown) => String(cls).toLowerCase() === 'language-html-preview') ||
-        props.dataVbHtmlPreview === 'true' ||
-        props['data-vb-html-preview'] === 'true';
+      const fullText = extractHastText(codeNode);
+      if (!fullText.startsWith(VB_HTML_PREVIEW_SENTINEL_PREFIX)) {
+        return;
+      }
+      const newlineIdx = fullText.indexOf('\n');
+      const sentinelKey = newlineIdx === -1 ? fullText : fullText.slice(0, newlineIdx);
+      const entry = previewMap.get(sentinelKey);
+      if (!entry) {
+        return;
+      }
+      previewMap.delete(sentinelKey);
 
-      if (!isHtmlPreview) return;
+      codeNode.properties = {
+        ...(codeNode.properties || {}),
+        className: [`language-${HTML_PREVIEW_LANGUAGE}`],
+        'data-vb-html-preview': 'true',
+        ...(entry.title ? { 'data-vb-html-title': entry.title } : {}),
+        ...(entry.height ? { 'data-vb-html-height': String(entry.height) } : {}),
+      };
+      codeNode.children = [{ type: 'text', value: entry.source }];
 
       const preClasses = Array.isArray(node.properties?.className)
         ? node.properties.className
@@ -476,12 +528,12 @@ export function htmlPreviewPlugin(
   const debounceMs = options?.debounceMs ?? 350;
 
   return {
-    remark: (processor) => processor.use(remarkHtmlPreviewMeta as any),
+    remark: (processor) => processor.use(remarkHtmlPreviewMeta() as any),
     rehype: (processor) => processor.use(rehypeHtmlPreviewBlocks() as any),
     viewerEffect: ({ markdownBody }) => {
       const cleanups: Array<() => void> = [];
       const codeNodes = markdownBody.querySelectorAll<HTMLElement>(
-        'pre > code.language-html-preview, pre > code[data-vb-html-preview="true"]',
+        'pre > code[data-vb-html-preview="true"]',
       );
 
       codeNodes.forEach((codeEl) => {
@@ -490,6 +542,12 @@ export function htmlPreviewPlugin(
           return;
         }
         const { cardEl, destroy } = createHtmlPreviewCard(codeEl, normalizedTheme, debounceMs);
+        const sourceStart = preEl.getAttribute('data-vb-source-start');
+        const sourceEnd = preEl.getAttribute('data-vb-source-end');
+        if (sourceStart && sourceEnd) {
+          cardEl.setAttribute('data-vb-source-start', sourceStart);
+          cardEl.setAttribute('data-vb-source-end', sourceEnd);
+        }
         cleanups.push(destroy);
         preEl.replaceWith(cardEl);
       });

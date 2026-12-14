@@ -108,4 +108,44 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(prelude).toContain('vb-sandbox-escape');
     expect(buildHtmlSandboxHostDocument(validNonce)).toBe(hostBody);
   });
+
+  it('ignores fake head/html tags inside leading HTML comments in both prelude injector and runner document', async () => {
+    const { buildHtmlSandboxRunnerDocument } = await import('../utils/htmlSandbox');
+    const htmlWithComment = [
+      '<!-- fake <head><title>Trap</title></head> <html> <!doctype html> -->',
+      '<!doctype html>',
+      '<html>',
+      '<!-- second <head>trap</head> -->',
+      '<head><title>Real Document</title></head>',
+      '<body><div id="ok">OK</div></body>',
+      '</html>',
+    ].join('\n');
+
+    const injected = injectSandboxPrelude(htmlWithComment, 'dark', '0123456789abcdef');
+    const secondCommentEnd = injected.indexOf('<!-- second <head>trap</head> -->');
+    const realTitleIdx = injected.indexOf('<title>Real Document</title>');
+    const mountedIdx = injected.indexOf('vb-sandbox-mounted');
+    expect(secondCommentEnd).toBeGreaterThan(-1);
+    expect(realTitleIdx).toBeGreaterThan(secondCommentEnd);
+    expect(mountedIdx).toBeGreaterThan(secondCommentEnd);
+    expect(mountedIdx).toBeLessThan(realTitleIdx);
+
+    const runnerHtml = buildHtmlSandboxRunnerDocument();
+    expect(runnerHtml).toContain('vb-sandbox-measure');
+    expect(runnerHtml).toContain('insertPrelude');
+    const match = runnerHtml.match(/function isBoundary[\s\S]*?return "<!doctype html>[\s\S]*?\}/);
+    expect(match).toBeTruthy();
+    const runnerInsertPrelude = new Function(
+      'source',
+      'prelude',
+      `${match![0]}; return insertPrelude(source, prelude);`,
+    );
+    const runnerOutput = runnerInsertPrelude(htmlWithComment, '<meta name="probe" content="1">');
+    expect(runnerOutput.indexOf('<meta name="probe" content="1">')).toBeGreaterThan(
+      runnerOutput.indexOf('<head>'),
+    );
+    expect(
+      runnerOutput.slice(0, runnerOutput.indexOf('-->') + 3),
+    ).not.toContain('<meta name="probe" content="1">');
+  });
 });

@@ -108,6 +108,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
   const debouncedHtmlRef = useRef(value || '');
+  const debounceTimerRef = useRef<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -116,14 +117,25 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
 
   useEffect(() => {
     const next = value || '';
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     if (next === debouncedHtmlRef.current) {
       return;
     }
     const timer = window.setTimeout(() => {
+      debounceTimerRef.current = null;
       debouncedHtmlRef.current = next;
       setMountVersion((prev) => prev + 1);
     }, 350);
-    return () => window.clearTimeout(timer);
+    debounceTimerRef.current = timer;
+    return () => {
+      window.clearTimeout(timer);
+      if (debounceTimerRef.current === timer) {
+        debounceTimerRef.current = null;
+      }
+    };
   }, [value]);
 
   useEffect(() => {
@@ -256,11 +268,50 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
       const start = target.selectionStart;
       const end = target.selectionEnd;
       const current = value || '';
-      const next = `${current.slice(0, start)}  ${current.slice(end)}`;
+
+      if (start === end && !event.shiftKey) {
+        const next = `${current.slice(0, start)}  ${current.slice(end)}`;
+        onChange(next);
+        window.requestAnimationFrame(() => {
+          target.selectionStart = start + 2;
+          target.selectionEnd = start + 2;
+        });
+        return;
+      }
+
+      const lineStart = current.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const endAnchor = start !== end && end > 0 && current[end - 1] === '\n' ? end - 1 : end;
+      const nextNewline = current.indexOf('\n', endAnchor);
+      const blockEnd = nextNewline === -1 ? current.length : nextNewline;
+      const selectedBlock = current.slice(lineStart, blockEnd);
+      const lines = selectedBlock.split('\n');
+
+      let firstDelta = 0;
+      let totalDelta = 0;
+      const nextLines = lines.map((line, index) => {
+        if (event.shiftKey) {
+          let removed = 0;
+          if (line.startsWith('  ')) {
+            removed = 2;
+          } else if (line.startsWith('\t') || line.startsWith(' ')) {
+            removed = 1;
+          }
+          if (index === 0) firstDelta = -removed;
+          totalDelta -= removed;
+          return line.slice(removed);
+        }
+        if (index === 0) firstDelta = 2;
+        totalDelta += 2;
+        return `  ${line}`;
+      });
+
+      const next = `${current.slice(0, lineStart)}${nextLines.join('\n')}${current.slice(blockEnd)}`;
+      const nextStart = Math.max(lineStart, start + firstDelta);
+      const nextEnd = Math.max(nextStart, end + totalDelta);
       onChange(next);
       window.requestAnimationFrame(() => {
-        target.selectionStart = start + 2;
-        target.selectionEnd = start + 2;
+        target.selectionStart = nextStart;
+        target.selectionEnd = nextEnd;
       });
     },
     [onChange, value],
@@ -291,16 +342,33 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
       if (!file) return;
       try {
         const text = await file.text();
-        onChange(text);
-        message.success(`已导入 ${file.name}`);
+        if (!String(value || '').trim()) {
+          onChange(text);
+          message.success(`已导入 ${file.name}`);
+          return;
+        }
+        Modal.confirm({
+          title: `确认导入 ${file.name}？`,
+          content: '当前编辑器中已有内容，导入文件将覆盖现有源码。',
+          okText: '确认覆盖',
+          cancelText: '取消',
+          onOk: () => {
+            onChange(text);
+            message.success(`已导入 ${file.name}`);
+          },
+        });
       } catch {
         message.error('读取 HTML 文件失败');
       }
     },
-    [onChange],
+    [onChange, value],
   );
 
   const handleResetPreview = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
     debouncedHtmlRef.current = value || '';
     setPreviewLoading(true);
     setMountVersion((prev) => prev + 1);

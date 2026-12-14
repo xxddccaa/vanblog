@@ -76,4 +76,22 @@ describe('htmlPreviewMarkdown AST sanitization', () => {
     expect(extracted).not.toContain('__x');
     expect(extracted).not.toContain('<script>');
   });
+
+  it('normalizes LF, CRLF, and standalone CR line endings consistently before line mapping', () => {
+    const lf = ['Intro line', '', '```html-preview title="CR Demo"', '<script>const crLeak = 1;</script>', '```', '', 'Tail line'].join('\n');
+    const crlf = lf.replace(/\n/g, '\r\n');
+    const crOnly = lf.replace(/\n/g, '\r');
+
+    for (const input of [lf, crlf, crOnly]) {
+      const stripped = stripFencedBlocksWithMarkdownIt(input, {
+        onlyHtmlPreview: true,
+        keepPreviewTitle: true,
+      });
+      expect(stripped).toContain('Intro line');
+      expect(stripped).toContain('CR Demo');
+      expect(stripped).toContain('Tail line');
+      expect(stripped).not.toContain('crLeak');
+      expect(stripped).not.toContain('<script>');
+    }
+  });
 });

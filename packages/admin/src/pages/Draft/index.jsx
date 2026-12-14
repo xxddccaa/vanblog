@@ -12,7 +12,7 @@ import {
   getSiteInfo,
   getTags,
 } from '@/services/van-blog/api';
-import { batchDelete, batchExport } from '@/services/van-blog/batch';
+import { batchDelete, batchExport, downloadContentRecord } from '@/services/van-blog/batch';
 import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useNum } from '@/services/van-blog/useNum';
@@ -82,13 +82,7 @@ const buildDraftListOption = ({ current, pageSize, filters = {}, sort = {}, defa
 
 const exportDraftMarkdown = async (record) => {
   const { data: obj } = await getDraftById(record.id);
-  const md = parseObjToMarkdown(obj);
-  const data = new Blob([md]);
-  const url = URL.createObjectURL(data);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${record.title}.md`;
-  link.click();
+  downloadContentRecord(obj, record.title);
 };
 
 export default () => {

@@ -129,14 +129,23 @@ export const batchExport = async (ids: string[], isDraft = false) => {
   }
 };
 
+export const downloadContentRecord = (obj: any, fallbackTitle = 'export') => {
+  const safeTitle = String(obj?.title || fallbackTitle || 'export');
+  const isHtml = obj?.contentFormat === 'html';
+  const body = isHtml ? String(obj?.content || '') : parseObjToMarkdown(obj);
+  const blob = isHtml
+    ? new Blob([body], { type: 'text/html;charset=utf-8' })
+    : new Blob([body]);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${safeTitle}.${isHtml ? 'html' : 'md'}`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
 export const exportEachById = async (id: string, isDraft = false) => {
   const fn = isDraft ? getDraftById : getArticleById;
   const { data: obj } = await fn(id);
-  const md = parseObjToMarkdown(obj);
-  const data = new Blob([md]);
-  const url = URL.createObjectURL(data);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${obj.title}.md`;
-  link.click();
+  downloadContentRecord(obj, id);
 };

@@ -3,6 +3,7 @@ import ArticleRevisionsDrawer from '@/components/ArticleRevisionsDrawer';
 import ColumnsToolBar from '@/components/ColumnsToolBar';
 import UpdateModal from '@/components/UpdateModal';
 import { deleteArticle, getArticleById, getTags } from '@/services/van-blog/api';
+import { downloadContentRecord } from '@/services/van-blog/batch';
 import { getPathname } from '@/services/van-blog/getPathname';
 import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import { message, Modal, Space, Tag } from 'antd';
@@ -244,13 +245,7 @@ export const columns = [
                 key={'exportArticle' + record.id}
                 onClick={async () => {
                   const { data: obj } = await getArticleById(record.id);
-                  const md = parseObjToMarkdown(obj);
-                  const data = new Blob([md]);
-                  const url = URL.createObjectURL(data);
-                  const link = document.createElement('a');
-                  link.href = url;
-                  link.download = `${record.title}.md`;
-                  link.click();
+                  downloadContentRecord(obj, record.title);
                 }}
               >
                 导出

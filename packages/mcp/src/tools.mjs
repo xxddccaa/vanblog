@@ -144,7 +144,8 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'get_article',
-    description: 'Fetch a single article with full markdown content by numeric ID or pathname.',
+    description:
+      'Fetch a single article with full Markdown or single-file HTML content and contentFormat by numeric ID or pathname.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -182,7 +183,8 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'update_article',
-    description: 'Update fields or markdown content of an existing article by numeric ID.',
+    description:
+      'Update fields or Markdown/HTML content of an existing article by numeric ID. Omitting contentFormat preserves the article existing format.',
     inputSchema: {
       type: 'object',
       properties: {

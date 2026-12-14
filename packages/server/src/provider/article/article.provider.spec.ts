@@ -1,4 +1,5 @@
 import { ArticleProvider } from './article.provider';
+import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
 
 describe('ArticleProvider', () => {
   it('returns the structured timeline summary payload without loading article bodies', async () => {
@@ -762,6 +763,80 @@ describe('ArticleProvider', () => {
       expect((preview.articles[1] as any).content).toContain('Demo Card');
       expect(JSON.stringify(preview)).not.toContain('publicPreviewSecret');
       expect(JSON.stringify(preview)).not.toContain('<script>');
+    });
+
+    it('sanitizes public list responses across parameter combinations and strips fences before masking', async () => {
+      const htmlRuleMaskText = (text: string) => text.replace(/html/gi, 'MASKED_HTML');
+      const articlesFixture = [
+        {
+          id: 21,
+          title: 'HTML Canvas Post',
+          contentFormat: 'html',
+          content: '<!doctype html><script>const secret = "rawHtmlBodySecret";</script>',
+          categories: ['Visual'],
+          tags: [],
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 22,
+          title: 'Markdown With Preview',
+          contentFormat: 'markdown',
+          content: [
+            'Lead html word in prose.',
+            '',
+            '```html-preview title="Demo Card"',
+            '<script>const cardLeak = "previewScriptSecret";</script>',
+            '```',
+          ].join('\n'),
+          categories: ['Visual'],
+          tags: [],
+          createdAt: '2026-12-02T00:00:00.000Z',
+        },
+      ];
+      const provider = new ArticleProvider(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {
+          queryArticles: jest.fn().mockResolvedValue({
+            articles: articlesFixture,
+            total: 2,
+          }),
+          getCategoriesByNames: jest.fn().mockResolvedValue([]),
+          isInitialized: jest.fn().mockReturnValue(true),
+        } as any,
+      );
+
+      const defaultPublicList = await provider.getByOption(
+        { page: 1, pageSize: 5, regMatch: false },
+        true,
+        { maskText: htmlRuleMaskText },
+      );
+      expect(defaultPublicList.articles[0].content).toBe(HTML_ARTICLE_PREVIEW_TEXT);
+      expect(defaultPublicList.articles[0].contentFormat).toBe('html');
+      expect(defaultPublicList.articles[1].content).toContain('Lead MASKED_HTML word in prose.');
+      expect(JSON.stringify(defaultPublicList)).not.toContain('rawHtmlBodySecret');
+      expect(JSON.stringify(defaultPublicList)).not.toContain('previewScriptSecret');
+
+      const previewAndWordCount = await provider.getByOption(
+        {
+          page: 1,
+          pageSize: 5,
+          regMatch: false,
+          withPreviewContent: true,
+          withWordCount: true,
+          toListView: false,
+        },
+        true,
+        { maskText: htmlRuleMaskText },
+      );
+      expect(previewAndWordCount.totalWordCount).toBeGreaterThan(0);
+      expect(previewAndWordCount.articles[0].content).toBe(HTML_ARTICLE_PREVIEW_TEXT);
+      expect(previewAndWordCount.articles[1].content).toContain('Lead MASKED_HTML word in prose.');
+      expect(previewAndWordCount.articles[1].content).toContain('Demo Card');
+      expect(JSON.stringify(previewAndWordCount)).not.toContain('rawHtmlBodySecret');
+      expect(JSON.stringify(previewAndWordCount)).not.toContain('previewScriptSecret');
     });
   });
 

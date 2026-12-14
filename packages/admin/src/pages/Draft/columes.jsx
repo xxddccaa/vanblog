@@ -4,6 +4,7 @@ import PublishDraftModal from '@/components/PublishDraftModal';
 import UpdateModal from '@/components/UpdateModal';
 import { genActiveObj } from '@/services/van-blog/activeColTools';
 import { deleteDraft, getDraftById, getTags, scheduleDraft } from '@/services/van-blog/api';
+import { downloadContentRecord } from '@/services/van-blog/batch';
 import { parseObjToMarkdown } from '@/services/van-blog/parseMarkdownFile';
 import { message, Modal, Space, Tag } from 'antd';
 import { SwapOutlined } from '@ant-design/icons';
@@ -219,13 +220,7 @@ export const getColumns = (handleConvertToDocument) => [
               key={'exportDraft' + record.id}
               onClick={async () => {
                 const { data: obj } = await getDraftById(record.id);
-                const md = parseObjToMarkdown(obj);
-                const data = new Blob([md]);
-                const url = URL.createObjectURL(data);
-                const link = document.createElement('a');
-                link.href = url;
-                link.download = `${record.title}.md`;
-                link.click();
+                downloadContentRecord(obj, record.title);
               }}
             >
               导出

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Modal } from 'antd';
 import type React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -132,5 +133,71 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
       initPort?.close();
       livePort?.close();
     }
+  });
+
+  it('indents and unindents selected lines with Tab/Shift+Tab, cancels pending debounce on Reset, and confirms before overwriting on file import', async () => {
+    const confirmSpy = vi
+      .spyOn(Modal, 'confirm')
+      .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
+    let latestValue = 'line1\nline2\nline3';
+    const onChange = vi.fn((next: string) => {
+      latestValue = next;
+    });
+
+    const { rerender } = render(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+    const textarea = screen.getByTestId('html-article-textarea') as HTMLTextAreaElement;
+
+    // Multi-line Tab indent preserves lines and indents by 2 spaces.
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = latestValue.length;
+    fireEvent.keyDown(textarea, { key: 'Tab' });
+    expect(latestValue).toBe('  line1\n  line2\n  line3');
+
+    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+    textarea.selectionStart = 0;
+    textarea.selectionEnd = latestValue.length;
+    fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true });
+    expect(latestValue).toBe('line1\nline2\nline3');
+
+    // Clicking preview Reset inside the 350ms debounce window must mount only once.
+    const iframeBeforeReset = document.querySelector(
+      'iframe.vb-html-editor-iframe',
+    ) as HTMLIFrameElement;
+    rerender(<HtmlArticleEditor value="<h1>Fast Edit</h1>" onChange={onChange} />);
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+    fireEvent.click(screen.getByTestId('html-editor-reset-btn'));
+    const iframeAfterReset = document.querySelector(
+      'iframe.vb-html-editor-iframe',
+    ) as HTMLIFrameElement;
+    expect(iframeAfterReset).not.toBe(iframeBeforeReset);
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(document.querySelector('iframe.vb-html-editor-iframe')).toBe(iframeAfterReset);
+
+    // Importing a file when editor has content must prompt before replacing.
+    vi.useRealTimers();
+    rerender(<HtmlArticleEditor value="<h1>Existing Work</h1>" onChange={onChange} />);
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const mockFile = {
+      name: 'imported.html',
+      text: async () => '<h1>Imported File</h1>',
+    };
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [mockFile] } });
+      await Promise.resolve();
+    });
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0].title).toContain('imported.html');
+    expect(onChange).not.toHaveBeenCalledWith('<h1>Imported File</h1>');
+
+    act(() => {
+      confirmSpy.mock.calls[0][0].onOk?.();
+    });
+    expect(onChange).toHaveBeenCalledWith('<h1>Imported File</h1>');
   });
 });

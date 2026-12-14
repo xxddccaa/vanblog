@@ -32,6 +32,17 @@ const mockState = {
   latestPreviewModeRendered: '' as string,
   setInitialStateCalls: [] as any[],
   messageErrorCalls: [] as string[],
+  draftData: {
+    id: 202,
+    title: 'Test Draft',
+    content: '# Draft Hello',
+    category: 'Tech',
+    tags: [],
+    contentFormat: 'markdown',
+  } as any,
+  updateDraftCalls: [] as Array<{ id: any; payload: any }>,
+  updateDraftResult: { statusCode: 200 } as any,
+  publishBeforeHook: undefined as undefined | (() => Promise<boolean | void>),
 };
 
 vi.mock('@umijs/max', () => ({
@@ -91,7 +102,12 @@ vi.mock('@/components/MarkdownEditor', () => ({
 
 vi.mock('@/components/ArticleRevisionsDrawer', () => ({ default: () => null }));
 vi.mock('@/components/EditorProfileModal', () => ({ default: () => null }));
-vi.mock('@/components/PublishDraftModal', () => ({ default: () => null }));
+vi.mock('@/components/PublishDraftModal', () => ({
+  default: ({ onBeforePublish }: any) => {
+    mockState.publishBeforeHook = onBeforePublish;
+    return <button type="button" data-testid="mock-publish-draft-trigger">Publish</button>;
+  },
+}));
 vi.mock('@/components/Tags', () => ({ default: () => null }));
 vi.mock('@/components/UpdateModal', () => ({ default: () => null }));
 vi.mock('@/components/SaveTip', () => ({ SaveTip: () => 'Save' }));
@@ -107,7 +123,7 @@ vi.mock('@/services/van-blog/api', () => ({
       tags: [],
     },
   }),
-  getDraftById: async () => ({ statusCode: 200, data: null }),
+  getDraftById: async () => ({ statusCode: 200, data: mockState.draftData }),
   getAbout: async () => ({ statusCode: 200, data: { content: '' } }),
   getMomentById: async () => ({ statusCode: 200, data: null }),
   updateMoment: async () => ({ statusCode: 200 }),
@@ -118,7 +134,10 @@ vi.mock('@/services/van-blog/api', () => ({
   deleteDocument: async () => ({ statusCode: 200 }),
   getSiteInfo: async () => ({ statusCode: 200, data: {} }),
   updateArticle: async () => ({ statusCode: 200 }),
-  updateDraft: async () => ({ statusCode: 200 }),
+  updateDraft: async (id: any, payload: any) => {
+    mockState.updateDraftCalls.push({ id, payload });
+    return mockState.updateDraftResult;
+  },
   updateAbout: async () => ({ statusCode: 200 }),
   deleteArticle: async () => ({ statusCode: 200 }),
   deleteDraft: async () => ({ statusCode: 200 }),
@@ -156,6 +175,17 @@ beforeEach(() => {
   mockState.latestPreviewModeRendered = '';
   mockState.setInitialStateCalls = [];
   mockState.messageErrorCalls = [];
+  mockState.draftData = {
+    id: 202,
+    title: 'Test Draft',
+    content: '# Draft Hello',
+    category: 'Tech',
+    tags: [],
+    contentFormat: 'markdown',
+  };
+  mockState.updateDraftCalls = [];
+  mockState.updateDraftResult = { statusCode: 200 };
+  mockState.publishBeforeHook = undefined;
   storeAdminThemeConfig(DEFAULT_ADMIN_STYLE_CONFIG);
 
   vi.spyOn(message, 'error').mockImplementation(((content: any) => {
@@ -371,5 +401,76 @@ describe('Editor contentFormat switching (Feature B)', () => {
         contentFormat: 'markdown',
       }),
     );
+  });
+
+  it('saves unsaved HTML format changes before draft scheduling/publishing and aborts if save fails', async () => {
+    mockState.search = '?type=draft&id=202';
+    render(<EditorPage />);
+
+    const formatSwitcher = await screen.findByTestId('editor-content-format-switch');
+    expect(formatSwitcher).toBeTruthy();
+
+    fireEvent.click(screen.getByText('单页 HTML'));
+    const htmlTextarea = (await screen.findByTestId(
+      'html-article-textarea',
+    )) as HTMLTextAreaElement;
+    const editedHtml = '<!doctype html><html><body><div>Unsaved Scheduled HTML</div></body></html>';
+    fireEvent.change(htmlTextarea, { target: { value: editedHtml } });
+
+    expect(window.localStorage.getItem('draft-202')).toBeTruthy();
+    const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
+    expect(dropdownBtn).toBeTruthy();
+    fireEvent.click(dropdownBtn);
+    await waitFor(() => {
+      expect(typeof mockState.publishBeforeHook).toBe('function');
+    });
+
+    // When draft save fails, pre-publish hook rejects so scheduling aborts cleanly.
+    mockState.updateDraftResult = { statusCode: 500, message: 'save failed' };
+    await expect(mockState.publishBeforeHook!()).rejects.toThrow('save failed');
+    expect(window.localStorage.getItem('draft-202')).toBeTruthy();
+
+    // When draft save succeeds, content + contentFormat persist and local cache clears.
+    mockState.updateDraftResult = { statusCode: 200 };
+    await act(async () => {
+      await expect(mockState.publishBeforeHook!()).resolves.toBe(true);
+    });
+    expect(mockState.updateDraftCalls.at(-1)).toEqual({
+      id: 202,
+      payload: { content: editedHtml, contentFormat: 'html' },
+    });
+    expect(window.localStorage.getItem('draft-202')).toBeNull();
+  });
+
+  it('clears localStorage cacheKey on editor Reset so discarded edits never return on remount', async () => {
+    window.localStorage.setItem(
+      'article-101',
+      JSON.stringify({
+        content: '<h1>Stale Cached HTML</h1>',
+        contentFormat: 'html',
+        time: Date.now() + 86400000,
+      }),
+    );
+
+    const { unmount } = render(<EditorPage />);
+    const textarea = (await screen.findByTestId('html-article-textarea')) as HTMLTextAreaElement;
+    expect(textarea.value).toBe('<h1>Stale Cached HTML</h1>');
+
+    // Open the action dropdown menu and trigger the reset action.
+    const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
+    expect(dropdownBtn).toBeTruthy();
+    fireEvent.click(dropdownBtn);
+    const resetItem = await screen.findByText('重置');
+    fireEvent.click(resetItem);
+
+    await waitFor(() => {
+      expect(window.localStorage.getItem('article-101')).toBeNull();
+      expect(screen.getByTestId('mock-markdown-editor')).toBeTruthy();
+    });
+
+    unmount();
+    render(<EditorPage />);
+    expect(await screen.findByTestId('mock-markdown-editor')).toBeTruthy();
+    expect(screen.queryByTestId('html-article-textarea')).toBeNull();
   });
 });

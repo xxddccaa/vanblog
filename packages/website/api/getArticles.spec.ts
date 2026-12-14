@@ -76,6 +76,7 @@ describe("article api fragments", () => {
         private: false,
         tags: ["cache"],
         author: "Article Author",
+        contentFormat: "markdown",
         top: 0,
         copyright: undefined,
       },
@@ -85,6 +86,33 @@ describe("article api fragments", () => {
       "https://blog.example.com/api/public/article/edge-cache",
       {},
     );
+  });
+
+  it("preserves explicit single-file html contentFormat when reading an article", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      json: vi.fn().mockResolvedValue({
+        data: {
+          article: {
+            id: 18,
+            title: "HTML Lab",
+            pathname: "html-lab",
+            updatedAt: "2026-04-11T00:00:00.000Z",
+            createdAt: "2026-04-09T00:00:00.000Z",
+            category: "Demos",
+            categories: ["Demos"],
+            content: "<!doctype html><h1>Lab</h1>",
+            contentFormat: "html",
+            private: false,
+            tags: ["canvas"],
+          },
+        },
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { getArticleByIdOrPathname } = await import("./getArticles");
+    const result = await getArticleByIdOrPathname("html-lab");
+    expect(result.article.contentFormat).toBe("html");
   });
 
   it("keeps article listing reads free of dynamic engagement fields", async () => {
@@ -141,6 +169,7 @@ describe("article api fragments", () => {
           private: false,
           tags: ["cache"],
           author: "Article Author",
+          contentFormat: "markdown",
           top: 0,
           copyright: undefined,
         },
@@ -229,6 +258,7 @@ describe("article api fragments", () => {
           private: false,
           tags: ["cache"],
           author: undefined,
+          contentFormat: "markdown",
           copyright: undefined,
           top: undefined,
         },
@@ -267,6 +297,7 @@ describe("article api fragments", () => {
           private: false,
           tags: [],
           author: undefined,
+          contentFormat: "markdown",
           top: undefined,
           copyright: undefined,
         },
@@ -284,6 +315,7 @@ describe("article api fragments", () => {
           private: false,
           tags: [],
           author: undefined,
+          contentFormat: "markdown",
           top: undefined,
           copyright: undefined,
         },
@@ -301,6 +333,7 @@ describe("article api fragments", () => {
           private: false,
           tags: [],
           author: undefined,
+          contentFormat: "markdown",
           top: undefined,
           copyright: undefined,
         },
@@ -394,6 +427,7 @@ describe("article api fragments", () => {
         private: false,
         tags: ["cache"],
         author: undefined,
+        contentFormat: "markdown",
         top: undefined,
         copyright: undefined,
       },
@@ -443,6 +477,7 @@ describe("article api fragments", () => {
         private: false,
         tags: ["cache"],
         author: undefined,
+        contentFormat: "markdown",
         top: undefined,
         copyright: undefined,
       },

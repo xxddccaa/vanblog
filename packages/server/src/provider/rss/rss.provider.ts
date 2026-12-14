@@ -12,6 +12,7 @@ import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { recordPublicMaskArtifact, writeFileAtomic } from '../public-mask/public-mask-artifacts';
 import { INACTIVE_PUBLIC_MASKER, maskPublicPayload } from 'src/utils/publicMask';
 import { normalizeContentFormat } from 'src/types/content-format';
+import { stripFencedBlocksWithMarkdownIt } from 'src/utils/htmlPreviewMarkdown';
 
 // User-facing feed copy shown in place of protected article content.
 export const RSS_PROTECTED_CONTENT = '此文章已加密';
@@ -60,40 +61,56 @@ export class RssProvider {
     try {
       // Use the public list query: it flags articles that are private by themselves
       // or through a private category, and drops their content and password.
-      const publicResult = await this.articleProvider.getByOption(
-        { page: 1, pageSize: -1, regMatch: false },
-        true,
-      );
+      const publicResult =
+        typeof (this.articleProvider as any).getPublicArticlesForRss === 'function'
+          ? await (this.articleProvider as any).getPublicArticlesForRss()
+          : await this.articleProvider.getByOption(
+              { page: 1, pageSize: -1, regMatch: false },
+              true,
+            );
       const masker = this.publicMaskProvider
         ? await this.publicMaskProvider.getMasker()
         : INACTIVE_PUBLIC_MASKER;
-      let articles: any[] = publicResult?.articles || [];
+      let articles: any[] = Array.isArray(publicResult) ? publicResult : publicResult?.articles || [];
       articles = articles.map((a: any) => {
         const article = a?._doc || a;
+        const contentFormat = normalizeContentFormat(article.contentFormat);
         if (article.private) {
-          return { ...article, content: RSS_PROTECTED_CONTENT };
+          return { ...article, contentFormat, content: RSS_PROTECTED_CONTENT };
         }
+        if (contentFormat === 'html') {
+          return { ...article, contentFormat, content: '' };
+        }
+        // Strip interactive preview fences before applying publicMask so rules
+        // matching "html" never hide an html-preview fence language tag.
+        const sanitizedMarkdown = stripFencedBlocksWithMarkdownIt(article.content || '', {
+          onlyHtmlPreview: true,
+          keepPreviewTitle: true,
+        });
         if (!masker.active) {
-          return article;
+          return { ...article, contentFormat, content: sanitizedMarkdown };
         }
-        // Mask the Markdown before rendering, so the rendered HTML and the
-        // description excerpt both derive from masked text.
         return {
           ...article,
+          contentFormat,
           content: this.publicMaskProvider.maskCached(
             masker,
-            `article:${article.id}:${article.updatedAt || article.createdAt || ''}`,
-            article.content || '',
+            `article:${article.id}:${article.updatedAt || article.createdAt || ''}:rss-sanitized`,
+            sanitizedMarkdown,
           ),
         };
       });
-      articles = articles.map((article: any) => ({
-        ...maskPublicPayload({ ...article, content: undefined }, masker, { dropKeysOnHit: [] }),
-        content: article.content,
-        publicPath: this.publicMaskProvider
-          ? this.publicMaskProvider.toPublicArticlePath(article, masker)
-          : String(article.pathname || article.id),
-      }));
+      articles = articles.map((article: any) => {
+        const contentFormat = normalizeContentFormat(article.contentFormat);
+        return {
+          ...maskPublicPayload({ ...article, content: undefined }, masker, { dropKeysOnHit: [] }),
+          contentFormat,
+          content: article.content,
+          publicPath: this.publicMaskProvider
+            ? this.publicMaskProvider.toPublicArticlePath(article, masker)
+            : String(article.pathname || article.id),
+        };
+      });
       const meta = await this.metaProvider.getAll();
       const commentSetting = await this.settingProvider.getCommentSetting();
       let email = commentSetting?.notify?.ownerEmail || process.env.EMAIL;

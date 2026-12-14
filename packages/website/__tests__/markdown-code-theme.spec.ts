@@ -33,6 +33,7 @@ describe('shared markdown code styles', () => {
       "'./zoom.css'",
       "'./markdown-runtime.css'",
       "'./markdown-tokens.css'",
+      "'./html-preview.css'",
     ]);
   });
 

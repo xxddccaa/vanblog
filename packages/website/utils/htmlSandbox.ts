@@ -123,6 +123,11 @@ const SANDBOX_PRELUDE_BODY = [
   'if(msg.type==="vb-sandbox-theme"&&(msg.theme==="light"||msg.theme==="dark")){',
   'applyTheme(msg.theme);',
   'scheduleHeight();',
+  'return;',
+  '}',
+  'if(msg.type==="vb-sandbox-measure"){',
+  'lastSentHeight=0;',
+  'scheduleHeight();',
   '}',
   '};',
   'reportHeight();',
@@ -148,23 +153,90 @@ const SANDBOX_PRELUDE_BODY = [
 
 function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
   const source = typeof rawHtml === 'string' ? rawHtml : '';
+  const lower = source.toLowerCase();
+  const len = lower.length;
+  let i = 0;
+  let headEnd = -1;
+  let htmlEnd = -1;
+  let doctypeEnd = -1;
 
-  const headMatch = source.match(/<head(?:\s[^>]*)?>/i);
-  if (headMatch && headMatch.index !== undefined) {
-    const insertAt = headMatch.index + headMatch[0].length;
-    return source.slice(0, insertAt) + preludeMarkup + source.slice(insertAt);
+  const isBoundary = (code: number) =>
+    Number.isNaN(code) ||
+    code === 62 ||
+    code === 47 ||
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 13 ||
+    code === 12;
+
+  while (i < len) {
+    if (lower.startsWith('<!--', i)) {
+      const commentEnd = lower.indexOf('-->', i + 4);
+      if (commentEnd === -1) break;
+      i = commentEnd + 3;
+      continue;
+    }
+    if (lower.startsWith('<?', i)) {
+      const piEnd = lower.indexOf('?>', i + 2);
+      if (piEnd === -1) break;
+      i = piEnd + 2;
+      continue;
+    }
+    if (lower.charCodeAt(i) !== 60) {
+      i += 1;
+      continue;
+    }
+    const j = i + 1;
+    let tagName = '';
+    for (const candidate of ['head', 'html', '!doctype', 'script', 'style']) {
+      if (lower.startsWith(candidate, j) && isBoundary(lower.charCodeAt(j + candidate.length))) {
+        tagName = candidate;
+        break;
+      }
+    }
+    let k = j;
+    let quote = 0;
+    while (k < len) {
+      const ch = lower.charCodeAt(k);
+      if (quote) {
+        if (ch === quote) quote = 0;
+      } else if (ch === 34 || ch === 39) {
+        quote = ch;
+      } else if (ch === 62) {
+        break;
+      }
+      k += 1;
+    }
+    if (k >= len) break;
+    const tagEnd = k + 1;
+    if (tagName === 'script' || tagName === 'style') {
+      const closeIdx = lower.indexOf(`</${tagName}`, tagEnd);
+      if (closeIdx === -1) break;
+      const closeEnd = lower.indexOf('>', closeIdx + 2 + tagName.length);
+      i = closeEnd === -1 ? len : closeEnd + 1;
+      continue;
+    }
+    if (tagName === 'head') {
+      headEnd = tagEnd;
+      break;
+    }
+    if (tagName === 'html' && htmlEnd === -1) {
+      htmlEnd = tagEnd;
+    } else if (tagName === '!doctype' && doctypeEnd === -1) {
+      doctypeEnd = tagEnd;
+    }
+    i = tagEnd;
   }
 
-  const htmlMatch = source.match(/<html(?:\s[^>]*)?>/i);
-  if (htmlMatch && htmlMatch.index !== undefined) {
-    const insertAt = htmlMatch.index + htmlMatch[0].length;
-    return `${source.slice(0, insertAt)}<head><meta charset="utf-8">${preludeMarkup}</head>${source.slice(insertAt)}`;
+  if (headEnd !== -1) {
+    return source.slice(0, headEnd) + preludeMarkup + source.slice(headEnd);
   }
-
-  const doctypeMatch = source.match(/<!doctype[^>]*>/i);
-  if (doctypeMatch && doctypeMatch.index !== undefined) {
-    const insertAt = doctypeMatch.index + doctypeMatch[0].length;
-    return `${source.slice(0, insertAt)}<html><head><meta charset="utf-8">${preludeMarkup}</head><body>${source.slice(insertAt)}</body></html>`;
+  if (htmlEnd !== -1) {
+    return `${source.slice(0, htmlEnd)}<head><meta charset="utf-8">${preludeMarkup}</head>${source.slice(htmlEnd)}`;
+  }
+  if (doctypeEnd !== -1) {
+    return `${source.slice(0, doctypeEnd)}<html><head><meta charset="utf-8">${preludeMarkup}</head><body>${source.slice(doctypeEnd)}</body></html>`;
   }
 
   return `<!doctype html><html><head><meta charset="utf-8">${preludeMarkup}</head><body>${source}</body></html>`;
@@ -198,13 +270,27 @@ export function buildHtmlSandboxRunnerDocument(): string {
     'function escapeJson(val){',
     'return JSON.stringify(val).replace(/</g,"\\\\u003c").replace(/\\u2028/g,"\\\\u2028").replace(/\\u2029/g,"\\\\u2029");',
     '}',
+    'function isBoundary(c){return c!==c||c===62||c===47||c===32||c===9||c===10||c===13||c===12;}',
     'function insertPrelude(source,prelude){',
-    'var headMatch=source.match(/<head(?:\\s[^>]*)?>/i);',
-    'if(headMatch&&headMatch.index!==undefined){var at=headMatch.index+headMatch[0].length;return source.slice(0,at)+prelude+source.slice(at);}',
-    'var htmlMatch=source.match(/<html(?:\\s[^>]*)?>/i);',
-    'if(htmlMatch&&htmlMatch.index!==undefined){var at=htmlMatch.index+htmlMatch[0].length;return source.slice(0,at)+"<head><meta charset=\\"utf-8\\">"+prelude+"</head>"+source.slice(at);}',
-    'var docMatch=source.match(/<!doctype[^>]*>/i);',
-    'if(docMatch&&docMatch.index!==undefined){var at=docMatch.index+docMatch[0].length;return source.slice(0,at)+"<html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source.slice(at)+"</body></html>";}',
+    'var lower=source.toLowerCase(),len=lower.length,i=0,headEnd=-1,htmlEnd=-1,docEnd=-1;',
+    'while(i<len){',
+    'if(lower.indexOf("<!--",i)===i){var ce=lower.indexOf("-->",i+4);if(ce===-1)break;i=ce+3;continue;}',
+    'if(lower.indexOf("<?",i)===i){var pe=lower.indexOf("?>",i+2);if(pe===-1)break;i=pe+2;continue;}',
+    'if(lower.charCodeAt(i)!==60){i++;continue;}',
+    'var j=i+1,tag="",tags=["head","html","!doctype","script","style"];',
+    'for(var t=0;t<tags.length;t++){var cand=tags[t];if(lower.indexOf(cand,j)===j&&isBoundary(lower.charCodeAt(j+cand.length))){tag=cand;break;}}',
+    'var k=j,quote=0;',
+    'while(k<len){var ch=lower.charCodeAt(k);if(quote){if(ch===quote)quote=0;}else if(ch===34||ch===39){quote=ch;}else if(ch===62){break;}k++;}',
+    'if(k>=len)break;',
+    'var end=k+1;',
+    'if(tag==="script"||tag==="style"){var ci=lower.indexOf("</"+tag,end);if(ci===-1)break;var ce2=lower.indexOf(">",ci+2+tag.length);i=ce2===-1?len:ce2+1;continue;}',
+    'if(tag==="head"){headEnd=end;break;}',
+    'if(tag==="html"&&htmlEnd===-1){htmlEnd=end;}else if(tag==="!doctype"&&docEnd===-1){docEnd=end;}',
+    'i=end;',
+    '}',
+    'if(headEnd!==-1)return source.slice(0,headEnd)+prelude+source.slice(headEnd);',
+    'if(htmlEnd!==-1)return source.slice(0,htmlEnd)+"<head><meta charset=\\"utf-8\\">"+prelude+"</head>"+source.slice(htmlEnd);',
+    'if(docEnd!==-1)return source.slice(0,docEnd)+"<html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source.slice(docEnd)+"</body></html>";',
     'return "<!doctype html><html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source+"</body></html>";',
     '}',
     'window.addEventListener("message",function onInit(event){',

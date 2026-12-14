@@ -65,7 +65,7 @@ export function stripFencedBlocksWithMarkdownIt(
     return source;
   }
 
-  const normalized = source.replace(/\r\n/g, '\n');
+  const normalized = source.replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const tokens = markdownParser.parse(normalized, {});
   const replacements = new Map<number, { endLine: number; lines: string[] }>();

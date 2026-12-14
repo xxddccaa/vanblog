@@ -23,11 +23,7 @@ function RenderedMarkdownEnhancer({
     if (!markdownBody) {
       return;
     }
-    if (
-      !markdownBody.querySelector(
-        'pre > code.language-html-preview, pre > code[data-vb-html-preview="true"]',
-      )
-    ) {
+    if (!markdownBody.querySelector('pre > code[data-vb-html-preview="true"]')) {
       return;
     }
 

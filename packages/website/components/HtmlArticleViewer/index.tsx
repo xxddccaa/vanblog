@@ -93,6 +93,9 @@ export default function HtmlArticleViewer(props: {
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       releaseScrollLock();
+      window.requestAnimationFrame(() => {
+        livePortRef.current?.postMessage({ type: 'vb-sandbox-measure' });
+      });
     };
   }, [isFullscreen]);
 
@@ -162,7 +165,9 @@ export default function HtmlArticleViewer(props: {
           const msg = portEvent.data;
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'vb-sandbox-height' && typeof msg.height === 'number') {
-            setHeight(clampSandboxHeight(msg.height));
+            if (!isFullscreenRef.current) {
+              setHeight(clampSandboxHeight(msg.height));
+            }
             return;
           }
           if (msg.type === 'vb-sandbox-escape' && isFullscreenRef.current) {

@@ -11,6 +11,7 @@ import { PipelineProvider } from 'src/provider/pipeline/pipeline.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { DocumentProvider } from 'src/provider/document/document.provider';
 import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
+import { normalizeContentFormat } from 'src/types/content-format';
 
 @ApiTags('draft')
 @UseGuards(...AdminGuard)
@@ -346,6 +347,13 @@ export class DraftController {
       return {
         statusCode: 404,
         message: '草稿不存在',
+      };
+    }
+
+    if (normalizeContentFormat(draft.contentFormat) === 'html') {
+      return {
+        statusCode: 400,
+        message: 'Single-file HTML drafts cannot be converted to private documents',
       };
     }
 

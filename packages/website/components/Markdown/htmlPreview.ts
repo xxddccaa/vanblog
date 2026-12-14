@@ -238,6 +238,13 @@ function createHtmlPreviewCard(
         releaseScrollLock();
         releaseScrollLock = null;
       }
+      if (fixedHeight === null && activeLivePort) {
+        window.requestAnimationFrame(() => {
+          if (!destroyed && !isFullscreen) {
+            activeLivePort?.postMessage({ type: 'vb-sandbox-measure' });
+          }
+        });
+      }
       fullscreenBtn.textContent = '全屏';
       fullscreenBtn.title = '全屏预览';
       fullscreenBtn.setAttribute('aria-label', '全屏预览');
@@ -286,11 +293,9 @@ function createHtmlPreviewCard(
         const msg = portEvent.data;
         if (!msg || typeof msg !== 'object') return;
         if (msg.type === 'vb-sandbox-height' && typeof msg.height === 'number') {
-          if (fixedHeight === null) {
+          if (fixedHeight === null && !isFullscreen) {
             currentHeight = clampSandboxHeight(msg.height);
-            if (!isFullscreen) {
-              stageEl.style.height = `${currentHeight}px`;
-            }
+            stageEl.style.height = `${currentHeight}px`;
           }
           return;
         }
@@ -415,7 +420,7 @@ export function enhanceHtmlPreviewBlocks(
 ): () => void {
   const handles: HtmlPreviewCardHandle[] = [];
   const codeNodes = container.querySelectorAll<HTMLElement>(
-    'pre > code.language-html-preview, pre > code[data-vb-html-preview="true"]',
+    'pre > code[data-vb-html-preview="true"]',
   );
 
   codeNodes.forEach((codeEl) => {
@@ -438,29 +443,64 @@ export function enhanceHtmlPreviewBlocks(
   };
 }
 
+interface AstHtmlPreviewEntry {
+  title?: string;
+  height?: number;
+  source: string;
+}
+
+const VB_HTML_PREVIEW_SENTINEL_PREFIX = '__VB_HTML_PREVIEW__:';
+
+function extractHastText(node: any): string {
+  if (!node) return '';
+  if (node.type === 'text' && typeof node.value === 'string') {
+    return node.value;
+  }
+  if (!Array.isArray(node.children)) {
+    return '';
+  }
+  return node.children.map((child: any) => extractHastText(child)).join('');
+}
+
 function remarkHtmlPreviewMeta() {
-  return (tree: any) => {
+  return () => (tree: any, file: any) => {
+    let previewMap: Map<string, AstHtmlPreviewEntry> | null = null;
+    let nonce = '';
+    let seq = 0;
+
     visit(tree, 'code', (node: any) => {
       if (!isHtmlPreviewLanguage(node.lang)) return;
-      node.lang = HTML_PREVIEW_LANGUAGE;
+      if (!previewMap) {
+        previewMap = new Map();
+        nonce = createHandshakeToken();
+        if (file) {
+          file.data = file.data || {};
+          file.data.vbHtmlPreviewMap = previewMap;
+        }
+      }
       const meta = parseHtmlPreviewMeta(node.meta);
-      const existingData = node.data || {};
-      const existingProps = existingData.hProperties || {};
-      node.data = {
-        ...existingData,
-        hProperties: {
-          ...existingProps,
-          'data-vb-html-preview': 'true',
-          ...(meta.title ? { 'data-vb-html-title': meta.title } : {}),
-          ...(meta.height ? { 'data-vb-html-height': String(meta.height) } : {}),
-        },
-      };
+      const source = typeof node.value === 'string' ? node.value : '';
+      const key = `${VB_HTML_PREVIEW_SENTINEL_PREFIX}${nonce}:${seq}`;
+      seq += 1;
+      previewMap.set(key, {
+        title: meta.title,
+        height: meta.height,
+        source,
+      });
+      node.lang = HTML_PREVIEW_LANGUAGE;
+      node.value = `${key}\n${source}`;
     });
   };
 }
 
 function rehypeHtmlPreviewBlocks(summary: boolean) {
-  return () => (tree: any) => {
+  return () => (tree: any, file: any) => {
+    const previewMap: Map<string, AstHtmlPreviewEntry> | undefined =
+      file?.data?.vbHtmlPreviewMap;
+    if (!previewMap || previewMap.size === 0) {
+      return;
+    }
+
     visit(tree, 'element', (node: any) => {
       if (node.tagName !== 'pre' || !Array.isArray(node.children)) return;
       const codeNode = node.children.find(
@@ -468,17 +508,19 @@ function rehypeHtmlPreviewBlocks(summary: boolean) {
       );
       if (!codeNode) return;
 
-      const props = codeNode.properties || {};
-      const classNames = Array.isArray(props.className) ? props.className : [];
-      const isHtmlPreview =
-        classNames.some((cls: unknown) => String(cls).toLowerCase() === 'language-html-preview') ||
-        props.dataVbHtmlPreview === 'true' ||
-        props['data-vb-html-preview'] === 'true';
-
-      if (!isHtmlPreview) return;
+      const fullText = extractHastText(codeNode);
+      if (!fullText.startsWith(VB_HTML_PREVIEW_SENTINEL_PREFIX)) {
+        return;
+      }
+      const newlineIdx = fullText.indexOf('\n');
+      const sentinelKey = newlineIdx === -1 ? fullText : fullText.slice(0, newlineIdx);
+      const entry = previewMap.get(sentinelKey);
+      if (!entry) {
+        return;
+      }
+      previewMap.delete(sentinelKey);
 
       if (summary) {
-        const title = String(props.dataVbHtmlTitle ?? props['data-vb-html-title'] ?? '').trim();
         node.tagName = 'div';
         node.properties = {
           className: ['vb-html-preview-summary'],
@@ -494,11 +536,20 @@ function rehypeHtmlPreviewBlocks(summary: boolean) {
             type: 'element',
             tagName: 'span',
             properties: { className: ['vb-html-preview-summary-text'] },
-            children: [{ type: 'text', value: buildHtmlPreviewPlaceholderText(title) }],
+            children: [{ type: 'text', value: buildHtmlPreviewPlaceholderText(entry.title) }],
           },
         ];
         return;
       }
+
+      codeNode.properties = {
+        ...(codeNode.properties || {}),
+        className: [`language-${HTML_PREVIEW_LANGUAGE}`],
+        'data-vb-html-preview': 'true',
+        ...(entry.title ? { 'data-vb-html-title': entry.title } : {}),
+        ...(entry.height ? { 'data-vb-html-height': String(entry.height) } : {}),
+      };
+      codeNode.children = [{ type: 'text', value: entry.source }];
 
       const preClasses = Array.isArray(node.properties?.className)
         ? node.properties.className
@@ -521,7 +572,7 @@ export function htmlPreviewPlugin(options?: {
   const themeMode = normalizeSandboxTheme(options?.themeMode);
 
   return {
-    remark: (processor) => processor.use(remarkHtmlPreviewMeta as any),
+    remark: (processor) => processor.use(remarkHtmlPreviewMeta() as any),
     rehype: (processor) => processor.use(rehypeHtmlPreviewBlocks(summary) as any),
     viewerEffect: summary
       ? undefined

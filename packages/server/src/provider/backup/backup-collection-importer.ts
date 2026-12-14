@@ -145,7 +145,6 @@ export class BackupCollectionImporter {
         payloads.push({
           ...createDto,
           id: targetId,
-          contentFormat: normalizeContentFormat(createDto.contentFormat),
           deleted: createDto.deleted ?? false,
           createdAt: createDto.createdAt || new Date(),
           updatedAt: createDto.updatedAt || createDto.createdAt || new Date(),

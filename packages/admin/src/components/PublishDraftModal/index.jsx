@@ -10,7 +10,7 @@ import { message, Modal } from 'antd';
 import moment from 'moment';
 
 export default function (props) {
-  const { title, id, trigger, action, onFinish, draft } = props;
+  const { title, id, trigger, action, onFinish, draft, onBeforePublish } = props;
   const scheduledOptions = draft?.scheduledOptions || {};
   const ensureSuccess = (result, fallbackMessage) => {
     if (result?.statusCode !== 200) {
@@ -49,6 +49,12 @@ export default function (props) {
           }
           const isScheduleMode = values.publishMode === 'schedule';
           try {
+            if (typeof onBeforePublish === 'function') {
+              const canContinue = await onBeforePublish();
+              if (canContinue === false) {
+                return false;
+              }
+            }
             const payload = {
               hidden: values.hidden,
               pathname: values.pathname,

@@ -236,4 +236,44 @@ describe('Feature B single-file HTML post safeguards', () => {
     expect(overview).not.toContain('__listLeak');
     expect(overview).not.toContain('QuotedOrdinaryCode');
   });
+
+  it('normalizes standalone CR line endings and rejects raw HTML nodes pretending to be html-preview without relaxing sanitize.ts', async () => {
+    const crMarkdown = [
+      'Visible CR intro.',
+      '',
+      '```html-preview title="CR Title"',
+      '<script>const crOnlyLeak = "hidden";</script>',
+      '```',
+    ].join('\r');
+    const stripped = stripFencedCodeBlocks(crMarkdown, { onlyHtmlPreview: true });
+    expect(stripped).toContain('Visible CR intro.');
+    expect(stripped).toContain('[交互式 HTML 演示：CR Title]');
+    expect(stripped).not.toContain('crOnlyLeak');
+
+    // Without relaxing sanitize.ts, raw pre/code elements carrying language-html-preview
+    // or data-vb-html-* attributes never turn into interactive preview cards.
+    const { configureMarkdownSanitizeSchema } = await import('../components/Markdown/sanitize');
+    const schema = configureMarkdownSanitizeSchema({
+      tagNames: ['pre', 'code'],
+      protocols: { src: [] },
+      attributes: { '*': [] },
+    });
+    expect(schema.attributes.code).toBeUndefined();
+
+    const forgedMarkdown = [
+      '<pre><code class="language-html-preview" data-vb-html-preview="true" data-vb-html-title="Forged">',
+      '&lt;script&gt;forged()&lt;/script&gt;',
+      '</code></pre>',
+      '',
+      '```html-preview title="Real AST Fence"',
+      '<div>RealWidget</div>',
+      '```',
+    ].join('\n');
+
+    const rendered = renderMarkdownToHtml(forgedMarkdown);
+    expect(rendered).not.toContain('data-vb-html-title="Forged"');
+    const previewMatches = rendered.match(/data-vb-html-preview="true"/g) || [];
+    expect(previewMatches).toHaveLength(1);
+    expect(rendered).toContain('data-vb-html-title="Real AST Fence"');
+  });
 });

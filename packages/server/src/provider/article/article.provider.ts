@@ -23,7 +23,10 @@ import { MetaProvider } from '../meta/meta.provider';
 import { VisitProvider } from '../visit/visit.provider';
 import { CategoryDocument } from 'src/scheme/category.schema';
 import { buildArticleMarkdownPreview } from 'src/utils/articlePreview';
-import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
+import {
+  extractSearchableMarkdownContent,
+  stripFencedBlocksWithMarkdownIt,
+} from 'src/utils/htmlPreviewMarkdown';
 import {
   assertValidContentFormat,
   HTML_ARTICLE_PREVIEW_TEXT,
@@ -34,6 +37,8 @@ import type { PublicTextMasker } from 'src/utils/publicMask/types';
 export interface PublicArticleOutputOptions {
   /** When set, previews, word counts, and search matching use masked text. */
   maskText?: PublicTextMasker;
+  /** Internal opt-in for RSS feeds that render full Markdown bodies without truncation. */
+  allowFullPublicContent?: boolean;
 }
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { StructuredDataService } from 'src/storage/structured-data.service';
@@ -307,6 +312,38 @@ export class ArticleProvider {
       return content;
     }
     return maskText(content, `article:${article?.id}:${article?.updatedAt || article?.createdAt || ''}`);
+  }
+
+  private maskSanitizedArticleContent(
+    article: any,
+    content: string,
+    maskText?: PublicTextMasker,
+  ) {
+    if (!maskText || !content) {
+      return content;
+    }
+    return maskText(
+      content,
+      `article:${article?.id}:${article?.updatedAt || article?.createdAt || ''}:sanitized`,
+    );
+  }
+
+  private sanitizePublicListContent(
+    article: any,
+    options: { preview: boolean; maskText?: PublicTextMasker },
+  ) {
+    if (article?.private) {
+      return undefined;
+    }
+    if (normalizeContentFormat(article?.contentFormat) === 'html') {
+      return HTML_ARTICLE_PREVIEW_TEXT;
+    }
+    const stripped = stripFencedBlocksWithMarkdownIt(String(article?.content || ''), {
+      onlyHtmlPreview: true,
+      keepPreviewTitle: true,
+    });
+    const masked = this.maskSanitizedArticleContent(article, stripped, options.maskText);
+    return options.preview ? buildArticleMarkdownPreview(masked) : masked;
   }
 
   /** Copies the fields public search matches against, masked. */
@@ -1264,6 +1301,19 @@ export class ArticleProvider {
     return articles;
   }
 
+  async getPublicArticlesForRss(): Promise<Article[]> {
+    const { articles } = await this.getByOption(
+      {
+        page: 1,
+        pageSize: -1,
+        regMatch: false,
+      },
+      true,
+      { allowFullPublicContent: true },
+    );
+    return articles;
+  }
+
   async getByOption(
     option: SearchArticleOption,
     isPublic: boolean,
@@ -1322,34 +1372,37 @@ export class ArticleProvider {
       }
       articles = tmpArticles;
     }
-    if (option.withPreviewContent && !option.withWordCount) {
-      articles = articles.map((article: any) => {
-        if (article.private) {
-          return {
-            ...article,
-            content: undefined,
-          };
-        }
-
-        const isHtml = normalizeContentFormat(article.contentFormat) === 'html';
-        return {
-          ...article,
-          // Mask before truncating so a cut can never leave part of a masked term.
-          content: isHtml
-            ? HTML_ARTICLE_PREVIEW_TEXT
-            : buildArticleMarkdownPreview(this.maskArticleContent(article, maskText)),
-        };
-      });
-    }
     const resData: any = {};
     if (option.withWordCount) {
       let totalWordCount = 0;
       articles.forEach((a) => {
-        if (normalizeContentFormat(a?.contentFormat) !== 'html') {
-          totalWordCount = totalWordCount + wordCount(this.maskArticleContent(a, maskText));
+        if (!a?.private && normalizeContentFormat(a?.contentFormat) !== 'html') {
+          const cleanBody = isPublic
+            ? stripFencedBlocksWithMarkdownIt(String(a?.content || ''), {
+                onlyHtmlPreview: true,
+                keepPreviewTitle: true,
+              })
+            : String(a?.content || '');
+          const maskedBody = isPublic
+            ? this.maskSanitizedArticleContent(a, cleanBody, maskText)
+            : this.maskArticleContent({ ...a, content: cleanBody }, maskText);
+          totalWordCount = totalWordCount + wordCount(maskedBody);
         }
       });
       resData.totalWordCount = totalWordCount;
+    }
+    if (isPublic && !(option.withWordCount && option.toListView)) {
+      if (option.withPreviewContent) {
+        articles = articles.map((article: any) => ({
+          ...article,
+          content: this.sanitizePublicListContent(article, { preview: true, maskText }),
+        }));
+      } else if (!option.toListView && !outputOptions?.allowFullPublicContent) {
+        articles = articles.map((article: any) => ({
+          ...article,
+          content: this.sanitizePublicListContent(article, { preview: false, maskText }),
+        }));
+      }
     }
     if (option.withWordCount && option.toListView) {
       // 重置视图
@@ -1516,33 +1569,37 @@ export class ArticleProvider {
     }
     articles = articles.map((article) => this.withNormalizedCategoryFields(article));
     const total = await this.articleModel.countDocuments(query).exec();
-    if (option.withPreviewContent && !option.withWordCount) {
-      articles = articles.map((article: any) => {
-        if (article.private) {
-          return {
-            ...article,
-            content: undefined,
-          };
-        }
-        const isHtml = normalizeContentFormat(article.contentFormat) === 'html';
-        return {
-          ...article,
-          // Mask before truncating so a cut can never leave part of a masked term.
-          content: isHtml
-            ? HTML_ARTICLE_PREVIEW_TEXT
-            : buildArticleMarkdownPreview(this.maskArticleContent(article, maskText)),
-        };
-      });
-    }
     const resData: any = {};
     if (option.withWordCount) {
       let totalWordCount = 0;
       articles.forEach((a) => {
-        if (normalizeContentFormat(a?.contentFormat) !== 'html') {
-          totalWordCount = totalWordCount + wordCount(this.maskArticleContent(a, maskText));
+        if (!a?.private && normalizeContentFormat(a?.contentFormat) !== 'html') {
+          const cleanBody = isPublic
+            ? stripFencedBlocksWithMarkdownIt(String(a?.content || ''), {
+                onlyHtmlPreview: true,
+                keepPreviewTitle: true,
+              })
+            : String(a?.content || '');
+          const maskedBody = isPublic
+            ? this.maskSanitizedArticleContent(a, cleanBody, maskText)
+            : this.maskArticleContent({ ...a, content: cleanBody }, maskText);
+          totalWordCount = totalWordCount + wordCount(maskedBody);
         }
       });
       resData.totalWordCount = totalWordCount;
+    }
+    if (isPublic && !(option.withWordCount && option.toListView)) {
+      if (option.withPreviewContent) {
+        articles = articles.map((article: any) => ({
+          ...article,
+          content: this.sanitizePublicListContent(article, { preview: true, maskText }),
+        }));
+      } else if (!option.toListView && !outputOptions?.allowFullPublicContent) {
+        articles = articles.map((article: any) => ({
+          ...article,
+          content: this.sanitizePublicListContent(article, { preview: false, maskText }),
+        }));
+      }
     }
     if (option.withWordCount && option.toListView) {
       resData.articles = articles.map((a: any) => ({

@@ -201,6 +201,14 @@ describe('StructuredDataService', () => {
     expect(schemaSql).toContain(
       'idx_vanblog_articles_search_vector ON vanblog_articles USING GIN (search_vector)',
     );
+    expect(schemaSql).toContain('DROP INDEX IF EXISTS idx_vanblog_articles_content_trgm');
+    expect(schemaSql).toContain('DROP INDEX IF EXISTS idx_vanblog_drafts_content_trgm');
+    expect(schemaSql).not.toContain(
+      'idx_vanblog_articles_content_trgm ON vanblog_articles USING GIN (content gin_trgm_ops)',
+    );
+    expect(schemaSql).not.toContain(
+      'idx_vanblog_drafts_content_trgm ON vanblog_drafts USING GIN (content gin_trgm_ops)',
+    );
     expect(schemaSql).toContain(
       'idx_vanblog_articles_search_content_trgm ON vanblog_articles USING GIN (search_content gin_trgm_ops)',
     );
@@ -875,5 +883,6 @@ describe('StructuredDataService', () => {
     const [sql] = store.query.mock.calls[0];
     expect(sql).toContain('AND a.private_flag = FALSE');
     expect(sql).toContain('WHERE category.private_flag = TRUE');
+    expect(sql).toMatch(/SELECT[\s\S]*\bcontent_format\b[\s\S]*FROM ranked/);
   });
 });
