@@ -833,97 +833,142 @@ export class StructuredDataSearchChunksRepository {
         return [];
       }
 
-      const queryParams: any[] = [idStr, maxCosineDistance, perChunkOverfetch, safeLimit];
-      let candidateProfileFilter = '';
-      if (effectiveProfile) {
-        queryParams.push(effectiveProfile);
-        candidateProfileFilter = `AND (c.embedding_profile IS NULL OR c.embedding_profile = $${queryParams.length})`;
+      const runCandidateQuery = async (
+        overfetch: number,
+        bypassHnswTruncation: boolean,
+      ): Promise<RelatedSemanticArticleCandidate[]> => {
+        const queryParams: any[] = [idStr, maxCosineDistance, overfetch, safeLimit];
+        let candidateProfileFilter = '';
+        if (effectiveProfile) {
+          queryParams.push(effectiveProfile);
+          candidateProfileFilter = `AND (c.embedding_profile IS NULL OR c.embedding_profile = $${queryParams.length})`;
+        }
+
+        // Exclude self chunks and non-article chunks before per-branch LIMIT so they cannot exhaust HNSW slots.
+        const branchCtes = sourceVectors.map((vecLiteral, idx) => {
+          queryParams.push(vecLiteral);
+          const vecParam = `$${queryParams.length}`;
+          const distanceExpr = `c.embedding <=> ${vecParam}::halfvec`;
+          const orderByExpr = bypassHnswTruncation
+            ? `(${distanceExpr}) + 0.0`
+            : distanceExpr;
+          return `
+            vec_branch_${idx} AS MATERIALIZED (
+              SELECT
+                c.source_type,
+                c.source_id,
+                c.source_created_at,
+                (1.0 - (${distanceExpr})) AS similarity,
+                (${distanceExpr}) AS vec_distance
+              FROM vanblog_search_chunks c
+              WHERE c.visibility = 'public'
+                AND c.source_type = 'article'
+                AND c.source_id <> $1
+                AND c.embedding IS NOT NULL
+                ${candidateProfileFilter}
+              ORDER BY ${orderByExpr} ASC
+              LIMIT $3
+            )
+          `;
+        });
+
+        const unionSql = branchCtes
+          .map((_, idx) => `SELECT * FROM vec_branch_${idx}`)
+          .join('\nUNION ALL\n');
+
+        const result = await this.store.query<{
+          article_id: string | number;
+          similarity: number | string;
+          source_created_at: Date | string;
+        }>(
+          `
+            WITH
+            ${branchCtes.join(',\n')},
+            all_hits AS (
+              ${unionSql}
+            ),
+            filtered_hits AS (
+              SELECT
+                h.source_id,
+                h.similarity,
+                h.source_created_at
+              FROM all_hits h
+              WHERE h.source_type = 'article'
+                AND h.source_id ~ '^[0-9]+$'
+                AND h.source_id <> $1
+                AND h.vec_distance <= $2
+                AND EXISTS (
+                  SELECT 1
+                  FROM vanblog_articles a
+                  WHERE a.id = h.source_id::bigint
+                    AND a.deleted = FALSE
+                    AND a.hidden = FALSE
+                    AND a.private_flag = FALSE
+                    AND NOT EXISTS (
+                      SELECT 1
+                      FROM vanblog_categories cat
+                      WHERE cat.private_flag = TRUE
+                        AND (cat.name = a.category OR cat.name = ANY(a.categories))
+                    )
+                )
+            ),
+            deduped AS (
+              SELECT
+                source_id::bigint AS article_id,
+                MAX(similarity)::double precision AS similarity,
+                MAX(source_created_at) AS source_created_at
+              FROM filtered_hits
+              GROUP BY source_id
+            )
+            SELECT article_id, similarity, source_created_at
+            FROM deduped
+            ORDER BY similarity DESC, source_created_at DESC, article_id DESC
+            LIMIT $4
+          `,
+          queryParams,
+        );
+
+        return (result.rows || [])
+          .map((row) => ({
+            articleId: Number(row.article_id),
+            similarity: Number(row.similarity || 0),
+            sourceCreatedAt: row.source_created_at,
+          }))
+          .filter((item) => Number.isFinite(item.articleId) && item.articleId > 0);
+      };
+
+      const primary = await runCandidateQuery(perChunkOverfetch, false);
+      if (primary.length >= safeLimit) {
+        return primary.slice(0, safeLimit);
       }
 
-      // Emit one HNSW ORDER BY branch per source chunk so PostgreSQL uses the partial
-      // `idx_vanblog_search_chunks_hnsw_public` index instead of scanning every row.
-      const branchCtes = sourceVectors.map((vecLiteral, idx) => {
-        queryParams.push(vecLiteral);
-        const vecParam = `$${queryParams.length}`;
-        return `
-          vec_branch_${idx} AS MATERIALIZED (
-            SELECT
-              c.source_type,
-              c.source_id,
-              c.source_created_at,
-              (1.0 - (c.embedding <=> ${vecParam}::halfvec)) AS similarity,
-              (c.embedding <=> ${vecParam}::halfvec) AS vec_distance
-            FROM vanblog_search_chunks c
-            WHERE c.visibility = 'public'
-              AND c.embedding IS NOT NULL
-              ${candidateProfileFilter}
-            ORDER BY c.embedding <=> ${vecParam}::halfvec ASC
-            LIMIT $3
-          )
-        `;
-      });
+      // If HNSW ef_search truncated before returning enough external articles, retry once without index cutoff.
+      const expandedOverfetch = Math.min(400, Math.max(160, safeLimit * 32));
+      const expanded = await runCandidateQuery(expandedOverfetch, true);
+      if (!expanded.length) {
+        return primary;
+      }
 
-      const unionSql = branchCtes.map((_, idx) => `SELECT * FROM vec_branch_${idx}`).join('\nUNION ALL\n');
-
-      const result = await this.store.query<{
-        article_id: string | number;
-        similarity: number | string;
-        source_created_at: Date | string;
-      }>(
-        `
-          WITH
-          ${branchCtes.join(',\n')},
-          all_hits AS (
-            ${unionSql}
-          ),
-          filtered_hits AS (
-            SELECT
-              h.source_id,
-              h.similarity,
-              h.source_created_at
-            FROM all_hits h
-            WHERE h.source_type = 'article'
-              AND h.source_id ~ '^[0-9]+$'
-              AND h.source_id <> $1
-              AND h.vec_distance <= $2
-              AND EXISTS (
-                SELECT 1
-                FROM vanblog_articles a
-                WHERE a.id = h.source_id::bigint
-                  AND a.deleted = FALSE
-                  AND a.hidden = FALSE
-                  AND a.private_flag = FALSE
-                  AND NOT EXISTS (
-                    SELECT 1
-                    FROM vanblog_categories cat
-                    WHERE cat.private_flag = TRUE
-                      AND (cat.name = a.category OR cat.name = ANY(a.categories))
-                  )
-              )
-          ),
-          deduped AS (
-            SELECT
-              source_id::bigint AS article_id,
-              MAX(similarity)::double precision AS similarity,
-              MAX(source_created_at) AS source_created_at
-            FROM filtered_hits
-            GROUP BY source_id
-          )
-          SELECT article_id, similarity, source_created_at
-          FROM deduped
-          ORDER BY similarity DESC, source_created_at DESC, article_id DESC
-          LIMIT $4
-        `,
-        queryParams,
-      );
-
-      return (result.rows || [])
-        .map((row) => ({
-          articleId: Number(row.article_id),
-          similarity: Number(row.similarity || 0),
-          sourceCreatedAt: row.source_created_at,
-        }))
-        .filter((item) => Number.isFinite(item.articleId) && item.articleId > 0);
+      const mergedById = new Map<number, RelatedSemanticArticleCandidate>();
+      for (const item of [...primary, ...expanded]) {
+        const existing = mergedById.get(item.articleId);
+        if (!existing || item.similarity > existing.similarity) {
+          mergedById.set(item.articleId, item);
+        }
+      }
+      return Array.from(mergedById.values())
+        .sort((left, right) => {
+          if (right.similarity !== left.similarity) {
+            return right.similarity - left.similarity;
+          }
+          const rightTime = new Date(right.sourceCreatedAt || 0).getTime();
+          const leftTime = new Date(left.sourceCreatedAt || 0).getTime();
+          if (rightTime !== leftTime) {
+            return rightTime - leftTime;
+          }
+          return right.articleId - left.articleId;
+        })
+        .slice(0, safeLimit);
     } catch {
       return [];
     }

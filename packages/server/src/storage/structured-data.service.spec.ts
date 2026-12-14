@@ -780,4 +780,20 @@ describe('StructuredDataService', () => {
       ['sha256:abc', '2026-12-14T04:00:00.000Z'],
     );
   });
+
+  it('excludes private articles and private categories in getRelatedPublicArticles SQL and preserves safeDecodePathnameSegment on facade', async () => {
+    const store = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    const service = new StructuredDataService(store as any);
+
+    expect(typeof (service as any).safeDecodePathnameSegment).toBe('function');
+    const decodeSpy = jest.spyOn(service as any, 'safeDecodePathnameSegment');
+    await service.incrementArticleViewerByPathname('%E4%B8%AD%E6%96%87', false);
+    expect(decodeSpy).toHaveBeenCalledWith('%E4%B8%AD%E6%96%87');
+
+    store.query.mockClear();
+    await service.getRelatedPublicArticles(12, 5);
+    const [sql] = store.query.mock.calls[0];
+    expect(sql).toContain('AND a.private_flag = FALSE');
+    expect(sql).toContain('WHERE category.private_flag = TRUE');
+  });
 });

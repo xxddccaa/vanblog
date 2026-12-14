@@ -34,6 +34,7 @@ export class StructuredDataArticlesRepository {
     private readonly runExclusive: QueueRunner,
     private readonly onReplaceArticleTags?: (articleId: number, tags?: string[]) => Promise<void>,
     private readonly onRebuildTagAggregates?: () => Promise<void>,
+    private readonly onSafeDecodePathnameSegment?: (pathname: string) => string,
   ) {}
 
   async replaceArticleTags(articleId: number, tags: string[] = []) {
@@ -312,7 +313,7 @@ export class StructuredDataArticlesRepository {
   }
 
 
-  private safeDecodePathnameSegment(pathname: string): string {
+  safeDecodePathnameSegment(pathname: string): string {
     const raw = String(pathname || '');
     try {
       return decodeURIComponent(raw);
@@ -336,7 +337,9 @@ export class StructuredDataArticlesRepository {
     const timestamp = lastVisitedTime ? asDate(lastVisitedTime) : null;
     const resolvedPathname = alreadyDecoded
       ? String(pathname || '')
-      : this.safeDecodePathnameSegment(pathname);
+      : this.onSafeDecodePathnameSegment
+        ? this.onSafeDecodePathnameSegment(pathname)
+        : this.safeDecodePathnameSegment(pathname);
     if (viewerDelta === 1 && visitedDelta === undefined && !timestamp && !alreadyDecoded) {
       const result = await this.store.query(
         `
@@ -624,7 +627,21 @@ export class StructuredDataArticlesRepository {
           LEFT JOIN vanblog_article_tags t ON t.article_id = a.id
           WHERE a.deleted = FALSE
             AND a.hidden = FALSE
+            AND a.private_flag = FALSE
             AND a.id <> c.id
+            AND NOT EXISTS (
+              SELECT 1
+              FROM vanblog_categories category
+              WHERE category.private_flag = TRUE
+                AND category.name = ANY(
+                  CASE
+                    WHEN cardinality(a.categories) > 0 THEN a.categories
+                    WHEN a.category IS NOT NULL AND a.category <> ''
+                      THEN ARRAY[a.category]::text[]
+                    ELSE ARRAY[]::text[]
+                  END
+                )
+            )
           GROUP BY
             a.id,
             a.title,

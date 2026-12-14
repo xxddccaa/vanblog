@@ -45,6 +45,7 @@ export class StructuredDataService implements OnModuleInit {
       (queueKey, task) => this.runExclusive(queueKey, task),
       (articleId, tags) => this.replaceArticleTags(articleId, tags),
       () => this.rebuildTagAggregates(),
+      (pathname) => this.safeDecodePathnameSegment(pathname),
     );
     this.commentsRepo = new StructuredDataCommentsRepository(this.store, dedupe);
     this.contentRepo = new StructuredDataContentRepository(this.store, dedupe, ensureSeq);
@@ -687,6 +688,10 @@ export class StructuredDataService implements OnModuleInit {
 
   async incrementArticleViewer(id: number, isNewVisitor: boolean, viewerDelta = 1, visitedDelta?: number) {
     return await this.articlesRepo.incrementArticleViewer(id, isNewVisitor, viewerDelta, visitedDelta);
+  }
+
+  private safeDecodePathnameSegment(pathname: string): string {
+    return this.articlesRepo.safeDecodePathnameSegment(pathname);
   }
 
   async incrementArticleViewerByPathname(

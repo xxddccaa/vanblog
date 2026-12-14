@@ -902,7 +902,7 @@ export class ArticleProvider {
       safeLimit + uniqueSemantic.length,
     );
     for (const article of fallbackArticles || []) {
-      if (!article?.id || seenIds.has(article.id)) {
+      if (!article?.id || seenIds.has(article.id) || article.private || article.hidden) {
         continue;
       }
       seenIds.add(article.id);
@@ -925,7 +925,9 @@ export class ArticleProvider {
       if (semanticArticles && semanticArticles.length > 0) {
         return semanticArticles.map((article) => this.projectArticleForView(article, 'list')) as any;
       }
-      const articles = await this.structuredDataService.getRelatedPublicArticles(current.id, safeLimit);
+      const articles = (await this.structuredDataService.getRelatedPublicArticles(current.id, safeLimit))
+        .filter((article: any) => !article?.private && !article?.hidden)
+        .slice(0, safeLimit);
       return articles.map((article) => this.projectArticleForView(article, 'list')) as any;
     }
 
@@ -938,11 +940,13 @@ export class ArticleProvider {
       },
       true,
     );
+    const publicCandidates = (articles || []).filter(
+      (article: any) => article.id !== current.id && !article?.private && !article?.hidden,
+    );
     const currentTags = new Set(current.tags || []);
     const currentCategories = new Set(this.getArticleCategories(current));
 
-    const scored = articles
-      .filter((article) => article.id !== current.id)
+    const scored = publicCandidates
       .map((article: any) => {
         const articleTags = article.tags || [];
         const overlapCount = articleTags.filter((tag: string) => currentTags.has(tag)).length;
@@ -974,9 +978,12 @@ export class ArticleProvider {
       return scored;
     }
 
-    const fallback = articles.filter((article) => article.id !== current.id);
-    return [...scored, ...this.trimArticleList(fallback, safeLimit, current.id).filter((item) => !scored.includes(item))]
-      .slice(0, safeLimit);
+    return [
+      ...scored,
+      ...this.trimArticleList(publicCandidates, safeLimit, current.id).filter(
+        (item) => !scored.includes(item),
+      ),
+    ].slice(0, safeLimit);
   }
 
   async getTimeLineInfo() {

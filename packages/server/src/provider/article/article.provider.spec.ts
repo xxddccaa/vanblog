@@ -281,6 +281,59 @@ describe('ArticleProvider', () => {
     expect(structuredDataService.findRelatedPublicArticleIdsByVector).not.toHaveBeenCalled();
   });
 
+  it('excludes private articles returned by top-up or cached IDs after visibility changes', async () => {
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getSetting: jest.fn().mockResolvedValue({
+        value: {
+          semanticEnabled: true,
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'secret',
+          model: 'BAAI/bge-m3',
+          dimensions: 1024,
+        },
+      }),
+      findRelatedPublicArticleIdsByVector: jest.fn().mockResolvedValue([
+        { articleId: 21, similarity: 0.91 },
+      ]),
+      getArticlesByIds: jest
+        .fn()
+        // Pass 1: one public semantic match -> tops up from taxonomy fallback
+        .mockResolvedValueOnce([{ id: 21, title: 'Public Semantic', content: '' }])
+        // Pass 2: cached ID became private -> getArticlesByIds(..., { excludePrivate: true }) filters it out
+        .mockResolvedValueOnce([]),
+      getRelatedPublicArticles: jest.fn().mockResolvedValue([
+        { id: 30, title: 'Private Leaked Candidate', private: true, content: '' },
+        { id: 31, title: 'Hidden Leaked Candidate', hidden: true, content: '' },
+        { id: 32, title: 'Public Fallback Article', private: false, hidden: false, content: '' },
+      ]),
+    };
+    const cacheProvider = {
+      get: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce([21]),
+      set: jest.fn().mockResolvedValue(undefined),
+    };
+    const provider = new ArticleProvider(
+      { find: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+      cacheProvider as any,
+    );
+    jest.spyOn(provider, 'getPublicArticleByIdOrPathname').mockResolvedValue({
+      id: 12,
+      title: 'Current',
+      hidden: false,
+      private: false,
+    } as any);
+
+    const first = await provider.getRelatedPublicArticles(12, 3);
+    expect(first.map((item: any) => item.id)).toEqual([21, 32]);
+
+    const second = await provider.getRelatedPublicArticles(12, 3);
+    expect(second.map((item: any) => item.id)).toEqual([32]);
+  });
+
   it('requests summary articles only for list views', async () => {
     const structuredDataService = {
       listArticles: jest.fn().mockResolvedValue([]),

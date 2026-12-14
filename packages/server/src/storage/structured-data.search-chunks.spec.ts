@@ -174,7 +174,7 @@ describe('StructuredDataSearchChunksRepository', () => {
             { embedding_text: '[0.4,0.5,0.6]', embedding_profile: 'https://api.example.com/v1|BAAI/bge-m3|1024' },
           ],
         })
-        // HNSW branch query
+        // HNSW branch query (pass 1)
         .mockResolvedValueOnce({
           rows: [
             {
@@ -183,7 +183,9 @@ describe('StructuredDataSearchChunksRepository', () => {
               source_created_at: new Date('2026-12-01T00:00:00.000Z'),
             },
           ],
-        }),
+        })
+        // Expanded fallback pass (pass 2, triggered because pass 1 returned 1 < limit 5)
+        .mockResolvedValueOnce({ rows: [] }),
     };
     const repo = new StructuredDataSearchChunksRepository(store as any);
 
@@ -208,11 +210,55 @@ describe('StructuredDataSearchChunksRepository', () => {
     const [vectorSql, vectorParams] = store.query.mock.calls[2];
     expect(vectorSql).toContain('vec_branch_0 AS MATERIALIZED');
     expect(vectorSql).toContain('vec_branch_1 AS MATERIALIZED');
+    expect(vectorSql).toContain(`AND c.source_type = 'article'\n                AND c.source_id <> $1`);
     expect(vectorSql).toContain('a.deleted = FALSE');
     expect(vectorSql).toContain('a.hidden = FALSE');
     expect(vectorSql).toContain('a.private_flag = FALSE');
     expect(vectorSql).toContain('cat.private_flag = TRUE');
     expect(vectorParams).toContain('[0.1,0.2,0.3]');
     expect(vectorParams).toContain('[0.4,0.5,0.6]');
+  });
+
+  it('recovers via expanded non-truncated pass when primary HNSW scan is saturated by self chunks', async () => {
+    const store = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+        .mockResolvedValueOnce({
+          rows: [{ embedding_text: '[0.1,0.2,0.3]', embedding_profile: null }],
+        })
+        // Pass 1 (HNSW): returns empty due to self-chunk ef_search exhaustion
+        .mockResolvedValueOnce({ rows: [] })
+        // Pass 2 (expanded bypassHnswTruncation): finds external article 99
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              article_id: '99',
+              similarity: '0.995',
+              source_created_at: new Date('2026-12-02T00:00:00.000Z'),
+            },
+          ],
+        }),
+    };
+    const repo = new StructuredDataSearchChunksRepository(store as any);
+
+    const hits = await repo.findRelatedPublicArticleIdsByVector(12, { limit: 3 });
+
+    expect(hits).toEqual([
+      {
+        articleId: 99,
+        similarity: 0.995,
+        sourceCreatedAt: new Date('2026-12-02T00:00:00.000Z'),
+      },
+    ]);
+    expect(store.query).toHaveBeenCalledTimes(4);
+    const [primarySql, primaryParams] = store.query.mock.calls[2];
+    expect(primarySql).toContain('AND c.source_id <> $1');
+    expect(primarySql).not.toContain('::halfvec) + 0.0');
+    expect(primaryParams[2]).toBe(24);
+
+    const [fallbackSql, fallbackParams] = store.query.mock.calls[3];
+    expect(fallbackSql).toContain('::halfvec) + 0.0 ASC');
+    expect(fallbackParams[2]).toBe(160);
   });
 });
