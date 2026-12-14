@@ -428,7 +428,7 @@ export function validateAdminStyleConfigStrict(input: unknown): AdminStrictValid
     }
     if (typeof input.editor.codeTheme !== 'string' || !CODE_THEME_SET.has(input.editor.codeTheme)) {
       errors.push(
-        'editor.codeTheme: must be "github-clean", "one-dark-pro", "nord-frost", or "warm-ink"',
+        `editor.codeTheme: must be one of ${ADMIN_CODE_THEME_OPTIONS.map((item) => `"${item.id}"`).join(', ')}`,
       );
     }
     if (

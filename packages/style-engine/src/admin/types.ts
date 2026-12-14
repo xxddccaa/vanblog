@@ -11,9 +11,19 @@ export type AdminStylePresetId =
   | 'neo-brutal'
   | 'aurora-glass'
   | 'acid-terminal'
+  | 'catppuccin-lavender'
+  | 'rose-pine'
+  | 'tokyo-night'
+  | 'sakura-studio'
+  | 'terracotta-craft'
+  | 'espresso-ink'
+  | 'cobalt-blueprint'
+  | 'solarized-craft'
   | 'custom';
 
 export type BuiltInAdminStylePresetId = Exclude<AdminStylePresetId, 'custom'>;
+
+export type AdminStylePresetCategory = 'minimal' | 'editorial' | 'expressive';
 
 export type AdminChromeRadius = 'sharp' | 'balanced' | 'soft';
 
@@ -27,7 +37,15 @@ export type AdminChromeTypography = 'sans-studio' | 'mono-accent' | 'editorial-w
 
 export type AdminEditorPreviewMode = 'follow-admin' | 'writing-paper' | 'match-site';
 
-export type AdminCodeThemeId = 'github-clean' | 'one-dark-pro' | 'nord-frost' | 'warm-ink';
+export type AdminCodeThemeId =
+  | 'github-clean'
+  | 'one-dark-pro'
+  | 'nord-frost'
+  | 'warm-ink'
+  | 'catppuccin'
+  | 'rose-pine'
+  | 'tokyo-night'
+  | 'solarized-craft';
 
 export type AdminPaletteTokenKey =
   | 'canvas'
@@ -101,6 +119,7 @@ export interface AdminStylePresetDefinition {
   id: BuiltInAdminStylePresetId;
   label: string;
   description: string;
+  category: AdminStylePresetCategory;
   config: AdminStyleConfigV1;
 }
 

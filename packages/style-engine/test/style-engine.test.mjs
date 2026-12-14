@@ -260,7 +260,7 @@ test('auditPaletteContrast enforces exact WCAG AA thresholds without rounding bo
   assert.equal(audit.pass, false);
 });
 
-test('all 20 built-in admin palettes and 10 admin presets pass WCAG contrast and strict validation', () => {
+test('all 36 built-in admin palettes, 18 admin presets, and 8 code themes pass WCAG contrast and strict validation', () => {
   const {
     ADMIN_LIGHT_PALETTES,
     ADMIN_DARK_PALETTES,
@@ -274,16 +274,17 @@ test('all 20 built-in admin palettes and 10 admin presets pass WCAG contrast and
     validateAdminStyleConfigStrict,
   } = esmEngine;
 
-  assert.equal(ADMIN_LIGHT_PALETTES.length, 10);
-  assert.equal(ADMIN_DARK_PALETTES.length, 10);
-  assert.equal(BUILT_IN_ADMIN_PALETTES.length, 20);
-  assert.equal(ADMIN_STYLE_PRESETS.length, 10);
-  assert.equal(ADMIN_CODE_THEMES.length, 4);
+  assert.equal(ADMIN_LIGHT_PALETTES.length, 18);
+  assert.equal(ADMIN_DARK_PALETTES.length, 18);
+  assert.equal(BUILT_IN_ADMIN_PALETTES.length, 36);
+  assert.equal(ADMIN_STYLE_PRESETS.length, 18);
+  assert.equal(ADMIN_CODE_THEMES.length, 8);
   assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.presetId, 'macos-studio');
   assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.chrome.shellLayout, 'floating');
   assert.equal(DEFAULT_ADMIN_STYLE_CONFIG.editor.previewMode, 'follow-admin');
   assert.equal(cjsEngine.DEFAULT_ADMIN_STYLE_CONFIG.presetId, 'macos-studio');
 
+  const validPresetCategories = new Set(['minimal', 'editorial', 'expressive']);
   const seenIds = new Set();
   for (const palette of BUILT_IN_ADMIN_PALETTES) {
     assert.equal(seenIds.has(palette.id), false, `Duplicate admin palette: ${palette.id}`);
@@ -306,6 +307,10 @@ test('all 20 built-in admin palettes and 10 admin presets pass WCAG contrast and
   }
 
   for (const preset of ADMIN_STYLE_PRESETS) {
+    assert.ok(
+      validPresetCategories.has(preset.category),
+      `Admin preset ${preset.id} has invalid category: ${preset.category}`,
+    );
     const strict = validateAdminStyleConfigStrict(preset.config);
     assert.equal(
       strict.valid,

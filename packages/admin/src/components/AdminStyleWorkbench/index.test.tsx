@@ -26,7 +26,7 @@ describe('AdminStyleWorkbench', () => {
     const onChange = vi.fn();
     render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
 
-    expect(ADMIN_STYLE_PRESETS).toHaveLength(10);
+    expect(ADMIN_STYLE_PRESETS).toHaveLength(18);
     ADMIN_STYLE_PRESETS.forEach((preset) => {
       expect(screen.getByTestId(`admin-preset-card-${preset.id}`)).toBeTruthy();
     });
@@ -40,6 +40,27 @@ describe('AdminStyleWorkbench', () => {
     expect(nextConfig.chrome.density).toBe('compact');
     expect(nextConfig.chrome.shellLayout).toBe('classic');
     expect(nextConfig.editor.codeTheme).toBe('github-clean');
+  });
+
+  it('filters preset cards by category and selects newly added presets cleanly', () => {
+    const onChange = vi.fn();
+    render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
+
+    expect(screen.getByTestId('admin-preset-category-filter')).toBeTruthy();
+
+    fireEvent.click(screen.getByText(/写作护眼/));
+    expect(screen.getByTestId('admin-preset-card-rose-pine')).toBeTruthy();
+    expect(screen.queryByTestId('admin-preset-card-macos-studio')).toBeNull();
+
+    fireEvent.click(screen.getByText(/色彩个性/));
+    const catppuccinCard = screen.getByTestId('admin-preset-card-catppuccin-lavender');
+    expect(catppuccinCard).toBeTruthy();
+    expect(screen.queryByTestId('admin-preset-card-rose-pine')).toBeNull();
+
+    fireEvent.click(catppuccinCard);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0][0].presetId).toBe('catppuccin-lavender');
+    expect(onChange.mock.calls[0][0].editor.codeTheme).toBe('catppuccin');
   });
 
   it('switches shell layout and brutal elevation through the chrome tab', () => {

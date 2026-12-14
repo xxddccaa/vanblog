@@ -39,6 +39,7 @@ import {
   type AdminPaletteDefinition,
   type AdminPaletteTokenKey,
   type AdminStyleConfigV1,
+  type AdminStylePresetCategory,
   type StyleConfigV1,
   type StyleMode,
 } from '@vanblog/style-engine';
@@ -118,6 +119,9 @@ export default function AdminStyleWorkbench(props: {
 }) {
   const config = useMemo(() => normalizeAdminStyleConfig(props.value), [props.value]);
   const [previewMode, setPreviewMode] = useState<StyleMode>(props.activeThemeMode || 'light');
+  const [presetCategoryFilter, setPresetCategoryFilter] = useState<
+    'all' | AdminStylePresetCategory
+  >('all');
   const [activeSubTab, setActiveSubTab] = useState<string>('presets');
   const [jsonDraft, setJsonDraft] = useState<string>(() => serializeAdminStyleConfigJson(config));
   const [jsonErrors, setJsonErrors] = useState<string[]>([]);
@@ -292,32 +296,76 @@ export default function AdminStyleWorkbench(props: {
   const activeTokens = previewMode === 'dark' ? compiled.darkTokens : compiled.lightTokens;
   const hasModeOverrides = Boolean(config.customTokens?.[previewMode]);
 
+  const presetCategoryCounts = useMemo(
+    () =>
+      ADMIN_STYLE_PRESETS.reduce<Record<AdminStylePresetCategory, number>>(
+        (acc, preset) => {
+          acc[preset.category] += 1;
+          return acc;
+        },
+        { minimal: 0, editorial: 0, expressive: 0 },
+      ),
+    [],
+  );
+
+  const filteredPresets = useMemo(
+    () =>
+      presetCategoryFilter === 'all'
+        ? ADMIN_STYLE_PRESETS
+        : ADMIN_STYLE_PRESETS.filter((preset) => preset.category === presetCategoryFilter),
+    [presetCategoryFilter],
+  );
+
   const tabItems = [
     {
       key: 'presets',
       label: '风格预设',
       children: (
-        <Row gutter={[12, 12]}>
-          {ADMIN_STYLE_PRESETS.map((preset) => {
-            const selected = config.presetId === preset.id;
-            const lightPal = ADMIN_LIGHT_PALETTES.find((p) => p.id === preset.config.lightPaletteId);
-            const darkPal = ADMIN_DARK_PALETTES.find((p) => p.id === preset.config.darkPaletteId);
-            const swatches =
-              previewMode === 'dark' ? darkPal?.swatches || [] : lightPal?.swatches || [];
-            return (
-              <Col xs={24} sm={12} key={preset.id}>
-                <SelectionTile
-                  testId={`admin-preset-card-${preset.id}`}
-                  selected={selected}
-                  onClick={() => handleSelectPreset(preset.config)}
-                  title={preset.label}
-                  extra={<AdminSwatchStrip swatches={swatches} />}
-                  description={preset.description}
-                />
-              </Col>
-            );
-          })}
-        </Row>
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
+            <Segmented
+              size="small"
+              data-testid="admin-preset-category-filter"
+              value={presetCategoryFilter}
+              onChange={(val) => setPresetCategoryFilter(val as 'all' | AdminStylePresetCategory)}
+              options={[
+                { label: `全部 (${ADMIN_STYLE_PRESETS.length})`, value: 'all' },
+                { label: `效率极简 (${presetCategoryCounts.minimal})`, value: 'minimal' },
+                { label: `写作护眼 (${presetCategoryCounts.editorial})`, value: 'editorial' },
+                { label: `色彩个性 (${presetCategoryCounts.expressive})`, value: 'expressive' },
+              ]}
+            />
+          </div>
+          <Row gutter={[12, 12]}>
+            {filteredPresets.map((preset) => {
+              const selected = config.presetId === preset.id;
+              const lightPal = ADMIN_LIGHT_PALETTES.find((p) => p.id === preset.config.lightPaletteId);
+              const darkPal = ADMIN_DARK_PALETTES.find((p) => p.id === preset.config.darkPaletteId);
+              const swatches =
+                previewMode === 'dark' ? darkPal?.swatches || [] : lightPal?.swatches || [];
+              return (
+                <Col xs={24} sm={12} key={preset.id}>
+                  <SelectionTile
+                    testId={`admin-preset-card-${preset.id}`}
+                    selected={selected}
+                    onClick={() => handleSelectPreset(preset.config)}
+                    title={preset.label}
+                    extra={<AdminSwatchStrip swatches={swatches} />}
+                    description={preset.description}
+                  />
+                </Col>
+              );
+            })}
+          </Row>
+        </Space>
       ),
     },
     {
