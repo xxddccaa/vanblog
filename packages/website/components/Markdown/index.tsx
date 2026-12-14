@@ -18,6 +18,7 @@ import { Heading } from "./heading";
 import { Img } from "./img";
 import { ThemeContext } from "../../utils/themeContext";
 import { bracketMathPlugin } from "./bracketMath";
+import { htmlPreviewPlugin } from "./htmlPreview";
 import { configureMarkdownSanitizeSchema } from "./sanitize";
 
 export default function ({
@@ -49,6 +50,7 @@ export default function ({
       diagramPlugin(mermaidThemeMode),
       extendedSyntaxPlugin(),
       customContainer(),
+      htmlPreviewPlugin({ themeMode: mermaidThemeMode }),
       customCodeBlock(codeMaxLines),
       LinkTarget(),
       Heading(),

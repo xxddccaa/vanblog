@@ -126,7 +126,9 @@ const createCodeBlockPlugin = (disableCollapse: boolean) => () => (tree) => {
   visit(tree, (node) => {
     if (node.type === 'element' && node.tagName === 'pre') {
       const oldChildren = JSON.parse(JSON.stringify(node.children));
-      const codeProperties = oldChildren.find((child: any) => child.tagName === 'code').properties;
+      const codeNode = oldChildren.find((child: any) => child.tagName === 'code');
+      if (!codeNode) return;
+      const codeProperties = codeNode.properties || {};
       let language = '';
       if (codeProperties.className) {
         for (const each of codeProperties.className) {
@@ -137,6 +139,7 @@ const createCodeBlockPlugin = (disableCollapse: boolean) => () => (tree) => {
         }
       }
       if (language === 'mermaid') return;
+      if (language.toLowerCase() === 'html-preview') return;
       if (ALL_DIAGRAM_LANGUAGES.includes(language)) return;
 
       const codeCopyBtn = {

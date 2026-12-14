@@ -8,6 +8,7 @@ import { customContainer } from '../Editor/plugins/customContainer';
 import { customCodeBlock } from '../Editor/plugins/codeBlock';
 import { LinkTarget } from '../Editor/plugins/linkTarget';
 import { customMermaidExportPlugin } from '../Editor/plugins/mermaidExport';
+import { htmlPreviewPlugin } from '../Editor/plugins/htmlPreview';
 import rawHTML from '../Editor/rawHTML';
 import { Heading } from '../Editor/plugins/heading';
 import { smartCodeBlock } from '../Editor/plugins/smartCodeBlock';
@@ -19,6 +20,7 @@ import '../../style/github-markdown.css';
 import '../../style/code-light.css';
 import '../../style/code-dark.css';
 import '../../style/custom-container.css';
+import '../../style/html-preview.css';
 import { getMarkdownThemeId, useAdminMarkdownTheme } from '@/utils/markdownTheme';
 import { resolveDocumentViewerLayout } from './layout';
 import './index.less';
@@ -36,6 +38,17 @@ const sanitize = (schema) => {
   schema.attributes['*'].push('frameborder');
   schema.attributes['*'].push('framespacing');
   schema.attributes['*'].push('allowfullscreen');
+  schema.attributes.code = Array.from(
+    new Set([
+      ...(schema.attributes.code || []),
+      'dataVbHtmlPreview',
+      'dataVbHtmlTitle',
+      'dataVbHtmlHeight',
+      'data-vb-html-preview',
+      'data-vb-html-title',
+      'data-vb-html-height',
+    ]),
+  );
   schema.strip = [];
   return schema;
 };
@@ -72,6 +85,7 @@ export default function DocumentViewer(props) {
       }),
       customMermaidPlugin(mermaidThemeMode),
       customMermaidExportPlugin(mermaidThemeMode),
+      htmlPreviewPlugin(mermaidThemeMode, { debounceMs: 350 }),
       customCodeBlock(codeMaxLines),
       LinkTarget(),
       rawHTML(),

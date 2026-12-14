@@ -99,6 +99,26 @@ function sanitizeMarkdownHtml(html: string) {
   return sanitizeHtml(html, MARKDOWN_SANITIZE_OPTIONS);
 }
 
+function extractHtmlPreviewTitleFromInfo(meta: string): string {
+  const source = String(meta || '').trim();
+  if (!source) {
+    return '';
+  }
+  const quotedMatch = source.match(
+    /(?:^|\s)title=("((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')(?=\s|$)/,
+  );
+  let raw = '';
+  if (quotedMatch) {
+    raw = quotedMatch[2] ?? quotedMatch[3] ?? '';
+  } else {
+    const unquotedMatch = source.match(/(?:^|\s)title=([^\s"']+)(?=\s|$)/);
+    if (unquotedMatch) {
+      raw = unquotedMatch[1] || '';
+    }
+  }
+  return raw.replace(/\\(["'\\])/g, '$1').trim().slice(0, 120);
+}
+
 @Injectable()
 export class MarkdownProvider {
   logger = new Logger(MarkdownProvider.name);
@@ -147,6 +167,27 @@ export class MarkdownProvider {
         rowspan: true,
         headerless: false,
       });
+
+    const defaultFence = this.md.renderer.rules.fence;
+    this.md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+      const token = tokens[idx];
+      const rawInfo = String(token?.info || '').trim();
+      const spaceIdx = rawInfo.search(/\s/);
+      const lang = spaceIdx === -1 ? rawInfo : rawInfo.slice(0, spaceIdx);
+      const meta = spaceIdx === -1 ? '' : rawInfo.slice(spaceIdx + 1).trim();
+
+      if (lang.toLowerCase() === 'html-preview') {
+        const previewTitle = extractHtmlPreviewTitleFromInfo(meta);
+        const escapedTitle = previewTitle ? this.md.utils.escapeHtml(previewTitle) : '';
+        const titleSuffix = escapedTitle ? `（${escapedTitle}）` : '';
+        return `<div class="html-preview-placeholder"><p>交互式 HTML 演示${titleSuffix}在 RSS 中暂无法运行，请查看原文</p></div>\n`;
+      }
+
+      if (defaultFence) {
+        return defaultFence(tokens, idx, options, env, self);
+      }
+      return self.renderToken(tokens, idx, options);
+    };
   }
   renderMarkdown(content: string) {
     return sanitizeMarkdownHtml(this.md.render(content));

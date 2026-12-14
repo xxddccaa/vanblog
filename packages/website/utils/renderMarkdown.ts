@@ -11,7 +11,9 @@ import { LinkTarget } from '../components/Markdown/linkTarget';
 import { bracketMathPlugin } from '../components/Markdown/bracketMath';
 import { extendedSyntaxPlugin } from '../components/Markdown/extendedSyntax';
 import rawHTML from '../components/Markdown/rawHTML';
+import { htmlPreviewPlugin } from '../components/Markdown/htmlPreview';
 import { configureMarkdownSanitizeSchema } from '../components/Markdown/sanitize';
+import { stripFencedCodeBlocks } from '../utils/htmlPreviewMeta';
 
 const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) =>
   getProcessor({
@@ -28,6 +30,7 @@ const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) =>
       bracketMathPlugin(),
       extendedSyntaxPlugin(),
       customContainer(),
+      htmlPreviewPlugin({ summary }),
       customCodeBlock(codeMaxLines),
       LinkTarget(),
       Heading(summary),
@@ -45,9 +48,12 @@ export function renderHomeArticles(articles: Article[], codeMaxLines?: number) {
   const processor = getServerMarkdownProcessor(codeMaxLines, true);
   return articles.map((article) => {
     const content = article.private ? '' : (article.content || '').trim();
+    const safeContent = content
+      ? stripFencedCodeBlocks(content, { onlyHtmlPreview: true })
+      : '';
     return {
       ...article,
-      content,
+      content: safeContent,
       summaryHtml: content ? String(processor.processSync(content)) : '',
     };
   });

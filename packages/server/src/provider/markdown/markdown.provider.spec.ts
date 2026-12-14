@@ -126,4 +126,27 @@ describe('MarkdownProvider', () => {
 
     expect(html).toContain('<div class="mermaid">');
   });
+
+  it('renders html-preview fences as non-executing RSS placeholders while keeping regular html code blocks', () => {
+    const markdown = [
+      '```html-preview title="Interactive <script>Demo</script>" height=420',
+      '<div id="secret-preview-markup">Interactive Body</div>',
+      '<script>window.__neverRunInRss = true;</script>',
+      '```',
+      '',
+      '```html',
+      '<section>PlainCodeExample</section>',
+      '```',
+    ].join('\n');
+
+    const html = provider.renderMarkdown(markdown);
+
+    expect(html).toContain('class="html-preview-placeholder"');
+    expect(html).toContain('Interactive');
+    expect(html).not.toContain('secret-preview-markup');
+    expect(html).not.toContain('__neverRunInRss');
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('<iframe');
+    expect(html).toContain('PlainCodeExample');
+  });
 });

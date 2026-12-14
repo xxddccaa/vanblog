@@ -1,10 +1,11 @@
+import { stripFencedCodeBlocks } from "../../utils/htmlPreviewMeta";
+
 const MORE_TAG = "<!-- more -->";
 const DEFAULT_PREVIEW_LENGTH = 220;
 
 function stripMarkdown(content: string) {
-  return content
+  return stripFencedCodeBlocks(content)
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")

@@ -1,0 +1,282 @@
+.markdown-body pre.vb-html-preview-pre,
+.document-viewer .markdown-body pre.vb-html-preview-pre {
+  max-height: 260px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--admin-surface-border, rgba(148, 163, 184, 0.35));
+  background: var(--admin-surface-bg-subtle, rgba(248, 250, 252, 0.9));
+  padding: 12px 14px;
+}
+
+.markdown-body .vb-html-preview-card,
+.document-viewer .markdown-body .vb-html-preview-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  margin: 16px 0;
+  border-radius: 12px;
+  border: 1px solid var(--admin-surface-border, rgba(148, 163, 184, 0.42));
+  background: var(--admin-surface-bg-elevated, #ffffff);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.markdown-body .vb-html-preview-toolbar,
+.document-viewer .markdown-body .vb-html-preview-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--admin-surface-border, rgba(148, 163, 184, 0.35));
+  background: var(--admin-surface-bg-subtle, #f8fafc);
+  min-height: 40px;
+  box-sizing: border-box;
+}
+
+.markdown-body .vb-html-preview-meta,
+.document-viewer .markdown-body .vb-html-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.markdown-body .vb-html-preview-badge,
+.document-viewer .markdown-body .vb-html-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(23, 114, 180, 0.14);
+  color: #1772b4;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+
+.markdown-body .vb-html-preview-title,
+.document-viewer .markdown-body .vb-html-preview-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--admin-editor-text, #1e293b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-body .vb-html-preview-actions,
+.document-viewer .markdown-body .vb-html-preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.markdown-body .vb-html-preview-btn,
+.document-viewer .markdown-body .vb-html-preview-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
+  margin: 0;
+  border-radius: 7px;
+  border: 1px solid var(--admin-surface-border, rgba(148, 163, 184, 0.55));
+  background: var(--admin-surface-bg-elevated, #ffffff);
+  color: var(--admin-editor-text, #334155);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  box-sizing: border-box;
+}
+
+.markdown-body .vb-html-preview-btn:hover,
+.document-viewer .markdown-body .vb-html-preview-btn:hover {
+  border-color: #1772b4;
+  color: #1772b4;
+}
+
+.markdown-body .vb-html-preview-btn[aria-pressed='true'],
+.document-viewer .markdown-body .vb-html-preview-btn[aria-pressed='true'] {
+  border-color: #1772b4;
+  background: rgba(23, 114, 180, 0.12);
+  color: #1772b4;
+}
+
+.markdown-body .vb-html-preview-btn:focus-visible,
+.document-viewer .markdown-body .vb-html-preview-btn:focus-visible {
+  outline: 2px solid #1772b4;
+  outline-offset: 2px;
+}
+
+.markdown-body .vb-html-preview-stage,
+.document-viewer .markdown-body .vb-html-preview-stage {
+  position: relative;
+  width: 100%;
+  min-height: 180px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.markdown-body .vb-html-preview-stage[hidden],
+.markdown-body .vb-html-preview-source[hidden],
+.markdown-body .vb-html-preview-loading[hidden],
+.document-viewer .markdown-body .vb-html-preview-stage[hidden],
+.document-viewer .markdown-body .vb-html-preview-source[hidden],
+.document-viewer .markdown-body .vb-html-preview-loading[hidden] {
+  display: none !important;
+}
+
+.markdown-body .vb-html-preview-iframe,
+.document-viewer .markdown-body .vb-html-preview-iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent;
+}
+
+.markdown-body .vb-html-preview-loading,
+.document-viewer .markdown-body .vb-html-preview-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #64748b;
+  background: rgba(248, 250, 252, 0.9);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.markdown-body .vb-html-preview-source,
+.document-viewer .markdown-body .vb-html-preview-source {
+  width: 100%;
+  max-height: 520px;
+  overflow: auto;
+  background: #0f172a;
+}
+
+.markdown-body .vb-html-preview-source pre.vb-html-preview-source-pre,
+.document-viewer .markdown-body .vb-html-preview-source pre.vb-html-preview-source-pre {
+  margin: 0 !important;
+  padding: 14px 16px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  white-space: pre-wrap !important;
+  word-break: break-word;
+  overflow-x: auto;
+}
+
+.markdown-body .vb-html-preview-source code.vb-html-preview-source-code,
+.document-viewer .markdown-body .vb-html-preview-source code.vb-html-preview-source-code {
+  display: block;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: #e2e8f0 !important;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap !important;
+}
+
+.markdown-body .vb-html-preview-card.vb-html-preview-card--fullscreen,
+.document-viewer .markdown-body .vb-html-preview-card.vb-html-preview-card--fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100vh !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  z-index: 2147483000 !important;
+}
+
+.markdown-body .vb-html-preview-card--fullscreen .vb-html-preview-stage,
+.document-viewer .markdown-body .vb-html-preview-card--fullscreen .vb-html-preview-stage {
+  flex: 1 1 auto;
+  height: calc(100vh - 41px);
+  min-height: 240px;
+}
+
+html.dark .markdown-body .vb-html-preview-card,
+.dark .markdown-body .vb-html-preview-card,
+.document-viewer.dark .markdown-body .vb-html-preview-card {
+  border-color: rgba(148, 163, 184, 0.24);
+  background: #0f172a;
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45);
+}
+
+html.dark .markdown-body .vb-html-preview-toolbar,
+.dark .markdown-body .vb-html-preview-toolbar,
+.document-viewer.dark .markdown-body .vb-html-preview-toolbar {
+  border-bottom-color: rgba(148, 163, 184, 0.2);
+  background: #111827;
+}
+
+html.dark .markdown-body .vb-html-preview-title,
+.dark .markdown-body .vb-html-preview-title,
+.document-viewer.dark .markdown-body .vb-html-preview-title {
+  color: #e2e8f0;
+}
+
+html.dark .markdown-body .vb-html-preview-btn,
+.dark .markdown-body .vb-html-preview-btn,
+.document-viewer.dark .markdown-body .vb-html-preview-btn {
+  border-color: rgba(148, 163, 184, 0.28);
+  background: #1e293b;
+  color: #cbd5e1;
+}
+
+html.dark .markdown-body .vb-html-preview-btn:hover,
+.dark .markdown-body .vb-html-preview-btn:hover,
+.document-viewer.dark .markdown-body .vb-html-preview-btn:hover {
+  border-color: #60a5fa;
+  color: #93c5fd;
+}
+
+html.dark .markdown-body .vb-html-preview-stage,
+.dark .markdown-body .vb-html-preview-stage,
+.document-viewer.dark .markdown-body .vb-html-preview-stage {
+  background: #0b1120;
+}
+
+html.dark .markdown-body .vb-html-preview-loading,
+.dark .markdown-body .vb-html-preview-loading,
+.document-viewer.dark .markdown-body .vb-html-preview-loading {
+  color: #94a3b8;
+  background: rgba(15, 23, 42, 0.9);
+}
+
+@media (max-width: 640px) {
+  .markdown-body .vb-html-preview-toolbar,
+  .document-viewer .markdown-body .vb-html-preview-toolbar {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+  }
+
+  .markdown-body .vb-html-preview-actions,
+  .document-viewer .markdown-body .vb-html-preview-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

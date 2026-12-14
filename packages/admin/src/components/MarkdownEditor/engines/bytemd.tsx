@@ -22,6 +22,7 @@ import { LinkTarget } from '../../Editor/plugins/linkTarget';
 import { customMermaidExportPlugin } from '../../Editor/plugins/mermaidExport';
 import { diagramPlugin } from '../../Editor/plugins/diagrams';
 import { extendedSyntaxPlugin } from '../../Editor/plugins/extendedSyntax';
+import { htmlPreviewPlugin } from '../../Editor/plugins/htmlPreview';
 import { smartCodeBlock } from '../../Editor/plugins/smartCodeBlock';
 import rawHTML from '../../Editor/rawHTML';
 import '../../Editor/index.less';
@@ -29,6 +30,7 @@ import '../../../style/code-dark.css';
 import '../../../style/code-light.css';
 import '../../../style/custom-container.css';
 import '../../../style/github-markdown.css';
+import '../../../style/html-preview.css';
 import 'bytemd/dist/index.css';
 import 'katex/dist/katex.css';
 
@@ -97,6 +99,7 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
       rawHTML(),
       historyIcon(),
       Heading(),
+      htmlPreviewPlugin(mermaidThemeMode, { debounceMs: 350 }),
       customCodeBlock(editorCodeMaxLines),
       LinkTarget(),
       smartCodeBlock(),

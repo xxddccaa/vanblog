@@ -24,6 +24,13 @@ export function normalizeSandboxTheme(theme: unknown): SandboxThemeMode {
   return theme === 'dark' ? 'dark' : 'light';
 }
 
+export function clampSandboxHeight(height: number): number {
+  if (!Number.isFinite(height)) {
+    return HTML_SANDBOX_MIN_HEIGHT;
+  }
+  return Math.min(HTML_SANDBOX_MAX_HEIGHT, Math.max(HTML_SANDBOX_MIN_HEIGHT, Math.ceil(height)));
+}
+
 function escapeInlineJson(value: unknown): string {
   return JSON.stringify(value)
     .replace(/</g, '\\u003c')

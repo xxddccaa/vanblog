@@ -30,6 +30,10 @@ export default {
       target: 'http://localhost:3001',
       changeOrigin: true,
     },
+    '/sandbox/': {
+      target: 'http://localhost:3001',
+      changeOrigin: true,
+    },
     '/_next/': {
       target: 'http://localhost:3001',
       changeOrigin: true,

@@ -15,6 +15,62 @@ function RenderedMarkdownEnhancer({
   html: string;
 }) {
   const { theme } = React.useContext(ThemeContext);
+  const themeRef = useRef(normalizeMermaidThemeMode(theme));
+  themeRef.current = normalizeMermaidThemeMode(theme);
+
+  React.useEffect(() => {
+    const markdownBody = containerRef.current;
+    if (!markdownBody) {
+      return;
+    }
+    if (
+      !markdownBody.querySelector(
+        'pre > code.language-html-preview, pre > code[data-vb-html-preview="true"]',
+      )
+    ) {
+      return;
+    }
+
+    let disposed = false;
+    let cleanupHtmlPreview: (() => void) | null = null;
+
+    void import('../Markdown/htmlPreview')
+      .then(({ enhanceHtmlPreviewBlocks }) => {
+        if (disposed || !containerRef.current) {
+          return;
+        }
+        cleanupHtmlPreview = enhanceHtmlPreviewBlocks(markdownBody, themeRef.current, {
+          lazy: true,
+        });
+      })
+      .catch((error) => {
+        if (!disposed) console.error('HTML preview enhancement failed', error);
+      });
+
+    return () => {
+      disposed = true;
+      cleanupHtmlPreview?.();
+    };
+  }, [containerRef, html]);
+
+  React.useEffect(() => {
+    const markdownBody = containerRef.current;
+    if (!markdownBody || !markdownBody.querySelector('.vb-html-preview-card')) {
+      return;
+    }
+
+    let disposed = false;
+    const nextTheme = normalizeMermaidThemeMode(theme);
+    void import('../Markdown/htmlPreview').then(({ syncHtmlPreviewTheme }) => {
+      if (!disposed && containerRef.current) {
+        syncHtmlPreviewTheme(markdownBody, nextTheme);
+      }
+    });
+
+    return () => {
+      disposed = true;
+    };
+  }, [containerRef, theme]);
 
   React.useEffect(() => {
     const markdownBody = containerRef.current;

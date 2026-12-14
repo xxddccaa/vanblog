@@ -40,18 +40,94 @@ function stripFrontmatterAndComments(markdown: string): string {
   return text.replace(/<!--[\s\S]*?-->/g, ' ');
 }
 
+interface FenceOpenInfo {
+  markerChar: '`' | '~';
+  markerLength: number;
+  lang: string;
+  meta: string;
+}
+
+function parseFenceOpen(trimmedLine: string): FenceOpenInfo | null {
+  const match = trimmedLine.match(/^(`{3,}|~{3,})(.*)$/);
+  if (!match) {
+    return null;
+  }
+  const marker = match[1];
+  const markerChar = marker[0] as '`' | '~';
+  const rest = (match[2] || '').trim();
+  if (markerChar === '`' && rest.includes('`')) {
+    return null;
+  }
+  const spaceIdx = rest.search(/\s/);
+  const lang = spaceIdx === -1 ? rest : rest.slice(0, spaceIdx);
+  const meta = spaceIdx === -1 ? '' : rest.slice(spaceIdx + 1).trim();
+  return {
+    markerChar,
+    markerLength: marker.length,
+    lang,
+    meta,
+  };
+}
+
+function isFenceClose(trimmedLine: string, markerChar: '`' | '~', markerLength: number): boolean {
+  const match = trimmedLine.match(/^(`{3,}|~{3,})\s*$/);
+  return Boolean(match && match[1][0] === markerChar && match[1].length >= markerLength);
+}
+
+function extractHtmlPreviewTitleForSearch(meta: string): string {
+  const source = String(meta || '').trim();
+  if (!source) {
+    return '';
+  }
+  const quotedMatch = source.match(
+    /(?:^|\s)title=("((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')(?=\s|$)/,
+  );
+  let raw = '';
+  if (quotedMatch) {
+    raw = quotedMatch[2] ?? quotedMatch[3] ?? '';
+  } else {
+    const unquotedMatch = source.match(/(?:^|\s)title=([^\s"']+)(?=\s|$)/);
+    if (unquotedMatch) {
+      raw = unquotedMatch[1] || '';
+    }
+  }
+  return cleanInlineMarkdownForSearch(raw.replace(/\\(["'\\])/g, '$1'))
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
 function cleanSectionBody(lines: string[]): string {
   const cleanedLines: string[] = [];
-  let inCodeFence = false;
+  let activeFence: { markerChar: '`' | '~'; markerLength: number; skipBody: boolean } | null = null;
 
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
-    if (/^(```|~~~)/.test(trimmed)) {
-      inCodeFence = !inCodeFence;
-      continue;
-    }
-
-    if (inCodeFence) {
+    if (!activeFence) {
+      const opened = parseFenceOpen(trimmed);
+      if (opened) {
+        const isHtmlPreview = opened.lang.toLowerCase() === 'html-preview';
+        if (isHtmlPreview) {
+          const previewTitle = extractHtmlPreviewTitleForSearch(opened.meta);
+          if (previewTitle) {
+            cleanedLines.push(previewTitle);
+          }
+        }
+        activeFence = {
+          markerChar: opened.markerChar,
+          markerLength: opened.markerLength,
+          skipBody: isHtmlPreview,
+        };
+        continue;
+      }
+    } else {
+      if (isFenceClose(trimmed, activeFence.markerChar, activeFence.markerLength)) {
+        activeFence = null;
+        continue;
+      }
+      if (activeFence.skipBody) {
+        continue;
+      }
       const normalizedCode = trimmed
         .replace(/data:[a-z0-9+/.-]+;base64,[A-Za-z0-9+/=]+/gi, ' ')
         .replace(/\s+/g, ' ')
@@ -104,7 +180,7 @@ export function splitMarkdownSections(markdown: string): MarkdownSection[] {
   let currentHeading: string | null = null;
   let currentAnchor: string | null = null;
   let buffer: string[] = [];
-  let inCodeFence = false;
+  let activeFence: { markerChar: '`' | '~'; markerLength: number } | null = null;
 
   const flush = () => {
     const body = cleanSectionBody(buffer);
@@ -120,21 +196,31 @@ export function splitMarkdownSections(markdown: string): MarkdownSection[] {
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (/^(```|~~~)/.test(trimmed)) {
-      inCodeFence = !inCodeFence;
+    if (!activeFence) {
+      const opened = parseFenceOpen(trimmed);
+      if (opened) {
+        activeFence = {
+          markerChar: opened.markerChar,
+          markerLength: opened.markerLength,
+        };
+        buffer.push(line);
+        continue;
+      }
+    } else {
+      if (isFenceClose(trimmed, activeFence.markerChar, activeFence.markerLength)) {
+        activeFence = null;
+      }
       buffer.push(line);
       continue;
     }
 
-    if (!inCodeFence) {
-      const headingMatch = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
-      if (headingMatch) {
-        flush();
-        const headingText = normalizeHeadingAnchor(cleanInlineMarkdownForSearch(headingMatch[2]));
-        currentHeading = headingText || null;
-        currentAnchor = currentHeading;
-        continue;
-      }
+    const headingMatch = line.match(/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/);
+    if (headingMatch) {
+      flush();
+      const headingText = normalizeHeadingAnchor(cleanInlineMarkdownForSearch(headingMatch[2]));
+      currentHeading = headingText || null;
+      currentAnchor = currentHeading;
+      continue;
     }
 
     buffer.push(line);

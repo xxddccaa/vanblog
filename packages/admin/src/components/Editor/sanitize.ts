@@ -11,6 +11,17 @@ export function configureMarkdownSanitizeSchema(schema: any) {
     attributes: {
       ...schema.attributes,
       '*': Array.from(new Set([...(schema.attributes?.['*'] || []), 'className'])),
+      code: Array.from(
+        new Set([
+          ...(schema.attributes?.code || []),
+          'dataVbHtmlPreview',
+          'dataVbHtmlTitle',
+          'dataVbHtmlHeight',
+          'data-vb-html-preview',
+          'data-vb-html-title',
+          'data-vb-html-height',
+        ]),
+      ),
     },
   };
 }

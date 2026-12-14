@@ -101,4 +101,45 @@ describe('search-chunker', () => {
       true,
     );
   });
+
+  it('excludes html-preview fence body from search chunks while indexing explicit titles and keeping normal html code blocks', () => {
+    const markdown = [
+      '## Interactive Demo Section',
+      'Lead paragraph explaining the widget.',
+      '',
+      '```html-preview title="Interactive Sine Wave" height=420',
+      '<style>.hidden-css-token { color: red; }</style>',
+      '#not-a-heading-inside-html-preview',
+      '<div id="secret-dom-marker">SecretWidgetBody</div>',
+      '<script>const secretScriptVariable = "do-not-index";</script>',
+      '```',
+      '',
+      '```html',
+      '<div class="ordinary-html-snippet">VisibleHtmlExample</div>',
+      '```',
+    ].join('\n');
+
+    const sections = splitMarkdownSections(markdown);
+    expect(sections).toHaveLength(1);
+    expect(sections[0].heading).toBe('Interactive Demo Section');
+    expect(sections[0].body).toContain('Lead paragraph explaining the widget.');
+    expect(sections[0].body).toContain('Interactive Sine Wave');
+    expect(sections[0].body).toContain('VisibleHtmlExample');
+    expect(sections[0].body).not.toContain('SecretWidgetBody');
+    expect(sections[0].body).not.toContain('secretScriptVariable');
+    expect(sections[0].body).not.toContain('hidden-css-token');
+    expect(sections[0].body).not.toContain('not-a-heading-inside-html-preview');
+
+    const chunks = buildSearchChunksForSource({
+      visibility: 'public',
+      sourceType: 'article',
+      sourceId: '99',
+      title: 'Interactive Post',
+      content: markdown,
+    });
+    const combined = chunks.map((chunk) => chunk.contentPlain).join('\n');
+    expect(combined).toContain('Interactive Sine Wave');
+    expect(combined).not.toContain('SecretWidgetBody');
+    expect(combined).not.toContain('secretScriptVariable');
+  });
 });
