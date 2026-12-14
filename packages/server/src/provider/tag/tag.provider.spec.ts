@@ -1,6 +1,51 @@
 import { TagProvider } from './tag.provider';
+import { CacheProvider } from '../cache/cache.provider';
+import { PublicDataCacheProvider } from '../public-data-cache/public-data-cache.provider';
 
 describe('TagProvider', () => {
+  it('keeps public counts separate from admin pages and hot tags', async () => {
+    const cache = new CacheProvider();
+    (cache as any).redisFailed = true;
+    const store = {
+      getTagPage: jest.fn().mockResolvedValue({ tags: [], total: 0 }),
+      getHotTags: jest.fn().mockResolvedValue([]),
+      listTagNames: jest.fn().mockResolvedValue([]),
+    };
+    const provider = new TagProvider({} as any, {} as any, cache, store as any);
+    for (const includeHidden of [false, true]) {
+      await provider.getTagsPaginated(1, 10, 'name', 'asc', undefined, includeHidden);
+      await provider.getHotTags(10, includeHidden);
+      await provider.getAllTags(includeHidden);
+      expect(store.getTagPage).toHaveBeenCalledWith(1, 10, 'name', 'asc', undefined, includeHidden);
+      expect(store.getHotTags).toHaveBeenCalledWith(10, includeHidden);
+      expect(store.listTagNames).toHaveBeenCalledWith(includeHidden);
+    }
+  });
+
+  it('caches distinct tag pages until article invalidation or tag rebuild', async () => {
+    const cache = new CacheProvider();
+    (cache as any).redisFailed = true;
+    const publicCache = new PublicDataCacheProvider(cache);
+    const store = {
+      getTagPage: jest.fn().mockResolvedValue({ tags: [{ name: 'alpha', articleCount: 7 }], total: 2 }),
+      rebuildArticleTagAggregates: jest.fn(),
+    };
+    const provider = new TagProvider({} as any, {} as any, cache, store as any);
+    const first = await provider.getTagsPaginated(1, 1);
+    expect(await provider.getTagsPaginated(1, 1)).toEqual(first);
+    expect(store.getTagPage).toHaveBeenCalledTimes(1);
+    await provider.getTagsPaginated(2, 1);
+    expect(store.getTagPage).toHaveBeenCalledTimes(2);
+
+    store.getTagPage.mockResolvedValue({ tags: [], total: 0 });
+    await publicCache.clearArticleRelatedData();
+    expect(await provider.getTagsPaginated(1, 1)).toMatchObject({ tags: [], total: 0 });
+    expect(store.getTagPage).toHaveBeenCalledTimes(3);
+    await provider.syncTagsFromArticles();
+    await provider.getTagsPaginated(1, 1);
+    expect(store.getTagPage).toHaveBeenCalledTimes(4);
+  });
+
   it('syncs tags by rebuilding tag aggregates without rebuilding article tables', async () => {
     const cacheProvider = {
       delPattern: jest.fn().mockResolvedValue(undefined),

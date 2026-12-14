@@ -3,6 +3,48 @@ import { StructuredDataService } from './structured-data.service';
 describe('StructuredDataService', () => {
   const flushAsyncWork = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+  it('upgrades existing tag tables without requiring legacy writers to supply a count', async () => {
+    const store = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    await new StructuredDataService(store as any).ensureSchema();
+    expect(store.query).toHaveBeenCalledWith(
+      expect.stringMatching(/ALTER TABLE vanblog_tags\s+ADD COLUMN IF NOT EXISTS public_article_count INTEGER NOT NULL DEFAULT 0/i),
+    );
+  });
+
+  it('persists both counts on rebuild and rename and reads pages from stored counts', async () => {
+    const store = { query: jest.fn().mockResolvedValue({ rows: [] }) };
+    const service = new StructuredDataService(store as any);
+    await service.rebuildArticleTagAggregates();
+    await service.renameTagInArticles('alpha', 'beta');
+    const inserts = store.query.mock.calls.filter(([sql]) => sql.includes('INSERT INTO vanblog_tags'));
+    expect(inserts).toHaveLength(2);
+    for (const [sql] of inserts) {
+      expect(sql).toContain('article_count, public_article_count');
+      expect(sql).toContain('COUNT(*) FILTER (WHERE a.hidden = FALSE)');
+      expect(sql).toContain('WHERE a.deleted = FALSE');
+    }
+
+    store.query.mockClear();
+    store.query.mockResolvedValueOnce({ rows: [{ total: '1' }] }).mockResolvedValueOnce({
+      rows: [{ name: 'alpha', article_count: 7 }],
+    });
+    const page = await service.getTagPage(1, 10, 'articleCount', 'desc', 'alpha', false);
+    expect(page).toMatchObject({ tags: [{ name: 'alpha', articleCount: 7 }], total: 1 });
+    expect(store.query).toHaveBeenCalledTimes(2);
+    for (const [sql] of store.query.mock.calls) {
+      expect(sql).toContain('FROM vanblog_tags');
+      expect(sql).toContain('public_article_count > 0');
+      expect(sql).toContain('name ILIKE $1');
+      expect(sql).not.toMatch(/vanblog_article|GROUP BY/i);
+    }
+    expect(store.query.mock.calls[1][0]).toContain('public_article_count AS article_count');
+    expect(store.query.mock.calls[1][0]).toContain('ORDER BY public_article_count DESC');
+    store.query.mockClear();
+    await service.getTagPage(1, 10, 'articleCount', 'desc');
+    expect(store.query.mock.calls[0][0]).not.toContain('public_article_count');
+    expect(store.query.mock.calls[1][0]).toContain('SELECT name, article_count');
+  });
+
   it('clamps user sequence updates to at least 1 when restoring admin id 0', async () => {
     const store = {
       query: jest.fn().mockResolvedValue({ rows: [] }),

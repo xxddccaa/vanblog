@@ -94,8 +94,9 @@ export class TagProvider {
     sortBy: 'name' | 'articleCount' | 'createdAt' | 'updatedAt' = 'articleCount',
     sortOrder: 'asc' | 'desc' = 'desc',
     search?: string,
+    includeHidden = false,
   ) {
-    const cacheKey = `${this.CACHE_PREFIX}paginated:${page}:${pageSize}:${sortBy}:${sortOrder}:${
+    const cacheKey = `${this.CACHE_PREFIX}paginated:v2:${includeHidden}:${page}:${pageSize}:${sortBy}:${sortOrder}:${
       search || ''
     }`;
     const cached = await this.cacheProvider.get(cacheKey);
@@ -109,6 +110,7 @@ export class TagProvider {
       sortBy,
       sortOrder,
       search,
+      includeHidden,
     );
 
     const result = {
@@ -127,13 +129,13 @@ export class TagProvider {
    * 获取所有标签名称 - 用于兼容旧接口
    */
   async getAllTags(includeHidden: boolean = false): Promise<string[]> {
-    const cacheKey = `${this.CACHE_PREFIX}all:${includeHidden}`;
+    const cacheKey = `${this.CACHE_PREFIX}all:v2:${includeHidden}`;
     const cached = await this.cacheProvider.get(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const result = await this.structuredDataService.listTagNames();
+    const result = await this.structuredDataService.listTagNames(includeHidden);
     await this.cacheProvider.set(cacheKey, result, this.CACHE_TTL);
     return result;
   }
@@ -174,13 +176,13 @@ export class TagProvider {
    * 获取标签统计数据 - 用于图表显示
    */
   async getColumnData(topNum: number, includeHidden: boolean = false) {
-    const cacheKey = `${this.CACHE_PREFIX}column:${topNum}:${includeHidden}`;
+    const cacheKey = `${this.CACHE_PREFIX}column:v2:${topNum}:${includeHidden}`;
     const cached = await this.cacheProvider.get(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const tags = await this.structuredDataService.getHotTags(topNum);
+    const tags = await this.structuredDataService.getHotTags(topNum, includeHidden);
 
     const result = tags.map((tag) => ({
       type: tag.name,
@@ -240,14 +242,14 @@ export class TagProvider {
   /**
    * 获取热门标签
    */
-  async getHotTags(limit: number = 20) {
-    const cacheKey = `${this.CACHE_PREFIX}hot:${limit}`;
+  async getHotTags(limit: number = 20, includeHidden = false) {
+    const cacheKey = `${this.CACHE_PREFIX}hot:v2:${includeHidden}:${limit}`;
     const cached = await this.cacheProvider.get(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const tags = await this.structuredDataService.getHotTags(limit);
+    const tags = await this.structuredDataService.getHotTags(limit, includeHidden);
 
     await this.cacheProvider.set(cacheKey, tags, this.CACHE_TTL);
     return tags;
@@ -275,7 +277,7 @@ export class TagProvider {
 
   async getTagsWithArticlePayload(includeHidden: boolean) {
     const [tags, articleResult] = await Promise.all([
-      this.structuredDataService.listTagRecords(),
+      this.structuredDataService.listTagRecords(includeHidden),
       this.articleProvider.getByOption(
         {
           page: 1,

@@ -56,6 +56,7 @@ export class TagController {
       sortBy,
       sortOrder,
       search,
+      true,
     );
     return {
       statusCode: 200,
@@ -67,7 +68,7 @@ export class TagController {
   @ApiOperation({ summary: '获取热门标签' })
   @ApiQuery({ name: 'limit', required: false, description: '数量限制，默认20' })
   async getHotTags(@Query('limit') limit: string = '20') {
-    const data = await this.tagProvider.getHotTags(this.normalizePositiveInt(limit, 20, 50));
+    const data = await this.tagProvider.getHotTags(this.normalizePositiveInt(limit, 20, 50), true);
     return {
       statusCode: 200,
       data,

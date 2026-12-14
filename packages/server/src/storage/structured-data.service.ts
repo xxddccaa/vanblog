@@ -115,8 +115,8 @@ export class StructuredDataService implements OnModuleInit {
   private async rebuildTagAggregates() {
     await this.store.query('TRUNCATE TABLE vanblog_tags');
     await this.store.query(`
-      INSERT INTO vanblog_tags (name, article_count, created_at, updated_at)
-      SELECT t.tag_name, COUNT(*), NOW(), NOW()
+      INSERT INTO vanblog_tags (name, article_count, public_article_count, created_at, updated_at)
+      SELECT t.tag_name, COUNT(*), COUNT(*) FILTER (WHERE a.hidden = FALSE), NOW(), NOW()
       FROM vanblog_article_tags t
       INNER JOIN vanblog_articles a ON a.id = t.article_id
       WHERE a.deleted = FALSE
@@ -3106,22 +3106,25 @@ export class StructuredDataService implements OnModuleInit {
     return mapTagRow(result.rows[0]);
   }
 
-  async listTagNames() {
+  async listTagNames(includeHidden = true) {
     const result = await this.store.query<{ name: string }>(
       `
         SELECT name
         FROM vanblog_tags
+        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
         ORDER BY name ASC
       `,
     );
     return result.rows.map((row) => row.name);
   }
 
-  async listTagRecords() {
+  async listTagRecords(includeHidden = true) {
+    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
     const result = await this.store.query(
       `
-        SELECT name, article_count, created_at, updated_at
+        SELECT name, ${countColumn} AS article_count, created_at, updated_at
         FROM vanblog_tags
+        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
         ORDER BY name ASC
       `,
     );
@@ -3140,8 +3143,8 @@ export class StructuredDataService implements OnModuleInit {
     ]);
     await this.store.query(
       `
-        INSERT INTO vanblog_tags (name, article_count, created_at, updated_at)
-        SELECT t.tag_name, COUNT(*)::int, NOW(), NOW()
+        INSERT INTO vanblog_tags (name, article_count, public_article_count, created_at, updated_at)
+        SELECT t.tag_name, COUNT(*), COUNT(*) FILTER (WHERE a.hidden = FALSE), NOW(), NOW()
         FROM vanblog_article_tags t
         INNER JOIN vanblog_articles a ON a.id = t.article_id
         WHERE a.deleted = FALSE
@@ -3188,9 +3191,14 @@ export class StructuredDataService implements OnModuleInit {
     sortBy: 'name' | 'articleCount' | 'createdAt' | 'updatedAt',
     sortOrder: 'asc' | 'desc',
     search?: string,
+    includeHidden = true,
   ) {
+    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
     const params: any[] = [];
     const clauses: string[] = [];
+    if (!includeHidden) {
+      clauses.push('public_article_count > 0');
+    }
     if (search) {
       params.push(`%${search}%`);
       clauses.push(`name ILIKE $${params.length}`);
@@ -3198,11 +3206,11 @@ export class StructuredDataService implements OnModuleInit {
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const orderColumns: Record<string, string> = {
       name: 'name',
-      articleCount: 'article_count',
+      articleCount: countColumn,
       createdAt: 'created_at',
       updatedAt: 'updated_at',
     };
-    const orderColumn = orderColumns[sortBy] || 'article_count';
+    const orderColumn = orderColumns[sortBy] || countColumn;
     const direction = sortOrder === 'asc' ? 'ASC' : 'DESC';
 
     const countResult = await this.store.query<{ total: string }>(
@@ -3217,7 +3225,7 @@ export class StructuredDataService implements OnModuleInit {
     const dataParams = [...params, pageSize, (page - 1) * pageSize];
     const result = await this.store.query(
       `
-        SELECT name, article_count, created_at, updated_at
+        SELECT name, ${countColumn} AS article_count, created_at, updated_at
         FROM vanblog_tags
         ${whereSql}
         ORDER BY ${orderColumn} ${direction}, name ASC
@@ -3232,12 +3240,14 @@ export class StructuredDataService implements OnModuleInit {
     };
   }
 
-  async getHotTags(limit: number) {
+  async getHotTags(limit: number, includeHidden = true) {
+    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
     const result = await this.store.query(
       `
-        SELECT name, article_count, created_at, updated_at
+        SELECT name, ${countColumn} AS article_count, created_at, updated_at
         FROM vanblog_tags
-        ORDER BY article_count DESC, updated_at DESC, name ASC
+        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
+        ORDER BY ${countColumn} DESC, updated_at DESC, name ASC
         LIMIT $1
       `,
       [limit],

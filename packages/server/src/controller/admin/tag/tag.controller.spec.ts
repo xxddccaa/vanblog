@@ -36,6 +36,7 @@ describe('TagController', () => {
       'articleCount',
       'desc',
       undefined,
+      true,
     );
   });
 
@@ -45,7 +46,7 @@ describe('TagController', () => {
     await controller.getHotTags('999');
     await controller.searchTags('cache', '0');
 
-    expect(tagProvider.getHotTags).toHaveBeenCalledWith(50);
+    expect(tagProvider.getHotTags).toHaveBeenCalledWith(50, true);
     expect(tagProvider.searchTags).toHaveBeenCalledWith('cache', 20);
   });
 });

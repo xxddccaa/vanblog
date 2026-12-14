@@ -202,6 +202,10 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+  await store.query(`
+      ALTER TABLE vanblog_tags
+      ADD COLUMN IF NOT EXISTS public_article_count INTEGER NOT NULL DEFAULT 0
+    `);
 
   await store.query(`
       CREATE TABLE IF NOT EXISTS vanblog_drafts (
