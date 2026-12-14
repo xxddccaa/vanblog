@@ -152,6 +152,8 @@ export function mapArticleRow(row: any) {
     copyright: row.copyright || undefined,
     coverImage: row.cover_image || null,
     summary: row.summary || null,
+    ...(row.has_password !== undefined ? { hasPassword: Boolean(row.has_password) } : {}),
+    ...(row.category_private !== undefined ? { privateCategory: Boolean(row.category_private) } : {}),
     lastVisitedTime: row.last_visited_time || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,

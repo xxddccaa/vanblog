@@ -171,7 +171,16 @@ export class ArticleProvider {
 
   toPublic(oldArticles: Article[]) {
     return oldArticles.map((item) => {
-      const isPrivate = Boolean((item as any)?.private);
+      const hasPassword = Boolean(
+        String((item as any)?.password || '').trim() || (item as any)?.hasPassword,
+      );
+      const isNonDiscoverable = Boolean(
+        (item as any)?.private ||
+          (item as any)?.privateCategory ||
+          (item as any)?.hidden ||
+          (item as any)?.deleted ||
+          hasPassword,
+      );
       return {
         title: item.title,
         content: item.content,
@@ -179,8 +188,8 @@ export class ArticleProvider {
         tags: item.tags,
         category: item.category,
         categories: this.getArticleCategories(item),
-        coverImage: isPrivate ? null : sanitizePublicImageUrl((item as any).coverImage),
-        summary: isPrivate ? null : sanitizeArticleSummary((item as any).summary),
+        coverImage: isNonDiscoverable ? null : sanitizePublicImageUrl((item as any).coverImage),
+        summary: isNonDiscoverable ? null : sanitizeArticleSummary((item as any).summary),
         updatedAt: item.updatedAt,
         createdAt: item.createdAt,
         id: item.id,
@@ -194,7 +203,13 @@ export class ArticleProvider {
       return article;
     }
     const payload = this.withNormalizedCategoryFields({ ...(article?._doc || article) });
-    const hasPassword = Boolean(String(payload.password || '').trim());
+    const hasPassword = Boolean(String(payload.password || '').trim() || payload.hasPassword);
+    const isPrivateCategory = Boolean(payload.privateCategory);
+    const isProtected = Boolean(payload.private || isPrivateCategory || hasPassword);
+    const isNonDiscoverable = Boolean(payload.deleted || payload.hidden || isProtected);
+    delete payload.hasPassword;
+    delete payload.privateCategory;
+
     if (view === 'list') {
       delete payload.content;
       delete payload.password;
@@ -203,7 +218,11 @@ export class ArticleProvider {
       delete payload.password;
     }
     if (view === 'public' || view === 'list') {
-      if (payload.private || hasPassword) {
+      if (isProtected) {
+        payload.private = true;
+        payload.content = undefined;
+      }
+      if (isNonDiscoverable) {
         payload.coverImage = null;
         payload.summary = null;
         payload.publicDiscoverable = false;
@@ -211,12 +230,43 @@ export class ArticleProvider {
         payload.coverImage = sanitizePublicImageUrl(payload.coverImage);
         payload.summary = sanitizeArticleSummary(payload.summary);
         payload.publicDiscoverable =
-          payload.publicDiscoverable === undefined
-            ? !payload.deleted && !payload.hidden && !payload.private
-            : Boolean(payload.publicDiscoverable) && !payload.deleted && !payload.hidden;
+          payload.publicDiscoverable === undefined ? true : Boolean(payload.publicDiscoverable);
       }
     }
     return payload;
+  }
+
+  private async resolveCategoryPrivacyMap(
+    categoryNames: string[],
+  ): Promise<{ ok: boolean; privateMap: Map<string, boolean> }> {
+    const cleanNames = Array.from(new Set((categoryNames || []).filter(Boolean)));
+    if (cleanNames.length === 0) {
+      return { ok: true, privateMap: new Map() };
+    }
+    try {
+      let categoryDocs: any[] = [];
+      if (typeof this.structuredDataService?.getCategoriesByNames === 'function') {
+        categoryDocs = (await this.structuredDataService.getCategoriesByNames(cleanNames)) || [];
+      }
+      if (!categoryDocs.length && !this.structuredDataService?.isInitialized?.()) {
+        if (typeof this.categoryModal?.find !== 'function') {
+          return { ok: false, privateMap: new Map() };
+        }
+        categoryDocs =
+          (await this.categoryModal
+            .find({ name: { $in: cleanNames } })
+            .lean()
+            .exec()) || [];
+      }
+      return {
+        ok: true,
+        privateMap: new Map(
+          categoryDocs.map((category: any) => [category.name, Boolean(category?.private)]),
+        ),
+      };
+    } catch {
+      return { ok: false, privateMap: new Map() };
+    }
   }
 
   public normalizeCategoryList(article: { category?: string; categories?: string[] } = {}) {
@@ -285,23 +335,21 @@ export class ArticleProvider {
           .filter(Boolean),
       ),
     ];
-    let categoryDocs = await this.structuredDataService.getCategoriesByNames(categoryNames);
-    if (!categoryDocs.length && !this.structuredDataService.isInitialized()) {
-      categoryDocs = await this.categoryModal
-        .find({ name: { $in: categoryNames } })
-        .lean()
-        .exec();
-    }
-    const categoryPrivateMap = new Map(categoryDocs.map((category: any) => [category.name, Boolean(category?.private)]));
+    const categoryPrivacy = await this.resolveCategoryPrivacyMap(categoryNames);
 
     return articles.map((article) => {
       const payload = { ...(article?._doc || article) };
+      const articleCategories = this.getArticleCategories(payload);
       const isPrivateInArticle = Boolean(payload.private);
-      const isPrivateInCategory = this.getArticleCategories(payload).some((category) =>
-        Boolean(categoryPrivateMap.get(category)),
-      );
-      const hasPassword = Boolean(String(payload.password || '').trim());
+      const isPrivateInCategory =
+        Boolean(payload.privateCategory) ||
+        (!categoryPrivacy.ok && articleCategories.length > 0) ||
+        articleCategories.some((category) => Boolean(categoryPrivacy.privateMap.get(category)));
+      const hasPassword = Boolean(String(payload.password || '').trim() || payload.hasPassword);
+      const isHiddenOrDeleted = Boolean(payload.hidden || payload.deleted);
       delete payload.password;
+      delete payload.hasPassword;
+      delete payload.privateCategory;
 
       if (isPrivateInArticle || isPrivateInCategory || hasPassword) {
         return {
@@ -314,11 +362,20 @@ export class ArticleProvider {
         };
       }
 
+      if (isHiddenOrDeleted) {
+        return {
+          ...payload,
+          coverImage: null,
+          summary: null,
+          publicDiscoverable: false,
+        };
+      }
+
       return {
         ...payload,
         coverImage: sanitizePublicImageUrl(payload.coverImage),
         summary: sanitizeArticleSummary(payload.summary),
-        publicDiscoverable: !payload.deleted && !payload.hidden,
+        publicDiscoverable: true,
       };
     });
   }
@@ -831,7 +888,10 @@ export class ArticleProvider {
     if (pgArticles.length || this.structuredDataService.isInitialized()) {
       return pgArticles.map((article) => this.projectArticleForView(article, view)) as any;
     }
-    const thisView: any = this.getView(view);
+    const thisView: any =
+      view === 'public' || view === 'list'
+        ? { ...this.getView(view), password: 1 }
+        : this.getView(view);
     const $and: any = [];
     if (!includeDelete) {
       $and.push({
@@ -870,7 +930,12 @@ export class ArticleProvider {
       .sort({ createdAt: -1 })
       .lean()
       .exec();
-    return articles.map((article) => this.withNormalizedCategoryFields(article)) as any;
+    const normalized = articles.map((article) => this.withNormalizedCategoryFields(article));
+    if (view === 'public' || view === 'list') {
+      const privacyChecked = await this.applyPublicPrivacyToArticles(normalized);
+      return privacyChecked.map((article) => this.projectArticleForView(article, view)) as any;
+    }
+    return normalized as any;
   }
 
   async getLatestPublicArticles(limit: number = 5, excludeId?: number) {
@@ -1059,7 +1124,7 @@ export class ArticleProvider {
         if (normalizeContentFormat(item?.contentFormat) !== 'html') {
           return false;
         }
-        if (item?.deleted || item?.hidden || item?.private || item?.publicDiscoverable === false) {
+        if (item?.publicDiscoverable !== true || item?.deleted || item?.hidden || item?.private) {
           return false;
         }
         if (tag && !(Array.isArray(item?.tags) && item.tags.includes(tag))) {
@@ -1447,48 +1512,7 @@ export class ArticleProvider {
     }
     // 过滤私有文章
     if (isPublic) {
-      const categoryNames = [
-        ...new Set(
-          articles
-            .flatMap((a: any) => this.getArticleCategories(a?._doc || a))
-            .filter(Boolean),
-        ),
-      ];
-      let categoriesDocs = await this.structuredDataService.getCategoriesByNames(categoryNames);
-      if (!categoriesDocs.length && !this.structuredDataService.isInitialized()) {
-        categoriesDocs = await this.categoryModal
-          .find({ name: { $in: categoryNames } })
-          .lean()
-          .exec();
-      }
-      const categoryPrivateMap = new Map(
-        categoriesDocs.map((c) => [c.name, c?.private || false]),
-      );
-
-      const tmpArticles: any[] = [];
-      for (const a of articles) {
-        //@ts-ignore
-        const isPrivateInArticle = a?._doc?.private || a?.private;
-        //@ts-ignore
-        const categoryNames = this.getArticleCategories(a?._doc || a);
-        const isPrivateInCategory = categoryNames.some((categoryName) => categoryPrivateMap.get(categoryName) || false);
-        const isPrivate = isPrivateInArticle || isPrivateInCategory;
-        if (isPrivate) {
-          tmpArticles.push({
-            //@ts-ignore
-            ...(a?._doc || a),
-            content: undefined,
-            password: undefined,
-            private: true,
-          });
-        } else {
-          tmpArticles.push({
-            //@ts-ignore
-            ...(a?._doc || a),
-          });
-        }
-      }
-      articles = tmpArticles;
+      articles = await this.applyPublicPrivacyToArticles(articles);
     }
     const resData: any = {};
     if (option.withWordCount) {
@@ -1645,6 +1669,7 @@ export class ArticleProvider {
     if (option.withWordCount) {
       view = isPublic ? this.publicView : this.adminView;
     }
+    const queryView = isPublic ? { ...view, password: 1 } : view;
 
     let articles: any[];
     if (option.pageSize !== -1 && isPublic) {
@@ -1652,7 +1677,7 @@ export class ArticleProvider {
       const page = option.page;
       const globalSkip = pageSize * (page - 1);
       const pinnedArticles = await this.articleModel
-        .find({ $and: [...$and, { top: { $gt: 0 } }] }, view)
+        .find({ $and: [...$and, { top: { $gt: 0 } }] }, queryView)
         .sort({ top: -1 })
         .lean()
         .exec();
@@ -1665,7 +1690,7 @@ export class ArticleProvider {
       if (nonPinnedNeeded > 0) {
         const nonPinnedSkip = Math.max(0, globalSkip - numPinned);
         const nonPinnedArticles = await this.articleModel
-          .find({ $and: [...$and, { top: { $lte: 0 } }] }, view)
+          .find({ $and: [...$and, { top: { $lte: 0 } }] }, queryView)
           .sort(sort)
           .skip(nonPinnedSkip)
           .limit(nonPinnedNeeded)
@@ -1676,16 +1701,19 @@ export class ArticleProvider {
       articles = result;
     } else if (option.pageSize !== -1 && !isPublic) {
       articles = await this.articleModel
-        .find(query, view)
+        .find(query, queryView)
         .sort(sort)
         .skip(option.pageSize * option.page - option.pageSize)
         .limit(option.pageSize)
         .lean()
         .exec();
     } else {
-      articles = await this.articleModel.find(query, view).sort(sort).lean().exec();
+      articles = await this.articleModel.find(query, queryView).sort(sort).lean().exec();
     }
     articles = articles.map((article) => this.withNormalizedCategoryFields(article));
+    if (isPublic) {
+      articles = await this.applyPublicPrivacyToArticles(articles);
+    }
     const total = await this.articleModel.countDocuments(query).exec();
     const resData: any = {};
     if (option.withWordCount) {
@@ -1725,6 +1753,10 @@ export class ArticleProvider {
         content: undefined,
         password: undefined,
       }));
+    } else if (option.toListView && !option.withPreviewContent) {
+      resData.articles = articles.map((article: any) => this.projectArticleForView(article, 'list'));
+    } else if (isPublic) {
+      resData.articles = articles.map((article: any) => this.projectArticleForView(article, 'public'));
     } else {
       resData.articles = articles;
     }
@@ -1789,16 +1821,27 @@ export class ArticleProvider {
       },
     ];
 
+    const queryView =
+      view === 'public' || view === 'list'
+        ? { ...this.getView(view), password: 1 }
+        : this.getView(view);
     const modelArticle = await this.articleModel
       .findOne(
         {
           pathname: decodeURIComponent(pathname),
           $and,
         },
-        this.getView(view),
+        queryView,
       )
       .lean()
       .exec();
+    if (!modelArticle) {
+      return null as any;
+    }
+    if (view === 'public' || view === 'list') {
+      const [privacyChecked] = await this.applyPublicPrivacyToArticles([modelArticle]);
+      return this.projectArticleForView(privacyChecked, view);
+    }
     return this.withNormalizedCategoryFields(modelArticle as any) as any;
   }
 
@@ -1820,16 +1863,27 @@ export class ArticleProvider {
       },
     ];
 
+    const queryView =
+      view === 'public' || view === 'list'
+        ? { ...this.getView(view), password: 1 }
+        : this.getView(view);
     const modelArticle = await this.articleModel
       .findOne(
         {
           id,
           $and,
         },
-        this.getView(view),
+        queryView,
       )
       .lean()
       .exec();
+    if (!modelArticle) {
+      return null as any;
+    }
+    if (view === 'public' || view === 'list') {
+      const [privacyChecked] = await this.applyPublicPrivacyToArticles([modelArticle]);
+      return this.projectArticleForView(privacyChecked, view);
+    }
     return this.withNormalizedCategoryFields(modelArticle as any) as any;
   }
   async getByIdWithPassword(id: number | string, password: string): Promise<any> {
@@ -1894,6 +1948,9 @@ export class ArticleProvider {
       if (!siteInfo?.allowOpenHiddenPostByUrl || siteInfo?.allowOpenHiddenPostByUrl == 'false') {
         throw new NotFoundException('该文章是隐藏文章！');
       }
+      (curArticle as any).coverImage = null;
+      (curArticle as any).summary = null;
+      (curArticle as any).publicDiscoverable = false;
     }
     if (curArticle.private) {
       curArticle.content = undefined;
@@ -1905,16 +1962,17 @@ export class ArticleProvider {
 
     // 检查分类是不是加密了
     const categoryNames = this.getArticleCategories(curArticle);
-    let categoryDocs = await this.structuredDataService.getCategoriesByNames(categoryNames);
-    if (!categoryDocs.length && !this.structuredDataService.isInitialized()) {
-      categoryDocs = await this.categoryModal
-        .find({ name: { $in: categoryNames } })
-        .lean()
-        .exec();
-    }
-    if ((categoryDocs || []).some((category: any) => category?.private)) {
+    const categoryPrivacy = await this.resolveCategoryPrivacyMap(categoryNames);
+    const isPrivateCategory =
+      (!categoryPrivacy.ok && categoryNames.length > 0) ||
+      categoryNames.some((name) => Boolean(categoryPrivacy.privateMap.get(name)));
+    if (isPrivateCategory) {
       curArticle.private = true;
       curArticle.content = undefined;
+      (curArticle as any).coverImage = null;
+      (curArticle as any).summary = null;
+      (curArticle as any).publicDiscoverable = false;
+    } else if (curArticle.hidden) {
       (curArticle as any).coverImage = null;
       (curArticle as any).summary = null;
       (curArticle as any).publicDiscoverable = false;
@@ -1923,10 +1981,8 @@ export class ArticleProvider {
       (curArticle as any).summary = sanitizeArticleSummary((curArticle as any).summary);
       (curArticle as any).publicDiscoverable =
         (curArticle as any).publicDiscoverable !== undefined
-          ? Boolean((curArticle as any).publicDiscoverable) &&
-            !curArticle.hidden &&
-            !curArticle.private
-          : !curArticle.hidden && !curArticle.private;
+          ? Boolean((curArticle as any).publicDiscoverable) && !curArticle.private
+          : !curArticle.private;
     }
 
     return curArticle;
@@ -1976,16 +2032,25 @@ export class ArticleProvider {
         ],
       });
     }
+    const queryView =
+      view === 'public' || view === 'list'
+        ? { ...this.getView(view), password: 1 }
+        : this.getView(view);
     const result = await this.articleModel
       .find(
         {
           $and,
         },
-        this.getView(view),
+        queryView,
       )
       .sort({ createdAt: -1 })
+      .lean()
       .limit(1);
     if (result.length) {
+      if (view === 'public' || view === 'list') {
+        const [privacyChecked] = await this.applyPublicPrivacyToArticles([result[0]]);
+        return this.projectArticleForView(privacyChecked, view);
+      }
       return result[0];
     }
     return null;
@@ -2020,16 +2085,25 @@ export class ArticleProvider {
         ],
       });
     }
+    const nextQueryView =
+      view === 'public' || view === 'list'
+        ? { ...this.getView(view), password: 1 }
+        : this.getView(view);
     const result = await this.articleModel
       .find(
         {
           $and,
         },
-        this.getView(view),
+        nextQueryView,
       )
       .sort({ createdAt: 1 })
+      .lean()
       .limit(1);
     if (result.length) {
+      if (view === 'public' || view === 'list') {
+        const [privacyChecked] = await this.applyPublicPrivacyToArticles([result[0]]);
+        return this.projectArticleForView(privacyChecked, view);
+      }
       return result[0];
     }
     return null;

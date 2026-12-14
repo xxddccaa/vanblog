@@ -153,7 +153,9 @@ export class PublicController {
       );
       payload.category = payload.category || payload.categories[0];
     }
-    if (payload.private) {
+    delete (payload as any).hasPassword;
+    delete (payload as any).privateCategory;
+    if (payload.private || payload.hidden || payload.deleted || payload.publicDiscoverable === false) {
       payload.coverImage = null;
       payload.summary = null;
       payload.publicDiscoverable = false;

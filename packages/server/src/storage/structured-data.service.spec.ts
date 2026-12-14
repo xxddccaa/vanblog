@@ -886,5 +886,13 @@ describe('StructuredDataService', () => {
     expect(sql).toContain('AND a.private_flag = FALSE');
     expect(sql).toContain('WHERE category.private_flag = TRUE');
     expect(sql).toMatch(/SELECT[\s\S]*\bcontent_format\b[\s\S]*FROM ranked/);
+
+    store.query.mockClear();
+    await service.getTimelineArticlesGrouped(false);
+    const [timelineSql] = store.query.mock.calls[0];
+    expect(timelineSql).toContain('has_password');
+    expect(timelineSql).toContain('category_private');
+    expect(timelineSql).toContain('a.cover_image');
+    expect(timelineSql).toContain('a.summary');
   });
 });

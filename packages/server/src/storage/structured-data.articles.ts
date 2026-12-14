@@ -11,6 +11,8 @@ import {
 import {
   getArticleSelectSql,
   getArticleSummarySelectSql,
+  getArticleHasPasswordSql,
+  getArticlePrivateCategorySql,
   getTsQuerySql,
   getArticleSearchVectorSql,
   getArticleSearchVectorValueSql,
@@ -662,6 +664,7 @@ export class StructuredDataArticlesRepository {
           WHERE a.deleted = FALSE
             AND a.hidden = FALSE
             AND a.private_flag = FALSE
+            AND NULLIF(BTRIM(COALESCE(a.password, '')), '') IS NULL
             AND a.id <> c.id
             AND NOT EXISTS (
               SELECT 1
@@ -1207,8 +1210,12 @@ export class StructuredDataArticlesRepository {
             a.visited,
             a.author,
             a.password,
+            ${getArticleHasPasswordSql('a')} AS has_password,
+            ${getArticlePrivateCategorySql('a')} AS category_private,
             a.pathname,
             a.copyright,
+            a.cover_image,
+            a.summary,
             a.last_visited_time,
             a.created_at,
             a.updated_at,

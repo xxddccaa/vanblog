@@ -1270,4 +1270,250 @@ describe('ArticleProvider', () => {
       updatedAt: '2026-12-02T00:00:00.000Z',
     });
   });
+
+  it('scrubs coverImage/summary for hidden URL-readable articles, protected list rows, timeline/nav private categories, and fallback queries', async () => {
+    // 1. Hidden article allowed by URL still clears coverImage, summary, and publicDiscoverable.
+    const hiddenArticle = {
+      id: 50,
+      title: 'Hidden Showcase',
+      content: '<div>hidden</div>',
+      contentFormat: 'html',
+      category: 'Demos',
+      categories: ['Demos'],
+      tags: ['canvas'],
+      pathname: 'hidden-showcase',
+      coverImage: '/static/img/hidden-cover.png',
+      summary: 'Hidden summary should vanish',
+      hidden: true,
+      private: false,
+      deleted: false,
+      createdAt: new Date('2026-12-01T00:00:00.000Z'),
+      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+    };
+    const pgStructured = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getArticleByPathname: jest.fn().mockResolvedValue(hiddenArticle),
+      getCategoriesByNames: jest.fn().mockResolvedValue([{ name: 'Demos', private: false }]),
+      // 2. Summary-select rows redact password to null but include hasPassword: true.
+      queryArticles: jest.fn().mockResolvedValue({
+        total: 1,
+        articles: [
+          {
+            id: 51,
+            title: 'Password Protected Summary Row',
+            content: '',
+            contentFormat: 'html',
+            category: 'Demos',
+            categories: ['Demos'],
+            tags: [],
+            coverImage: '/static/img/pw-cover.png',
+            summary: 'Password secret summary',
+            hidden: false,
+            private: false,
+            deleted: false,
+            password: undefined,
+            hasPassword: true,
+            privateCategory: false,
+            createdAt: new Date('2026-12-02T00:00:00.000Z'),
+            updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+          },
+        ],
+      }),
+      // 3. Timeline & adjacent nav propagate category privacy flags even when article.private is false.
+      getTimelineArticlesGrouped: jest.fn().mockResolvedValue({
+        '2026': [
+          {
+            id: 52,
+            title: 'Private Category Timeline Row',
+            content: 'secret',
+            contentFormat: 'html',
+            category: 'VIP',
+            categories: ['VIP'],
+            tags: [],
+            coverImage: '/static/img/vip.png',
+            summary: 'VIP summary',
+            hidden: false,
+            private: false,
+            deleted: false,
+            hasPassword: false,
+            privateCategory: true,
+            createdAt: new Date('2026-12-03T00:00:00.000Z'),
+          },
+        ],
+      }),
+      getAdjacentArticle: jest.fn().mockResolvedValue({
+        id: 53,
+        title: 'Private Category Adjacent',
+        content: 'secret',
+        contentFormat: 'markdown',
+        category: 'VIP',
+        categories: ['VIP'],
+        tags: [],
+        coverImage: '/static/img/adj.png',
+        summary: 'Adjacent VIP summary',
+        hidden: false,
+        private: false,
+        deleted: false,
+        hasPassword: false,
+        privateCategory: true,
+        createdAt: new Date('2026-12-03T00:00:00.000Z'),
+      }),
+    };
+    const pgProvider = new ArticleProvider(
+      {} as any,
+      {} as any,
+      { getSiteInfo: jest.fn().mockResolvedValue({ allowOpenHiddenPostByUrl: 'true' }) } as any,
+      {} as any,
+      pgStructured as any,
+    );
+
+    const hiddenRes = await pgProvider.getPublicArticleByIdOrPathname('hidden-showcase', 'public');
+    expect((hiddenRes as any).coverImage).toBeNull();
+    expect((hiddenRes as any).summary).toBeNull();
+    expect((hiddenRes as any).publicDiscoverable).toBe(false);
+
+    const listRes = await pgProvider.getByOption(
+      { page: 1, pageSize: 10, toListView: true, regMatch: false },
+      true,
+    );
+    expect(listRes.articles[0]).toMatchObject({
+      id: 51,
+      private: true,
+      coverImage: null,
+      summary: null,
+      publicDiscoverable: false,
+    });
+    expect((listRes.articles[0] as any).hasPassword).toBeUndefined();
+
+    const timeline = await pgProvider.getTimeLineInfo();
+    expect(timeline['2026'][0]).toMatchObject({
+      id: 52,
+      private: true,
+      coverImage: null,
+      summary: null,
+      publicDiscoverable: false,
+    });
+    expect((timeline['2026'][0] as any).privateCategory).toBeUndefined();
+
+    const prevNav = await pgProvider.getPreArticleByArticle({ id: 99, createdAt: new Date() } as any, 'list');
+    expect(prevNav).toMatchObject({
+      id: 53,
+      private: true,
+      coverImage: null,
+      summary: null,
+      publicDiscoverable: false,
+    });
+
+    // 4. Uninitialized PG / Mongoose fallback enforces password & category privacy on works & reads.
+    const fallbackDocs = [
+      {
+        id: 60,
+        title: 'Fallback Public Work',
+        content: '<div>ok</div>',
+        contentFormat: 'html',
+        category: 'Open',
+        categories: ['Open'],
+        tags: [],
+        coverImage: '/static/img/open.png',
+        summary: 'Public fallback summary',
+        hidden: false,
+        private: false,
+        deleted: false,
+        password: '',
+        createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+      {
+        id: 61,
+        title: 'Fallback Password Work',
+        content: '<div>secret pw</div>',
+        contentFormat: 'html',
+        category: 'Open',
+        categories: ['Open'],
+        tags: [],
+        coverImage: '/static/img/pw.png',
+        summary: 'PW fallback summary',
+        hidden: false,
+        private: false,
+        deleted: false,
+        password: 'argon-password',
+        createdAt: new Date('2026-12-02T00:00:00.000Z'),
+        updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+      },
+      {
+        id: 62,
+        title: 'Fallback Private Category Work',
+        content: '<div>secret cat</div>',
+        contentFormat: 'html',
+        category: 'VIP',
+        categories: ['VIP'],
+        tags: [],
+        coverImage: '/static/img/vip-fb.png',
+        summary: 'VIP fallback summary',
+        hidden: false,
+        private: false,
+        deleted: false,
+        password: '',
+        createdAt: new Date('2026-12-03T00:00:00.000Z'),
+        updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+      },
+    ];
+    const makeFindChain = (docs: any[]) => ({
+      sort: jest.fn().mockReturnThis(),
+      skip: jest.fn().mockReturnThis(),
+      limit: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockReturnThis(),
+      exec: jest.fn().mockResolvedValue(docs),
+    });
+    const fallbackArticleModel = {
+      find: jest.fn().mockImplementation((_q: any, projection: any) => {
+        // Projection for public/list fallback must include password so protection is detectable.
+        expect(projection.password).toBe(1);
+        return makeFindChain(fallbackDocs);
+      }),
+      countDocuments: jest.fn().mockReturnValue({
+        exec: jest.fn().mockResolvedValue(fallbackDocs.length),
+      }),
+      findOne: jest.fn().mockImplementation((_q: any, projection: any) => {
+        expect(projection.password).toBe(1);
+        return {
+          lean: jest.fn().mockReturnValue({
+            exec: jest.fn().mockResolvedValue(fallbackDocs[2]),
+          }),
+        };
+      }),
+    };
+    const fallbackCategoryModel = {
+      find: jest.fn().mockReturnValue({
+        lean: jest.fn().mockReturnValue({
+          exec: jest.fn().mockResolvedValue([
+            { name: 'Open', private: false },
+            { name: 'VIP', private: true },
+          ]),
+        }),
+      }),
+    };
+    const fallbackProvider = new ArticleProvider(
+      fallbackArticleModel as any,
+      fallbackCategoryModel as any,
+      {} as any,
+      {} as any,
+      {
+        isInitialized: jest.fn().mockReturnValue(false),
+        queryArticles: jest.fn().mockResolvedValue({ total: 0, articles: [] }),
+        getArticleById: jest.fn().mockResolvedValue(null),
+        getCategoriesByNames: jest.fn().mockResolvedValue([]),
+      } as any,
+    );
+
+    const fbWorks = await fallbackProvider.getPublicWorks({ page: 1, pageSize: 18 });
+    expect(fbWorks.items.map((item) => item.id)).toEqual([60]);
+
+    const fbSingle = await fallbackProvider.getById(62, 'public');
+    expect(fbSingle.private).toBe(true);
+    expect(fbSingle.content).toBeUndefined();
+    expect((fbSingle as any).coverImage).toBeNull();
+    expect((fbSingle as any).summary).toBeNull();
+    expect((fbSingle as any).publicDiscoverable).toBe(false);
+  });
 });

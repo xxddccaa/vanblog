@@ -1,5 +1,21 @@
 import { SearchArticleOption } from 'src/types/article.dto';
 
+export function getArticleHasPasswordSql(alias = 'a') {
+  return `(NULLIF(BTRIM(COALESCE(${alias}.password, '')), '') IS NOT NULL)`;
+}
+
+export function getArticlePrivateCategorySql(alias = 'a') {
+  return `EXISTS (
+    SELECT 1
+    FROM vanblog_categories pc
+    WHERE pc.private_flag = TRUE
+      AND (
+        pc.name = ${alias}.category
+        OR pc.name = ANY(COALESCE(${alias}.categories, ARRAY[]::text[]))
+      )
+  )`;
+}
+
 export function getArticleSelectSql() {
   return `
       SELECT
@@ -17,6 +33,8 @@ export function getArticleSelectSql() {
         a.visited,
         a.author,
         a.password,
+        ${getArticleHasPasswordSql('a')} AS has_password,
+        ${getArticlePrivateCategorySql('a')} AS category_private,
         a.pathname,
         a.copyright,
         a.cover_image,
@@ -54,6 +72,8 @@ export function getArticleSummarySelectSql() {
         a.visited,
         a.author,
         NULL::text AS password,
+        ${getArticleHasPasswordSql('a')} AS has_password,
+        ${getArticlePrivateCategorySql('a')} AS category_private,
         a.pathname,
         a.copyright,
         a.cover_image,
