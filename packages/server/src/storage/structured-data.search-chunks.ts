@@ -52,6 +52,12 @@ export interface SearchHybridQueryOptions {
   rrfK?: number;
 }
 
+export interface RelatedSemanticArticleCandidate {
+  articleId: number;
+  similarity: number;
+  sourceCreatedAt: Date | string;
+}
+
 export function formatVectorLiteral(values: number[]): string {
   if (!Array.isArray(values) || values.length === 0) {
     throw new Error('Vector must not be empty');
@@ -741,5 +747,185 @@ export class StructuredDataSearchChunksRepository {
 
     const result = await this.store.query<SearchHybridRow>(sql, params);
     return result.rows || [];
+  }
+
+  /**
+   * Finds semantically similar public articles for a given article using its
+   * stored public chunk embeddings in `vanblog_search_chunks` (halfvec HNSW).
+   * Returns empty when pgvector is unavailable or the source article has no
+   * indexed embeddings yet so callers can fall back to taxonomy scoring.
+   */
+  async findRelatedPublicArticleIdsByVector(
+    articleId: number,
+    options: {
+      limit?: number;
+      embeddingProfile?: string | null;
+      minSimilarity?: number;
+      sourceChunkLimit?: number;
+    } = {},
+  ): Promise<RelatedSemanticArticleCandidate[]> {
+    const safeLimit = Math.max(0, Math.min(20, Math.trunc(options.limit ?? 5)));
+    if (!Number.isFinite(articleId) || safeLimit === 0) {
+      return [];
+    }
+    if (!(await this.isPgvectorAvailable())) {
+      return [];
+    }
+
+    try {
+      const idStr = String(articleId);
+      const normalizedProfile = options.embeddingProfile ? String(options.embeddingProfile) : null;
+      const sourceChunkLimit = Math.max(1, Math.min(8, Math.trunc(options.sourceChunkLimit ?? 4)));
+      const minSimilarity = Math.min(0.95, Math.max(0.05, options.minSimilarity ?? 0.25));
+      const maxCosineDistance = 1 - minSimilarity;
+      // Overfetch at the chunk level so HNSW keeps enough unique articles after deduplication.
+      const perChunkOverfetch = Math.min(80, Math.max(24, safeLimit * 8));
+
+      const sourceParams: any[] = [idStr, sourceChunkLimit];
+      const sourceProfileFilter = normalizedProfile
+        ? `AND (embedding_profile IS NULL OR embedding_profile = $3)`
+        : '';
+      if (normalizedProfile) {
+        sourceParams.push(normalizedProfile);
+      }
+
+      const sourceRes = await this.store.query<{
+        embedding_text: string;
+        embedding_profile?: string | null;
+      }>(
+        `
+          SELECT
+            embedding::text AS embedding_text,
+            embedding_profile
+          FROM vanblog_search_chunks
+          WHERE visibility = 'public'
+            AND source_type = 'article'
+            AND source_id = $1
+            AND embedding IS NOT NULL
+            ${sourceProfileFilter}
+          ORDER BY chunk_index ASC
+          LIMIT $2
+        `,
+        sourceParams,
+      );
+
+      const sourceRows = (sourceRes?.rows || []).filter((row) =>
+        Boolean(String(row?.embedding_text || '').trim()),
+      );
+      if (!sourceRows.length) {
+        return [];
+      }
+
+      const effectiveProfile =
+        normalizedProfile ||
+        sourceRows.map((row) => row.embedding_profile).find((profile) => Boolean(profile)) ||
+        null;
+      const sourceVectors = sourceRows
+        .filter(
+          (row) =>
+            !effectiveProfile ||
+            !row.embedding_profile ||
+            row.embedding_profile === effectiveProfile,
+        )
+        .map((row) => String(row.embedding_text).trim());
+
+      if (!sourceVectors.length) {
+        return [];
+      }
+
+      const queryParams: any[] = [idStr, maxCosineDistance, perChunkOverfetch, safeLimit];
+      let candidateProfileFilter = '';
+      if (effectiveProfile) {
+        queryParams.push(effectiveProfile);
+        candidateProfileFilter = `AND (c.embedding_profile IS NULL OR c.embedding_profile = $${queryParams.length})`;
+      }
+
+      // Emit one HNSW ORDER BY branch per source chunk so PostgreSQL uses the partial
+      // `idx_vanblog_search_chunks_hnsw_public` index instead of scanning every row.
+      const branchCtes = sourceVectors.map((vecLiteral, idx) => {
+        queryParams.push(vecLiteral);
+        const vecParam = `$${queryParams.length}`;
+        return `
+          vec_branch_${idx} AS MATERIALIZED (
+            SELECT
+              c.source_type,
+              c.source_id,
+              c.source_created_at,
+              (1.0 - (c.embedding <=> ${vecParam}::halfvec)) AS similarity,
+              (c.embedding <=> ${vecParam}::halfvec) AS vec_distance
+            FROM vanblog_search_chunks c
+            WHERE c.visibility = 'public'
+              AND c.embedding IS NOT NULL
+              ${candidateProfileFilter}
+            ORDER BY c.embedding <=> ${vecParam}::halfvec ASC
+            LIMIT $3
+          )
+        `;
+      });
+
+      const unionSql = branchCtes.map((_, idx) => `SELECT * FROM vec_branch_${idx}`).join('\nUNION ALL\n');
+
+      const result = await this.store.query<{
+        article_id: string | number;
+        similarity: number | string;
+        source_created_at: Date | string;
+      }>(
+        `
+          WITH
+          ${branchCtes.join(',\n')},
+          all_hits AS (
+            ${unionSql}
+          ),
+          filtered_hits AS (
+            SELECT
+              h.source_id,
+              h.similarity,
+              h.source_created_at
+            FROM all_hits h
+            WHERE h.source_type = 'article'
+              AND h.source_id ~ '^[0-9]+$'
+              AND h.source_id <> $1
+              AND h.vec_distance <= $2
+              AND EXISTS (
+                SELECT 1
+                FROM vanblog_articles a
+                WHERE a.id = h.source_id::bigint
+                  AND a.deleted = FALSE
+                  AND a.hidden = FALSE
+                  AND a.private_flag = FALSE
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM vanblog_categories cat
+                    WHERE cat.private_flag = TRUE
+                      AND (cat.name = a.category OR cat.name = ANY(a.categories))
+                  )
+              )
+          ),
+          deduped AS (
+            SELECT
+              source_id::bigint AS article_id,
+              MAX(similarity)::double precision AS similarity,
+              MAX(source_created_at) AS source_created_at
+            FROM filtered_hits
+            GROUP BY source_id
+          )
+          SELECT article_id, similarity, source_created_at
+          FROM deduped
+          ORDER BY similarity DESC, source_created_at DESC, article_id DESC
+          LIMIT $4
+        `,
+        queryParams,
+      );
+
+      return (result.rows || [])
+        .map((row) => ({
+          articleId: Number(row.article_id),
+          similarity: Number(row.similarity || 0),
+          sourceCreatedAt: row.source_created_at,
+        }))
+        .filter((item) => Number.isFinite(item.articleId) && item.articleId > 0);
+    } catch {
+      return [];
+    }
   }
 }

@@ -1,0 +1,1930 @@
+import { PostgresStoreService } from './postgres-store.service';
+import {
+  asDate,
+  normalizeNumericId,
+  normalizeArticleCategories,
+  mapArticleRow,
+  mapTagRow,
+  mapCategoryRow,
+  mapArticleRevisionRow,
+} from './structured-data.mappers';
+import {
+  getArticleSelectSql,
+  getArticleSummarySelectSql,
+  getTsQuerySql,
+  getArticleSearchVectorSql,
+  getArticleSearchVectorValueSql,
+  buildArticleWhere,
+  buildArticleOrderSql,
+} from './structured-data.sql';
+import type { SearchArticleOption } from 'src/types/article.dto';
+import type { RecordDeduper } from './structured-data.comments';
+
+export type QueueRunner = <T>(
+  queueKey: 'articleRefreshQueue' | 'tagAggregateQueue',
+  task: () => Promise<T>,
+) => Promise<T>;
+
+export class StructuredDataArticlesRepository {
+  constructor(
+    private readonly store: PostgresStoreService,
+    private readonly dedupeRecords: RecordDeduper,
+    private readonly ensureSequenceAtLeast: (sequenceName: string, id: any) => Promise<void>,
+    private readonly nextArticleRevisionId: () => Promise<number>,
+    private readonly runExclusive: QueueRunner,
+    private readonly onReplaceArticleTags?: (articleId: number, tags?: string[]) => Promise<void>,
+    private readonly onRebuildTagAggregates?: () => Promise<void>,
+  ) {}
+
+  async replaceArticleTags(articleId: number, tags: string[] = []) {
+    await this.store.query('DELETE FROM vanblog_article_tags WHERE article_id = $1', [articleId]);
+    for (const tag of [...new Set((tags || []).map((item) => item?.trim()).filter(Boolean))]) {
+      await this.store.query(
+        'INSERT INTO vanblog_article_tags (article_id, tag_name) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+        [articleId, tag],
+      );
+    }
+  }
+
+
+  async rebuildTagAggregates() {
+    await this.store.query('TRUNCATE TABLE vanblog_tags');
+    await this.store.query(`
+      INSERT INTO vanblog_tags (name, article_count, public_article_count, created_at, updated_at)
+      SELECT t.tag_name, COUNT(*), COUNT(*) FILTER (WHERE a.hidden = FALSE), NOW(), NOW()
+      FROM vanblog_article_tags t
+      INNER JOIN vanblog_articles a ON a.id = t.article_id
+      WHERE a.deleted = FALSE
+      GROUP BY t.tag_name
+    `);
+  }
+
+
+  async replaceCategories(categories: any[]) {
+    await this.store.query('TRUNCATE TABLE vanblog_categories CASCADE');
+    for (const category of this.dedupeRecords(categories, '分类 ID', (category) =>
+      String(normalizeNumericId(category?.id) ?? ''),
+    )) {
+      if (category?.id === undefined || !category?.name) {
+        continue;
+      }
+      const categoryId = normalizeNumericId(category.id);
+      if (categoryId === null) {
+        continue;
+      }
+      await this.store.query(
+        `
+          INSERT INTO vanblog_categories (
+            id, name, category_type, private_flag, password, sort_order, meta,
+            created_at, updated_at, source_record_id
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
+        `,
+        [
+          categoryId,
+          category.name,
+          category.type || 'category',
+          Boolean(category.private),
+          category.password || null,
+          category.sort || 0,
+          JSON.stringify(category.meta || null),
+          asDate(category.createdAt),
+          asDate(category.updatedAt),
+          category._id || null,
+        ],
+      );
+    }
+  }
+
+
+  async replaceArticles(articles: any[]) {
+    await this.store.query('TRUNCATE TABLE vanblog_article_tags');
+    await this.store.query('TRUNCATE TABLE vanblog_articles CASCADE');
+    for (const article of this.dedupeRecords(articles, '文章 ID', (article) =>
+      String(normalizeNumericId(article?.id) ?? ''),
+    )) {
+      if (article?.id === undefined || !article?.title) {
+        continue;
+      }
+      const articleId = normalizeNumericId(article.id);
+      if (articleId === null) {
+        continue;
+      }
+      const categories = normalizeArticleCategories(article.categories, article.category);
+      const category = categories[0] || article.category || null;
+      await this.store.query(
+        `
+          INSERT INTO vanblog_articles (
+            id, title, content, category, categories, categories_text, search_vector,
+            top_value, hidden, private_flag, deleted,
+            viewer, visited, author, password, pathname, copyright,
+            last_visited_time, created_at, updated_at, source_record_id
+          ) VALUES (
+            $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
+            ${getArticleSearchVectorValueSql({
+              title: '$2',
+              categories: '$5::text[]',
+              category: '$4',
+              author: '$12',
+              content: '$3',
+            })},
+            $6,$7,$8,$9,
+            $10,$11,$12,$13,$14,$15,
+            $16,$17,$18,$19
+          )
+        `,
+        [
+          articleId,
+          article.title,
+          article.content || '',
+          category,
+          categories,
+          article.top || 0,
+          Boolean(article.hidden),
+          Boolean(article.private),
+          Boolean(article.deleted),
+          article.viewer || 0,
+          article.visited || 0,
+          article.author || null,
+          article.password || null,
+          article.pathname || null,
+          article.copyright || null,
+          article.lastVisitedTime ? asDate(article.lastVisitedTime) : null,
+          asDate(article.createdAt),
+          asDate(article.updatedAt),
+          article._id || null,
+        ],
+      );
+      for (const tag of article.tags || []) {
+        await this.store.query(
+          'INSERT INTO vanblog_article_tags (article_id, tag_name) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+          [articleId, tag],
+        );
+      }
+    }
+    await (this.onRebuildTagAggregates ? this.onRebuildTagAggregates() : this.rebuildTagAggregates());
+  }
+
+
+  async rebuildArticleTagAggregates() {
+    await this.runExclusive('tagAggregateQueue', async () => {
+      await (this.onRebuildTagAggregates ? this.onRebuildTagAggregates() : this.rebuildTagAggregates());
+    });
+  }
+
+
+  async upsertArticle(article: any) {
+    if (article?.id === undefined || !article?.title) {
+      return;
+    }
+    await this.ensureSequenceAtLeast('vanblog_articles_id_seq', article.id);
+    const categories = normalizeArticleCategories(article.categories, article.category);
+    const category = categories[0] || article.category || null;
+    await this.store.query(
+      `
+        INSERT INTO vanblog_articles (
+          id, title, content, category, categories, categories_text, search_vector,
+          top_value, hidden, private_flag, deleted,
+          viewer, visited, author, password, pathname, copyright,
+          last_visited_time, created_at, updated_at, source_record_id
+        ) VALUES (
+          $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
+          ${getArticleSearchVectorValueSql({
+            title: '$2',
+            categories: '$5::text[]',
+            category: '$4',
+            author: '$12',
+            content: '$3',
+          })},
+          $6,$7,$8,$9,
+          $10,$11,$12,$13,$14,$15,
+          $16,$17,$18,$19
+        )
+        ON CONFLICT (id) DO UPDATE SET
+          title = EXCLUDED.title,
+          content = EXCLUDED.content,
+          category = EXCLUDED.category,
+          categories = EXCLUDED.categories,
+          categories_text = EXCLUDED.categories_text,
+          search_vector = EXCLUDED.search_vector,
+          top_value = EXCLUDED.top_value,
+          hidden = EXCLUDED.hidden,
+          private_flag = EXCLUDED.private_flag,
+          deleted = EXCLUDED.deleted,
+          viewer = EXCLUDED.viewer,
+          visited = EXCLUDED.visited,
+          author = EXCLUDED.author,
+          password = EXCLUDED.password,
+          pathname = EXCLUDED.pathname,
+          copyright = EXCLUDED.copyright,
+          last_visited_time = EXCLUDED.last_visited_time,
+          created_at = EXCLUDED.created_at,
+          updated_at = EXCLUDED.updated_at,
+          source_record_id = EXCLUDED.source_record_id
+      `,
+      [
+        article.id,
+        article.title,
+        article.content || '',
+        category,
+        categories,
+        article.top || 0,
+        Boolean(article.hidden),
+        Boolean(article.private),
+        Boolean(article.deleted),
+        article.viewer || 0,
+        article.visited || 0,
+        article.author || null,
+        article.password || null,
+        article.pathname || null,
+        article.copyright || null,
+        article.lastVisitedTime ? asDate(article.lastVisitedTime) : null,
+        asDate(article.createdAt),
+        asDate(article.updatedAt),
+        article._id || null,
+      ],
+    );
+    await this.runExclusive('tagAggregateQueue', async () => {
+      await (this.onReplaceArticleTags
+        ? this.onReplaceArticleTags(article.id, article.tags || [])
+        : this.replaceArticleTags(article.id, article.tags || []));
+      await (this.onRebuildTagAggregates ? this.onRebuildTagAggregates() : this.rebuildTagAggregates());
+    });
+  }
+
+
+  async getArticleById(id: number) {
+    const result = await this.store.query(
+      `
+        ${getArticleSelectSql()}
+        WHERE a.id = $1 AND a.deleted = FALSE
+        LIMIT 1
+      `,
+      [id],
+    );
+    return mapArticleRow(result.rows[0]);
+  }
+
+
+  async getArticleByPathname(pathname: string) {
+    const result = await this.store.query(
+      `
+        ${getArticleSelectSql()}
+        WHERE a.pathname = $1 AND a.deleted = FALSE
+        LIMIT 1
+      `,
+      [decodeURIComponent(pathname)],
+    );
+    return mapArticleRow(result.rows[0]);
+  }
+
+
+  async getArticleByTitle(title: string) {
+    const result = await this.store.query(
+      `
+        ${getArticleSelectSql()}
+        WHERE a.title = $1
+        ORDER BY a.updated_at DESC
+        LIMIT 1
+      `,
+      [title],
+    );
+    return mapArticleRow(result.rows[0]);
+  }
+
+
+  async incrementArticleViewer(id: number, isNewVisitor: boolean, viewerDelta = 1, visitedDelta?: number) {
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
+    const safeVisitedDelta =
+      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
+    const result = await this.store.query(
+      `
+        UPDATE vanblog_articles
+        SET
+          viewer = COALESCE(viewer, 0) + $2,
+          visited = COALESCE(visited, 0) + $3,
+          last_visited_time = NOW()
+        WHERE id = $1 AND deleted = FALSE
+        RETURNING id
+      `,
+      [id, safeViewerDelta, safeVisitedDelta],
+    );
+    return (result.rowCount || 0) > 0;
+  }
+
+
+  private safeDecodePathnameSegment(pathname: string): string {
+    const raw = String(pathname || '');
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+
+  async incrementArticleViewerByPathname(
+    pathname: string,
+    isNewVisitor: boolean,
+    viewerDelta = 1,
+    visitedDelta?: number,
+    lastVisitedTime?: Date | string,
+    alreadyDecoded = false,
+  ) {
+    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
+    const safeVisitedDelta =
+      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
+    const timestamp = lastVisitedTime ? asDate(lastVisitedTime) : null;
+    const resolvedPathname = alreadyDecoded
+      ? String(pathname || '')
+      : this.safeDecodePathnameSegment(pathname);
+    if (viewerDelta === 1 && visitedDelta === undefined && !timestamp && !alreadyDecoded) {
+      const result = await this.store.query(
+        `
+          WITH input AS (
+            SELECT CASE
+              WHEN $1 ~ '^[0-9]+$'
+                THEN COALESCE(NULLIF(ltrim($1, '0'), ''), '0')
+              ELSE NULL
+            END AS numeric_pathname
+          ),
+          target AS (
+            SELECT id
+            FROM vanblog_articles
+            WHERE pathname = $1 AND deleted = FALSE
+            LIMIT 1
+          ),
+          resolved AS (
+            SELECT id FROM target
+            UNION ALL
+            SELECT a.id
+            FROM vanblog_articles a
+            CROSS JOIN input
+            WHERE a.deleted = FALSE
+              AND a.id = CASE
+                WHEN input.numeric_pathname IS NOT NULL
+                  AND length(input.numeric_pathname) <= 19
+                  AND (
+                    length(input.numeric_pathname) < 19
+                    OR input.numeric_pathname <= '9223372036854775807'
+                  )
+                  THEN input.numeric_pathname::bigint
+                ELSE NULL
+              END
+              AND NOT EXISTS (SELECT 1 FROM target)
+            LIMIT 1
+          )
+          UPDATE vanblog_articles a
+          SET
+            viewer = COALESCE(a.viewer, 0) + 1,
+            visited = COALESCE(a.visited, 0) + $2,
+            last_visited_time = NOW()
+          WHERE a.id = (SELECT id FROM resolved LIMIT 1)
+            AND a.deleted = FALSE
+          RETURNING a.id
+        `,
+        [resolvedPathname, safeVisitedDelta],
+      );
+      return (result.rowCount || 0) > 0;
+    }
+
+    const result = await this.store.query(
+      `
+        WITH input AS (
+          SELECT CASE
+            WHEN $1 ~ '^[0-9]+$'
+              THEN COALESCE(NULLIF(ltrim($1, '0'), ''), '0')
+            ELSE NULL
+          END AS numeric_pathname
+        ),
+        target AS (
+          SELECT id
+          FROM vanblog_articles
+          WHERE pathname = $1 AND deleted = FALSE
+          LIMIT 1
+        ),
+        resolved AS (
+          SELECT id FROM target
+          UNION ALL
+          SELECT a.id
+          FROM vanblog_articles a
+          CROSS JOIN input
+          WHERE a.deleted = FALSE
+            AND a.id = CASE
+              WHEN input.numeric_pathname IS NOT NULL
+                AND length(input.numeric_pathname) <= 19
+                AND (
+                  length(input.numeric_pathname) < 19
+                  OR input.numeric_pathname <= '9223372036854775807'
+                )
+                THEN input.numeric_pathname::bigint
+              ELSE NULL
+            END
+            AND NOT EXISTS (SELECT 1 FROM target)
+          LIMIT 1
+        )
+        UPDATE vanblog_articles a
+        SET
+          viewer = COALESCE(a.viewer, 0) + $2,
+          visited = COALESCE(a.visited, 0) + $3,
+          last_visited_time = COALESCE($4::timestamptz, NOW())
+        WHERE a.id = (SELECT id FROM resolved LIMIT 1)
+          AND a.deleted = FALSE
+        RETURNING a.id
+      `,
+      [
+        resolvedPathname,
+        safeViewerDelta,
+        safeVisitedDelta,
+        timestamp,
+      ],
+    );
+    return (result.rowCount || 0) > 0;
+  }
+
+
+  async getAdjacentArticle(
+    article: { id: number; createdAt: Date | string },
+    direction: 'prev' | 'next',
+    includeHidden = false,
+  ) {
+    if (!article?.id || !article?.createdAt) {
+      return null;
+    }
+    const comparator = direction === 'prev' ? '<' : '>';
+    const orderDirection = direction === 'prev' ? 'DESC' : 'ASC';
+    const idComparator = direction === 'prev' ? '<' : '>';
+    const result = await this.store.query(
+      `
+        ${getArticleSelectSql()}
+        WHERE a.deleted = FALSE
+          AND ($3::boolean OR a.hidden = FALSE)
+          AND (
+            a.created_at ${comparator} $1
+            OR (a.created_at = $1 AND a.id ${idComparator} $2)
+          )
+        ORDER BY a.created_at ${orderDirection}, a.id ${orderDirection}
+        LIMIT 1
+      `,
+      [asDate(article.createdAt), article.id, includeHidden],
+    );
+    return mapArticleRow(result.rows[0]);
+  }
+
+
+  async getMaxArticleId(maxExclusive = 50000) {
+    const result = await this.store.query<{ max_id: number | null }>(
+      `
+        SELECT MAX(id) AS max_id
+        FROM vanblog_articles
+        WHERE id < $1
+      `,
+      [maxExclusive],
+    );
+    const value = result.rows[0]?.max_id;
+    return value === null || value === undefined ? null : Number(value);
+  }
+
+
+  async listArticles(
+    options: {
+      includeHidden?: boolean;
+      includeDelete?: boolean;
+      limit?: number;
+      orderBy?: string;
+      includeContent?: boolean;
+    } = {},
+  ) {
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden: options.includeHidden,
+      includeDelete: options.includeDelete,
+    });
+    const orderSql = options.orderBy || 'a.created_at DESC';
+    const limitSql = options.limit && options.limit > 0 ? `LIMIT ${Math.trunc(options.limit)}` : '';
+    const selectSql =
+      options.includeContent === false
+        ? getArticleSummarySelectSql()
+        : getArticleSelectSql();
+    const result = await this.store.query(
+      `
+        ${selectSql}
+        ${whereSql}
+        ORDER BY ${orderSql}
+        ${limitSql}
+      `,
+      params,
+    );
+    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
+  }
+
+
+  async getRecentVisitedArticles(limit: number) {
+    return await this.listArticles({
+      includeHidden: true,
+      includeDelete: false,
+      limit,
+      orderBy: 'a.last_visited_time DESC NULLS LAST',
+    });
+  }
+
+
+  async getTopViewerArticles(limit: number) {
+    return await this.listArticles({
+      includeHidden: true,
+      includeDelete: false,
+      limit,
+      orderBy: 'a.viewer DESC, a.created_at DESC',
+    });
+  }
+
+
+  async getTopVisitedArticles(limit: number) {
+    return await this.listArticles({
+      includeHidden: true,
+      includeDelete: false,
+      limit,
+      orderBy: 'a.visited DESC, a.created_at DESC',
+    });
+  }
+
+
+  async getRelatedPublicArticles(id: number, limit = 5) {
+    const safeLimit = Math.max(0, Math.trunc(limit || 0));
+    if (!Number.isFinite(id) || safeLimit === 0) {
+      return [];
+    }
+
+    const result = await this.store.query(
+      `
+        WITH current_article AS (
+          SELECT
+            a.id,
+            CASE
+              WHEN cardinality(a.categories) > 0 THEN a.categories
+              WHEN a.category IS NOT NULL AND a.category <> '' THEN ARRAY[a.category]::text[]
+              ELSE ARRAY[]::text[]
+            END AS categories,
+            COALESCE(
+              array_agg(t.tag_name ORDER BY t.tag_name) FILTER (WHERE t.tag_name IS NOT NULL),
+              ARRAY[]::text[]
+            ) AS tags
+          FROM vanblog_articles a
+          LEFT JOIN vanblog_article_tags t ON t.article_id = a.id
+          WHERE a.id = $1 AND a.deleted = FALSE
+          GROUP BY a.id, a.category, a.categories
+        ),
+        candidate_base AS (
+          SELECT
+            a.id,
+            a.title,
+            ''::text AS content,
+            a.category,
+            a.categories,
+            a.top_value,
+            a.hidden,
+            (
+              a.private_flag
+              OR EXISTS (
+                SELECT 1
+                FROM vanblog_categories category
+                WHERE category.private_flag = TRUE
+                  AND category.name = ANY(
+                    CASE
+                      WHEN cardinality(a.categories) > 0 THEN a.categories
+                      WHEN a.category IS NOT NULL AND a.category <> ''
+                        THEN ARRAY[a.category]::text[]
+                      ELSE ARRAY[]::text[]
+                    END
+                  )
+              )
+            ) AS private_flag,
+            a.deleted,
+            a.viewer,
+            a.visited,
+            a.author,
+            NULL::text AS password,
+            a.pathname,
+            a.copyright,
+            a.last_visited_time,
+            a.created_at,
+            a.updated_at,
+            a.source_record_id,
+            CASE
+              WHEN cardinality(a.categories) > 0 THEN a.categories
+              WHEN a.category IS NOT NULL AND a.category <> '' THEN ARRAY[a.category]::text[]
+              ELSE ARRAY[]::text[]
+            END AS article_categories,
+            COALESCE(
+              array_agg(t.tag_name ORDER BY t.tag_name) FILTER (WHERE t.tag_name IS NOT NULL),
+              ARRAY[]::text[]
+            ) AS tags,
+            c.categories AS current_categories,
+            c.tags AS current_tags
+          FROM vanblog_articles a
+          CROSS JOIN current_article c
+          LEFT JOIN vanblog_article_tags t ON t.article_id = a.id
+          WHERE a.deleted = FALSE
+            AND a.hidden = FALSE
+            AND a.id <> c.id
+          GROUP BY
+            a.id,
+            a.title,
+            a.category,
+            a.categories,
+            a.top_value,
+            a.hidden,
+            a.private_flag,
+            a.deleted,
+            a.viewer,
+            a.visited,
+            a.author,
+            a.pathname,
+            a.copyright,
+            a.last_visited_time,
+            a.created_at,
+            a.updated_at,
+            a.source_record_id,
+            c.categories,
+            c.tags
+        ),
+        scored AS (
+          SELECT
+            candidate_base.*,
+            (
+              CASE
+                WHEN EXISTS (
+                  SELECT 1
+                  FROM unnest(candidate_base.article_categories) AS category(name)
+                  WHERE category.name = ANY(candidate_base.current_categories)
+                ) THEN 3
+                ELSE 0
+              END
+              + (
+                SELECT COUNT(*)::numeric
+                FROM unnest(candidate_base.tags) AS tag(name)
+                WHERE tag.name = ANY(candidate_base.current_tags)
+              ) * 2
+              + LEAST(COALESCE(candidate_base.viewer, 0), 500)::numeric / 500
+            ) AS score
+          FROM candidate_base
+        ),
+        ranked AS (
+          SELECT scored.*, 0 AS bucket
+          FROM scored
+          WHERE scored.score > 0
+          UNION ALL
+          SELECT scored.*, 1 AS bucket
+          FROM scored
+          WHERE scored.score <= 0
+        )
+        SELECT
+          id,
+          title,
+          content,
+          category,
+          categories,
+          top_value,
+          hidden,
+          private_flag,
+          deleted,
+          viewer,
+          visited,
+          author,
+          password,
+          pathname,
+          copyright,
+          last_visited_time,
+          created_at,
+          updated_at,
+          source_record_id,
+          tags
+        FROM ranked
+        ORDER BY
+          bucket ASC,
+          CASE WHEN bucket = 0 THEN score END DESC NULLS LAST,
+          CASE WHEN bucket = 0 THEN created_at END DESC NULLS LAST,
+          CASE WHEN bucket = 1 AND top_value > 0 THEN 0 ELSE 1 END ASC,
+          CASE WHEN bucket = 1 AND top_value > 0 THEN top_value END DESC NULLS LAST,
+          CASE WHEN bucket = 1 THEN created_at END DESC NULLS LAST
+        LIMIT $2
+      `,
+      [id, safeLimit],
+    );
+    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
+  }
+
+
+  async getAnalysisViewerSnapshot(limit: number) {
+    const safeLimit = Math.max(1, Math.trunc(limit || 1));
+    const articleSummarySql = getArticleSummarySelectSql();
+    const result = await this.store.query(
+      `
+        SELECT
+          COALESCE(
+            (
+              SELECT json_agg(row_to_json(top_viewer_rows))
+              FROM (
+                ${articleSummarySql}
+                WHERE a.deleted = FALSE
+                ORDER BY a.viewer DESC, a.created_at DESC
+                LIMIT $1
+              ) AS top_viewer_rows
+            ),
+            '[]'::json
+          ) AS top_viewer,
+          COALESCE(
+            (
+              SELECT json_agg(row_to_json(top_visited_rows))
+              FROM (
+                ${articleSummarySql}
+                WHERE a.deleted = FALSE
+                ORDER BY a.visited DESC, a.created_at DESC
+                LIMIT $1
+              ) AS top_visited_rows
+            ),
+            '[]'::json
+          ) AS top_visited,
+          COALESCE(
+            (
+              SELECT json_agg(row_to_json(recent_visit_rows))
+              FROM (
+                ${articleSummarySql}
+                WHERE a.deleted = FALSE
+                ORDER BY a.last_visited_time DESC NULLS LAST, a.created_at DESC
+                LIMIT $1
+              ) AS recent_visit_rows
+            ),
+            '[]'::json
+          ) AS recent_visit_articles,
+          (
+            SELECT row_to_json(last_visit_row)
+            FROM (
+              SELECT pathname, last_visited_time
+              FROM vanblog_visits
+              WHERE last_visited_time IS NOT NULL
+              ORDER BY last_visited_time DESC
+              LIMIT 1
+            ) AS last_visit_row
+          ) AS last_visit,
+          COALESCE(
+            (
+              SELECT json_agg(row_to_json(top_path_rows))
+              FROM (
+                SELECT
+                  latest_paths.pathname,
+                  latest_paths.viewer,
+                  latest_paths.visited,
+                  latest_paths.last_visited_time
+                FROM (
+                  SELECT DISTINCT ON (pathname)
+                    pathname,
+                    viewer,
+                    visited,
+                    last_visited_time
+                  FROM vanblog_visits
+                  ORDER BY pathname, date DESC, last_visited_time DESC NULLS LAST
+                ) AS latest_paths
+                ORDER BY latest_paths.visited DESC, latest_paths.viewer DESC, latest_paths.pathname ASC
+                LIMIT $1
+              ) AS top_path_rows
+            ),
+            '[]'::json
+          ) AS top_paths,
+          COALESCE(
+            (
+              SELECT json_agg(row_to_json(recent_path_rows))
+              FROM (
+                SELECT
+                  latest_paths.pathname,
+                  latest_paths.viewer,
+                  latest_paths.visited,
+                  latest_paths.last_visited_time
+                FROM (
+                  SELECT DISTINCT ON (pathname)
+                    pathname,
+                    viewer,
+                    visited,
+                    last_visited_time
+                  FROM vanblog_visits
+                  WHERE last_visited_time IS NOT NULL
+                  ORDER BY pathname, last_visited_time DESC NULLS LAST, date DESC
+                ) AS latest_paths
+                ORDER BY latest_paths.last_visited_time DESC NULLS LAST, latest_paths.pathname ASC
+                LIMIT $1
+              ) AS recent_path_rows
+            ),
+            '[]'::json
+          ) AS recent_paths,
+          (
+            SELECT row_to_json(meta_row)
+            FROM (
+              SELECT viewer, visited
+              FROM vanblog_meta
+              WHERE singleton_key = 'default'
+              LIMIT 1
+            ) AS meta_row
+          ) AS total_stats
+      `,
+      [safeLimit],
+    );
+    const row: any = result.rows[0] || {};
+    const topViewer = Array.isArray(row.top_viewer)
+      ? row.top_viewer.map((item: any) => mapArticleRow(item)).filter(Boolean)
+      : [];
+    const topVisited = Array.isArray(row.top_visited)
+      ? row.top_visited.map((item: any) => mapArticleRow(item)).filter(Boolean)
+      : [];
+    const recentVisitArticles = Array.isArray(row.recent_visit_articles)
+      ? row.recent_visit_articles.map((item: any) => mapArticleRow(item)).filter(Boolean)
+      : [];
+    const totalStats = row.total_stats || {};
+    const lastVisit = row.last_visit || {};
+
+    return {
+      topViewer,
+      topVisited,
+      recentVisitArticles,
+      topVisitedPaths: Array.isArray(row.top_paths)
+        ? row.top_paths.map((item: any) => ({
+            pathname: item.pathname,
+            viewer: Number(item.viewer || 0),
+            visited: Number(item.visited || 0),
+            lastVisitedTime: item.last_visited_time || null,
+          }))
+        : [],
+      recentVisitedPaths: Array.isArray(row.recent_paths)
+        ? row.recent_paths.map((item: any) => ({
+            pathname: item.pathname,
+            viewer: Number(item.viewer || 0),
+            visited: Number(item.visited || 0),
+            lastVisitedTime: item.last_visited_time || null,
+          }))
+        : [],
+      siteLastVisitedTime: lastVisit.last_visited_time || null,
+      siteLastVisitedPathname: lastVisit.pathname || '',
+      totalViewer: Number(totalStats.viewer || 0),
+      totalVisited: Number(totalStats.visited || 0),
+      maxArticleViewer: Number(topViewer[0]?.viewer || 0),
+      maxArticleVisited: Number(topVisited[0]?.visited || 0),
+    };
+  }
+
+
+  async getAnalysisArticleSnapshot(limit: number) {
+    const safeLimit = Math.max(1, Math.trunc(limit || 1));
+    const result = await this.store.query(
+      `
+        SELECT
+          (
+            SELECT COUNT(*)::int
+            FROM vanblog_articles
+            WHERE deleted = FALSE
+          ) AS article_num,
+          (
+            SELECT COALESCE(total_word_count, 0)::int
+            FROM vanblog_meta
+            WHERE singleton_key = 'default'
+            LIMIT 1
+          ) AS word_num,
+          (
+            SELECT COUNT(*)::int
+            FROM vanblog_tags
+          ) AS tag_num,
+          (
+            SELECT COUNT(*)::int
+            FROM vanblog_categories
+          ) AS category_num,
+          COALESCE(
+            (
+              SELECT json_agg(row_to_json(category_rows))
+              FROM (
+                SELECT
+                  c.name AS type,
+                  COUNT(a.id)::int AS value
+                FROM vanblog_categories c
+                LEFT JOIN vanblog_articles a
+                  ON (a.category = c.name OR c.name = ANY(a.categories))
+                 AND a.deleted = FALSE
+                GROUP BY c.id, c.name, c.sort_order
+                ORDER BY c.sort_order ASC, c.id ASC
+              ) AS category_rows
+            ),
+            '[]'::json
+          ) AS category_pie_data,
+          COALESCE(
+            (
+              SELECT json_agg(row_to_json(tag_rows))
+              FROM (
+                SELECT
+                  name AS type,
+                  article_count AS value
+                FROM vanblog_tags
+                ORDER BY article_count DESC, updated_at DESC, name ASC
+                LIMIT $1
+              ) AS tag_rows
+            ),
+            '[]'::json
+          ) AS column_data
+      `,
+      [safeLimit],
+    );
+    const row: any = result.rows[0] || {};
+    return {
+      articleNum: Number(row.article_num || 0),
+      wordNum: Number(row.word_num || 0),
+      tagNum: Number(row.tag_num || 0),
+      categoryNum: Number(row.category_num || 0),
+      categoryPieData: Array.isArray(row.category_pie_data) ? row.category_pie_data : [],
+      columnData: Array.isArray(row.column_data) ? row.column_data : [],
+    };
+  }
+
+
+  async getTotalArticles(includeHidden: boolean) {
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden,
+      includeDelete: false,
+    });
+    const result = await this.store.query<{ total: string }>(
+      `
+        SELECT COUNT(*)::text AS total
+        FROM vanblog_articles a
+        ${whereSql}
+      `,
+      params,
+    );
+    return Number(result.rows[0]?.total || 0);
+  }
+
+
+  async getTimelineSummaryPayload(includeHidden: boolean) {
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden,
+      includeDelete: false,
+    });
+    const result = await this.store.query(
+      `
+        SELECT
+          EXTRACT(YEAR FROM a.created_at)::int AS year,
+          COUNT(*)::int AS article_count,
+          MAX(MAX(COALESCE(a.updated_at, a.created_at))) OVER () AS latest_timestamp
+        FROM vanblog_articles a
+        ${whereSql}
+        GROUP BY EXTRACT(YEAR FROM a.created_at)
+        ORDER BY year DESC
+      `,
+      params,
+    );
+    const latestTimestamp = result.rows[0]?.latest_timestamp
+      ? new Date(result.rows[0].latest_timestamp).toISOString()
+      : null;
+    return {
+      summary: result.rows.map((row: any) => ({
+        year: String(row.year),
+        articleCount: Number(row.article_count || 0),
+      })),
+      latestTimestamp,
+    };
+  }
+
+
+  async getTimelineSummary(includeHidden: boolean) {
+    const { summary } = await this.getTimelineSummaryPayload(includeHidden);
+    return summary;
+  }
+
+
+  async getArchiveSummary(
+    includeHidden: boolean,
+    filter?: {
+      category?: string;
+      tag?: string;
+    },
+  ) {
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden,
+      includeDelete: false,
+      category: filter?.category,
+      tags: filter?.tag,
+      regMatch: false,
+    });
+    const result = await this.store.query(
+      `
+        SELECT
+          EXTRACT(YEAR FROM a.created_at)::int AS year,
+          EXTRACT(MONTH FROM a.created_at)::int AS month,
+          COUNT(*)::int AS article_count,
+          MAX(COALESCE(a.updated_at, a.created_at)) AS last_modified
+        FROM vanblog_articles a
+        ${whereSql}
+        GROUP BY EXTRACT(YEAR FROM a.created_at), EXTRACT(MONTH FROM a.created_at)
+        ORDER BY year DESC, month DESC
+      `,
+      params,
+    );
+
+    const years: Array<{
+      year: string;
+      articleCount: number;
+      months: Array<{
+        month: string;
+        articleCount: number;
+      }>;
+    }> = [];
+    const yearMap = new Map<string, (typeof years)[number]>();
+    let latestTimestamp: string | null = null;
+    let totalArticles = 0;
+
+    for (const row of result.rows as any[]) {
+      const year = String(row.year);
+      const month = String(row.month).padStart(2, '0');
+      const articleCount = Number(row.article_count || 0);
+      totalArticles += articleCount;
+
+      if (!yearMap.has(year)) {
+        const payload = {
+          year,
+          articleCount: 0,
+          months: [],
+        };
+        yearMap.set(year, payload);
+        years.push(payload);
+      }
+
+      const yearEntry = yearMap.get(year);
+      yearEntry.articleCount += articleCount;
+      yearEntry.months.push({
+        month,
+        articleCount,
+      });
+
+      const rowTimestamp = row.last_modified ? new Date(row.last_modified).getTime() : NaN;
+      const currentLatest = latestTimestamp ? new Date(latestTimestamp).getTime() : NaN;
+      if (
+        !Number.isNaN(rowTimestamp) &&
+        (Number.isNaN(currentLatest) || rowTimestamp > currentLatest)
+      ) {
+        latestTimestamp = new Date(rowTimestamp).toISOString();
+      }
+    }
+
+    return {
+      totalArticles,
+      years,
+      latestTimestamp,
+    };
+  }
+
+
+  async getArchiveMonthArticles(
+    year: string,
+    month: string,
+    includeHidden: boolean,
+    filter?: {
+      category?: string;
+      tag?: string;
+    },
+  ) {
+    const numericYear = parseInt(year, 10);
+    const numericMonth = parseInt(month, 10);
+    if (
+      Number.isNaN(numericYear) ||
+      Number.isNaN(numericMonth) ||
+      numericMonth < 1 ||
+      numericMonth > 12
+    ) {
+      return {
+        articles: [],
+        latestTimestamp: null,
+      };
+    }
+
+    const result = await this.queryArticles(
+      {
+        page: 1,
+        pageSize: -1,
+        regMatch: false,
+        archiveYear: numericYear,
+        archiveMonth: numericMonth,
+        category: filter?.category,
+        tags: filter?.tag,
+        toListView: true,
+      },
+      !includeHidden,
+    );
+
+    const latestTimestamp = result.articles
+      .map((article: any) => new Date(article.updatedAt || article.createdAt).getTime())
+      .filter((value) => !Number.isNaN(value))
+      .sort((left, right) => right - left)[0];
+
+    return {
+      articles: result.articles,
+      latestTimestamp: latestTimestamp ? new Date(latestTimestamp).toISOString() : null,
+    };
+  }
+
+
+  async getTimelineArticlesGrouped(includeHidden: boolean) {
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden,
+      includeDelete: false,
+    });
+    const result = await this.store.query(
+      `
+        SELECT
+          timeline_articles.year,
+          json_agg(row_to_json(timeline_articles) ORDER BY timeline_articles.created_at DESC) AS articles
+        FROM (
+          SELECT
+            EXTRACT(YEAR FROM a.created_at)::int AS year,
+            a.id,
+            a.title,
+            a.content,
+            a.category,
+            a.categories,
+            a.top_value,
+            a.hidden,
+            a.private_flag,
+            a.deleted,
+            a.viewer,
+            a.visited,
+            a.author,
+            a.password,
+            a.pathname,
+            a.copyright,
+            a.last_visited_time,
+            a.created_at,
+            a.updated_at,
+            a.source_record_id,
+            COALESCE(
+              (
+                SELECT array_agg(t.tag_name ORDER BY t.tag_name)
+                FROM vanblog_article_tags t
+                WHERE t.article_id = a.id
+              ),
+              ARRAY[]::text[]
+            ) AS tags
+          FROM vanblog_articles a
+          ${whereSql}
+        ) AS timeline_articles
+        GROUP BY timeline_articles.year
+        ORDER BY timeline_articles.year DESC
+      `,
+      params,
+    );
+
+    return result.rows.reduce<Record<string, any[]>>((acc, row: any) => {
+      acc[String(row.year)] = (row.articles || []).map((article: any) =>
+        mapArticleRow(article),
+      );
+      return acc;
+    }, {});
+  }
+
+
+  async queryArticles(option: SearchArticleOption, isPublic: boolean) {
+    const normalizedOption: SearchArticleOption = {
+      ...option,
+      page: option.page || 1,
+      pageSize: option.pageSize ?? -1,
+      regMatch: option.regMatch !== false,
+    };
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden: !isPublic,
+      includeDelete: false,
+      category: normalizedOption.category,
+      tags: normalizedOption.tags,
+      title: normalizedOption.title,
+      regMatch: normalizedOption.regMatch,
+      startTime: normalizedOption.startTime,
+      endTime: normalizedOption.endTime,
+      archiveYear: normalizedOption.archiveYear,
+      archiveMonth: normalizedOption.archiveMonth,
+      author: normalizedOption.author,
+    });
+    const countResult = await this.store.query<{ total: string }>(
+      `
+        SELECT COUNT(*)::text AS total
+        FROM vanblog_articles a
+        ${whereSql}
+      `,
+      params,
+    );
+
+    const queryParams = [...params];
+    let limitSql = '';
+    const selectSql =
+      normalizedOption.toListView &&
+      !normalizedOption.withPreviewContent &&
+      !normalizedOption.withWordCount
+        ? getArticleSummarySelectSql()
+        : getArticleSelectSql();
+    if (normalizedOption.pageSize !== -1) {
+      queryParams.push(normalizedOption.pageSize);
+      queryParams.push(normalizedOption.pageSize * (normalizedOption.page - 1));
+      limitSql = `LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`;
+    }
+
+    const result = await this.store.query(
+      `
+        ${selectSql}
+        ${whereSql}
+        ORDER BY ${buildArticleOrderSql(normalizedOption, isPublic)}
+        ${limitSql}
+      `,
+      queryParams,
+    );
+
+    return {
+      total: Number(countResult.rows[0]?.total || 0),
+      articles: result.rows.map((row) => mapArticleRow(row)).filter(Boolean),
+    };
+  }
+
+
+  async getTagByName(name: string) {
+    const result = await this.store.query(
+      `
+        SELECT name, article_count, created_at, updated_at
+        FROM vanblog_tags
+        WHERE name = $1
+        LIMIT 1
+      `,
+      [name],
+    );
+    return mapTagRow(result.rows[0]);
+  }
+
+
+  async listTagNames(includeHidden = true) {
+    const result = await this.store.query<{ name: string }>(
+      `
+        SELECT name
+        FROM vanblog_tags
+        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
+        ORDER BY name ASC
+      `,
+    );
+    return result.rows.map((row) => row.name);
+  }
+
+
+  async listTagRecords(includeHidden = true) {
+    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
+    const result = await this.store.query(
+      `
+        SELECT name, ${countColumn} AS article_count, created_at, updated_at
+        FROM vanblog_tags
+        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
+        ORDER BY name ASC
+      `,
+    );
+    return result.rows.map((row) => mapTagRow(row)).filter(Boolean);
+  }
+
+
+  async refreshTagAggregates(tagNames: string[]) {
+    const normalizedNames = [
+      ...new Set((tagNames || []).map((item) => item?.trim()).filter(Boolean)),
+    ];
+    if (!normalizedNames.length) {
+      return;
+    }
+    await this.store.query(`DELETE FROM vanblog_tags WHERE name = ANY($1::text[])`, [
+      normalizedNames,
+    ]);
+    await this.store.query(
+      `
+        INSERT INTO vanblog_tags (name, article_count, public_article_count, created_at, updated_at)
+        SELECT t.tag_name, COUNT(*), COUNT(*) FILTER (WHERE a.hidden = FALSE), NOW(), NOW()
+        FROM vanblog_article_tags t
+        INNER JOIN vanblog_articles a ON a.id = t.article_id
+        WHERE a.deleted = FALSE
+          AND t.tag_name = ANY($1::text[])
+        GROUP BY t.tag_name
+      `,
+      [normalizedNames],
+    );
+  }
+
+
+  async renameTagInArticles(oldName: string, newName: string) {
+    if (!oldName || !newName || oldName === newName) {
+      return;
+    }
+    await this.runExclusive('tagAggregateQueue', async () => {
+      await this.store.query(
+        `
+          INSERT INTO vanblog_article_tags (article_id, tag_name)
+          SELECT article_id, $2
+          FROM vanblog_article_tags
+          WHERE tag_name = $1
+          ON CONFLICT DO NOTHING
+        `,
+        [oldName, newName],
+      );
+      await this.store.query('DELETE FROM vanblog_article_tags WHERE tag_name = $1', [oldName]);
+      await this.refreshTagAggregates([oldName, newName]);
+    });
+  }
+
+
+  async removeTagFromArticles(name: string) {
+    if (!name) {
+      return;
+    }
+    await this.runExclusive('tagAggregateQueue', async () => {
+      await this.store.query('DELETE FROM vanblog_article_tags WHERE tag_name = $1', [name]);
+      await this.store.query('DELETE FROM vanblog_tags WHERE name = $1', [name]);
+    });
+  }
+
+
+  async getTagPage(
+    page: number,
+    pageSize: number,
+    sortBy: 'name' | 'articleCount' | 'createdAt' | 'updatedAt',
+    sortOrder: 'asc' | 'desc',
+    search?: string,
+    includeHidden = true,
+  ) {
+    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
+    const params: any[] = [];
+    const clauses: string[] = [];
+    if (!includeHidden) {
+      clauses.push('public_article_count > 0');
+    }
+    if (search) {
+      const pattern = includeHidden ? search : search.replace(/[\\%_]/g, '\\$&');
+      params.push(`%${pattern}%`);
+      clauses.push(`name ILIKE $${params.length}`);
+    }
+    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const orderColumns: Record<string, string> = {
+      name: 'name',
+      articleCount: countColumn,
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    };
+    const orderColumn = orderColumns[sortBy] || countColumn;
+    const direction = sortOrder === 'asc' ? 'ASC' : 'DESC';
+
+    const countResult = await this.store.query<{ total: string }>(
+      `
+        SELECT COUNT(*)::text AS total
+        FROM vanblog_tags
+        ${whereSql}
+      `,
+      params,
+    );
+
+    const dataParams = [...params, pageSize, (page - 1) * pageSize];
+    const result = await this.store.query(
+      `
+        SELECT name, ${countColumn} AS article_count, created_at, updated_at
+        FROM vanblog_tags
+        ${whereSql}
+        ORDER BY ${orderColumn} ${direction}, name ASC
+        LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}
+      `,
+      dataParams,
+    );
+
+    return {
+      tags: result.rows.map((row) => mapTagRow(row)).filter(Boolean),
+      total: Number(countResult.rows[0]?.total || 0),
+    };
+  }
+
+
+  async getHotTags(limit: number, includeHidden = true) {
+    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
+    const result = await this.store.query(
+      `
+        SELECT name, ${countColumn} AS article_count, created_at, updated_at
+        FROM vanblog_tags
+        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
+        ORDER BY ${countColumn} DESC, updated_at DESC, name ASC
+        LIMIT $1
+      `,
+      [limit],
+    );
+    return result.rows.map((row) => mapTagRow(row)).filter(Boolean);
+  }
+
+
+  async searchTags(keyword: string, limit: number) {
+    const result = await this.store.query(
+      `
+        SELECT name, article_count, created_at, updated_at
+        FROM vanblog_tags
+        WHERE name ILIKE $1
+        ORDER BY article_count DESC, name ASC
+        LIMIT $2
+      `,
+      [`%${keyword}%`, limit],
+    );
+    return result.rows.map((row) => mapTagRow(row)).filter(Boolean);
+  }
+
+
+  async searchArticles(keyword: string, includeHidden: boolean, limit = 200) {
+    const normalizedKeyword = keyword?.trim();
+    if (!normalizedKeyword) {
+      return [];
+    }
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden,
+      includeDelete: false,
+    });
+    const keywordParamIndex = params.length + 1;
+    const limitParamIndex = params.length + 2;
+    const tsQuerySql = getTsQuerySql(`$${keywordParamIndex}`);
+    const searchVectorSql = getArticleSearchVectorSql('a');
+    const fuzzyScoreSql = `
+      GREATEST(
+        similarity(COALESCE(a.title, ''), $${keywordParamIndex}),
+        similarity(COALESCE(a.content, ''), $${keywordParamIndex}),
+        similarity(COALESCE(a.category, ''), $${keywordParamIndex}),
+        similarity(COALESCE(a.categories_text, ''), $${keywordParamIndex}),
+        similarity(COALESCE(a.author, ''), $${keywordParamIndex})
+      )
+    `;
+    const queryParams = [...params, normalizedKeyword, limit];
+    const result = await this.store.query(
+      `
+        WITH search_query AS (
+          SELECT ${tsQuerySql} AS query
+        ),
+        candidate_ids AS MATERIALIZED (
+          SELECT a.id
+          FROM vanblog_articles a
+          CROSS JOIN search_query q
+          WHERE a.search_vector @@ q.query
+
+          UNION
+
+          SELECT a.id
+          FROM vanblog_articles a
+          WHERE a.title ILIKE '%' || $${keywordParamIndex} || '%'
+
+          UNION
+
+          SELECT a.id
+          FROM vanblog_articles a
+          WHERE a.content ILIKE '%' || $${keywordParamIndex} || '%'
+
+          UNION
+
+          SELECT a.id
+          FROM vanblog_articles a
+          WHERE a.category ILIKE '%' || $${keywordParamIndex} || '%'
+
+          UNION
+
+          SELECT a.id
+          FROM vanblog_articles a
+          WHERE a.categories_text ILIKE '%' || $${keywordParamIndex} || '%'
+
+          UNION
+
+          SELECT a.id
+          FROM vanblog_articles a
+          WHERE a.author ILIKE '%' || $${keywordParamIndex} || '%'
+
+          UNION
+
+          SELECT t.article_id AS id
+          FROM vanblog_article_tags t
+          WHERE t.tag_name ILIKE '%' || $${keywordParamIndex} || '%'
+        )
+        ${getArticleSelectSql()}
+        INNER JOIN candidate_ids c ON c.id = a.id
+        CROSS JOIN search_query q
+        ${whereSql}
+        ORDER BY
+          ts_rank_cd(${searchVectorSql}, q.query) DESC,
+          ${fuzzyScoreSql} DESC,
+          a.top_value DESC,
+          a.created_at DESC
+        LIMIT $${limitParamIndex}
+      `,
+      queryParams,
+    );
+    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
+  }
+
+
+  async upsertCategory(category: any) {
+    if (category?.id === undefined || !category?.name) {
+      return;
+    }
+    await this.ensureSequenceAtLeast('vanblog_categories_id_seq', category.id);
+    await this.store.query(
+      `
+        INSERT INTO vanblog_categories (
+          id, name, category_type, private_flag, password, sort_order, meta,
+          created_at, updated_at, source_record_id
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
+        ON CONFLICT (id) DO UPDATE SET
+          name = EXCLUDED.name,
+          category_type = EXCLUDED.category_type,
+          private_flag = EXCLUDED.private_flag,
+          password = EXCLUDED.password,
+          sort_order = EXCLUDED.sort_order,
+          meta = EXCLUDED.meta,
+          created_at = EXCLUDED.created_at,
+          updated_at = EXCLUDED.updated_at,
+          source_record_id = EXCLUDED.source_record_id
+      `,
+      [
+        category.id,
+        category.name,
+        category.type || 'category',
+        Boolean(category.private),
+        category.password || null,
+        category.sort || 0,
+        JSON.stringify(category.meta || null),
+        asDate(category.createdAt),
+        asDate(category.updatedAt),
+        category._id || null,
+      ],
+    );
+  }
+
+
+  async listCategories() {
+    const result = await this.store.query(
+      `
+        SELECT *
+        FROM vanblog_categories
+        ORDER BY sort_order ASC, id ASC
+      `,
+    );
+    return result.rows.map((row) => mapCategoryRow(row)).filter(Boolean);
+  }
+
+
+  async getCategoryByName(name: string) {
+    const result = await this.store.query(
+      `
+        SELECT *
+        FROM vanblog_categories
+        WHERE name = $1
+        LIMIT 1
+      `,
+      [name],
+    );
+    return mapCategoryRow(result.rows[0]);
+  }
+
+
+  async getCategoriesByNames(names: string[]) {
+    const normalizedNames = [...new Set((names || []).map((item) => item?.trim()).filter(Boolean))];
+    if (!normalizedNames.length) {
+      return [];
+    }
+    const result = await this.store.query(
+      `
+        SELECT *
+        FROM vanblog_categories
+        WHERE name = ANY($1::text[])
+        ORDER BY sort_order ASC, id ASC
+      `,
+      [normalizedNames],
+    );
+    return result.rows.map((row) => mapCategoryRow(row)).filter(Boolean);
+  }
+
+
+  async renameCategoryInArticles(oldName: string, newName: string) {
+    if (!oldName || !newName || oldName === newName) {
+      return;
+    }
+    await this.store.query(
+      `
+        UPDATE vanblog_articles
+        SET
+          categories = (
+            SELECT COALESCE(array_agg(next_category ORDER BY first_ord), ARRAY[]::text[])
+            FROM (
+              SELECT next_category, MIN(ord) AS first_ord
+              FROM unnest(
+                CASE
+                  WHEN cardinality(categories) = 0 AND category IS NOT NULL AND category <> ''
+                    THEN ARRAY[category]::text[]
+                  ELSE categories
+                END
+              ) WITH ORDINALITY AS source(current_category, ord)
+              CROSS JOIN LATERAL (
+                SELECT CASE WHEN current_category = $1 THEN $2 ELSE current_category END AS next_category
+              ) AS mapped
+              WHERE next_category <> ''
+              GROUP BY next_category
+            ) AS deduped_categories
+          ),
+          category = CASE WHEN category = $1 THEN $2 ELSE category END,
+          updated_at = NOW()
+        WHERE category = $1 OR $1 = ANY(categories)
+      `,
+      [oldName, newName],
+    );
+    await this.store.query(
+      `
+        UPDATE vanblog_articles
+        SET category = categories[1]
+        WHERE cardinality(categories) > 0
+      `,
+    );
+  }
+
+
+  async getMaxCategoryId() {
+    const result = await this.store.query<{ max_id: number | null }>(
+      `SELECT MAX(id) AS max_id FROM vanblog_categories`,
+    );
+    const value = result.rows[0]?.max_id;
+    return value === null || value === undefined ? null : Number(value);
+  }
+
+
+  async deleteCategoryByName(name: string) {
+    await this.store.query('DELETE FROM vanblog_categories WHERE name = $1', [name]);
+  }
+
+
+  async getCategoryArticleSummaries(includeHidden: boolean) {
+    const result = await this.store.query(
+      `
+        SELECT
+          c.name,
+          COUNT(a.id)::int AS article_count
+        FROM vanblog_categories c
+        LEFT JOIN vanblog_articles a
+          ON (a.category = c.name OR c.name = ANY(a.categories))
+         AND a.deleted = FALSE
+         AND ($1::boolean OR a.hidden = FALSE)
+        GROUP BY c.id, c.name, c.sort_order
+        ORDER BY c.sort_order ASC, c.id ASC
+      `,
+      [includeHidden],
+    );
+    return result.rows.map((row: any) => ({
+      name: row.name,
+      articleCount: Number(row.article_count || 0),
+    }));
+  }
+
+
+  async getCategoryDistribution(includeHidden: boolean) {
+    const result = await this.store.query(
+      `
+        SELECT
+          c.name AS type,
+          COUNT(a.id)::int AS value
+        FROM vanblog_categories c
+        LEFT JOIN vanblog_articles a
+          ON (a.category = c.name OR c.name = ANY(a.categories))
+         AND a.deleted = FALSE
+         AND ($1::boolean OR a.hidden = FALSE)
+        GROUP BY c.id, c.name, c.sort_order
+        ORDER BY c.sort_order ASC, c.id ASC
+      `,
+      [includeHidden],
+    );
+    return result.rows.map((row: any) => ({
+      type: row.type,
+      value: Number(row.value || 0),
+    }));
+  }
+
+
+  async getArticlesByCategory(name: string, includeHidden: boolean) {
+    const { params, whereSql } = buildArticleWhere({
+      includeHidden,
+      includeDelete: false,
+      category: name,
+      regMatch: false,
+    });
+    const result = await this.store.query(
+      `
+        ${getArticleSelectSql()}
+        ${whereSql}
+        ORDER BY a.created_at DESC
+      `,
+      params,
+    );
+    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
+  }
+
+
+  async createArticleRevision(
+    revision: {
+      articleId: number;
+      title: string;
+      content?: string;
+      category?: string;
+      categories?: string[];
+      tags?: string[];
+      pathname?: string;
+      author?: string;
+      copyright?: string;
+      top?: number;
+      hidden?: boolean;
+      private?: boolean;
+      source?: string;
+      wordCount?: number;
+    },
+    maxPerArticle = 30,
+  ) {
+    const id = await this.nextArticleRevisionId();
+    const categories = normalizeArticleCategories(revision.categories, revision.category);
+    const primaryCategory = revision.category || categories[0] || null;
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(maxPerArticle || 30)));
+    const inserted = await this.store.query(
+      `
+        INSERT INTO vanblog_article_revisions (
+          id, article_id, title, content, category, categories, tags,
+          pathname, author, copyright, top_value, hidden, private_flag,
+          source, word_count, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7::text[],$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        RETURNING *
+      `,
+      [
+        id,
+        revision.articleId,
+        revision.title || '',
+        revision.content || '',
+        primaryCategory,
+        categories,
+        Array.isArray(revision.tags) ? revision.tags.filter(Boolean) : [],
+        revision.pathname || null,
+        revision.author || null,
+        revision.copyright || null,
+        Number(revision.top || 0),
+        Boolean(revision.hidden),
+        Boolean(revision.private),
+        revision.source || 'update',
+        Number(revision.wordCount || 0),
+        new Date().toISOString(),
+      ],
+    );
+
+    await this.store.query(
+      `
+        DELETE FROM vanblog_article_revisions
+        WHERE article_id = $1
+          AND id NOT IN (
+            SELECT id
+            FROM vanblog_article_revisions
+            WHERE article_id = $1
+            ORDER BY created_at DESC, id DESC
+            LIMIT $2
+          )
+      `,
+      [revision.articleId, safeLimit],
+    );
+
+    return mapArticleRevisionRow(inserted.rows[0], true);
+  }
+
+
+  async listArticleRevisions(articleId: number, limit = 30) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 30)));
+    const result = await this.store.query(
+      `
+        SELECT
+          id, article_id, title, category, categories, tags,
+          pathname, author, copyright, top_value, hidden, private_flag,
+          source, word_count, created_at
+        FROM vanblog_article_revisions
+        WHERE article_id = $1
+        ORDER BY created_at DESC, id DESC
+        LIMIT $2
+      `,
+      [articleId, safeLimit],
+    );
+    return result.rows.map((row) => mapArticleRevisionRow(row, false)).filter(Boolean);
+  }
+
+
+  async getArticleRevision(articleId: number, revisionId: number) {
+    const result = await this.store.query(
+      `
+        SELECT *
+        FROM vanblog_article_revisions
+        WHERE article_id = $1 AND id = $2
+        LIMIT 1
+      `,
+      [articleId, revisionId],
+    );
+    return mapArticleRevisionRow(result.rows[0], true);
+  }
+
+
+  async deleteArticleRevisionsByArticleIds(articleIds: number[] = []) {
+    const normalizedIds = Array.from(
+      new Set(
+        (articleIds || [])
+          .map((id) => normalizeNumericId(id))
+          .filter((id): id is number => id !== null),
+      ),
+    );
+    if (!normalizedIds.length) {
+      return;
+    }
+    await this.store.query(
+      'DELETE FROM vanblog_article_revisions WHERE article_id = ANY($1::bigint[])',
+      [normalizedIds],
+    );
+  }
+
+
+  async remapArticleRevisionIds(
+    idMapping: Map<number, number>,
+    deletedArticleIds: number[] = [],
+  ) {
+    await this.deleteArticleRevisionsByArticleIds(deletedArticleIds);
+    const oldIds: number[] = [];
+    const newIds: number[] = [];
+    for (const [rawOldId, rawNewId] of idMapping.entries()) {
+      const oldId = normalizeNumericId(rawOldId);
+      const newId = normalizeNumericId(rawNewId);
+      if (oldId === null || newId === null || oldId === newId) {
+        continue;
+      }
+      oldIds.push(oldId);
+      newIds.push(newId);
+    }
+    if (!oldIds.length) {
+      return;
+    }
+    await this.store.query(
+      `
+        UPDATE vanblog_article_revisions AS r
+        SET article_id = m.new_id
+        FROM unnest($1::bigint[], $2::bigint[]) AS m(old_id, new_id)
+        WHERE r.article_id = m.old_id
+      `,
+      [oldIds, newIds],
+    );
+  }
+
+  async getArticlesByIds(
+    ids: number[],
+    options: { includeHidden?: boolean; includeContent?: boolean; excludePrivate?: boolean } = {},
+  ) {
+    const normalizedIds = Array.from(
+      new Set(
+        (ids || [])
+          .map((item) => normalizeNumericId(item))
+          .filter((item): item is number => item !== null && item > 0),
+      ),
+    );
+    if (!normalizedIds.length) {
+      return [];
+    }
+    const selectSql =
+      options.includeContent === false
+        ? getArticleSummarySelectSql()
+        : getArticleSelectSql();
+    const hiddenClause = options.includeHidden ? '' : 'AND a.hidden = FALSE';
+    const privateClause = options.excludePrivate
+      ? `
+          AND a.private_flag = FALSE
+          AND NOT EXISTS (
+            SELECT 1
+            FROM vanblog_categories category
+            WHERE category.private_flag = TRUE
+              AND category.name = ANY(
+                CASE
+                  WHEN cardinality(a.categories) > 0 THEN a.categories
+                  WHEN a.category IS NOT NULL AND a.category <> ''
+                    THEN ARRAY[a.category]::text[]
+                  ELSE ARRAY[]::text[]
+                END
+              )
+          )
+        `
+      : '';
+    const result = await this.store.query(
+      `
+        ${selectSql}
+        WHERE a.deleted = FALSE
+          ${hiddenClause}
+          ${privateClause}
+          AND a.id = ANY($1::bigint[])
+      `,
+      [normalizedIds],
+    );
+    const byId = new Map<number, any>();
+    for (const row of result.rows || []) {
+      const mapped = mapArticleRow(row);
+      if (mapped) {
+        byId.set(mapped.id, mapped);
+      }
+    }
+    return normalizedIds.map((itemId) => byId.get(itemId)).filter(Boolean);
+  }
+
+}

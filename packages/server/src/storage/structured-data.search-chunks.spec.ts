@@ -160,4 +160,59 @@ describe('StructuredDataSearchChunksRepository', () => {
     expect(sql).not.toContain('a.private_flag = FALSE');
     expect(params).toContainEqual(['article', 'document']);
   });
+
+  it('finds semantically related public articles via HNSW branch queries while excluding private/hidden rows', async () => {
+    const store = {
+      query: jest
+        .fn()
+        // isPgvectorAvailable() -> true
+        .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+        // source article chunk embeddings
+        .mockResolvedValueOnce({
+          rows: [
+            { embedding_text: '[0.1,0.2,0.3]', embedding_profile: 'https://api.example.com/v1|BAAI/bge-m3|1024' },
+            { embedding_text: '[0.4,0.5,0.6]', embedding_profile: 'https://api.example.com/v1|BAAI/bge-m3|1024' },
+          ],
+        })
+        // HNSW branch query
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              article_id: '42',
+              similarity: '0.87',
+              source_created_at: new Date('2026-12-01T00:00:00.000Z'),
+            },
+          ],
+        }),
+    };
+    const repo = new StructuredDataSearchChunksRepository(store as any);
+
+    const hits = await repo.findRelatedPublicArticleIdsByVector(12, {
+      limit: 5,
+      embeddingProfile: 'https://api.example.com/v1|BAAI/bge-m3|1024',
+    });
+
+    expect(hits).toEqual([
+      {
+        articleId: 42,
+        similarity: 0.87,
+        sourceCreatedAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    ]);
+
+    const [sourceSql, sourceParams] = store.query.mock.calls[1];
+    expect(sourceSql).toContain(`visibility = 'public'`);
+    expect(sourceSql).toContain(`source_type = 'article'`);
+    expect(sourceParams).toEqual(['12', 4, 'https://api.example.com/v1|BAAI/bge-m3|1024']);
+
+    const [vectorSql, vectorParams] = store.query.mock.calls[2];
+    expect(vectorSql).toContain('vec_branch_0 AS MATERIALIZED');
+    expect(vectorSql).toContain('vec_branch_1 AS MATERIALIZED');
+    expect(vectorSql).toContain('a.deleted = FALSE');
+    expect(vectorSql).toContain('a.hidden = FALSE');
+    expect(vectorSql).toContain('a.private_flag = FALSE');
+    expect(vectorSql).toContain('cat.private_flag = TRUE');
+    expect(vectorParams).toContain('[0.1,0.2,0.3]');
+    expect(vectorParams).toContain('[0.4,0.5,0.6]');
+  });
 });

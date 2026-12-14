@@ -2,58 +2,17 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { PostgresStoreService } from './postgres-store.service';
 import { SearchArticleOption } from 'src/types/article.dto';
 import { NUMERIC_ID_SEQUENCES, ensureStructuredDataSchema } from './structured-data.schema';
+import { StructuredDataArticlesRepository } from './structured-data.articles';
 import { StructuredDataCommentsRepository } from './structured-data.comments';
+import { StructuredDataContentRepository } from './structured-data.content';
 import {
   StructuredDataSearchChunksRepository,
   type SearchHybridQueryOptions,
 } from './structured-data.search-chunks';
+import { StructuredDataSiteRepository } from './structured-data.site';
+import { StructuredDataSystemRepository } from './structured-data.system';
 import type { SearchChunkInput, SearchSourceType, SearchVisibility } from 'src/types/search.dto';
-import {
-  asDate,
-  normalizeNumericId,
-  normalizeArticleCategories,
-  mapUserRow,
-  mapSettingRow,
-  mapMetaRow,
-  mapViewerRow,
-  mapVisitRow,
-  mapArticleRow,
-  mapTagRow,
-  mapDraftRow,
-  mapCustomPageRow,
-  mapNavCategoryRow,
-  mapNavToolRow,
-  mapIconRow,
-  mapPipelineRow,
-  mapTokenRow,
-  mapStaticRow,
-  mapCategoryRow,
-  mapDocumentRow,
-  mapMomentRow,
-  mapMindMapRow,
-  mapArticleRevisionRow,
-  dedupeRecords,
-} from './structured-data.mappers';
-import {
-  getArticleSelectSql,
-  getArticleSummarySelectSql,
-  getDraftSelectSql,
-  getDraftSummarySelectSql,
-  getDocumentSelectSql,
-  getDocumentSummarySelectSql,
-  getCustomPageSelectSql,
-  getCustomPageSummarySelectSql,
-  getTsQuerySql,
-  buildWeightedSearchVectorSql,
-  getArticleSearchVectorSql,
-  getArticleSearchVectorValueSql,
-  getDraftSearchVectorSql,
-  getDocumentSearchVectorSql,
-  getMomentSearchVectorSql,
-  getMindMapSearchVectorSql,
-  buildArticleWhere,
-  buildArticleOrderSql,
-} from './structured-data.sql';
+import { dedupeRecords, normalizeNumericId } from './structured-data.mappers';
 
 @Injectable()
 export class StructuredDataService implements OnModuleInit {
@@ -62,14 +21,36 @@ export class StructuredDataService implements OnModuleInit {
   private articleRefreshQueue: Promise<void> = Promise.resolve();
   private tagAggregateQueue: Promise<void> = Promise.resolve();
 
+  private readonly articlesRepo: StructuredDataArticlesRepository;
   private readonly commentsRepo: StructuredDataCommentsRepository;
+  private readonly contentRepo: StructuredDataContentRepository;
   private readonly searchChunksRepo: StructuredDataSearchChunksRepository;
+  private readonly siteRepo: StructuredDataSiteRepository;
+  private readonly systemRepo: StructuredDataSystemRepository;
 
   constructor(private readonly store: PostgresStoreService) {
-    this.commentsRepo = new StructuredDataCommentsRepository(this.store, (records, label, getKey) =>
-      this.dedupeRecords(records, label, getKey),
+    const dedupe = <T>(
+      records: T[],
+      label: string,
+      getKey: (record: T) => string | null | undefined,
+    ) => this.dedupeRecords(records, label, getKey);
+    const ensureSeq = (sequenceName: string, id: any) =>
+      this.ensureSequenceAtLeast(sequenceName, id);
+
+    this.articlesRepo = new StructuredDataArticlesRepository(
+      this.store,
+      dedupe,
+      ensureSeq,
+      () => this.nextArticleRevisionId(),
+      (queueKey, task) => this.runExclusive(queueKey, task),
+      (articleId, tags) => this.replaceArticleTags(articleId, tags),
+      () => this.rebuildTagAggregates(),
     );
+    this.commentsRepo = new StructuredDataCommentsRepository(this.store, dedupe);
+    this.contentRepo = new StructuredDataContentRepository(this.store, dedupe, ensureSeq);
     this.searchChunksRepo = new StructuredDataSearchChunksRepository(this.store);
+    this.siteRepo = new StructuredDataSiteRepository(this.store, dedupe);
+    this.systemRepo = new StructuredDataSystemRepository(this.store, dedupe, ensureSeq);
   }
 
   private async runExclusive<T>(
@@ -95,9 +76,11 @@ export class StructuredDataService implements OnModuleInit {
     this.initialized = true;
   }
 
+
   async ensureSchema() {
     await ensureStructuredDataSchema(this.store);
   }
+
 
   private dedupeRecords<T>(
     records: T[],
@@ -109,661 +92,42 @@ export class StructuredDataService implements OnModuleInit {
     });
   }
 
-  private async replaceArticleTags(articleId: number, tags: string[] = []) {
-    await this.store.query('DELETE FROM vanblog_article_tags WHERE article_id = $1', [articleId]);
-    for (const tag of [...new Set((tags || []).map((item) => item?.trim()).filter(Boolean))]) {
-      await this.store.query(
-        'INSERT INTO vanblog_article_tags (article_id, tag_name) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-        [articleId, tag],
-      );
-    }
-  }
-
-  private async rebuildTagAggregates() {
-    await this.store.query('TRUNCATE TABLE vanblog_tags');
-    await this.store.query(`
-      INSERT INTO vanblog_tags (name, article_count, public_article_count, created_at, updated_at)
-      SELECT t.tag_name, COUNT(*), COUNT(*) FILTER (WHERE a.hidden = FALSE), NOW(), NOW()
-      FROM vanblog_article_tags t
-      INNER JOIN vanblog_articles a ON a.id = t.article_id
-      WHERE a.deleted = FALSE
-      GROUP BY t.tag_name
-    `);
-  }
-
-  private async replaceUsers(users: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_users RESTART IDENTITY CASCADE');
-    for (const user of this.dedupeRecords(users, '用户 ID', (user) =>
-      String(normalizeNumericId(user?.id) ?? ''),
-    )) {
-      if (user?.id === undefined || !user?.name) {
-        continue;
-      }
-      const userId = normalizeNumericId(user.id);
-      if (userId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_users (
-            id, name, password, created_at, user_type, nickname, permissions, salt, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
-        `,
-        [
-          userId,
-          user.name,
-          user.password || '',
-          asDate(user.createdAt),
-          user.type || 'admin',
-          user.nickname || null,
-          JSON.stringify(user.permissions || null),
-          user.salt || '',
-          user._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceSettings(settings: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_settings CASCADE');
-    for (const setting of this.dedupeRecords(settings, '设置类型', (setting) => setting?.type)) {
-      if (!setting?.type) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_settings (
-            setting_type, setting_value, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2::jsonb,$3,$4,$5)
-        `,
-        [
-          setting.type,
-          JSON.stringify(setting.value ?? null),
-          asDate(setting.createdAt),
-          asDate(setting.updatedAt),
-          setting._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceMeta(metaRecords: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_meta CASCADE');
-    const meta = Array.isArray(metaRecords) && metaRecords.length ? metaRecords[0] : null;
-    if (!meta) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_meta (
-          singleton_key, links, socials, menus, rewards, about, site_info,
-          viewer, visited, categories, total_word_count, created_at, updated_at, source_record_id
-        ) VALUES (
-          'default', $1::jsonb, $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb,
-          $7, $8, $9::jsonb, $10, $11, $12, $13
-        )
-      `,
-      [
-        JSON.stringify(meta.links || []),
-        JSON.stringify(meta.socials || []),
-        JSON.stringify(meta.menus || []),
-        JSON.stringify(meta.rewards || []),
-        JSON.stringify(meta.about || {}),
-        JSON.stringify(meta.siteInfo || {}),
-        meta.viewer || 0,
-        meta.visited || 0,
-        JSON.stringify(meta.categories || []),
-        meta.totalWordCount || 0,
-        asDate(meta.createdAt),
-        asDate(meta.updatedAt),
-        meta._id || null,
-      ],
-    );
-  }
-
-  private async replaceViewers(viewers: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_viewers CASCADE');
-    for (const viewer of this.dedupeRecords(viewers, '浏览统计日期', (viewer) => viewer?.date)) {
-      if (!viewer?.date) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_viewers (
-            date, viewer, visited, created_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5)
-        `,
-        [
-          viewer.date,
-          viewer.viewer || 0,
-          viewer.visited || 0,
-          asDate(viewer.createdAt),
-          viewer._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceVisits(visits: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_visits CASCADE');
-    for (const visit of this.dedupeRecords(visits, '访问统计键', (visit) =>
-      visit?.date && visit?.pathname ? `${visit.date}::${visit.pathname}` : '',
-    )) {
-      if (!visit?.date || !visit?.pathname) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_visits (
-            date, pathname, viewer, visited, last_visited_time, created_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        `,
-        [
-          visit.date,
-          visit.pathname,
-          visit.viewer || 0,
-          visit.visited || 0,
-          visit.lastVisitedTime ? asDate(visit.lastVisitedTime) : null,
-          asDate(visit.createdAt),
-          visit._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceCategories(categories: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_categories CASCADE');
-    for (const category of this.dedupeRecords(categories, '分类 ID', (category) =>
-      String(normalizeNumericId(category?.id) ?? ''),
-    )) {
-      if (category?.id === undefined || !category?.name) {
-        continue;
-      }
-      const categoryId = normalizeNumericId(category.id);
-      if (categoryId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_categories (
-            id, name, category_type, private_flag, password, sort_order, meta,
-            created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
-        `,
-        [
-          categoryId,
-          category.name,
-          category.type || 'category',
-          Boolean(category.private),
-          category.password || null,
-          category.sort || 0,
-          JSON.stringify(category.meta || null),
-          asDate(category.createdAt),
-          asDate(category.updatedAt),
-          category._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceArticles(articles: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_article_tags');
-    await this.store.query('TRUNCATE TABLE vanblog_articles CASCADE');
-    for (const article of this.dedupeRecords(articles, '文章 ID', (article) =>
-      String(normalizeNumericId(article?.id) ?? ''),
-    )) {
-      if (article?.id === undefined || !article?.title) {
-        continue;
-      }
-      const articleId = normalizeNumericId(article.id);
-      if (articleId === null) {
-        continue;
-      }
-      const categories = normalizeArticleCategories(article.categories, article.category);
-      const category = categories[0] || article.category || null;
-      await this.store.query(
-        `
-          INSERT INTO vanblog_articles (
-            id, title, content, category, categories, categories_text, search_vector,
-            top_value, hidden, private_flag, deleted,
-            viewer, visited, author, password, pathname, copyright,
-            last_visited_time, created_at, updated_at, source_record_id
-          ) VALUES (
-            $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
-            ${getArticleSearchVectorValueSql({
-              title: '$2',
-              categories: '$5::text[]',
-              category: '$4',
-              author: '$12',
-              content: '$3',
-            })},
-            $6,$7,$8,$9,
-            $10,$11,$12,$13,$14,$15,
-            $16,$17,$18,$19
-          )
-        `,
-        [
-          articleId,
-          article.title,
-          article.content || '',
-          category,
-          categories,
-          article.top || 0,
-          Boolean(article.hidden),
-          Boolean(article.private),
-          Boolean(article.deleted),
-          article.viewer || 0,
-          article.visited || 0,
-          article.author || null,
-          article.password || null,
-          article.pathname || null,
-          article.copyright || null,
-          article.lastVisitedTime ? asDate(article.lastVisitedTime) : null,
-          asDate(article.createdAt),
-          asDate(article.updatedAt),
-          article._id || null,
-        ],
-      );
-      for (const tag of article.tags || []) {
-        await this.store.query(
-          'INSERT INTO vanblog_article_tags (article_id, tag_name) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [articleId, tag],
-        );
-      }
-    }
-    await this.rebuildTagAggregates();
-  }
-
-  private async replaceDrafts(drafts: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_drafts CASCADE');
-    for (const draft of this.dedupeRecords(drafts, '草稿 ID', (draft) =>
-      String(normalizeNumericId(draft?.id) ?? ''),
-    )) {
-      if (draft?.id === undefined || !draft?.title) {
-        continue;
-      }
-      const draftId = normalizeNumericId(draft.id);
-      if (draftId === null) {
-        continue;
-      }
-      const scheduledAtValue = draft.scheduledAt ? asDate(draft.scheduledAt) : null;
-      const scheduledOptionsValue = draft.scheduledOptions
-        ? JSON.stringify(draft.scheduledOptions)
-        : null;
-      await this.store.query(
-        `
-          INSERT INTO vanblog_drafts (
-            id, title, content, tags, author, category, deleted,
-            scheduled_at, scheduled_options, schedule_error,
-            created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
-        `,
-        [
-          draftId,
-          draft.title,
-          draft.content || '',
-          (draft.tags || []).filter(Boolean),
-          draft.author || null,
-          draft.category || null,
-          Boolean(draft.deleted),
-          scheduledAtValue,
-          scheduledOptionsValue,
-          draft.scheduleError || null,
-          asDate(draft.createdAt),
-          asDate(draft.updatedAt),
-          draft._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceCustomPages(customPages: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_custom_pages CASCADE');
-    for (const page of this.dedupeRecords(customPages, '自定义页面路径', (page) => page?.path)) {
-      if (!page?.path || !page?.name) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_custom_pages (
-            path, name, page_type, html, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        `,
-        [
-          page.path,
-          page.name,
-          page.type || 'file',
-          page.html || '',
-          asDate(page.createdAt),
-          asDate(page.updatedAt),
-          page._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceNavCategories(categories: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_nav_categories CASCADE');
-    for (const category of this.dedupeRecords(categories, '导航分类 ID', (category) =>
-      String(category?._id || category?.id || ''),
-    )) {
-      const id = String(category?._id || category?.id || '');
-      if (!id || !category?.name) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_nav_categories (
-            id, name, description, sort_order, hide, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        `,
-        [
-          id,
-          category.name,
-          category.description || null,
-          category.sort || 0,
-          Boolean(category.hide),
-          asDate(category.createdAt),
-          asDate(category.updatedAt),
-          category._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceNavTools(tools: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_nav_tools CASCADE');
-    for (const tool of this.dedupeRecords(tools, '导航工具 ID', (tool) =>
-      String(tool?._id || tool?.id || ''),
-    )) {
-      const id = String(tool?._id || tool?.id || '');
-      if (!id || !tool?.name || !tool?.url || !tool?.categoryId) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_nav_tools (
-            id, name, url, logo, category_id, description, sort_order, hide,
-            use_custom_icon, custom_icon, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-        `,
-        [
-          id,
-          tool.name,
-          tool.url,
-          tool.logo || null,
-          tool.categoryId,
-          tool.description || null,
-          tool.sort || 0,
-          Boolean(tool.hide),
-          Boolean(tool.useCustomIcon),
-          tool.customIcon || null,
-          asDate(tool.createdAt),
-          asDate(tool.updatedAt),
-          tool._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceIcons(icons: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_icons CASCADE');
-    for (const icon of this.dedupeRecords(icons, '图标名称', (icon) => icon?.name)) {
-      if (!icon?.name || !icon?.type || !icon?.iconUrl) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_icons (
-            name, icon_type, usage, icon_url, icon_url_dark, preset_icon_type, description,
-            created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        `,
-        [
-          icon.name,
-          icon.type,
-          icon.usage || 'social',
-          icon.iconUrl,
-          icon.iconUrlDark || null,
-          icon.presetIconType || null,
-          icon.description || null,
-          asDate(icon.createdAt),
-          asDate(icon.updatedAt),
-          icon._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replacePipelines(pipelines: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_pipelines CASCADE');
-    for (const pipeline of this.dedupeRecords(pipelines, '流水线 ID', (pipeline) =>
-      String(normalizeNumericId(pipeline?.id) ?? ''),
-    )) {
-      if (pipeline?.id === undefined || !pipeline?.name || !pipeline?.eventName) {
-        continue;
-      }
-      const pipelineId = normalizeNumericId(pipeline.id);
-      if (pipelineId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_pipelines (
-            id, name, event_type, description, enabled, deps, event_name,
-            script, deleted, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11,$12)
-        `,
-        [
-          pipelineId,
-          pipeline.name,
-          pipeline.eventType || null,
-          pipeline.description || null,
-          Boolean(pipeline.enabled),
-          (pipeline.deps || []).filter(Boolean),
-          pipeline.eventName,
-          pipeline.script || '',
-          Boolean(pipeline.deleted),
-          asDate(pipeline.createdAt),
-          asDate(pipeline.updatedAt),
-          pipeline._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceTokens(tokens: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_tokens CASCADE');
-    for (const token of this.dedupeRecords(tokens, 'Token', (token) => token?.token)) {
-      if (!token?.token) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_tokens (
-            token, user_id, name, expires_in, created_at, disabled, scopes, last_used_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-          ON CONFLICT (token) DO UPDATE SET
-            user_id = EXCLUDED.user_id,
-            name = EXCLUDED.name,
-            expires_in = EXCLUDED.expires_in,
-            created_at = EXCLUDED.created_at,
-            disabled = EXCLUDED.disabled,
-            scopes = EXCLUDED.scopes,
-            last_used_at = EXCLUDED.last_used_at,
-            source_record_id = EXCLUDED.source_record_id
-        `,
-        [
-          token.token,
-          token.userId || 0,
-          token.name || null,
-          token.expiresIn || 0,
-          asDate(token.createdAt),
-          Boolean(token.disabled),
-          Array.isArray(token.scopes) ? JSON.stringify(token.scopes) : null,
-          token.lastUsedAt ? asDate(token.lastUsedAt) : null,
-          token._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceStatics(items: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_statics CASCADE');
-    for (const item of this.dedupeRecords(items, '静态资源 sign', (item) => item?.sign)) {
-      if (!item?.sign || !item?.realPath || !item?.name) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_statics (
-            sign, static_type, storage_type, file_type, real_path, meta, name, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)
-        `,
-        [
-          item.sign,
-          item.staticType || 'img',
-          item.storageType || 'local',
-          item.fileType || null,
-          item.realPath,
-          JSON.stringify(item.meta ?? null),
-          item.name,
-          asDate(item.updatedAt),
-          item._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceDocuments(documents: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_documents CASCADE');
-    for (const document of this.dedupeRecords(documents, '文档 ID', (document) =>
-      String(normalizeNumericId(document?.id) ?? ''),
-    )) {
-      if (document?.id === undefined || !document?.title) {
-        continue;
-      }
-      const documentId = normalizeNumericId(document.id);
-      if (documentId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_documents (
-            id, title, content, author, parent_id, library_id, document_type,
-            path, sort_order, deleted, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
-        `,
-        [
-          documentId,
-          document.title,
-          document.content || '',
-          document.author || null,
-          document.parent_id ?? null,
-          document.library_id ?? null,
-          document.type || 'document',
-          JSON.stringify(document.path || []),
-          document.sort_order || 0,
-          Boolean(document.deleted),
-          asDate(document.createdAt),
-          asDate(document.updatedAt),
-          document._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceMoments(moments: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_moments CASCADE');
-    for (const moment of this.dedupeRecords(moments, '动态 ID', (moment) =>
-      String(normalizeNumericId(moment?.id) ?? ''),
-    )) {
-      if (moment?.id === undefined || !moment?.content) {
-        continue;
-      }
-      const momentId = normalizeNumericId(moment.id);
-      if (momentId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_moments (
-            id, content, deleted, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6)
-        `,
-        [
-          momentId,
-          moment.content,
-          Boolean(moment.deleted),
-          asDate(moment.createdAt),
-          asDate(moment.updatedAt),
-          moment._id || null,
-        ],
-      );
-    }
-  }
-
-  private async replaceMindMaps(mindMaps: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_mindmaps CASCADE');
-    for (const mindMap of this.dedupeRecords(mindMaps, '脑图 ID', (mindMap) =>
-      String(mindMap?._id || mindMap?.id || ''),
-    )) {
-      const id = String(mindMap?._id || mindMap?.id || '');
-      if (!id || !mindMap?.title) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_mindmaps (
-            id, title, content, author, description, viewer, deleted,
-            created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        `,
-        [
-          id,
-          mindMap.title,
-          mindMap.content || '',
-          mindMap.author || null,
-          mindMap.description || '',
-          mindMap.viewer || 0,
-          Boolean(mindMap.deleted),
-          asDate(mindMap.createdAt),
-          asDate(mindMap.updatedAt),
-          mindMap._id || null,
-        ],
-      );
-    }
-  }
 
   async refreshUsersFromRecordStore() {
     const users = await this.store.getAll('users');
     await this.replaceUsers(users);
   }
 
+
   async refreshSettingsFromRecordStore() {
     const settings = await this.store.getAll('settings');
     await this.replaceSettings(settings);
   }
+
 
   async refreshMetaFromRecordStore() {
     const metaRecords = await this.store.getAll('meta');
     await this.replaceMeta(metaRecords);
   }
 
+
   async refreshViewersFromRecordStore() {
     const viewers = await this.store.getAll('viewers');
     await this.replaceViewers(viewers);
   }
+
 
   async refreshVisitsFromRecordStore() {
     const visits = await this.store.getAll('visits');
     await this.replaceVisits(visits);
   }
 
+
   async refreshCategoriesFromRecordStore() {
     const categories = await this.store.getAll('categories');
     await this.replaceCategories(categories);
   }
+
 
   async refreshArticlesFromRecordStore(reason = 'manual') {
     await this.runExclusive('articleRefreshQueue', async () => {
@@ -773,76 +137,84 @@ export class StructuredDataService implements OnModuleInit {
     });
   }
 
-  async rebuildArticleTagAggregates() {
-    await this.runExclusive('tagAggregateQueue', async () => {
-      await this.rebuildTagAggregates();
-    });
-  }
 
   async refreshDraftsFromRecordStore() {
     const drafts = await this.store.getAll('drafts');
     await this.replaceDrafts(drafts);
   }
 
+
   async refreshCustomPagesFromRecordStore() {
     const customPages = await this.store.getAll('custompages');
     await this.replaceCustomPages(customPages);
   }
+
 
   async refreshNavCategoriesFromRecordStore() {
     const navCategories = await this.store.getAll('navcategories');
     await this.replaceNavCategories(navCategories);
   }
 
+
   async refreshNavToolsFromRecordStore() {
     const navTools = await this.store.getAll('navtools');
     await this.replaceNavTools(navTools);
   }
+
 
   async refreshIconsFromRecordStore() {
     const icons = await this.store.getAll('icons');
     await this.replaceIcons(icons);
   }
 
+
   async refreshPipelinesFromRecordStore() {
     const pipelines = await this.store.getAll('pipelines');
     await this.replacePipelines(pipelines);
   }
+
 
   async refreshTokensFromRecordStore() {
     const tokens = await this.store.getAll('tokens');
     await this.replaceTokens(tokens);
   }
 
+
   async refreshStaticsFromRecordStore() {
     const statics = await this.store.getAll('statics');
     await this.replaceStatics(statics);
   }
+
 
   async refreshDocumentsFromRecordStore() {
     const documents = await this.store.getAll('documents');
     await this.replaceDocuments(documents);
   }
 
+
   async refreshMomentsFromRecordStore() {
     const moments = await this.store.getAll('moments');
     await this.replaceMoments(moments);
   }
+
 
   async refreshMindMapsFromRecordStore() {
     const mindMaps = await this.store.getAll('mindmaps');
     await this.replaceMindMaps(mindMaps);
   }
 
+
   async refreshCommentsFromRecordStore() {
     const comments = await this.store.getAll('comments');
     await this.replaceComments(comments);
   }
 
+
   async refreshCommentLikesFromRecordStore() {
     const likes = await this.store.getAll('comment_likes');
     await this.replaceCommentLikes(likes);
   }
+
 
   async refreshCollectionsFromRecordStore(
     collections: Array<
@@ -903,6 +275,7 @@ export class StructuredDataService implements OnModuleInit {
     this.logger.log(`结构化表定向同步完成: ${reason} (${uniqueCollections.join(', ') || 'none'})`);
   }
 
+
   async refreshAllFromRecordStore(reason = 'manual') {
     await this.ensureSchema();
     await this.refreshUsersFromRecordStore();
@@ -929,11 +302,13 @@ export class StructuredDataService implements OnModuleInit {
     this.logger.log(`结构化表同步完成: ${reason}`);
   }
 
+
   private async syncNumericIdSequences() {
     for (const sequence of NUMERIC_ID_SEQUENCES) {
       await this.syncSequence(sequence.name, sequence.table, sequence.column);
     }
   }
+
 
   private async syncSequence(sequenceName: string, tableName: string, columnName: string) {
     await this.store.query(
@@ -948,6 +323,7 @@ export class StructuredDataService implements OnModuleInit {
     );
   }
 
+
   private async reserveNextId(sequenceName: string) {
     const result = await this.store.query<{ next_id: string }>(
       `SELECT nextval($1::regclass)::text AS next_id`,
@@ -955,6 +331,7 @@ export class StructuredDataService implements OnModuleInit {
     );
     return Number(result.rows[0]?.next_id || 1);
   }
+
 
   private async ensureSequenceAtLeast(
     sequenceName: string,
@@ -980,83 +357,51 @@ export class StructuredDataService implements OnModuleInit {
     );
   }
 
+
   async nextUserId() {
     return await this.reserveNextId('vanblog_users_id_seq');
   }
+
 
   async nextArticleId() {
     return await this.reserveNextId('vanblog_articles_id_seq');
   }
 
+
   async nextDraftId() {
     return await this.reserveNextId('vanblog_drafts_id_seq');
   }
+
 
   async nextPipelineId() {
     return await this.reserveNextId('vanblog_pipelines_id_seq');
   }
 
+
   async nextCategoryId() {
     return await this.reserveNextId('vanblog_categories_id_seq');
   }
+
 
   async nextDocumentId() {
     return await this.reserveNextId('vanblog_documents_id_seq');
   }
 
+
   async nextMomentId() {
     return await this.reserveNextId('vanblog_moments_id_seq');
   }
+
 
   async nextCommentId() {
     return await this.reserveNextId('vanblog_comments_id_seq');
   }
 
+
   async nextArticleRevisionId() {
     return await this.reserveNextId('vanblog_article_revisions_id_seq');
   }
 
-  async upsertUser(user: any) {
-    if (user?.id === undefined || !user?.name) {
-      return;
-    }
-    await this.ensureSequenceAtLeast('vanblog_users_id_seq', user.id);
-    await this.store.query(
-      `
-        INSERT INTO vanblog_users (
-          id, name, password, created_at, user_type, nickname, permissions, salt, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          password = EXCLUDED.password,
-          created_at = EXCLUDED.created_at,
-          user_type = EXCLUDED.user_type,
-          nickname = EXCLUDED.nickname,
-          permissions = EXCLUDED.permissions,
-          salt = EXCLUDED.salt,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        user.id,
-        user.name,
-        user.password || '',
-        asDate(user.createdAt),
-        user.type || 'admin',
-        user.nickname || null,
-        JSON.stringify(user.permissions || null),
-        user.salt || '',
-        user._id || null,
-      ],
-    );
-  }
-
-  async deleteUsersExcept(keepIds: number[] = []) {
-    if (!keepIds.length) {
-      await this.store.query('TRUNCATE TABLE vanblog_users CASCADE');
-      return;
-    }
-    await this.store.query('DELETE FROM vanblog_users WHERE id != ALL($1::bigint[])', [keepIds]);
-  }
 
   async clearStructuredDataForRestore(keepUserIds: number[] = []) {
     const cleanupSql = [
@@ -1091,1206 +436,257 @@ export class StructuredDataService implements OnModuleInit {
     await this.deleteUsersExcept(keepUserIds);
   }
 
-  async deleteUserById(id: number) {
-    await this.store.query('DELETE FROM vanblog_users WHERE id = $1', [id]);
+
+  isInitialized() {
+    return this.initialized;
   }
 
-  async upsertSetting(type: string, value: any, sourceRecordId?: string | null) {
-    if (!type) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_settings (
-          setting_type, setting_value, created_at, updated_at, source_record_id
-        ) VALUES ($1,$2::jsonb,NOW(),NOW(),$3)
-        ON CONFLICT (setting_type) DO UPDATE SET
-          setting_value = EXCLUDED.setting_value,
-          updated_at = NOW(),
-          source_record_id = COALESCE(EXCLUDED.source_record_id, vanblog_settings.source_record_id)
-      `,
-      [type, JSON.stringify(value ?? null), sourceRecordId || null],
+
+  private async replaceComments(comments: any[]) {
+    return await this.commentsRepo.replaceComments(comments);
+  }
+
+
+  private async replaceCommentLikes(likes: any[]) {
+    return await this.commentsRepo.replaceCommentLikes(likes);
+  }
+
+
+  async upsertComment(comment: any) {
+    return await this.commentsRepo.upsertComment(comment);
+  }
+
+
+  async deleteCommentsByIds(ids: number[]) {
+    return await this.commentsRepo.deleteCommentsByIds(ids);
+  }
+
+
+  async upsertCommentLike(like: any) {
+    return await this.commentsRepo.upsertCommentLike(like);
+  }
+
+
+  async deleteCommentLike(commentId: number, actorHash: string) {
+    return await this.commentsRepo.deleteCommentLike(commentId, actorHash);
+  }
+
+
+  async incrementCommentLikes(deltas: Array<{ commentId: number; delta: number }>) {
+    return await this.commentsRepo.incrementCommentLikes(deltas);
+  }
+
+
+  async deleteCommentLikesByCommentIds(ids: number[]) {
+    return await this.commentsRepo.deleteCommentLikesByCommentIds(ids);
+  }
+
+
+  async getCommentById(id: number) {
+    return await this.commentsRepo.getCommentById(id);
+  }
+
+
+  async getCommentsByIds(ids: number[]) {
+    return await this.commentsRepo.getCommentsByIds(ids);
+  }
+
+
+  async queryPublicComments(option: Parameters<StructuredDataCommentsRepository['queryPublicComments']>[0]) {
+    return await this.commentsRepo.queryPublicComments(option);
+  }
+
+
+  async countPublicCommentThread(targetType: string, targetId: string) {
+    return await this.commentsRepo.countPublicCommentThread(targetType, targetId);
+  }
+
+
+  async countVisibleCommentsByTargets(targets: Array<{ type: string; id: string }>) {
+    return await this.commentsRepo.countVisibleCommentsByTargets(targets);
+  }
+
+
+  async countCommentLikes(commentId: number) {
+    return await this.commentsRepo.countCommentLikes(commentId);
+  }
+
+
+  async getLikedCommentIds(actorHash: string, ids: number[]) {
+    return await this.commentsRepo.getLikedCommentIds(actorHash, ids);
+  }
+
+
+  async queryAdminComments(option: Parameters<StructuredDataCommentsRepository['queryAdminComments']>[0]) {
+    return await this.commentsRepo.queryAdminComments(option);
+  }
+
+
+  async getCommentStats(recentSize: number) {
+    return await this.commentsRepo.getCommentStats(recentSize);
+  }
+
+
+  async countAllComments() {
+    return await this.commentsRepo.countAllComments();
+  }
+
+
+  async getCommentDescendantIds(id: number) {
+    return await this.commentsRepo.getCommentDescendantIds(id);
+  }
+
+
+  async getCommentTargetArticles(ids: number[]) {
+    return await this.commentsRepo.getCommentTargetArticles(ids);
+  }
+
+
+  async getReferencedCommentImages(names: string[]) {
+    return await this.commentsRepo.getReferencedCommentImages(names);
+  }
+
+
+  async isPgvectorAvailable() {
+    return await this.searchChunksRepo.isPgvectorAvailable();
+  }
+
+
+  async syncSearchVectorDimensions(dimensions: number) {
+    return await this.searchChunksRepo.syncVectorDimensions(dimensions);
+  }
+
+
+  async invalidateSearchChunkEmbeddings() {
+    return await this.searchChunksRepo.invalidateAllEmbeddings();
+  }
+
+
+  async replaceSearchChunks(
+    visibility: SearchVisibility,
+    sourceType: SearchSourceType,
+    sourceId: string,
+    chunks: SearchChunkInput[],
+    embeddingProfile?: string | null,
+  ) {
+    return await this.searchChunksRepo.replaceSourceChunks(
+      visibility,
+      sourceType,
+      sourceId,
+      chunks,
+      embeddingProfile,
     );
   }
 
-  async deleteAllSettings() {
-    await this.store.query('TRUNCATE TABLE vanblog_settings CASCADE');
+
+  async deleteSearchChunks(
+    sourceType: SearchSourceType,
+    sourceId: string,
+    visibility?: SearchVisibility,
+  ) {
+    return await this.searchChunksRepo.deleteSourceChunks(sourceType, sourceId, visibility);
   }
 
-  async upsertMeta(meta: any) {
-    if (!meta) {
-      await this.store.query('TRUNCATE TABLE vanblog_meta CASCADE');
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_meta (
-          singleton_key, links, socials, menus, rewards, about, site_info,
-          viewer, visited, categories, total_word_count, created_at, updated_at, source_record_id
-        ) VALUES (
-          'default', $1::jsonb, $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb,
-          $7, $8, $9::jsonb, $10, $11, $12, $13
-        )
-        ON CONFLICT (singleton_key) DO UPDATE SET
-          links = EXCLUDED.links,
-          socials = EXCLUDED.socials,
-          menus = EXCLUDED.menus,
-          rewards = EXCLUDED.rewards,
-          about = EXCLUDED.about,
-          site_info = EXCLUDED.site_info,
-          viewer = EXCLUDED.viewer,
-          visited = EXCLUDED.visited,
-          categories = EXCLUDED.categories,
-          total_word_count = EXCLUDED.total_word_count,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        JSON.stringify(meta.links || []),
-        JSON.stringify(meta.socials || []),
-        JSON.stringify(meta.menus || []),
-        JSON.stringify(meta.rewards || []),
-        JSON.stringify(meta.about || {}),
-        JSON.stringify(meta.siteInfo || {}),
-        meta.viewer || 0,
-        meta.visited || 0,
-        JSON.stringify(meta.categories || []),
-        meta.totalWordCount || 0,
-        asDate(meta.createdAt),
-        asDate(meta.updatedAt),
-        meta._id || null,
-      ],
+
+  async deleteStaleSearchChunkSources(
+    visibility: SearchVisibility,
+    sourceType: SearchSourceType,
+    activeSourceIds: string[],
+  ) {
+    return await this.searchChunksRepo.deleteStaleSourcesForVisibility(
+      visibility,
+      sourceType,
+      activeSourceIds,
     );
   }
 
-  async upsertViewer(viewer: any) {
-    if (!viewer?.date) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_viewers (
-          date, viewer, visited, created_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5)
-        ON CONFLICT (date) DO UPDATE SET
-          viewer = EXCLUDED.viewer,
-          visited = EXCLUDED.visited,
-          created_at = EXCLUDED.created_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        viewer.date,
-        viewer.viewer || 0,
-        viewer.visited || 0,
-        asDate(viewer.createdAt),
-        viewer._id || null,
-      ],
+
+  async listPendingSearchEmbeddingChunks(limit = 32) {
+    return await this.searchChunksRepo.listPendingEmbeddingChunks(limit);
+  }
+
+
+  async findReusableSearchEmbeddingByHash(contentHash: string, embeddingProfile?: string | null) {
+    return await this.searchChunksRepo.findReusableEmbeddingByContentHash(
+      contentHash,
+      embeddingProfile,
     );
   }
 
-  async getViewerByDate(date: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_viewers
-        WHERE date = $1
-        LIMIT 1
-      `,
-      [date],
-    );
-    return mapViewerRow(result.rows[0]);
+
+  async updateSearchChunkEmbeddings(
+    updates: Array<{ id: number; contentHash: string; vector: number[] | string; profile?: string }>,
+  ) {
+    return await this.searchChunksRepo.updateChunkEmbeddings(updates);
   }
 
-  async listViewers() {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_viewers
-        ORDER BY date ASC
-      `,
-    );
-    return result.rows.map((row) => mapViewerRow(row)).filter(Boolean);
+
+  async getSearchChunkStats() {
+    return await this.searchChunksRepo.getChunkStats();
   }
 
-  async getViewerSeries(dateFrom: string, dateTo: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_viewers
-        WHERE date >= $1 AND date <= $2
-        ORDER BY date ASC
-      `,
-      [dateFrom, dateTo],
-    );
-    return result.rows.map((row) => mapViewerRow(row)).filter(Boolean);
+
+  async getArticlesByIds(
+    ids: number[],
+    options: { includeHidden?: boolean; includeContent?: boolean; excludePrivate?: boolean } = {},
+  ) {
+    return await this.articlesRepo.getArticlesByIds(ids, options);
   }
 
-  async upsertVisit(visit: any) {
-    if (!visit?.date || !visit?.pathname) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_visits (
-          date, pathname, viewer, visited, last_visited_time, created_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        ON CONFLICT (date, pathname) DO UPDATE SET
-          viewer = EXCLUDED.viewer,
-          visited = EXCLUDED.visited,
-          last_visited_time = EXCLUDED.last_visited_time,
-          created_at = EXCLUDED.created_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        visit.date,
-        visit.pathname,
-        visit.viewer || 0,
-        visit.visited || 0,
-        visit.lastVisitedTime ? asDate(visit.lastVisitedTime) : null,
-        asDate(visit.createdAt),
-        visit._id || null,
-      ],
-    );
+  async findRelatedPublicArticleIdsByVector(
+    articleId: number,
+    options?: {
+      limit?: number;
+      embeddingProfile?: string | null;
+      minSimilarity?: number;
+      sourceChunkLimit?: number;
+    },
+  ) {
+    return await this.searchChunksRepo.findRelatedPublicArticleIdsByVector(articleId, options);
   }
 
-  async getVisitByDateAndPath(date: string, pathname: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_visits
-        WHERE date = $1 AND pathname = $2
-        LIMIT 1
-      `,
-      [date, pathname],
-    );
-    return mapVisitRow(result.rows[0]);
+  async searchHybridChunks(options: SearchHybridQueryOptions) {
+    return await this.searchChunksRepo.searchHybridChunks(options);
   }
 
-  async getLastVisitByPath(pathname: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_visits
-        WHERE pathname = $1
-        ORDER BY date DESC, last_visited_time DESC NULLS LAST
-        LIMIT 1
-      `,
-      [pathname],
-    );
-    return mapVisitRow(result.rows[0]);
+  private async replaceArticleTags(articleId: number, tags: string[] = []) {
+    return await this.articlesRepo.replaceArticleTags(articleId, tags);
   }
 
-  async getLastVisitItem() {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_visits
-        WHERE last_visited_time IS NOT NULL
-        ORDER BY last_visited_time DESC
-        LIMIT 1
-      `,
-    );
-    return mapVisitRow(result.rows[0]);
+  private async rebuildTagAggregates() {
+    return await this.articlesRepo.rebuildTagAggregates();
   }
 
-  async listVisits() {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_visits
-        ORDER BY date ASC, pathname ASC
-      `,
-    );
-    return result.rows.map((row) => mapVisitRow(row)).filter(Boolean);
+  private async replaceCategories(categories: any[]) {
+    return await this.articlesRepo.replaceCategories(categories);
+  }
+
+  private async replaceArticles(articles: any[]) {
+    return await this.articlesRepo.replaceArticles(articles);
+  }
+
+  async rebuildArticleTagAggregates() {
+    return await this.articlesRepo.rebuildArticleTagAggregates();
   }
 
   async upsertArticle(article: any) {
-    if (article?.id === undefined || !article?.title) {
-      return;
-    }
-    await this.ensureSequenceAtLeast('vanblog_articles_id_seq', article.id);
-    const categories = normalizeArticleCategories(article.categories, article.category);
-    const category = categories[0] || article.category || null;
-    await this.store.query(
-      `
-        INSERT INTO vanblog_articles (
-          id, title, content, category, categories, categories_text, search_vector,
-          top_value, hidden, private_flag, deleted,
-          viewer, visited, author, password, pathname, copyright,
-          last_visited_time, created_at, updated_at, source_record_id
-        ) VALUES (
-          $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
-          ${getArticleSearchVectorValueSql({
-            title: '$2',
-            categories: '$5::text[]',
-            category: '$4',
-            author: '$12',
-            content: '$3',
-          })},
-          $6,$7,$8,$9,
-          $10,$11,$12,$13,$14,$15,
-          $16,$17,$18,$19
-        )
-        ON CONFLICT (id) DO UPDATE SET
-          title = EXCLUDED.title,
-          content = EXCLUDED.content,
-          category = EXCLUDED.category,
-          categories = EXCLUDED.categories,
-          categories_text = EXCLUDED.categories_text,
-          search_vector = EXCLUDED.search_vector,
-          top_value = EXCLUDED.top_value,
-          hidden = EXCLUDED.hidden,
-          private_flag = EXCLUDED.private_flag,
-          deleted = EXCLUDED.deleted,
-          viewer = EXCLUDED.viewer,
-          visited = EXCLUDED.visited,
-          author = EXCLUDED.author,
-          password = EXCLUDED.password,
-          pathname = EXCLUDED.pathname,
-          copyright = EXCLUDED.copyright,
-          last_visited_time = EXCLUDED.last_visited_time,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        article.id,
-        article.title,
-        article.content || '',
-        category,
-        categories,
-        article.top || 0,
-        Boolean(article.hidden),
-        Boolean(article.private),
-        Boolean(article.deleted),
-        article.viewer || 0,
-        article.visited || 0,
-        article.author || null,
-        article.password || null,
-        article.pathname || null,
-        article.copyright || null,
-        article.lastVisitedTime ? asDate(article.lastVisitedTime) : null,
-        asDate(article.createdAt),
-        asDate(article.updatedAt),
-        article._id || null,
-      ],
-    );
-    await this.runExclusive('tagAggregateQueue', async () => {
-      await this.replaceArticleTags(article.id, article.tags || []);
-      await this.rebuildTagAggregates();
-    });
-  }
-
-  async upsertDraft(draft: any) {
-    if (draft?.id === undefined || !draft?.title) {
-      return;
-    }
-    await this.ensureSequenceAtLeast('vanblog_drafts_id_seq', draft.id);
-    const scheduledAtValue = draft.scheduledAt ? asDate(draft.scheduledAt) : null;
-    const scheduledOptionsValue = draft.scheduledOptions
-      ? JSON.stringify(draft.scheduledOptions)
-      : null;
-    await this.store.query(
-      `
-        INSERT INTO vanblog_drafts (
-          id, title, content, tags, author, category, deleted,
-          scheduled_at, scheduled_options, schedule_error,
-          created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4::text[],$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13)
-        ON CONFLICT (id) DO UPDATE SET
-          title = EXCLUDED.title,
-          content = EXCLUDED.content,
-          tags = EXCLUDED.tags,
-          author = EXCLUDED.author,
-          category = EXCLUDED.category,
-          deleted = EXCLUDED.deleted,
-          scheduled_at = EXCLUDED.scheduled_at,
-          scheduled_options = EXCLUDED.scheduled_options,
-          schedule_error = EXCLUDED.schedule_error,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        draft.id,
-        draft.title,
-        draft.content || '',
-        (draft.tags || []).filter(Boolean),
-        draft.author || null,
-        draft.category || null,
-        Boolean(draft.deleted),
-        scheduledAtValue,
-        scheduledOptionsValue,
-        draft.scheduleError || null,
-        asDate(draft.createdAt),
-        asDate(draft.updatedAt),
-        draft._id || null,
-      ],
-    );
-  }
-
-  async upsertCustomPage(page: any) {
-    if (!page?.path || !page?.name) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_custom_pages (
-          path, name, page_type, html, created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        ON CONFLICT (path) DO UPDATE SET
-          name = EXCLUDED.name,
-          page_type = EXCLUDED.page_type,
-          html = EXCLUDED.html,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        page.path,
-        page.name,
-        page.type || 'file',
-        page.html || '',
-        asDate(page.createdAt),
-        asDate(page.updatedAt),
-        page._id || null,
-      ],
-    );
-  }
-
-  async getCustomPageByPath(path: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_custom_pages
-        WHERE path = $1
-        LIMIT 1
-      `,
-      [path],
-    );
-    return mapCustomPageRow(result.rows[0]);
-  }
-
-  async listCustomPages(includeHtml = false) {
-    const selectSql = includeHtml
-      ? getCustomPageSelectSql()
-      : getCustomPageSummarySelectSql();
-    const result = await this.store.query(
-      `
-        ${selectSql}
-        ORDER BY created_at DESC, path ASC
-      `,
-    );
-    return result.rows.map((row) => mapCustomPageRow(row)).filter(Boolean);
-  }
-
-  async deleteCustomPageByPath(path: string) {
-    await this.store.query('DELETE FROM vanblog_custom_pages WHERE path = $1', [path]);
-  }
-
-  async upsertNavCategory(category: any) {
-    const id = String(category?._id || category?.id || '');
-    if (!id || !category?.name) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_nav_categories (
-          id, name, description, sort_order, hide, created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          description = EXCLUDED.description,
-          sort_order = EXCLUDED.sort_order,
-          hide = EXCLUDED.hide,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        id,
-        category.name,
-        category.description || null,
-        category.sort || 0,
-        Boolean(category.hide),
-        asDate(category.createdAt),
-        asDate(category.updatedAt),
-        category._id || null,
-      ],
-    );
-  }
-
-  async getNavCategoryById(id: string) {
-    const result = await this.store.query(
-      `
-        SELECT
-          c.*,
-          COUNT(t.id)::int AS tool_count
-        FROM vanblog_nav_categories c
-        LEFT JOIN vanblog_nav_tools t ON t.category_id = c.id
-        WHERE c.id = $1
-        GROUP BY c.id, c.name, c.description, c.sort_order, c.hide, c.created_at, c.updated_at, c.source_record_id
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapNavCategoryRow(result.rows[0]);
-  }
-
-  async getNavCategoryByName(name: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_nav_categories
-        WHERE name = $1
-        LIMIT 1
-      `,
-      [name],
-    );
-    return mapNavCategoryRow(result.rows[0]);
-  }
-
-  async listNavCategories() {
-    const result = await this.store.query(
-      `
-        SELECT
-          c.*,
-          COUNT(t.id)::int AS tool_count
-        FROM vanblog_nav_categories c
-        LEFT JOIN vanblog_nav_tools t ON t.category_id = c.id
-        GROUP BY c.id, c.name, c.description, c.sort_order, c.hide, c.created_at, c.updated_at, c.source_record_id
-        ORDER BY c.sort_order ASC, c.created_at DESC
-      `,
-    );
-    return result.rows.map((row) => mapNavCategoryRow(row)).filter(Boolean);
-  }
-
-  async getNavCategoriesPaginated(page: number, pageSize: number) {
-    const countResult = await this.store.query<{ total: string }>(
-      'SELECT COUNT(*)::text AS total FROM vanblog_nav_categories',
-    );
-    const result = await this.store.query(
-      `
-        SELECT
-          c.*,
-          COUNT(t.id)::int AS tool_count
-        FROM vanblog_nav_categories c
-        LEFT JOIN vanblog_nav_tools t ON t.category_id = c.id
-        GROUP BY c.id, c.name, c.description, c.sort_order, c.hide, c.created_at, c.updated_at, c.source_record_id
-        ORDER BY c.sort_order ASC, c.created_at DESC
-        LIMIT $1 OFFSET $2
-      `,
-      [pageSize, (page - 1) * pageSize],
-    );
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      categories: result.rows.map((row) => mapNavCategoryRow(row)).filter(Boolean),
-    };
-  }
-
-  async deleteNavCategoryById(id: string) {
-    await this.store.query('DELETE FROM vanblog_nav_categories WHERE id = $1', [id]);
-  }
-
-  async updateNavCategorySorts(
-    categories: Array<{ id: string; sort: number }>,
-    updatedAt = new Date(),
-  ) {
-    for (const category of categories || []) {
-      if (!category?.id) {
-        continue;
-      }
-      await this.store.query(
-        `
-          UPDATE vanblog_nav_categories
-          SET sort_order = $2, updated_at = $3
-          WHERE id = $1
-        `,
-        [category.id, category.sort || 0, asDate(updatedAt)],
-      );
-    }
-  }
-
-  async countNavToolsByCategory(categoryId: string) {
-    const result = await this.store.query<{ total: string }>(
-      `
-        SELECT COUNT(*)::text AS total
-        FROM vanblog_nav_tools
-        WHERE category_id = $1
-      `,
-      [categoryId],
-    );
-    return Number(result.rows[0]?.total || 0);
-  }
-
-  async upsertNavTool(tool: any) {
-    const id = String(tool?._id || tool?.id || '');
-    if (!id || !tool?.name || !tool?.url || !tool?.categoryId) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_nav_tools (
-          id, name, url, logo, category_id, description, sort_order, hide,
-          use_custom_icon, custom_icon, created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          url = EXCLUDED.url,
-          logo = EXCLUDED.logo,
-          category_id = EXCLUDED.category_id,
-          description = EXCLUDED.description,
-          sort_order = EXCLUDED.sort_order,
-          hide = EXCLUDED.hide,
-          use_custom_icon = EXCLUDED.use_custom_icon,
-          custom_icon = EXCLUDED.custom_icon,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        id,
-        tool.name,
-        tool.url,
-        tool.logo || null,
-        tool.categoryId,
-        tool.description || null,
-        tool.sort || 0,
-        Boolean(tool.hide),
-        Boolean(tool.useCustomIcon),
-        tool.customIcon || null,
-        asDate(tool.createdAt),
-        asDate(tool.updatedAt),
-        tool._id || null,
-      ],
-    );
-  }
-
-  async getNavToolById(id: string) {
-    const result = await this.store.query(
-      `
-        SELECT
-          t.*,
-          c.name AS category_name
-        FROM vanblog_nav_tools t
-        LEFT JOIN vanblog_nav_categories c ON c.id = t.category_id
-        WHERE t.id = $1
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapNavToolRow(result.rows[0]);
-  }
-
-  async listNavTools() {
-    const result = await this.store.query(
-      `
-        SELECT
-          t.*,
-          c.name AS category_name
-        FROM vanblog_nav_tools t
-        LEFT JOIN vanblog_nav_categories c ON c.id = t.category_id
-        ORDER BY t.sort_order ASC, t.created_at DESC
-      `,
-    );
-    return result.rows.map((row) => mapNavToolRow(row)).filter(Boolean);
-  }
-
-  async getNavToolsPaginated(page: number, pageSize: number) {
-    const countResult = await this.store.query<{ total: string }>(
-      'SELECT COUNT(*)::text AS total FROM vanblog_nav_tools',
-    );
-    const result = await this.store.query(
-      `
-        SELECT
-          t.*,
-          c.name AS category_name
-        FROM vanblog_nav_tools t
-        LEFT JOIN vanblog_nav_categories c ON c.id = t.category_id
-        ORDER BY t.sort_order ASC, t.created_at DESC
-        LIMIT $1 OFFSET $2
-      `,
-      [pageSize, (page - 1) * pageSize],
-    );
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      tools: result.rows.map((row) => mapNavToolRow(row)).filter(Boolean),
-    };
-  }
-
-  async getNavToolsByCategory(categoryId: string) {
-    const result = await this.store.query(
-      `
-        SELECT
-          t.*,
-          c.name AS category_name
-        FROM vanblog_nav_tools t
-        LEFT JOIN vanblog_nav_categories c ON c.id = t.category_id
-        WHERE t.category_id = $1
-        ORDER BY t.sort_order ASC, t.created_at DESC
-      `,
-      [categoryId],
-    );
-    return result.rows.map((row) => mapNavToolRow(row)).filter(Boolean);
-  }
-
-  async deleteNavToolById(id: string) {
-    await this.store.query('DELETE FROM vanblog_nav_tools WHERE id = $1', [id]);
-  }
-
-  async updateNavToolSorts(tools: Array<{ id: string; sort: number }>, updatedAt = new Date()) {
-    for (const tool of tools || []) {
-      if (!tool?.id) {
-        continue;
-      }
-      await this.store.query(
-        `
-          UPDATE vanblog_nav_tools
-          SET sort_order = $2, updated_at = $3
-          WHERE id = $1
-        `,
-        [tool.id, tool.sort || 0, asDate(updatedAt)],
-      );
-    }
-  }
-
-  async upsertIcon(icon: any) {
-    if (!icon?.name || !icon?.type || !icon?.iconUrl) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_icons (
-          name, icon_type, usage, icon_url, icon_url_dark, preset_icon_type, description,
-          created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        ON CONFLICT (name) DO UPDATE SET
-          icon_type = EXCLUDED.icon_type,
-          usage = EXCLUDED.usage,
-          icon_url = EXCLUDED.icon_url,
-          icon_url_dark = EXCLUDED.icon_url_dark,
-          preset_icon_type = EXCLUDED.preset_icon_type,
-          description = EXCLUDED.description,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        icon.name,
-        icon.type,
-        icon.usage || 'social',
-        icon.iconUrl,
-        icon.iconUrlDark || null,
-        icon.presetIconType || null,
-        icon.description || null,
-        asDate(icon.createdAt),
-        asDate(icon.updatedAt),
-        icon._id || null,
-      ],
-    );
-  }
-
-  async getIconByName(name: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_icons
-        WHERE name = $1
-        LIMIT 1
-      `,
-      [name],
-    );
-    return mapIconRow(result.rows[0]);
-  }
-
-  async listIcons(usage?: 'nav' | 'social') {
-    const params: any[] = [];
-    const whereSql = usage ? `WHERE usage = $1` : '';
-    if (usage) {
-      params.push(usage);
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_icons
-        ${whereSql}
-        ORDER BY created_at DESC, name ASC
-      `,
-      params,
-    );
-    return result.rows.map((row) => mapIconRow(row)).filter(Boolean);
-  }
-
-  async getIconsPaginated(page: number, pageSize: number, usage?: 'nav' | 'social') {
-    const params: any[] = [];
-    const clauses: string[] = [];
-    if (usage) {
-      params.push(usage);
-      clauses.push(`usage = $${params.length}`);
-    }
-    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const countResult = await this.store.query<{ total: string }>(
-      `SELECT COUNT(*)::text AS total FROM vanblog_icons ${whereSql}`,
-      params,
-    );
-    const dataParams = [...params, pageSize, (page - 1) * pageSize];
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_icons
-        ${whereSql}
-        ORDER BY created_at DESC, name ASC
-        LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}
-      `,
-      dataParams,
-    );
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      icons: result.rows.map((row) => mapIconRow(row)).filter(Boolean),
-    };
-  }
-
-  async deleteIconByName(name: string) {
-    await this.store.query('DELETE FROM vanblog_icons WHERE name = $1', [name]);
-  }
-
-  async deleteAllIcons() {
-    await this.store.query('TRUNCATE TABLE vanblog_icons CASCADE');
-  }
-
-  async upsertPipeline(pipeline: any) {
-    if (pipeline?.id === undefined || !pipeline?.name || !pipeline?.eventName) {
-      return;
-    }
-    await this.ensureSequenceAtLeast('vanblog_pipelines_id_seq', pipeline.id);
-    await this.store.query(
-      `
-        INSERT INTO vanblog_pipelines (
-          id, name, event_type, description, enabled, deps, event_name,
-          script, deleted, created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11,$12)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          event_type = EXCLUDED.event_type,
-          description = EXCLUDED.description,
-          enabled = EXCLUDED.enabled,
-          deps = EXCLUDED.deps,
-          event_name = EXCLUDED.event_name,
-          script = EXCLUDED.script,
-          deleted = EXCLUDED.deleted,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        pipeline.id,
-        pipeline.name,
-        pipeline.eventType || null,
-        pipeline.description || null,
-        Boolean(pipeline.enabled),
-        (pipeline.deps || []).filter(Boolean),
-        pipeline.eventName,
-        pipeline.script || '',
-        Boolean(pipeline.deleted),
-        asDate(pipeline.createdAt),
-        asDate(pipeline.updatedAt),
-        pipeline._id || null,
-      ],
-    );
-  }
-
-  async getPipelineById(id: number, includeDeleted = true) {
-    const clauses = ['id = $1'];
-    if (!includeDeleted) {
-      clauses.push('deleted = FALSE');
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_pipelines
-        WHERE ${clauses.join(' AND ')}
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapPipelineRow(result.rows[0]);
-  }
-
-  async getMaxPipelineId() {
-    const result = await this.store.query<{ max_id: number | null }>(
-      `SELECT MAX(id) AS max_id FROM vanblog_pipelines`,
-    );
-    const value = result.rows[0]?.max_id;
-    return value === null || value === undefined ? null : Number(value);
-  }
-
-  async listPipelines(includeDeleted = false) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_pipelines
-        ${includeDeleted ? '' : 'WHERE deleted = FALSE'}
-        ORDER BY created_at DESC, id DESC
-      `,
-    );
-    return result.rows.map((row) => mapPipelineRow(row)).filter(Boolean);
-  }
-
-  async getPipelinesByEvent(eventName: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_pipelines
-        WHERE event_name = $1 AND deleted = FALSE
-        ORDER BY created_at DESC, id DESC
-      `,
-      [eventName],
-    );
-    return result.rows.map((row) => mapPipelineRow(row)).filter(Boolean);
-  }
-
-  async deletePipelineById(id: number) {
-    await this.store.query(
-      `
-        UPDATE vanblog_pipelines
-        SET deleted = TRUE, updated_at = NOW()
-        WHERE id = $1
-      `,
-      [id],
-    );
-  }
-
-  async upsertToken(tokenItem: any) {
-    if (!tokenItem?.token) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_tokens (
-          token, user_id, name, expires_in, created_at, disabled, scopes, last_used_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-        ON CONFLICT (token) DO UPDATE SET
-          user_id = EXCLUDED.user_id,
-          name = EXCLUDED.name,
-          expires_in = EXCLUDED.expires_in,
-          created_at = EXCLUDED.created_at,
-          disabled = EXCLUDED.disabled,
-          scopes = EXCLUDED.scopes,
-          last_used_at = EXCLUDED.last_used_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        tokenItem.token,
-        tokenItem.userId || 0,
-        tokenItem.name || null,
-        tokenItem.expiresIn || 0,
-        asDate(tokenItem.createdAt),
-        Boolean(tokenItem.disabled),
-        Array.isArray(tokenItem.scopes) ? JSON.stringify(tokenItem.scopes) : null,
-        tokenItem.lastUsedAt ? asDate(tokenItem.lastUsedAt) : null,
-        tokenItem._id || null,
-      ],
-    );
-  }
-
-  async listTokens(filters: { userId?: number; disabled?: boolean; name?: string } = {}) {
-    const params: any[] = [];
-    const clauses: string[] = [];
-    if (filters.userId !== undefined) {
-      params.push(filters.userId);
-      clauses.push(`user_id = $${params.length}`);
-    }
-    if (filters.disabled !== undefined) {
-      params.push(filters.disabled);
-      clauses.push(`disabled = $${params.length}`);
-    }
-    if (filters.name) {
-      params.push(filters.name);
-      clauses.push(`name = $${params.length}`);
-    }
-    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_tokens
-        ${whereSql}
-        ORDER BY created_at DESC
-      `,
-      params,
-    );
-    return result.rows.map((row) => mapTokenRow(row)).filter(Boolean);
-  }
-
-  async getTokenByToken(token: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_tokens
-        WHERE token = $1
-        LIMIT 1
-      `,
-      [token],
-    );
-    return mapTokenRow(result.rows[0]);
-  }
-
-  async getTokenByRecordId(recordId: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_tokens
-        WHERE source_record_id = $1
-        LIMIT 1
-      `,
-      [recordId],
-    );
-    return mapTokenRow(result.rows[0]);
-  }
-
-  async updateTokenDisabledByToken(token: string, disabled: boolean) {
-    await this.store.query(`UPDATE vanblog_tokens SET disabled = $2 WHERE token = $1`, [
-      token,
-      disabled,
-    ]);
-  }
-
-  async updateTokenLastUsedAt(storedToken: string, lastUsedAt: Date) {
-    if (!storedToken) {
-      return;
-    }
-    await this.store.query(`UPDATE vanblog_tokens SET last_used_at = $2 WHERE token = $1`, [
-      storedToken,
-      asDate(lastUsedAt),
-    ]);
-  }
-
-  async updateTokenDisabledByName(name: string, disabled: boolean) {
-    await this.store.query(`UPDATE vanblog_tokens SET disabled = $2 WHERE name = $1`, [
-      name,
-      disabled,
-    ]);
-  }
-
-  async updateTokenDisabledByRecordId(recordId: string, disabled: boolean) {
-    await this.store.query(`UPDATE vanblog_tokens SET disabled = $2 WHERE source_record_id = $1`, [
-      recordId,
-      disabled,
-    ]);
-  }
-
-  async updateTokensDisabledByUserFilters(filters: {
-    userId?: number;
-    userIdNot?: number;
-    disabled?: boolean;
-  }) {
-    const params: any[] = [];
-    const clauses: string[] = [];
-    if (filters.disabled !== undefined) {
-      params.push(filters.disabled);
-      clauses.push(`disabled = $${params.length}`);
-    }
-    if (filters.userId !== undefined) {
-      params.push(filters.userId);
-      clauses.push(`user_id = $${params.length}`);
-    }
-    if (filters.userIdNot !== undefined) {
-      params.push(filters.userIdNot);
-      clauses.push(`user_id != $${params.length}`);
-    }
-    if (!clauses.length) {
-      return;
-    }
-    params.push(true);
-    await this.store.query(
-      `
-        UPDATE vanblog_tokens
-        SET disabled = $${params.length}
-        WHERE ${clauses.join(' AND ')}
-      `,
-      params,
-    );
-  }
-
-  async deleteAllTokens() {
-    await this.store.query('TRUNCATE TABLE vanblog_tokens CASCADE');
-  }
-
-  async upsertStatic(item: any) {
-    if (!item?.sign || !item?.realPath || !item?.name) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_statics (
-          sign, static_type, storage_type, file_type, real_path, meta, name, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)
-        ON CONFLICT (sign) DO UPDATE SET
-          static_type = EXCLUDED.static_type,
-          storage_type = EXCLUDED.storage_type,
-          file_type = EXCLUDED.file_type,
-          real_path = EXCLUDED.real_path,
-          meta = EXCLUDED.meta,
-          name = EXCLUDED.name,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        item.sign,
-        item.staticType || 'img',
-        item.storageType || 'local',
-        item.fileType || null,
-        item.realPath,
-        JSON.stringify(item.meta ?? null),
-        item.name,
-        asDate(item.updatedAt),
-        item._id || null,
-      ],
-    );
-  }
-
-  async getStaticBySign(sign: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_statics
-        WHERE sign = $1
-        LIMIT 1
-      `,
-      [sign],
-    );
-    return mapStaticRow(result.rows[0]);
-  }
-
-  async listStatics(staticType?: string) {
-    const params: any[] = [];
-    const whereSql = staticType ? 'WHERE static_type = $1' : '';
-    if (staticType) {
-      params.push(staticType);
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_statics
-        ${whereSql}
-        ORDER BY updated_at DESC, sign ASC
-      `,
-      params,
-    );
-    return result.rows.map((row) => mapStaticRow(row)).filter(Boolean);
-  }
-
-  async exportStatics() {
-    return await this.listStatics();
-  }
-
-  async queryStatics(option: { staticType?: string; page?: number; pageSize?: number }) {
-    const params: any[] = [];
-    const clauses: string[] = [];
-    if (option.staticType) {
-      params.push(option.staticType);
-      clauses.push(`static_type = $${params.length}`);
-    }
-    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const countResult = await this.store.query<{ total: string }>(
-      `SELECT COUNT(*)::text AS total FROM vanblog_statics ${whereSql}`,
-      params,
-    );
-    const dataParams = [...params];
-    let limitSql = '';
-    if ((option.pageSize ?? -1) > 0) {
-      const safePage = option.page && option.page > 0 ? option.page : 1;
-      dataParams.push(option.pageSize);
-      dataParams.push((safePage - 1) * option.pageSize);
-      limitSql = `LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`;
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_statics
-        ${whereSql}
-        ORDER BY updated_at DESC, sign ASC
-        ${limitSql}
-      `,
-      dataParams,
-    );
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      items: result.rows.map((row) => mapStaticRow(row)).filter(Boolean),
-    };
-  }
-
-  async deleteStaticBySign(sign: string) {
-    await this.store.query('DELETE FROM vanblog_statics WHERE sign = $1', [sign]);
-  }
-
-  async deleteAllStatics() {
-    await this.store.query('TRUNCATE TABLE vanblog_statics CASCADE');
+    return await this.articlesRepo.upsertArticle(article);
   }
 
   async getArticleById(id: number) {
-    const result = await this.store.query(
-      `
-        ${getArticleSelectSql()}
-        WHERE a.id = $1 AND a.deleted = FALSE
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapArticleRow(result.rows[0]);
+    return await this.articlesRepo.getArticleById(id);
   }
 
   async getArticleByPathname(pathname: string) {
-    const result = await this.store.query(
-      `
-        ${getArticleSelectSql()}
-        WHERE a.pathname = $1 AND a.deleted = FALSE
-        LIMIT 1
-      `,
-      [decodeURIComponent(pathname)],
-    );
-    return mapArticleRow(result.rows[0]);
+    return await this.articlesRepo.getArticleByPathname(pathname);
   }
 
   async getArticleByTitle(title: string) {
-    const result = await this.store.query(
-      `
-        ${getArticleSelectSql()}
-        WHERE a.title = $1
-        ORDER BY a.updated_at DESC
-        LIMIT 1
-      `,
-      [title],
-    );
-    return mapArticleRow(result.rows[0]);
+    return await this.articlesRepo.getArticleByTitle(title);
   }
 
   async incrementArticleViewer(id: number, isNewVisitor: boolean, viewerDelta = 1, visitedDelta?: number) {
-    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
-    const safeVisitedDelta =
-      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
-    const result = await this.store.query(
-      `
-        UPDATE vanblog_articles
-        SET
-          viewer = COALESCE(viewer, 0) + $2,
-          visited = COALESCE(visited, 0) + $3,
-          last_visited_time = NOW()
-        WHERE id = $1 AND deleted = FALSE
-        RETURNING id
-      `,
-      [id, safeViewerDelta, safeVisitedDelta],
-    );
-    return (result.rowCount || 0) > 0;
-  }
-
-  private safeDecodePathnameSegment(pathname: string): string {
-    const raw = String(pathname || '');
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
+    return await this.articlesRepo.incrementArticleViewer(id, isNewVisitor, viewerDelta, visitedDelta);
   }
 
   async incrementArticleViewerByPathname(
@@ -2301,115 +697,7 @@ export class StructuredDataService implements OnModuleInit {
     lastVisitedTime?: Date | string,
     alreadyDecoded = false,
   ) {
-    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
-    const safeVisitedDelta =
-      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
-    const timestamp = lastVisitedTime ? asDate(lastVisitedTime) : null;
-    const resolvedPathname = alreadyDecoded
-      ? String(pathname || '')
-      : this.safeDecodePathnameSegment(pathname);
-    if (viewerDelta === 1 && visitedDelta === undefined && !timestamp && !alreadyDecoded) {
-      const result = await this.store.query(
-        `
-          WITH input AS (
-            SELECT CASE
-              WHEN $1 ~ '^[0-9]+$'
-                THEN COALESCE(NULLIF(ltrim($1, '0'), ''), '0')
-              ELSE NULL
-            END AS numeric_pathname
-          ),
-          target AS (
-            SELECT id
-            FROM vanblog_articles
-            WHERE pathname = $1 AND deleted = FALSE
-            LIMIT 1
-          ),
-          resolved AS (
-            SELECT id FROM target
-            UNION ALL
-            SELECT a.id
-            FROM vanblog_articles a
-            CROSS JOIN input
-            WHERE a.deleted = FALSE
-              AND a.id = CASE
-                WHEN input.numeric_pathname IS NOT NULL
-                  AND length(input.numeric_pathname) <= 19
-                  AND (
-                    length(input.numeric_pathname) < 19
-                    OR input.numeric_pathname <= '9223372036854775807'
-                  )
-                  THEN input.numeric_pathname::bigint
-                ELSE NULL
-              END
-              AND NOT EXISTS (SELECT 1 FROM target)
-            LIMIT 1
-          )
-          UPDATE vanblog_articles a
-          SET
-            viewer = COALESCE(a.viewer, 0) + 1,
-            visited = COALESCE(a.visited, 0) + $2,
-            last_visited_time = NOW()
-          WHERE a.id = (SELECT id FROM resolved LIMIT 1)
-            AND a.deleted = FALSE
-          RETURNING a.id
-        `,
-        [resolvedPathname, safeVisitedDelta],
-      );
-      return (result.rowCount || 0) > 0;
-    }
-
-    const result = await this.store.query(
-      `
-        WITH input AS (
-          SELECT CASE
-            WHEN $1 ~ '^[0-9]+$'
-              THEN COALESCE(NULLIF(ltrim($1, '0'), ''), '0')
-            ELSE NULL
-          END AS numeric_pathname
-        ),
-        target AS (
-          SELECT id
-          FROM vanblog_articles
-          WHERE pathname = $1 AND deleted = FALSE
-          LIMIT 1
-        ),
-        resolved AS (
-          SELECT id FROM target
-          UNION ALL
-          SELECT a.id
-          FROM vanblog_articles a
-          CROSS JOIN input
-          WHERE a.deleted = FALSE
-            AND a.id = CASE
-              WHEN input.numeric_pathname IS NOT NULL
-                AND length(input.numeric_pathname) <= 19
-                AND (
-                  length(input.numeric_pathname) < 19
-                  OR input.numeric_pathname <= '9223372036854775807'
-                )
-                THEN input.numeric_pathname::bigint
-              ELSE NULL
-            END
-            AND NOT EXISTS (SELECT 1 FROM target)
-          LIMIT 1
-        )
-        UPDATE vanblog_articles a
-        SET
-          viewer = COALESCE(a.viewer, 0) + $2,
-          visited = COALESCE(a.visited, 0) + $3,
-          last_visited_time = COALESCE($4::timestamptz, NOW())
-        WHERE a.id = (SELECT id FROM resolved LIMIT 1)
-          AND a.deleted = FALSE
-        RETURNING a.id
-      `,
-      [
-        resolvedPathname,
-        safeViewerDelta,
-        safeVisitedDelta,
-        timestamp,
-      ],
-    );
-    return (result.rowCount || 0) > 0;
+    return await this.articlesRepo.incrementArticleViewerByPathname(pathname, isNewVisitor, viewerDelta, visitedDelta, lastVisitedTime, alreadyDecoded);
   }
 
   async getAdjacentArticle(
@@ -2417,40 +705,11 @@ export class StructuredDataService implements OnModuleInit {
     direction: 'prev' | 'next',
     includeHidden = false,
   ) {
-    if (!article?.id || !article?.createdAt) {
-      return null;
-    }
-    const comparator = direction === 'prev' ? '<' : '>';
-    const orderDirection = direction === 'prev' ? 'DESC' : 'ASC';
-    const idComparator = direction === 'prev' ? '<' : '>';
-    const result = await this.store.query(
-      `
-        ${getArticleSelectSql()}
-        WHERE a.deleted = FALSE
-          AND ($3::boolean OR a.hidden = FALSE)
-          AND (
-            a.created_at ${comparator} $1
-            OR (a.created_at = $1 AND a.id ${idComparator} $2)
-          )
-        ORDER BY a.created_at ${orderDirection}, a.id ${orderDirection}
-        LIMIT 1
-      `,
-      [asDate(article.createdAt), article.id, includeHidden],
-    );
-    return mapArticleRow(result.rows[0]);
+    return await this.articlesRepo.getAdjacentArticle(article, direction, includeHidden);
   }
 
   async getMaxArticleId(maxExclusive = 50000) {
-    const result = await this.store.query<{ max_id: number | null }>(
-      `
-        SELECT MAX(id) AS max_id
-        FROM vanblog_articles
-        WHERE id < $1
-      `,
-      [maxExclusive],
-    );
-    const value = result.rows[0]?.max_id;
-    return value === null || value === undefined ? null : Number(value);
+    return await this.articlesRepo.getMaxArticleId(maxExclusive);
   }
 
   async listArticles(
@@ -2462,493 +721,43 @@ export class StructuredDataService implements OnModuleInit {
       includeContent?: boolean;
     } = {},
   ) {
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden: options.includeHidden,
-      includeDelete: options.includeDelete,
-    });
-    const orderSql = options.orderBy || 'a.created_at DESC';
-    const limitSql = options.limit && options.limit > 0 ? `LIMIT ${Math.trunc(options.limit)}` : '';
-    const selectSql =
-      options.includeContent === false
-        ? getArticleSummarySelectSql()
-        : getArticleSelectSql();
-    const result = await this.store.query(
-      `
-        ${selectSql}
-        ${whereSql}
-        ORDER BY ${orderSql}
-        ${limitSql}
-      `,
-      params,
-    );
-    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
+    return await this.articlesRepo.listArticles(options);
   }
 
   async getRecentVisitedArticles(limit: number) {
-    return await this.listArticles({
-      includeHidden: true,
-      includeDelete: false,
-      limit,
-      orderBy: 'a.last_visited_time DESC NULLS LAST',
-    });
+    return await this.articlesRepo.getRecentVisitedArticles(limit);
   }
 
   async getTopViewerArticles(limit: number) {
-    return await this.listArticles({
-      includeHidden: true,
-      includeDelete: false,
-      limit,
-      orderBy: 'a.viewer DESC, a.created_at DESC',
-    });
+    return await this.articlesRepo.getTopViewerArticles(limit);
   }
 
   async getTopVisitedArticles(limit: number) {
-    return await this.listArticles({
-      includeHidden: true,
-      includeDelete: false,
-      limit,
-      orderBy: 'a.visited DESC, a.created_at DESC',
-    });
+    return await this.articlesRepo.getTopVisitedArticles(limit);
   }
 
   async getRelatedPublicArticles(id: number, limit = 5) {
-    const safeLimit = Math.max(0, Math.trunc(limit || 0));
-    if (!Number.isFinite(id) || safeLimit === 0) {
-      return [];
-    }
-
-    const result = await this.store.query(
-      `
-        WITH current_article AS (
-          SELECT
-            a.id,
-            CASE
-              WHEN cardinality(a.categories) > 0 THEN a.categories
-              WHEN a.category IS NOT NULL AND a.category <> '' THEN ARRAY[a.category]::text[]
-              ELSE ARRAY[]::text[]
-            END AS categories,
-            COALESCE(
-              array_agg(t.tag_name ORDER BY t.tag_name) FILTER (WHERE t.tag_name IS NOT NULL),
-              ARRAY[]::text[]
-            ) AS tags
-          FROM vanblog_articles a
-          LEFT JOIN vanblog_article_tags t ON t.article_id = a.id
-          WHERE a.id = $1 AND a.deleted = FALSE
-          GROUP BY a.id, a.category, a.categories
-        ),
-        candidate_base AS (
-          SELECT
-            a.id,
-            a.title,
-            ''::text AS content,
-            a.category,
-            a.categories,
-            a.top_value,
-            a.hidden,
-            (
-              a.private_flag
-              OR EXISTS (
-                SELECT 1
-                FROM vanblog_categories category
-                WHERE category.private_flag = TRUE
-                  AND category.name = ANY(
-                    CASE
-                      WHEN cardinality(a.categories) > 0 THEN a.categories
-                      WHEN a.category IS NOT NULL AND a.category <> ''
-                        THEN ARRAY[a.category]::text[]
-                      ELSE ARRAY[]::text[]
-                    END
-                  )
-              )
-            ) AS private_flag,
-            a.deleted,
-            a.viewer,
-            a.visited,
-            a.author,
-            NULL::text AS password,
-            a.pathname,
-            a.copyright,
-            a.last_visited_time,
-            a.created_at,
-            a.updated_at,
-            a.source_record_id,
-            CASE
-              WHEN cardinality(a.categories) > 0 THEN a.categories
-              WHEN a.category IS NOT NULL AND a.category <> '' THEN ARRAY[a.category]::text[]
-              ELSE ARRAY[]::text[]
-            END AS article_categories,
-            COALESCE(
-              array_agg(t.tag_name ORDER BY t.tag_name) FILTER (WHERE t.tag_name IS NOT NULL),
-              ARRAY[]::text[]
-            ) AS tags,
-            c.categories AS current_categories,
-            c.tags AS current_tags
-          FROM vanblog_articles a
-          CROSS JOIN current_article c
-          LEFT JOIN vanblog_article_tags t ON t.article_id = a.id
-          WHERE a.deleted = FALSE
-            AND a.hidden = FALSE
-            AND a.id <> c.id
-          GROUP BY
-            a.id,
-            a.title,
-            a.category,
-            a.categories,
-            a.top_value,
-            a.hidden,
-            a.private_flag,
-            a.deleted,
-            a.viewer,
-            a.visited,
-            a.author,
-            a.pathname,
-            a.copyright,
-            a.last_visited_time,
-            a.created_at,
-            a.updated_at,
-            a.source_record_id,
-            c.categories,
-            c.tags
-        ),
-        scored AS (
-          SELECT
-            candidate_base.*,
-            (
-              CASE
-                WHEN EXISTS (
-                  SELECT 1
-                  FROM unnest(candidate_base.article_categories) AS category(name)
-                  WHERE category.name = ANY(candidate_base.current_categories)
-                ) THEN 3
-                ELSE 0
-              END
-              + (
-                SELECT COUNT(*)::numeric
-                FROM unnest(candidate_base.tags) AS tag(name)
-                WHERE tag.name = ANY(candidate_base.current_tags)
-              ) * 2
-              + LEAST(COALESCE(candidate_base.viewer, 0), 500)::numeric / 500
-            ) AS score
-          FROM candidate_base
-        ),
-        ranked AS (
-          SELECT scored.*, 0 AS bucket
-          FROM scored
-          WHERE scored.score > 0
-          UNION ALL
-          SELECT scored.*, 1 AS bucket
-          FROM scored
-          WHERE scored.score <= 0
-        )
-        SELECT
-          id,
-          title,
-          content,
-          category,
-          categories,
-          top_value,
-          hidden,
-          private_flag,
-          deleted,
-          viewer,
-          visited,
-          author,
-          password,
-          pathname,
-          copyright,
-          last_visited_time,
-          created_at,
-          updated_at,
-          source_record_id,
-          tags
-        FROM ranked
-        ORDER BY
-          bucket ASC,
-          CASE WHEN bucket = 0 THEN score END DESC NULLS LAST,
-          CASE WHEN bucket = 0 THEN created_at END DESC NULLS LAST,
-          CASE WHEN bucket = 1 AND top_value > 0 THEN 0 ELSE 1 END ASC,
-          CASE WHEN bucket = 1 AND top_value > 0 THEN top_value END DESC NULLS LAST,
-          CASE WHEN bucket = 1 THEN created_at END DESC NULLS LAST
-        LIMIT $2
-      `,
-      [id, safeLimit],
-    );
-    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
+    return await this.articlesRepo.getRelatedPublicArticles(id, limit);
   }
 
   async getAnalysisViewerSnapshot(limit: number) {
-    const safeLimit = Math.max(1, Math.trunc(limit || 1));
-    const articleSummarySql = getArticleSummarySelectSql();
-    const result = await this.store.query(
-      `
-        SELECT
-          COALESCE(
-            (
-              SELECT json_agg(row_to_json(top_viewer_rows))
-              FROM (
-                ${articleSummarySql}
-                WHERE a.deleted = FALSE
-                ORDER BY a.viewer DESC, a.created_at DESC
-                LIMIT $1
-              ) AS top_viewer_rows
-            ),
-            '[]'::json
-          ) AS top_viewer,
-          COALESCE(
-            (
-              SELECT json_agg(row_to_json(top_visited_rows))
-              FROM (
-                ${articleSummarySql}
-                WHERE a.deleted = FALSE
-                ORDER BY a.visited DESC, a.created_at DESC
-                LIMIT $1
-              ) AS top_visited_rows
-            ),
-            '[]'::json
-          ) AS top_visited,
-          COALESCE(
-            (
-              SELECT json_agg(row_to_json(recent_visit_rows))
-              FROM (
-                ${articleSummarySql}
-                WHERE a.deleted = FALSE
-                ORDER BY a.last_visited_time DESC NULLS LAST, a.created_at DESC
-                LIMIT $1
-              ) AS recent_visit_rows
-            ),
-            '[]'::json
-          ) AS recent_visit_articles,
-          (
-            SELECT row_to_json(last_visit_row)
-            FROM (
-              SELECT pathname, last_visited_time
-              FROM vanblog_visits
-              WHERE last_visited_time IS NOT NULL
-              ORDER BY last_visited_time DESC
-              LIMIT 1
-            ) AS last_visit_row
-          ) AS last_visit,
-          COALESCE(
-            (
-              SELECT json_agg(row_to_json(top_path_rows))
-              FROM (
-                SELECT
-                  latest_paths.pathname,
-                  latest_paths.viewer,
-                  latest_paths.visited,
-                  latest_paths.last_visited_time
-                FROM (
-                  SELECT DISTINCT ON (pathname)
-                    pathname,
-                    viewer,
-                    visited,
-                    last_visited_time
-                  FROM vanblog_visits
-                  ORDER BY pathname, date DESC, last_visited_time DESC NULLS LAST
-                ) AS latest_paths
-                ORDER BY latest_paths.visited DESC, latest_paths.viewer DESC, latest_paths.pathname ASC
-                LIMIT $1
-              ) AS top_path_rows
-            ),
-            '[]'::json
-          ) AS top_paths,
-          COALESCE(
-            (
-              SELECT json_agg(row_to_json(recent_path_rows))
-              FROM (
-                SELECT
-                  latest_paths.pathname,
-                  latest_paths.viewer,
-                  latest_paths.visited,
-                  latest_paths.last_visited_time
-                FROM (
-                  SELECT DISTINCT ON (pathname)
-                    pathname,
-                    viewer,
-                    visited,
-                    last_visited_time
-                  FROM vanblog_visits
-                  WHERE last_visited_time IS NOT NULL
-                  ORDER BY pathname, last_visited_time DESC NULLS LAST, date DESC
-                ) AS latest_paths
-                ORDER BY latest_paths.last_visited_time DESC NULLS LAST, latest_paths.pathname ASC
-                LIMIT $1
-              ) AS recent_path_rows
-            ),
-            '[]'::json
-          ) AS recent_paths,
-          (
-            SELECT row_to_json(meta_row)
-            FROM (
-              SELECT viewer, visited
-              FROM vanblog_meta
-              WHERE singleton_key = 'default'
-              LIMIT 1
-            ) AS meta_row
-          ) AS total_stats
-      `,
-      [safeLimit],
-    );
-    const row: any = result.rows[0] || {};
-    const topViewer = Array.isArray(row.top_viewer)
-      ? row.top_viewer.map((item: any) => mapArticleRow(item)).filter(Boolean)
-      : [];
-    const topVisited = Array.isArray(row.top_visited)
-      ? row.top_visited.map((item: any) => mapArticleRow(item)).filter(Boolean)
-      : [];
-    const recentVisitArticles = Array.isArray(row.recent_visit_articles)
-      ? row.recent_visit_articles.map((item: any) => mapArticleRow(item)).filter(Boolean)
-      : [];
-    const totalStats = row.total_stats || {};
-    const lastVisit = row.last_visit || {};
-
-    return {
-      topViewer,
-      topVisited,
-      recentVisitArticles,
-      topVisitedPaths: Array.isArray(row.top_paths)
-        ? row.top_paths.map((item: any) => ({
-            pathname: item.pathname,
-            viewer: Number(item.viewer || 0),
-            visited: Number(item.visited || 0),
-            lastVisitedTime: item.last_visited_time || null,
-          }))
-        : [],
-      recentVisitedPaths: Array.isArray(row.recent_paths)
-        ? row.recent_paths.map((item: any) => ({
-            pathname: item.pathname,
-            viewer: Number(item.viewer || 0),
-            visited: Number(item.visited || 0),
-            lastVisitedTime: item.last_visited_time || null,
-          }))
-        : [],
-      siteLastVisitedTime: lastVisit.last_visited_time || null,
-      siteLastVisitedPathname: lastVisit.pathname || '',
-      totalViewer: Number(totalStats.viewer || 0),
-      totalVisited: Number(totalStats.visited || 0),
-      maxArticleViewer: Number(topViewer[0]?.viewer || 0),
-      maxArticleVisited: Number(topVisited[0]?.visited || 0),
-    };
+    return await this.articlesRepo.getAnalysisViewerSnapshot(limit);
   }
 
   async getAnalysisArticleSnapshot(limit: number) {
-    const safeLimit = Math.max(1, Math.trunc(limit || 1));
-    const result = await this.store.query(
-      `
-        SELECT
-          (
-            SELECT COUNT(*)::int
-            FROM vanblog_articles
-            WHERE deleted = FALSE
-          ) AS article_num,
-          (
-            SELECT COALESCE(total_word_count, 0)::int
-            FROM vanblog_meta
-            WHERE singleton_key = 'default'
-            LIMIT 1
-          ) AS word_num,
-          (
-            SELECT COUNT(*)::int
-            FROM vanblog_tags
-          ) AS tag_num,
-          (
-            SELECT COUNT(*)::int
-            FROM vanblog_categories
-          ) AS category_num,
-          COALESCE(
-            (
-              SELECT json_agg(row_to_json(category_rows))
-              FROM (
-                SELECT
-                  c.name AS type,
-                  COUNT(a.id)::int AS value
-                FROM vanblog_categories c
-                LEFT JOIN vanblog_articles a
-                  ON (a.category = c.name OR c.name = ANY(a.categories))
-                 AND a.deleted = FALSE
-                GROUP BY c.id, c.name, c.sort_order
-                ORDER BY c.sort_order ASC, c.id ASC
-              ) AS category_rows
-            ),
-            '[]'::json
-          ) AS category_pie_data,
-          COALESCE(
-            (
-              SELECT json_agg(row_to_json(tag_rows))
-              FROM (
-                SELECT
-                  name AS type,
-                  article_count AS value
-                FROM vanblog_tags
-                ORDER BY article_count DESC, updated_at DESC, name ASC
-                LIMIT $1
-              ) AS tag_rows
-            ),
-            '[]'::json
-          ) AS column_data
-      `,
-      [safeLimit],
-    );
-    const row: any = result.rows[0] || {};
-    return {
-      articleNum: Number(row.article_num || 0),
-      wordNum: Number(row.word_num || 0),
-      tagNum: Number(row.tag_num || 0),
-      categoryNum: Number(row.category_num || 0),
-      categoryPieData: Array.isArray(row.category_pie_data) ? row.category_pie_data : [],
-      columnData: Array.isArray(row.column_data) ? row.column_data : [],
-    };
+    return await this.articlesRepo.getAnalysisArticleSnapshot(limit);
   }
 
   async getTotalArticles(includeHidden: boolean) {
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden,
-      includeDelete: false,
-    });
-    const result = await this.store.query<{ total: string }>(
-      `
-        SELECT COUNT(*)::text AS total
-        FROM vanblog_articles a
-        ${whereSql}
-      `,
-      params,
-    );
-    return Number(result.rows[0]?.total || 0);
+    return await this.articlesRepo.getTotalArticles(includeHidden);
   }
 
   async getTimelineSummaryPayload(includeHidden: boolean) {
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden,
-      includeDelete: false,
-    });
-    const result = await this.store.query(
-      `
-        SELECT
-          EXTRACT(YEAR FROM a.created_at)::int AS year,
-          COUNT(*)::int AS article_count,
-          MAX(MAX(COALESCE(a.updated_at, a.created_at))) OVER () AS latest_timestamp
-        FROM vanblog_articles a
-        ${whereSql}
-        GROUP BY EXTRACT(YEAR FROM a.created_at)
-        ORDER BY year DESC
-      `,
-      params,
-    );
-    const latestTimestamp = result.rows[0]?.latest_timestamp
-      ? new Date(result.rows[0].latest_timestamp).toISOString()
-      : null;
-    return {
-      summary: result.rows.map((row: any) => ({
-        year: String(row.year),
-        articleCount: Number(row.article_count || 0),
-      })),
-      latestTimestamp,
-    };
+    return await this.articlesRepo.getTimelineSummaryPayload(includeHidden);
   }
 
   async getTimelineSummary(includeHidden: boolean) {
-    const { summary } = await this.getTimelineSummaryPayload(includeHidden);
-    return summary;
+    return await this.articlesRepo.getTimelineSummary(includeHidden);
   }
 
   async getArchiveSummary(
@@ -2958,78 +767,7 @@ export class StructuredDataService implements OnModuleInit {
       tag?: string;
     },
   ) {
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden,
-      includeDelete: false,
-      category: filter?.category,
-      tags: filter?.tag,
-      regMatch: false,
-    });
-    const result = await this.store.query(
-      `
-        SELECT
-          EXTRACT(YEAR FROM a.created_at)::int AS year,
-          EXTRACT(MONTH FROM a.created_at)::int AS month,
-          COUNT(*)::int AS article_count,
-          MAX(COALESCE(a.updated_at, a.created_at)) AS last_modified
-        FROM vanblog_articles a
-        ${whereSql}
-        GROUP BY EXTRACT(YEAR FROM a.created_at), EXTRACT(MONTH FROM a.created_at)
-        ORDER BY year DESC, month DESC
-      `,
-      params,
-    );
-
-    const years: Array<{
-      year: string;
-      articleCount: number;
-      months: Array<{
-        month: string;
-        articleCount: number;
-      }>;
-    }> = [];
-    const yearMap = new Map<string, (typeof years)[number]>();
-    let latestTimestamp: string | null = null;
-    let totalArticles = 0;
-
-    for (const row of result.rows as any[]) {
-      const year = String(row.year);
-      const month = String(row.month).padStart(2, '0');
-      const articleCount = Number(row.article_count || 0);
-      totalArticles += articleCount;
-
-      if (!yearMap.has(year)) {
-        const payload = {
-          year,
-          articleCount: 0,
-          months: [],
-        };
-        yearMap.set(year, payload);
-        years.push(payload);
-      }
-
-      const yearEntry = yearMap.get(year);
-      yearEntry.articleCount += articleCount;
-      yearEntry.months.push({
-        month,
-        articleCount,
-      });
-
-      const rowTimestamp = row.last_modified ? new Date(row.last_modified).getTime() : NaN;
-      const currentLatest = latestTimestamp ? new Date(latestTimestamp).getTime() : NaN;
-      if (
-        !Number.isNaN(rowTimestamp) &&
-        (Number.isNaN(currentLatest) || rowTimestamp > currentLatest)
-      ) {
-        latestTimestamp = new Date(rowTimestamp).toISOString();
-      }
-    }
-
-    return {
-      totalArticles,
-      years,
-      latestTimestamp,
-    };
+    return await this.articlesRepo.getArchiveSummary(includeHidden, filter);
   }
 
   async getArchiveMonthArticles(
@@ -3041,251 +779,39 @@ export class StructuredDataService implements OnModuleInit {
       tag?: string;
     },
   ) {
-    const numericYear = parseInt(year, 10);
-    const numericMonth = parseInt(month, 10);
-    if (
-      Number.isNaN(numericYear) ||
-      Number.isNaN(numericMonth) ||
-      numericMonth < 1 ||
-      numericMonth > 12
-    ) {
-      return {
-        articles: [],
-        latestTimestamp: null,
-      };
-    }
-
-    const result = await this.queryArticles(
-      {
-        page: 1,
-        pageSize: -1,
-        regMatch: false,
-        archiveYear: numericYear,
-        archiveMonth: numericMonth,
-        category: filter?.category,
-        tags: filter?.tag,
-        toListView: true,
-      },
-      !includeHidden,
-    );
-
-    const latestTimestamp = result.articles
-      .map((article: any) => new Date(article.updatedAt || article.createdAt).getTime())
-      .filter((value) => !Number.isNaN(value))
-      .sort((left, right) => right - left)[0];
-
-    return {
-      articles: result.articles,
-      latestTimestamp: latestTimestamp ? new Date(latestTimestamp).toISOString() : null,
-    };
+    return await this.articlesRepo.getArchiveMonthArticles(year, month, includeHidden, filter);
   }
 
   async getTimelineArticlesGrouped(includeHidden: boolean) {
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden,
-      includeDelete: false,
-    });
-    const result = await this.store.query(
-      `
-        SELECT
-          timeline_articles.year,
-          json_agg(row_to_json(timeline_articles) ORDER BY timeline_articles.created_at DESC) AS articles
-        FROM (
-          SELECT
-            EXTRACT(YEAR FROM a.created_at)::int AS year,
-            a.id,
-            a.title,
-            a.content,
-            a.category,
-            a.categories,
-            a.top_value,
-            a.hidden,
-            a.private_flag,
-            a.deleted,
-            a.viewer,
-            a.visited,
-            a.author,
-            a.password,
-            a.pathname,
-            a.copyright,
-            a.last_visited_time,
-            a.created_at,
-            a.updated_at,
-            a.source_record_id,
-            COALESCE(
-              (
-                SELECT array_agg(t.tag_name ORDER BY t.tag_name)
-                FROM vanblog_article_tags t
-                WHERE t.article_id = a.id
-              ),
-              ARRAY[]::text[]
-            ) AS tags
-          FROM vanblog_articles a
-          ${whereSql}
-        ) AS timeline_articles
-        GROUP BY timeline_articles.year
-        ORDER BY timeline_articles.year DESC
-      `,
-      params,
-    );
-
-    return result.rows.reduce<Record<string, any[]>>((acc, row: any) => {
-      acc[String(row.year)] = (row.articles || []).map((article: any) =>
-        mapArticleRow(article),
-      );
-      return acc;
-    }, {});
+    return await this.articlesRepo.getTimelineArticlesGrouped(includeHidden);
   }
 
   async queryArticles(option: SearchArticleOption, isPublic: boolean) {
-    const normalizedOption: SearchArticleOption = {
-      ...option,
-      page: option.page || 1,
-      pageSize: option.pageSize ?? -1,
-      regMatch: option.regMatch !== false,
-    };
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden: !isPublic,
-      includeDelete: false,
-      category: normalizedOption.category,
-      tags: normalizedOption.tags,
-      title: normalizedOption.title,
-      regMatch: normalizedOption.regMatch,
-      startTime: normalizedOption.startTime,
-      endTime: normalizedOption.endTime,
-      archiveYear: normalizedOption.archiveYear,
-      archiveMonth: normalizedOption.archiveMonth,
-      author: normalizedOption.author,
-    });
-    const countResult = await this.store.query<{ total: string }>(
-      `
-        SELECT COUNT(*)::text AS total
-        FROM vanblog_articles a
-        ${whereSql}
-      `,
-      params,
-    );
-
-    const queryParams = [...params];
-    let limitSql = '';
-    const selectSql =
-      normalizedOption.toListView &&
-      !normalizedOption.withPreviewContent &&
-      !normalizedOption.withWordCount
-        ? getArticleSummarySelectSql()
-        : getArticleSelectSql();
-    if (normalizedOption.pageSize !== -1) {
-      queryParams.push(normalizedOption.pageSize);
-      queryParams.push(normalizedOption.pageSize * (normalizedOption.page - 1));
-      limitSql = `LIMIT $${queryParams.length - 1} OFFSET $${queryParams.length}`;
-    }
-
-    const result = await this.store.query(
-      `
-        ${selectSql}
-        ${whereSql}
-        ORDER BY ${buildArticleOrderSql(normalizedOption, isPublic)}
-        ${limitSql}
-      `,
-      queryParams,
-    );
-
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      articles: result.rows.map((row) => mapArticleRow(row)).filter(Boolean),
-    };
+    return await this.articlesRepo.queryArticles(option, isPublic);
   }
 
   async getTagByName(name: string) {
-    const result = await this.store.query(
-      `
-        SELECT name, article_count, created_at, updated_at
-        FROM vanblog_tags
-        WHERE name = $1
-        LIMIT 1
-      `,
-      [name],
-    );
-    return mapTagRow(result.rows[0]);
+    return await this.articlesRepo.getTagByName(name);
   }
 
   async listTagNames(includeHidden = true) {
-    const result = await this.store.query<{ name: string }>(
-      `
-        SELECT name
-        FROM vanblog_tags
-        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
-        ORDER BY name ASC
-      `,
-    );
-    return result.rows.map((row) => row.name);
+    return await this.articlesRepo.listTagNames(includeHidden);
   }
 
   async listTagRecords(includeHidden = true) {
-    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
-    const result = await this.store.query(
-      `
-        SELECT name, ${countColumn} AS article_count, created_at, updated_at
-        FROM vanblog_tags
-        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
-        ORDER BY name ASC
-      `,
-    );
-    return result.rows.map((row) => mapTagRow(row)).filter(Boolean);
+    return await this.articlesRepo.listTagRecords(includeHidden);
   }
 
   private async refreshTagAggregates(tagNames: string[]) {
-    const normalizedNames = [
-      ...new Set((tagNames || []).map((item) => item?.trim()).filter(Boolean)),
-    ];
-    if (!normalizedNames.length) {
-      return;
-    }
-    await this.store.query(`DELETE FROM vanblog_tags WHERE name = ANY($1::text[])`, [
-      normalizedNames,
-    ]);
-    await this.store.query(
-      `
-        INSERT INTO vanblog_tags (name, article_count, public_article_count, created_at, updated_at)
-        SELECT t.tag_name, COUNT(*), COUNT(*) FILTER (WHERE a.hidden = FALSE), NOW(), NOW()
-        FROM vanblog_article_tags t
-        INNER JOIN vanblog_articles a ON a.id = t.article_id
-        WHERE a.deleted = FALSE
-          AND t.tag_name = ANY($1::text[])
-        GROUP BY t.tag_name
-      `,
-      [normalizedNames],
-    );
+    return await this.articlesRepo.refreshTagAggregates(tagNames);
   }
 
   async renameTagInArticles(oldName: string, newName: string) {
-    if (!oldName || !newName || oldName === newName) {
-      return;
-    }
-    await this.runExclusive('tagAggregateQueue', async () => {
-      await this.store.query(
-        `
-          INSERT INTO vanblog_article_tags (article_id, tag_name)
-          SELECT article_id, $2
-          FROM vanblog_article_tags
-          WHERE tag_name = $1
-          ON CONFLICT DO NOTHING
-        `,
-        [oldName, newName],
-      );
-      await this.store.query('DELETE FROM vanblog_article_tags WHERE tag_name = $1', [oldName]);
-      await this.refreshTagAggregates([oldName, newName]);
-    });
+    return await this.articlesRepo.renameTagInArticles(oldName, newName);
   }
 
   async removeTagFromArticles(name: string) {
-    if (!name) {
-      return;
-    }
-    await this.runExclusive('tagAggregateQueue', async () => {
-      await this.store.query('DELETE FROM vanblog_article_tags WHERE tag_name = $1', [name]);
-      await this.store.query('DELETE FROM vanblog_tags WHERE name = $1', [name]);
-    });
+    return await this.articlesRepo.removeTagFromArticles(name);
   }
 
   async getTagPage(
@@ -3296,1310 +822,59 @@ export class StructuredDataService implements OnModuleInit {
     search?: string,
     includeHidden = true,
   ) {
-    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
-    const params: any[] = [];
-    const clauses: string[] = [];
-    if (!includeHidden) {
-      clauses.push('public_article_count > 0');
-    }
-    if (search) {
-      const pattern = includeHidden ? search : search.replace(/[\\%_]/g, '\\$&');
-      params.push(`%${pattern}%`);
-      clauses.push(`name ILIKE $${params.length}`);
-    }
-    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const orderColumns: Record<string, string> = {
-      name: 'name',
-      articleCount: countColumn,
-      createdAt: 'created_at',
-      updatedAt: 'updated_at',
-    };
-    const orderColumn = orderColumns[sortBy] || countColumn;
-    const direction = sortOrder === 'asc' ? 'ASC' : 'DESC';
-
-    const countResult = await this.store.query<{ total: string }>(
-      `
-        SELECT COUNT(*)::text AS total
-        FROM vanblog_tags
-        ${whereSql}
-      `,
-      params,
-    );
-
-    const dataParams = [...params, pageSize, (page - 1) * pageSize];
-    const result = await this.store.query(
-      `
-        SELECT name, ${countColumn} AS article_count, created_at, updated_at
-        FROM vanblog_tags
-        ${whereSql}
-        ORDER BY ${orderColumn} ${direction}, name ASC
-        LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}
-      `,
-      dataParams,
-    );
-
-    return {
-      tags: result.rows.map((row) => mapTagRow(row)).filter(Boolean),
-      total: Number(countResult.rows[0]?.total || 0),
-    };
+    return await this.articlesRepo.getTagPage(page, pageSize, sortBy, sortOrder, search, includeHidden);
   }
 
   async getHotTags(limit: number, includeHidden = true) {
-    const countColumn = includeHidden ? 'article_count' : 'public_article_count';
-    const result = await this.store.query(
-      `
-        SELECT name, ${countColumn} AS article_count, created_at, updated_at
-        FROM vanblog_tags
-        ${includeHidden ? '' : 'WHERE public_article_count > 0'}
-        ORDER BY ${countColumn} DESC, updated_at DESC, name ASC
-        LIMIT $1
-      `,
-      [limit],
-    );
-    return result.rows.map((row) => mapTagRow(row)).filter(Boolean);
+    return await this.articlesRepo.getHotTags(limit, includeHidden);
   }
 
   async searchTags(keyword: string, limit: number) {
-    const result = await this.store.query(
-      `
-        SELECT name, article_count, created_at, updated_at
-        FROM vanblog_tags
-        WHERE name ILIKE $1
-        ORDER BY article_count DESC, name ASC
-        LIMIT $2
-      `,
-      [`%${keyword}%`, limit],
-    );
-    return result.rows.map((row) => mapTagRow(row)).filter(Boolean);
+    return await this.articlesRepo.searchTags(keyword, limit);
   }
 
   async searchArticles(keyword: string, includeHidden: boolean, limit = 200) {
-    const normalizedKeyword = keyword?.trim();
-    if (!normalizedKeyword) {
-      return [];
-    }
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden,
-      includeDelete: false,
-    });
-    const keywordParamIndex = params.length + 1;
-    const limitParamIndex = params.length + 2;
-    const tsQuerySql = getTsQuerySql(`$${keywordParamIndex}`);
-    const searchVectorSql = getArticleSearchVectorSql('a');
-    const fuzzyScoreSql = `
-      GREATEST(
-        similarity(COALESCE(a.title, ''), $${keywordParamIndex}),
-        similarity(COALESCE(a.content, ''), $${keywordParamIndex}),
-        similarity(COALESCE(a.category, ''), $${keywordParamIndex}),
-        similarity(COALESCE(a.categories_text, ''), $${keywordParamIndex}),
-        similarity(COALESCE(a.author, ''), $${keywordParamIndex})
-      )
-    `;
-    const queryParams = [...params, normalizedKeyword, limit];
-    const result = await this.store.query(
-      `
-        WITH search_query AS (
-          SELECT ${tsQuerySql} AS query
-        ),
-        candidate_ids AS MATERIALIZED (
-          SELECT a.id
-          FROM vanblog_articles a
-          CROSS JOIN search_query q
-          WHERE a.search_vector @@ q.query
-
-          UNION
-
-          SELECT a.id
-          FROM vanblog_articles a
-          WHERE a.title ILIKE '%' || $${keywordParamIndex} || '%'
-
-          UNION
-
-          SELECT a.id
-          FROM vanblog_articles a
-          WHERE a.content ILIKE '%' || $${keywordParamIndex} || '%'
-
-          UNION
-
-          SELECT a.id
-          FROM vanblog_articles a
-          WHERE a.category ILIKE '%' || $${keywordParamIndex} || '%'
-
-          UNION
-
-          SELECT a.id
-          FROM vanblog_articles a
-          WHERE a.categories_text ILIKE '%' || $${keywordParamIndex} || '%'
-
-          UNION
-
-          SELECT a.id
-          FROM vanblog_articles a
-          WHERE a.author ILIKE '%' || $${keywordParamIndex} || '%'
-
-          UNION
-
-          SELECT t.article_id AS id
-          FROM vanblog_article_tags t
-          WHERE t.tag_name ILIKE '%' || $${keywordParamIndex} || '%'
-        )
-        ${getArticleSelectSql()}
-        INNER JOIN candidate_ids c ON c.id = a.id
-        CROSS JOIN search_query q
-        ${whereSql}
-        ORDER BY
-          ts_rank_cd(${searchVectorSql}, q.query) DESC,
-          ${fuzzyScoreSql} DESC,
-          a.top_value DESC,
-          a.created_at DESC
-        LIMIT $${limitParamIndex}
-      `,
-      queryParams,
-    );
-    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
-  }
-
-  async getDraftById(id: number, includeDeleted = false) {
-    const params: any[] = [id];
-    const clauses = ['id = $1'];
-    if (!includeDeleted) {
-      clauses.push('deleted = FALSE');
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_drafts
-        WHERE ${clauses.join(' AND ')}
-        LIMIT 1
-      `,
-      params,
-    );
-    return mapDraftRow(result.rows[0]);
-  }
-
-  async findDraftByTitle(title: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_drafts
-        WHERE title = $1
-        ORDER BY updated_at DESC
-        LIMIT 1
-      `,
-      [title],
-    );
-    return mapDraftRow(result.rows[0]);
-  }
-
-  async getMaxDraftId() {
-    const result = await this.store.query<{ max_id: number | null }>(
-      `
-        SELECT MAX(id) AS max_id
-        FROM vanblog_drafts
-      `,
-    );
-    const value = result.rows[0]?.max_id;
-    return value === null || value === undefined ? null : Number(value);
-  }
-
-  async listDrafts(includeDeleted = false) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_drafts
-        ${includeDeleted ? '' : 'WHERE deleted = FALSE'}
-        ORDER BY created_at DESC, id DESC
-      `,
-    );
-    return result.rows.map((row) => mapDraftRow(row)).filter(Boolean);
-  }
-
-  async listDueScheduledDrafts(now: Date = new Date(), limit = 20) {
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 20)));
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_drafts
-        WHERE deleted = FALSE
-          AND scheduled_at IS NOT NULL
-          AND scheduled_at <= $1
-          AND (schedule_error IS NULL OR schedule_error = '')
-        ORDER BY scheduled_at ASC, id ASC
-        LIMIT $2
-      `,
-      [asDate(now), safeLimit],
-    );
-    return result.rows.map((row) => mapDraftRow(row)).filter(Boolean);
-  }
-
-  async queryDrafts(option: {
-    page?: number;
-    pageSize?: number;
-    category?: string;
-    tags?: string;
-    title?: string;
-    toListView?: boolean;
-    sortCreatedAt?: 'asc' | 'desc';
-    startTime?: string;
-    endTime?: string;
-  }) {
-    const params: any[] = [];
-    const clauses: string[] = ['deleted = FALSE'];
-
-    if (option.tags) {
-      const tags = option.tags
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean);
-      if (tags.length) {
-        const tagClauses = tags.map((tag) => {
-          params.push(`%${tag}%`);
-          return `tag ILIKE $${params.length}`;
-        });
-        clauses.push(`
-          EXISTS (
-            SELECT 1
-            FROM unnest(tags) AS tag
-            WHERE ${tagClauses.join(' OR ')}
-          )
-        `);
-      }
-    }
-
-    if (option.category) {
-      params.push(`%${option.category}%`);
-      clauses.push(`COALESCE(category, '') ILIKE $${params.length}`);
-    }
-
-    if (option.title) {
-      params.push(`%${option.title}%`);
-      clauses.push(`title ILIKE $${params.length}`);
-    }
-
-    if (option.startTime) {
-      params.push(new Date(option.startTime));
-      clauses.push(`created_at >= $${params.length}`);
-    }
-
-    if (option.endTime) {
-      params.push(new Date(option.endTime));
-      clauses.push(`created_at <= $${params.length}`);
-    }
-
-    const whereSql = `WHERE ${clauses.join(' AND ')}`;
-    const countResult = await this.store.query<{ total: string }>(
-      `
-        SELECT COUNT(*)::text AS total
-        FROM vanblog_drafts
-        ${whereSql}
-      `,
-      params,
-    );
-
-    const dataParams = [...params];
-    let limitSql = '';
-    if ((option.pageSize ?? -1) > 0) {
-      const safePage = option.page && option.page > 0 ? option.page : 1;
-      dataParams.push(option.pageSize);
-      dataParams.push((safePage - 1) * option.pageSize);
-      limitSql = `LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`;
-    }
-
-    const selectSql = option.toListView
-      ? getDraftSummarySelectSql()
-      : getDraftSelectSql();
-
-    const result = await this.store.query(
-      `
-        ${selectSql}
-        ${whereSql}
-        ORDER BY created_at ${option.sortCreatedAt === 'asc' ? 'ASC' : 'DESC'}, id DESC
-        ${limitSql}
-      `,
-      dataParams,
-    );
-
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      drafts: result.rows.map((row) => mapDraftRow(row)).filter(Boolean),
-    };
-  }
-
-  async searchDrafts(keyword: string, limit = 200) {
-    const normalizedKeyword = keyword?.trim();
-    if (!normalizedKeyword) {
-      return [];
-    }
-    const searchVectorSql = getDraftSearchVectorSql();
-    const tsQuerySql = getTsQuerySql('$1');
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_drafts
-        WHERE deleted = FALSE
-          AND (
-            ${searchVectorSql} @@ ${tsQuerySql}
-            OR title ILIKE '%' || $1 || '%'
-            OR content ILIKE '%' || $1 || '%'
-            OR COALESCE(category, '') ILIKE '%' || $1 || '%'
-            OR COALESCE(author, '') ILIKE '%' || $1 || '%'
-            OR EXISTS (
-              SELECT 1
-              FROM unnest(tags) AS tag
-              WHERE tag ILIKE '%' || $1 || '%'
-            )
-          )
-        ORDER BY
-          ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
-          GREATEST(
-            similarity(COALESCE(title, ''), $1),
-            similarity(COALESCE(content, ''), $1),
-            similarity(COALESCE(category, ''), $1),
-            similarity(COALESCE(author, ''), $1)
-          ) DESC,
-          created_at DESC
-        LIMIT $2
-      `,
-      [normalizedKeyword, limit],
-    );
-    return result.rows.map((row) => mapDraftRow(row)).filter(Boolean);
-  }
-
-  async upsertDocument(document: any) {
-    if (document?.id === undefined || !document?.title) {
-      return;
-    }
-    await this.ensureSequenceAtLeast('vanblog_documents_id_seq', document.id);
-    await this.store.query(
-      `
-        INSERT INTO vanblog_documents (
-          id, title, content, author, parent_id, library_id, document_type,
-          path, sort_order, deleted, created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
-        ON CONFLICT (id) DO UPDATE SET
-          title = EXCLUDED.title,
-          content = EXCLUDED.content,
-          author = EXCLUDED.author,
-          parent_id = EXCLUDED.parent_id,
-          library_id = EXCLUDED.library_id,
-          document_type = EXCLUDED.document_type,
-          path = EXCLUDED.path,
-          sort_order = EXCLUDED.sort_order,
-          deleted = EXCLUDED.deleted,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        document.id,
-        document.title,
-        document.content || '',
-        document.author || null,
-        document.parent_id ?? null,
-        document.library_id ?? null,
-        document.type || 'document',
-        JSON.stringify(document.path || []),
-        document.sort_order || 0,
-        Boolean(document.deleted),
-        asDate(document.createdAt),
-        asDate(document.updatedAt),
-        document._id || null,
-      ],
-    );
-  }
-
-  async getDocumentById(id: number) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_documents
-        WHERE id = $1 AND deleted = FALSE
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapDocumentRow(result.rows[0]);
-  }
-
-  async getDocumentsByIds(ids: number[]) {
-    if (!ids.length) {
-      return [];
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_documents
-        WHERE id = ANY($1::bigint[]) AND deleted = FALSE
-        ORDER BY sort_order ASC, created_at DESC
-      `,
-      [ids],
-    );
-    return result.rows.map((row) => mapDocumentRow(row)).filter(Boolean);
-  }
-
-  async getDocumentSubtree(rootId: number, includeDeleted = false) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_documents
-        WHERE (
-          id = $1
-          OR path @> to_jsonb(ARRAY[$1]::bigint[])
-        )
-        ${includeDeleted ? '' : 'AND deleted = FALSE'}
-        ORDER BY jsonb_array_length(path) ASC, sort_order ASC, created_at DESC
-      `,
-      [rootId],
-    );
-    return result.rows.map((row) => mapDocumentRow(row)).filter(Boolean);
-  }
-
-  async markDocumentsDeleted(ids: number[], updatedAt = new Date()) {
-    if (!ids.length) {
-      return;
-    }
-    await this.store.query(
-      `
-        UPDATE vanblog_documents
-        SET deleted = TRUE, updated_at = $2
-        WHERE id = ANY($1::bigint[])
-      `,
-      [ids, asDate(updatedAt)],
-    );
-  }
-
-  async getMaxDocumentId() {
-    const result = await this.store.query<{ max_id: number | null }>(
-      `
-        SELECT MAX(id) AS max_id
-        FROM vanblog_documents
-      `,
-    );
-    const value = result.rows[0]?.max_id;
-    return value === null || value === undefined ? null : Number(value);
-  }
-
-  async queryDocuments(option: {
-    page?: number;
-    pageSize?: number;
-    title?: string;
-    library_id?: number;
-    parent_id?: number;
-    type?: 'library' | 'document';
-    author?: string;
-    toListView?: boolean;
-    sortCreatedAt?: 'asc' | 'desc';
-    startTime?: string;
-    endTime?: string;
-  }) {
-    const params: any[] = [];
-    const clauses: string[] = ['deleted = FALSE'];
-    if (option.title) {
-      params.push(`%${option.title}%`);
-      clauses.push(`title ILIKE $${params.length}`);
-    }
-    if (option.library_id !== undefined) {
-      params.push(option.library_id);
-      clauses.push(`library_id = $${params.length}`);
-    }
-    if (option.parent_id !== undefined) {
-      params.push(option.parent_id);
-      clauses.push(`parent_id = $${params.length}`);
-    }
-    if (option.type) {
-      params.push(option.type);
-      clauses.push(`document_type = $${params.length}`);
-    }
-    if (option.author) {
-      params.push(`%${option.author}%`);
-      clauses.push(`author ILIKE $${params.length}`);
-    }
-    if (option.startTime) {
-      params.push(new Date(option.startTime));
-      clauses.push(`created_at >= $${params.length}`);
-    }
-    if (option.endTime) {
-      params.push(new Date(option.endTime));
-      clauses.push(`created_at <= $${params.length}`);
-    }
-    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const countResult = await this.store.query<{ total: string }>(
-      `SELECT COUNT(*)::text AS total FROM vanblog_documents ${whereSql}`,
-      params,
-    );
-    const dataParams = [...params];
-    let limitSql = '';
-    if ((option.pageSize ?? -1) > 0) {
-      const safePage = option.page && option.page > 0 ? option.page : 1;
-      dataParams.push(option.pageSize);
-      dataParams.push((safePage - 1) * option.pageSize);
-      limitSql = `LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`;
-    }
-    const selectSql = option.toListView
-      ? getDocumentSummarySelectSql()
-      : getDocumentSelectSql();
-    const result = await this.store.query(
-      `
-        ${selectSql}
-        ${whereSql}
-        ORDER BY sort_order ASC, created_at ${option.sortCreatedAt === 'asc' ? 'ASC' : 'DESC'}
-        ${limitSql}
-      `,
-      dataParams,
-    );
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      documents: result.rows.map((row) => mapDocumentRow(row)).filter(Boolean),
-    };
-  }
-
-  async listDocuments(
-    options: {
-      includeDelete?: boolean;
-      libraryId?: number;
-      type?: 'library' | 'document';
-      includeContent?: boolean;
-    } = {},
-  ) {
-    const params: any[] = [];
-    const clauses: string[] = [];
-    if (!options.includeDelete) {
-      clauses.push('deleted = FALSE');
-    }
-    if (options.libraryId !== undefined) {
-      params.push(options.libraryId);
-      clauses.push(`library_id = $${params.length}`);
-    }
-    if (options.type) {
-      params.push(options.type);
-      clauses.push(`document_type = $${params.length}`);
-    }
-    const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    const selectSql = options.includeContent
-      ? getDocumentSelectSql()
-      : getDocumentSummarySelectSql();
-    const result = await this.store.query(
-      `
-        ${selectSql}
-        ${whereSql}
-        ORDER BY sort_order ASC, created_at DESC
-      `,
-      params,
-    );
-    return result.rows.map((row) => mapDocumentRow(row)).filter(Boolean);
-  }
-
-  async searchDocuments(keyword: string) {
-    const normalizedKeyword = keyword?.trim();
-    if (!normalizedKeyword) {
-      return [];
-    }
-    const searchVectorSql = getDocumentSearchVectorSql();
-    const tsQuerySql = getTsQuerySql('$1');
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_documents
-        WHERE deleted = FALSE
-          AND (
-            ${searchVectorSql} @@ ${tsQuerySql}
-            OR title ILIKE '%' || $1 || '%'
-            OR content ILIKE '%' || $1 || '%'
-            OR COALESCE(author, '') ILIKE '%' || $1 || '%'
-          )
-        ORDER BY
-          ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
-          GREATEST(
-            similarity(COALESCE(title, ''), $1),
-            similarity(COALESCE(content, ''), $1),
-            similarity(COALESCE(author, ''), $1)
-          ) DESC,
-          created_at DESC
-      `,
-      [normalizedKeyword],
-    );
-    return result.rows.map((row) => mapDocumentRow(row)).filter(Boolean);
-  }
-
-  async upsertMoment(moment: any) {
-    if (moment?.id === undefined || !moment?.content) {
-      return;
-    }
-    await this.ensureSequenceAtLeast('vanblog_moments_id_seq', moment.id);
-    await this.store.query(
-      `
-        INSERT INTO vanblog_moments (
-          id, content, deleted, created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6)
-        ON CONFLICT (id) DO UPDATE SET
-          content = EXCLUDED.content,
-          deleted = EXCLUDED.deleted,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        moment.id,
-        moment.content,
-        Boolean(moment.deleted),
-        asDate(moment.createdAt),
-        asDate(moment.updatedAt),
-        moment._id || null,
-      ],
-    );
-  }
-
-  async getMaxMomentId() {
-    const result = await this.store.query<{ max_id: number | null }>(
-      `SELECT MAX(id) AS max_id FROM vanblog_moments`,
-    );
-    const value = result.rows[0]?.max_id;
-    return value === null || value === undefined ? null : Number(value);
-  }
-
-  async queryMoments(option: {
-    page?: number;
-    pageSize?: number;
-    sortCreatedAt?: 'asc' | 'desc';
-    startTime?: string;
-    endTime?: string;
-  }) {
-    const params: any[] = [];
-    const clauses: string[] = ['deleted = FALSE'];
-    if (option.startTime) {
-      params.push(new Date(option.startTime));
-      clauses.push(`created_at >= $${params.length}`);
-    }
-    if (option.endTime) {
-      params.push(new Date(option.endTime));
-      clauses.push(`created_at <= $${params.length}`);
-    }
-    const whereSql = `WHERE ${clauses.join(' AND ')}`;
-    const countResult = await this.store.query<{ total: string }>(
-      `SELECT COUNT(*)::text AS total FROM vanblog_moments ${whereSql}`,
-      params,
-    );
-    const dataParams = [...params];
-    let limitSql = '';
-    if ((option.pageSize ?? -1) > 0) {
-      const safePage = option.page && option.page > 0 ? option.page : 1;
-      dataParams.push(option.pageSize);
-      dataParams.push((safePage - 1) * option.pageSize);
-      limitSql = `LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`;
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_moments
-        ${whereSql}
-        ORDER BY created_at ${option.sortCreatedAt === 'asc' ? 'ASC' : 'DESC'}
-        ${limitSql}
-      `,
-      dataParams,
-    );
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      moments: result.rows.map((row) => mapMomentRow(row)).filter(Boolean),
-    };
-  }
-
-  async getMomentById(id: number) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_moments
-        WHERE id = $1 AND deleted = FALSE
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapMomentRow(result.rows[0]);
-  }
-
-  async getTotalMoments() {
-    const result = await this.store.query<{ total: string }>(
-      `SELECT COUNT(*)::text AS total FROM vanblog_moments WHERE deleted = FALSE`,
-    );
-    return Number(result.rows[0]?.total || 0);
-  }
-
-  async searchMoments(keyword: string, limit = 50) {
-    const normalizedKeyword = keyword?.trim();
-    if (!normalizedKeyword) {
-      return [];
-    }
-    const searchVectorSql = getMomentSearchVectorSql();
-    const tsQuerySql = getTsQuerySql('$1');
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_moments
-        WHERE deleted = FALSE
-          AND (
-            ${searchVectorSql} @@ ${tsQuerySql}
-            OR content ILIKE '%' || $1 || '%'
-          )
-        ORDER BY
-          ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
-          similarity(COALESCE(content, ''), $1) DESC,
-          created_at DESC
-        LIMIT $2
-      `,
-      [normalizedKeyword, limit],
-    );
-    return result.rows.map((row) => mapMomentRow(row)).filter(Boolean);
-  }
-
-  async upsertMindMap(mindMap: any) {
-    const id = String(mindMap?._id || mindMap?.id || '');
-    if (!id || !mindMap?.title) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_mindmaps (
-          id, title, content, author, description, viewer, deleted,
-          created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        ON CONFLICT (id) DO UPDATE SET
-          title = EXCLUDED.title,
-          content = EXCLUDED.content,
-          author = EXCLUDED.author,
-          description = EXCLUDED.description,
-          viewer = EXCLUDED.viewer,
-          deleted = EXCLUDED.deleted,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        id,
-        mindMap.title,
-        mindMap.content || '',
-        mindMap.author || null,
-        mindMap.description || '',
-        mindMap.viewer || 0,
-        Boolean(mindMap.deleted),
-        asDate(mindMap.createdAt),
-        asDate(mindMap.updatedAt),
-        mindMap._id || null,
-      ],
-    );
-  }
-
-  async queryMindMaps(option: {
-    page?: number;
-    pageSize?: number;
-    title?: string;
-    author?: string;
-    sortCreatedAt?: 'asc' | 'desc';
-    startTime?: string;
-    endTime?: string;
-  }) {
-    const params: any[] = [];
-    const clauses: string[] = ['deleted = FALSE'];
-    if (option.title) {
-      params.push(`%${option.title}%`);
-      clauses.push(`title ILIKE $${params.length}`);
-    }
-    if (option.author) {
-      params.push(option.author);
-      clauses.push(`author = $${params.length}`);
-    }
-    const timeColumn = option.sortCreatedAt ? 'created_at' : 'updated_at';
-    if (option.startTime) {
-      params.push(new Date(option.startTime));
-      clauses.push(`${timeColumn} >= $${params.length}`);
-    }
-    if (option.endTime) {
-      params.push(new Date(option.endTime));
-      clauses.push(`${timeColumn} <= $${params.length}`);
-    }
-    const whereSql = `WHERE ${clauses.join(' AND ')}`;
-    const countResult = await this.store.query<{ total: string }>(
-      `SELECT COUNT(*)::text AS total FROM vanblog_mindmaps ${whereSql}`,
-      params,
-    );
-    const dataParams = [...params];
-    let limitSql = '';
-    if ((option.pageSize ?? -1) > 0) {
-      const safePage = option.page && option.page > 0 ? option.page : 1;
-      dataParams.push(option.pageSize);
-      dataParams.push((safePage - 1) * option.pageSize);
-      limitSql = `LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`;
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_mindmaps
-        ${whereSql}
-        ORDER BY ${option.sortCreatedAt ? 'created_at' : 'updated_at'} ${
-          option.sortCreatedAt === 'asc' ? 'ASC' : 'DESC'
-        }
-        ${limitSql}
-      `,
-      dataParams,
-    );
-    return {
-      total: Number(countResult.rows[0]?.total || 0),
-      mindMaps: result.rows.map((row) => mapMindMapRow(row)).filter(Boolean),
-    };
-  }
-
-  async getMindMapById(id: string, includeDeleted = false) {
-    const clauses = ['id = $1'];
-    if (!includeDeleted) {
-      clauses.push('deleted = FALSE');
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_mindmaps
-        WHERE ${clauses.join(' AND ')}
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapMindMapRow(result.rows[0]);
-  }
-
-  async searchMindMaps(keyword: string, limit = 50) {
-    const normalizedKeyword = keyword?.trim();
-    if (!normalizedKeyword) {
-      return [];
-    }
-    const searchVectorSql = getMindMapSearchVectorSql();
-    const tsQuerySql = getTsQuerySql('$1');
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_mindmaps
-        WHERE deleted = FALSE
-          AND (
-            ${searchVectorSql} @@ ${tsQuerySql}
-            OR title ILIKE '%' || $1 || '%'
-            OR description ILIKE '%' || $1 || '%'
-            OR content ILIKE '%' || $1 || '%'
-            OR COALESCE(author, '') ILIKE '%' || $1 || '%'
-          )
-        ORDER BY
-          ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
-          GREATEST(
-            similarity(COALESCE(title, ''), $1),
-            similarity(COALESCE(description, ''), $1),
-            similarity(COALESCE(author, ''), $1)
-          ) DESC,
-          updated_at DESC
-        LIMIT $2
-      `,
-      [normalizedKeyword, limit],
-    );
-    return result.rows.map((row) => mapMindMapRow(row)).filter(Boolean);
-  }
-
-  async getMeta() {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_meta
-        WHERE singleton_key = 'default'
-        LIMIT 1
-      `,
-    );
-    return mapMetaRow(result.rows[0]);
-  }
-
-  async incrementMetaViewer(isNewVisitor: boolean, viewerDelta = 1, visitedDelta?: number) {
-    const safeViewerDelta = Math.max(0, Math.trunc(viewerDelta));
-    const safeVisitedDelta =
-      visitedDelta !== undefined ? Math.max(0, Math.trunc(visitedDelta)) : isNewVisitor ? 1 : 0;
-    const result = await this.store.query(
-      `
-        UPDATE vanblog_meta
-        SET
-          viewer = COALESCE(viewer, 0) + $1,
-          visited = COALESCE(visited, 0) + $2,
-          updated_at = NOW()
-        WHERE singleton_key = 'default'
-        RETURNING *
-      `,
-      [safeViewerDelta, safeVisitedDelta],
-    );
-    return mapMetaRow(result.rows[0]);
+    return await this.articlesRepo.searchArticles(keyword, includeHidden, limit);
   }
 
   async upsertCategory(category: any) {
-    if (category?.id === undefined || !category?.name) {
-      return;
-    }
-    await this.ensureSequenceAtLeast('vanblog_categories_id_seq', category.id);
-    await this.store.query(
-      `
-        INSERT INTO vanblog_categories (
-          id, name, category_type, private_flag, password, sort_order, meta,
-          created_at, updated_at, source_record_id
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10)
-        ON CONFLICT (id) DO UPDATE SET
-          name = EXCLUDED.name,
-          category_type = EXCLUDED.category_type,
-          private_flag = EXCLUDED.private_flag,
-          password = EXCLUDED.password,
-          sort_order = EXCLUDED.sort_order,
-          meta = EXCLUDED.meta,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id
-      `,
-      [
-        category.id,
-        category.name,
-        category.type || 'category',
-        Boolean(category.private),
-        category.password || null,
-        category.sort || 0,
-        JSON.stringify(category.meta || null),
-        asDate(category.createdAt),
-        asDate(category.updatedAt),
-        category._id || null,
-      ],
-    );
+    return await this.articlesRepo.upsertCategory(category);
   }
 
   async listCategories() {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_categories
-        ORDER BY sort_order ASC, id ASC
-      `,
-    );
-    return result.rows.map((row) => mapCategoryRow(row)).filter(Boolean);
+    return await this.articlesRepo.listCategories();
   }
 
   async getCategoryByName(name: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_categories
-        WHERE name = $1
-        LIMIT 1
-      `,
-      [name],
-    );
-    return mapCategoryRow(result.rows[0]);
+    return await this.articlesRepo.getCategoryByName(name);
   }
 
   async getCategoriesByNames(names: string[]) {
-    const normalizedNames = [...new Set((names || []).map((item) => item?.trim()).filter(Boolean))];
-    if (!normalizedNames.length) {
-      return [];
-    }
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_categories
-        WHERE name = ANY($1::text[])
-        ORDER BY sort_order ASC, id ASC
-      `,
-      [normalizedNames],
-    );
-    return result.rows.map((row) => mapCategoryRow(row)).filter(Boolean);
+    return await this.articlesRepo.getCategoriesByNames(names);
   }
 
   async renameCategoryInArticles(oldName: string, newName: string) {
-    if (!oldName || !newName || oldName === newName) {
-      return;
-    }
-    await this.store.query(
-      `
-        UPDATE vanblog_articles
-        SET
-          categories = (
-            SELECT COALESCE(array_agg(next_category ORDER BY first_ord), ARRAY[]::text[])
-            FROM (
-              SELECT next_category, MIN(ord) AS first_ord
-              FROM unnest(
-                CASE
-                  WHEN cardinality(categories) = 0 AND category IS NOT NULL AND category <> ''
-                    THEN ARRAY[category]::text[]
-                  ELSE categories
-                END
-              ) WITH ORDINALITY AS source(current_category, ord)
-              CROSS JOIN LATERAL (
-                SELECT CASE WHEN current_category = $1 THEN $2 ELSE current_category END AS next_category
-              ) AS mapped
-              WHERE next_category <> ''
-              GROUP BY next_category
-            ) AS deduped_categories
-          ),
-          category = CASE WHEN category = $1 THEN $2 ELSE category END,
-          updated_at = NOW()
-        WHERE category = $1 OR $1 = ANY(categories)
-      `,
-      [oldName, newName],
-    );
-    await this.store.query(
-      `
-        UPDATE vanblog_articles
-        SET category = categories[1]
-        WHERE cardinality(categories) > 0
-      `,
-    );
+    return await this.articlesRepo.renameCategoryInArticles(oldName, newName);
   }
 
   async getMaxCategoryId() {
-    const result = await this.store.query<{ max_id: number | null }>(
-      `SELECT MAX(id) AS max_id FROM vanblog_categories`,
-    );
-    const value = result.rows[0]?.max_id;
-    return value === null || value === undefined ? null : Number(value);
+    return await this.articlesRepo.getMaxCategoryId();
   }
 
   async deleteCategoryByName(name: string) {
-    await this.store.query('DELETE FROM vanblog_categories WHERE name = $1', [name]);
+    return await this.articlesRepo.deleteCategoryByName(name);
   }
 
   async getCategoryArticleSummaries(includeHidden: boolean) {
-    const result = await this.store.query(
-      `
-        SELECT
-          c.name,
-          COUNT(a.id)::int AS article_count
-        FROM vanblog_categories c
-        LEFT JOIN vanblog_articles a
-          ON (a.category = c.name OR c.name = ANY(a.categories))
-         AND a.deleted = FALSE
-         AND ($1::boolean OR a.hidden = FALSE)
-        GROUP BY c.id, c.name, c.sort_order
-        ORDER BY c.sort_order ASC, c.id ASC
-      `,
-      [includeHidden],
-    );
-    return result.rows.map((row: any) => ({
-      name: row.name,
-      articleCount: Number(row.article_count || 0),
-    }));
+    return await this.articlesRepo.getCategoryArticleSummaries(includeHidden);
   }
 
   async getCategoryDistribution(includeHidden: boolean) {
-    const result = await this.store.query(
-      `
-        SELECT
-          c.name AS type,
-          COUNT(a.id)::int AS value
-        FROM vanblog_categories c
-        LEFT JOIN vanblog_articles a
-          ON (a.category = c.name OR c.name = ANY(a.categories))
-         AND a.deleted = FALSE
-         AND ($1::boolean OR a.hidden = FALSE)
-        GROUP BY c.id, c.name, c.sort_order
-        ORDER BY c.sort_order ASC, c.id ASC
-      `,
-      [includeHidden],
-    );
-    return result.rows.map((row: any) => ({
-      type: row.type,
-      value: Number(row.value || 0),
-    }));
+    return await this.articlesRepo.getCategoryDistribution(includeHidden);
   }
 
   async getArticlesByCategory(name: string, includeHidden: boolean) {
-    const { params, whereSql } = buildArticleWhere({
-      includeHidden,
-      includeDelete: false,
-      category: name,
-      regMatch: false,
-    });
-    const result = await this.store.query(
-      `
-        ${getArticleSelectSql()}
-        ${whereSql}
-        ORDER BY a.created_at DESC
-      `,
-      params,
-    );
-    return result.rows.map((row) => mapArticleRow(row)).filter(Boolean);
-  }
-
-  async listMindMaps(includeDelete = false) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_mindmaps
-        ${includeDelete ? '' : 'WHERE deleted = FALSE'}
-        ORDER BY updated_at DESC
-      `,
-    );
-    return result.rows.map((row) => mapMindMapRow(row)).filter(Boolean);
-  }
-
-  async getUserById(id: number) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_users
-        WHERE id = $1
-        LIMIT 1
-      `,
-      [id],
-    );
-    return mapUserRow(result.rows[0]);
-  }
-
-  async getUserByName(name: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_users
-        WHERE name = $1
-        LIMIT 1
-      `,
-      [name],
-    );
-    return mapUserRow(result.rows[0]);
-  }
-
-  async getUsersByType(type: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_users
-        WHERE user_type = $1
-        ORDER BY id ASC
-      `,
-      [type],
-    );
-    return result.rows.map((row) => mapUserRow(row)).filter(Boolean);
-  }
-
-  async listUsers() {
-    const result = await this.store.query(`
-      SELECT *
-      FROM vanblog_users
-      ORDER BY id ASC
-    `);
-    return result.rows.map((row) => mapUserRow(row)).filter(Boolean);
-  }
-
-  async getMaxUserId() {
-    const result = await this.store.query<{ max_id: number | null }>(
-      `
-        SELECT MAX(id) AS max_id
-        FROM vanblog_users
-      `,
-    );
-    const value = result.rows[0]?.max_id;
-    return value === null || value === undefined ? null : Number(value);
-  }
-
-  async getSetting(type: string) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_settings
-        WHERE setting_type = $1
-        LIMIT 1
-      `,
-      [type],
-    );
-    return mapSettingRow(result.rows[0]);
-  }
-
-  async listSettings() {
-    const result = await this.store.query(`
-      SELECT *
-      FROM vanblog_settings
-      ORDER BY setting_type ASC
-    `);
-    return result.rows.map((row) => mapSettingRow(row)).filter(Boolean);
-  }
-
-  isInitialized() {
-    return this.initialized;
-  }
-
-  private async replaceComments(comments: any[]) {
-    return await this.commentsRepo.replaceComments(comments);
-  }
-
-  private async replaceCommentLikes(likes: any[]) {
-    return await this.commentsRepo.replaceCommentLikes(likes);
-  }
-
-  async upsertComment(comment: any) {
-    return await this.commentsRepo.upsertComment(comment);
-  }
-
-  async deleteCommentsByIds(ids: number[]) {
-    return await this.commentsRepo.deleteCommentsByIds(ids);
-  }
-
-  async upsertCommentLike(like: any) {
-    return await this.commentsRepo.upsertCommentLike(like);
-  }
-
-  async deleteCommentLike(commentId: number, actorHash: string) {
-    return await this.commentsRepo.deleteCommentLike(commentId, actorHash);
-  }
-
-  async incrementCommentLikes(deltas: Array<{ commentId: number; delta: number }>) {
-    return await this.commentsRepo.incrementCommentLikes(deltas);
-  }
-
-  async deleteCommentLikesByCommentIds(ids: number[]) {
-    return await this.commentsRepo.deleteCommentLikesByCommentIds(ids);
-  }
-
-  async getCommentById(id: number) {
-    return await this.commentsRepo.getCommentById(id);
-  }
-
-  async getCommentsByIds(ids: number[]) {
-    return await this.commentsRepo.getCommentsByIds(ids);
-  }
-
-  async queryPublicComments(option: Parameters<StructuredDataCommentsRepository['queryPublicComments']>[0]) {
-    return await this.commentsRepo.queryPublicComments(option);
-  }
-
-  async countPublicCommentThread(targetType: string, targetId: string) {
-    return await this.commentsRepo.countPublicCommentThread(targetType, targetId);
-  }
-
-  async countVisibleCommentsByTargets(targets: Array<{ type: string; id: string }>) {
-    return await this.commentsRepo.countVisibleCommentsByTargets(targets);
-  }
-
-  async countCommentLikes(commentId: number) {
-    return await this.commentsRepo.countCommentLikes(commentId);
-  }
-
-  async getLikedCommentIds(actorHash: string, ids: number[]) {
-    return await this.commentsRepo.getLikedCommentIds(actorHash, ids);
-  }
-
-  async queryAdminComments(option: Parameters<StructuredDataCommentsRepository['queryAdminComments']>[0]) {
-    return await this.commentsRepo.queryAdminComments(option);
-  }
-
-  async getCommentStats(recentSize: number) {
-    return await this.commentsRepo.getCommentStats(recentSize);
-  }
-
-  async countAllComments() {
-    return await this.commentsRepo.countAllComments();
-  }
-
-  async getCommentDescendantIds(id: number) {
-    return await this.commentsRepo.getCommentDescendantIds(id);
-  }
-
-  async getCommentTargetArticles(ids: number[]) {
-    return await this.commentsRepo.getCommentTargetArticles(ids);
-  }
-
-  async getReferencedCommentImages(names: string[]) {
-    return await this.commentsRepo.getReferencedCommentImages(names);
+    return await this.articlesRepo.getArticlesByCategory(name, includeHidden);
   }
 
   async createArticleRevision(
@@ -4621,205 +896,539 @@ export class StructuredDataService implements OnModuleInit {
     },
     maxPerArticle = 30,
   ) {
-    const id = await this.nextArticleRevisionId();
-    const categories = normalizeArticleCategories(revision.categories, revision.category);
-    const primaryCategory = revision.category || categories[0] || null;
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(maxPerArticle || 30)));
-    const inserted = await this.store.query(
-      `
-        INSERT INTO vanblog_article_revisions (
-          id, article_id, title, content, category, categories, tags,
-          pathname, author, copyright, top_value, hidden, private_flag,
-          source, word_count, created_at
-        ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7::text[],$8,$9,$10,$11,$12,$13,$14,$15,$16)
-        RETURNING *
-      `,
-      [
-        id,
-        revision.articleId,
-        revision.title || '',
-        revision.content || '',
-        primaryCategory,
-        categories,
-        Array.isArray(revision.tags) ? revision.tags.filter(Boolean) : [],
-        revision.pathname || null,
-        revision.author || null,
-        revision.copyright || null,
-        Number(revision.top || 0),
-        Boolean(revision.hidden),
-        Boolean(revision.private),
-        revision.source || 'update',
-        Number(revision.wordCount || 0),
-        new Date().toISOString(),
-      ],
-    );
-
-    await this.store.query(
-      `
-        DELETE FROM vanblog_article_revisions
-        WHERE article_id = $1
-          AND id NOT IN (
-            SELECT id
-            FROM vanblog_article_revisions
-            WHERE article_id = $1
-            ORDER BY created_at DESC, id DESC
-            LIMIT $2
-          )
-      `,
-      [revision.articleId, safeLimit],
-    );
-
-    return mapArticleRevisionRow(inserted.rows[0], true);
+    return await this.articlesRepo.createArticleRevision(revision, maxPerArticle);
   }
 
   async listArticleRevisions(articleId: number, limit = 30) {
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 30)));
-    const result = await this.store.query(
-      `
-        SELECT
-          id, article_id, title, category, categories, tags,
-          pathname, author, copyright, top_value, hidden, private_flag,
-          source, word_count, created_at
-        FROM vanblog_article_revisions
-        WHERE article_id = $1
-        ORDER BY created_at DESC, id DESC
-        LIMIT $2
-      `,
-      [articleId, safeLimit],
-    );
-    return result.rows.map((row) => mapArticleRevisionRow(row, false)).filter(Boolean);
+    return await this.articlesRepo.listArticleRevisions(articleId, limit);
   }
 
   async getArticleRevision(articleId: number, revisionId: number) {
-    const result = await this.store.query(
-      `
-        SELECT *
-        FROM vanblog_article_revisions
-        WHERE article_id = $1 AND id = $2
-        LIMIT 1
-      `,
-      [articleId, revisionId],
-    );
-    return mapArticleRevisionRow(result.rows[0], true);
+    return await this.articlesRepo.getArticleRevision(articleId, revisionId);
   }
 
   async deleteArticleRevisionsByArticleIds(articleIds: number[] = []) {
-    const normalizedIds = Array.from(
-      new Set(
-        (articleIds || [])
-          .map((id) => normalizeNumericId(id))
-          .filter((id): id is number => id !== null),
-      ),
-    );
-    if (!normalizedIds.length) {
-      return;
-    }
-    await this.store.query(
-      'DELETE FROM vanblog_article_revisions WHERE article_id = ANY($1::bigint[])',
-      [normalizedIds],
-    );
+    return await this.articlesRepo.deleteArticleRevisionsByArticleIds(articleIds);
   }
 
   async remapArticleRevisionIds(
     idMapping: Map<number, number>,
     deletedArticleIds: number[] = [],
   ) {
-    await this.deleteArticleRevisionsByArticleIds(deletedArticleIds);
-    const oldIds: number[] = [];
-    const newIds: number[] = [];
-    for (const [rawOldId, rawNewId] of idMapping.entries()) {
-      const oldId = normalizeNumericId(rawOldId);
-      const newId = normalizeNumericId(rawNewId);
-      if (oldId === null || newId === null || oldId === newId) {
-        continue;
-      }
-      oldIds.push(oldId);
-      newIds.push(newId);
-    }
-    if (!oldIds.length) {
-      return;
-    }
-    await this.store.query(
-      `
-        UPDATE vanblog_article_revisions AS r
-        SET article_id = m.new_id
-        FROM unnest($1::bigint[], $2::bigint[]) AS m(old_id, new_id)
-        WHERE r.article_id = m.old_id
-      `,
-      [oldIds, newIds],
-    );
+    return await this.articlesRepo.remapArticleRevisionIds(idMapping, deletedArticleIds);
   }
 
-  async isPgvectorAvailable() {
-    return await this.searchChunksRepo.isPgvectorAvailable();
+  private async replaceDrafts(drafts: any[]) {
+    return await this.contentRepo.replaceDrafts(drafts);
   }
 
-  async syncSearchVectorDimensions(dimensions: number) {
-    return await this.searchChunksRepo.syncVectorDimensions(dimensions);
+  async upsertDraft(draft: any) {
+    return await this.contentRepo.upsertDraft(draft);
   }
 
-  async invalidateSearchChunkEmbeddings() {
-    return await this.searchChunksRepo.invalidateAllEmbeddings();
+  async getDraftById(id: number, includeDeleted = false) {
+    return await this.contentRepo.getDraftById(id, includeDeleted);
   }
 
-  async replaceSearchChunks(
-    visibility: SearchVisibility,
-    sourceType: SearchSourceType,
-    sourceId: string,
-    chunks: SearchChunkInput[],
-    embeddingProfile?: string | null,
+  async findDraftByTitle(title: string) {
+    return await this.contentRepo.findDraftByTitle(title);
+  }
+
+  async getMaxDraftId() {
+    return await this.contentRepo.getMaxDraftId();
+  }
+
+  async listDrafts(includeDeleted = false) {
+    return await this.contentRepo.listDrafts(includeDeleted);
+  }
+
+  async listDueScheduledDrafts(now: Date = new Date(), limit = 20) {
+    return await this.contentRepo.listDueScheduledDrafts(now, limit);
+  }
+
+  async queryDrafts(option: {
+    page?: number;
+    pageSize?: number;
+    category?: string;
+    tags?: string;
+    title?: string;
+    toListView?: boolean;
+    sortCreatedAt?: 'asc' | 'desc';
+    startTime?: string;
+    endTime?: string;
+  }) {
+    return await this.contentRepo.queryDrafts(option);
+  }
+
+  async searchDrafts(keyword: string, limit = 200) {
+    return await this.contentRepo.searchDrafts(keyword, limit);
+  }
+
+  private async replaceDocuments(documents: any[]) {
+    return await this.contentRepo.replaceDocuments(documents);
+  }
+
+  async upsertDocument(document: any) {
+    return await this.contentRepo.upsertDocument(document);
+  }
+
+  async getDocumentById(id: number) {
+    return await this.contentRepo.getDocumentById(id);
+  }
+
+  async getDocumentsByIds(ids: number[]) {
+    return await this.contentRepo.getDocumentsByIds(ids);
+  }
+
+  async getDocumentSubtree(rootId: number, includeDeleted = false) {
+    return await this.contentRepo.getDocumentSubtree(rootId, includeDeleted);
+  }
+
+  async markDocumentsDeleted(ids: number[], updatedAt = new Date()) {
+    return await this.contentRepo.markDocumentsDeleted(ids, updatedAt);
+  }
+
+  async getMaxDocumentId() {
+    return await this.contentRepo.getMaxDocumentId();
+  }
+
+  async queryDocuments(option: {
+    page?: number;
+    pageSize?: number;
+    title?: string;
+    library_id?: number;
+    parent_id?: number;
+    type?: 'library' | 'document';
+    author?: string;
+    toListView?: boolean;
+    sortCreatedAt?: 'asc' | 'desc';
+    startTime?: string;
+    endTime?: string;
+  }) {
+    return await this.contentRepo.queryDocuments(option);
+  }
+
+  async listDocuments(
+    options: {
+      includeDelete?: boolean;
+      libraryId?: number;
+      type?: 'library' | 'document';
+      includeContent?: boolean;
+    } = {},
   ) {
-    return await this.searchChunksRepo.replaceSourceChunks(
-      visibility,
-      sourceType,
-      sourceId,
-      chunks,
-      embeddingProfile,
-    );
+    return await this.contentRepo.listDocuments(options);
   }
 
-  async deleteSearchChunks(
-    sourceType: SearchSourceType,
-    sourceId: string,
-    visibility?: SearchVisibility,
+  async searchDocuments(keyword: string) {
+    return await this.contentRepo.searchDocuments(keyword);
+  }
+
+  private async replaceMoments(moments: any[]) {
+    return await this.contentRepo.replaceMoments(moments);
+  }
+
+  async upsertMoment(moment: any) {
+    return await this.contentRepo.upsertMoment(moment);
+  }
+
+  async getMaxMomentId() {
+    return await this.contentRepo.getMaxMomentId();
+  }
+
+  async queryMoments(option: {
+    page?: number;
+    pageSize?: number;
+    sortCreatedAt?: 'asc' | 'desc';
+    startTime?: string;
+    endTime?: string;
+  }) {
+    return await this.contentRepo.queryMoments(option);
+  }
+
+  async getMomentById(id: number) {
+    return await this.contentRepo.getMomentById(id);
+  }
+
+  async getTotalMoments() {
+    return await this.contentRepo.getTotalMoments();
+  }
+
+  async searchMoments(keyword: string, limit = 50) {
+    return await this.contentRepo.searchMoments(keyword, limit);
+  }
+
+  private async replaceMindMaps(mindMaps: any[]) {
+    return await this.contentRepo.replaceMindMaps(mindMaps);
+  }
+
+  async upsertMindMap(mindMap: any) {
+    return await this.contentRepo.upsertMindMap(mindMap);
+  }
+
+  async queryMindMaps(option: {
+    page?: number;
+    pageSize?: number;
+    title?: string;
+    author?: string;
+    sortCreatedAt?: 'asc' | 'desc';
+    startTime?: string;
+    endTime?: string;
+  }) {
+    return await this.contentRepo.queryMindMaps(option);
+  }
+
+  async getMindMapById(id: string, includeDeleted = false) {
+    return await this.contentRepo.getMindMapById(id, includeDeleted);
+  }
+
+  async searchMindMaps(keyword: string, limit = 50) {
+    return await this.contentRepo.searchMindMaps(keyword, limit);
+  }
+
+  async listMindMaps(includeDelete = false) {
+    return await this.contentRepo.listMindMaps(includeDelete);
+  }
+
+  private async replaceCustomPages(customPages: any[]) {
+    return await this.siteRepo.replaceCustomPages(customPages);
+  }
+
+  async upsertCustomPage(page: any) {
+    return await this.siteRepo.upsertCustomPage(page);
+  }
+
+  async getCustomPageByPath(path: string) {
+    return await this.siteRepo.getCustomPageByPath(path);
+  }
+
+  async listCustomPages(includeHtml = false) {
+    return await this.siteRepo.listCustomPages(includeHtml);
+  }
+
+  async deleteCustomPageByPath(path: string) {
+    return await this.siteRepo.deleteCustomPageByPath(path);
+  }
+
+  private async replaceNavCategories(categories: any[]) {
+    return await this.siteRepo.replaceNavCategories(categories);
+  }
+
+  async upsertNavCategory(category: any) {
+    return await this.siteRepo.upsertNavCategory(category);
+  }
+
+  async getNavCategoryById(id: string) {
+    return await this.siteRepo.getNavCategoryById(id);
+  }
+
+  async getNavCategoryByName(name: string) {
+    return await this.siteRepo.getNavCategoryByName(name);
+  }
+
+  async listNavCategories() {
+    return await this.siteRepo.listNavCategories();
+  }
+
+  async getNavCategoriesPaginated(page: number, pageSize: number) {
+    return await this.siteRepo.getNavCategoriesPaginated(page, pageSize);
+  }
+
+  async deleteNavCategoryById(id: string) {
+    return await this.siteRepo.deleteNavCategoryById(id);
+  }
+
+  async updateNavCategorySorts(
+    categories: Array<{ id: string; sort: number }>,
+    updatedAt = new Date(),
   ) {
-    return await this.searchChunksRepo.deleteSourceChunks(sourceType, sourceId, visibility);
+    return await this.siteRepo.updateNavCategorySorts(categories, updatedAt);
   }
 
-  async deleteStaleSearchChunkSources(
-    visibility: SearchVisibility,
-    sourceType: SearchSourceType,
-    activeSourceIds: string[],
-  ) {
-    return await this.searchChunksRepo.deleteStaleSourcesForVisibility(
-      visibility,
-      sourceType,
-      activeSourceIds,
-    );
+  async countNavToolsByCategory(categoryId: string) {
+    return await this.siteRepo.countNavToolsByCategory(categoryId);
   }
 
-  async listPendingSearchEmbeddingChunks(limit = 32) {
-    return await this.searchChunksRepo.listPendingEmbeddingChunks(limit);
+  private async replaceNavTools(tools: any[]) {
+    return await this.siteRepo.replaceNavTools(tools);
   }
 
-  async findReusableSearchEmbeddingByHash(contentHash: string, embeddingProfile?: string | null) {
-    return await this.searchChunksRepo.findReusableEmbeddingByContentHash(
-      contentHash,
-      embeddingProfile,
-    );
+  async upsertNavTool(tool: any) {
+    return await this.siteRepo.upsertNavTool(tool);
   }
 
-  async updateSearchChunkEmbeddings(
-    updates: Array<{ id: number; contentHash: string; vector: number[] | string; profile?: string }>,
-  ) {
-    return await this.searchChunksRepo.updateChunkEmbeddings(updates);
+  async getNavToolById(id: string) {
+    return await this.siteRepo.getNavToolById(id);
   }
 
-  async getSearchChunkStats() {
-    return await this.searchChunksRepo.getChunkStats();
+  async listNavTools() {
+    return await this.siteRepo.listNavTools();
   }
 
-  async searchHybridChunks(options: SearchHybridQueryOptions) {
-    return await this.searchChunksRepo.searchHybridChunks(options);
+  async getNavToolsPaginated(page: number, pageSize: number) {
+    return await this.siteRepo.getNavToolsPaginated(page, pageSize);
+  }
+
+  async getNavToolsByCategory(categoryId: string) {
+    return await this.siteRepo.getNavToolsByCategory(categoryId);
+  }
+
+  async deleteNavToolById(id: string) {
+    return await this.siteRepo.deleteNavToolById(id);
+  }
+
+  async updateNavToolSorts(tools: Array<{ id: string; sort: number }>, updatedAt = new Date()) {
+    return await this.siteRepo.updateNavToolSorts(tools, updatedAt);
+  }
+
+  private async replaceIcons(icons: any[]) {
+    return await this.siteRepo.replaceIcons(icons);
+  }
+
+  async upsertIcon(icon: any) {
+    return await this.siteRepo.upsertIcon(icon);
+  }
+
+  async getIconByName(name: string) {
+    return await this.siteRepo.getIconByName(name);
+  }
+
+  async listIcons(usage?: 'nav' | 'social') {
+    return await this.siteRepo.listIcons(usage);
+  }
+
+  async getIconsPaginated(page: number, pageSize: number, usage?: 'nav' | 'social') {
+    return await this.siteRepo.getIconsPaginated(page, pageSize, usage);
+  }
+
+  async deleteIconByName(name: string) {
+    return await this.siteRepo.deleteIconByName(name);
+  }
+
+  async deleteAllIcons() {
+    return await this.siteRepo.deleteAllIcons();
+  }
+
+  private async replaceStatics(items: any[]) {
+    return await this.siteRepo.replaceStatics(items);
+  }
+
+  async upsertStatic(item: any) {
+    return await this.siteRepo.upsertStatic(item);
+  }
+
+  async getStaticBySign(sign: string) {
+    return await this.siteRepo.getStaticBySign(sign);
+  }
+
+  async listStatics(staticType?: string) {
+    return await this.siteRepo.listStatics(staticType);
+  }
+
+  async exportStatics() {
+    return await this.siteRepo.exportStatics();
+  }
+
+  async queryStatics(option: { staticType?: string; page?: number; pageSize?: number }) {
+    return await this.siteRepo.queryStatics(option);
+  }
+
+  async deleteStaticBySign(sign: string) {
+    return await this.siteRepo.deleteStaticBySign(sign);
+  }
+
+  async deleteAllStatics() {
+    return await this.siteRepo.deleteAllStatics();
+  }
+
+  private async replaceUsers(users: any[]) {
+    return await this.systemRepo.replaceUsers(users);
+  }
+
+  async upsertUser(user: any) {
+    return await this.systemRepo.upsertUser(user);
+  }
+
+  async deleteUsersExcept(keepIds: number[] = []) {
+    return await this.systemRepo.deleteUsersExcept(keepIds);
+  }
+
+  async deleteUserById(id: number) {
+    return await this.systemRepo.deleteUserById(id);
+  }
+
+  async getUserById(id: number) {
+    return await this.systemRepo.getUserById(id);
+  }
+
+  async getUserByName(name: string) {
+    return await this.systemRepo.getUserByName(name);
+  }
+
+  async getUsersByType(type: string) {
+    return await this.systemRepo.getUsersByType(type);
+  }
+
+  async listUsers() {
+    return await this.systemRepo.listUsers();
+  }
+
+  async getMaxUserId() {
+    return await this.systemRepo.getMaxUserId();
+  }
+
+  private async replaceSettings(settings: any[]) {
+    return await this.systemRepo.replaceSettings(settings);
+  }
+
+  async upsertSetting(type: string, value: any, sourceRecordId?: string | null) {
+    return await this.systemRepo.upsertSetting(type, value, sourceRecordId);
+  }
+
+  async deleteAllSettings() {
+    return await this.systemRepo.deleteAllSettings();
+  }
+
+  async getSetting(type: string) {
+    return await this.systemRepo.getSetting(type);
+  }
+
+  async listSettings() {
+    return await this.systemRepo.listSettings();
+  }
+
+  private async replaceMeta(metaRecords: any[]) {
+    return await this.systemRepo.replaceMeta(metaRecords);
+  }
+
+  async upsertMeta(meta: any) {
+    return await this.systemRepo.upsertMeta(meta);
+  }
+
+  async getMeta() {
+    return await this.systemRepo.getMeta();
+  }
+
+  async incrementMetaViewer(isNewVisitor: boolean, viewerDelta = 1, visitedDelta?: number) {
+    return await this.systemRepo.incrementMetaViewer(isNewVisitor, viewerDelta, visitedDelta);
+  }
+
+  private async replaceViewers(viewers: any[]) {
+    return await this.systemRepo.replaceViewers(viewers);
+  }
+
+  async upsertViewer(viewer: any) {
+    return await this.systemRepo.upsertViewer(viewer);
+  }
+
+  async getViewerByDate(date: string) {
+    return await this.systemRepo.getViewerByDate(date);
+  }
+
+  async listViewers() {
+    return await this.systemRepo.listViewers();
+  }
+
+  async getViewerSeries(dateFrom: string, dateTo: string) {
+    return await this.systemRepo.getViewerSeries(dateFrom, dateTo);
+  }
+
+  private async replaceVisits(visits: any[]) {
+    return await this.systemRepo.replaceVisits(visits);
+  }
+
+  async upsertVisit(visit: any) {
+    return await this.systemRepo.upsertVisit(visit);
+  }
+
+  async getVisitByDateAndPath(date: string, pathname: string) {
+    return await this.systemRepo.getVisitByDateAndPath(date, pathname);
+  }
+
+  async getLastVisitByPath(pathname: string) {
+    return await this.systemRepo.getLastVisitByPath(pathname);
+  }
+
+  async getLastVisitItem() {
+    return await this.systemRepo.getLastVisitItem();
+  }
+
+  async listVisits() {
+    return await this.systemRepo.listVisits();
+  }
+
+  private async replacePipelines(pipelines: any[]) {
+    return await this.systemRepo.replacePipelines(pipelines);
+  }
+
+  async upsertPipeline(pipeline: any) {
+    return await this.systemRepo.upsertPipeline(pipeline);
+  }
+
+  async getPipelineById(id: number, includeDeleted = true) {
+    return await this.systemRepo.getPipelineById(id, includeDeleted);
+  }
+
+  async getMaxPipelineId() {
+    return await this.systemRepo.getMaxPipelineId();
+  }
+
+  async listPipelines(includeDeleted = false) {
+    return await this.systemRepo.listPipelines(includeDeleted);
+  }
+
+  async getPipelinesByEvent(eventName: string) {
+    return await this.systemRepo.getPipelinesByEvent(eventName);
+  }
+
+  async deletePipelineById(id: number) {
+    return await this.systemRepo.deletePipelineById(id);
+  }
+
+  private async replaceTokens(tokens: any[]) {
+    return await this.systemRepo.replaceTokens(tokens);
+  }
+
+  async upsertToken(tokenItem: any) {
+    return await this.systemRepo.upsertToken(tokenItem);
+  }
+
+  async listTokens(filters: { userId?: number; disabled?: boolean; name?: string } = {}) {
+    return await this.systemRepo.listTokens(filters);
+  }
+
+  async getTokenByToken(token: string) {
+    return await this.systemRepo.getTokenByToken(token);
+  }
+
+  async getTokenByRecordId(recordId: string) {
+    return await this.systemRepo.getTokenByRecordId(recordId);
+  }
+
+  async updateTokenDisabledByToken(token: string, disabled: boolean) {
+    return await this.systemRepo.updateTokenDisabledByToken(token, disabled);
+  }
+
+  async updateTokenLastUsedAt(storedToken: string, lastUsedAt: Date) {
+    return await this.systemRepo.updateTokenLastUsedAt(storedToken, lastUsedAt);
+  }
+
+  async updateTokenDisabledByName(name: string, disabled: boolean) {
+    return await this.systemRepo.updateTokenDisabledByName(name, disabled);
+  }
+
+  async updateTokenDisabledByRecordId(recordId: string, disabled: boolean) {
+    return await this.systemRepo.updateTokenDisabledByRecordId(recordId, disabled);
+  }
+
+  async updateTokensDisabledByUserFilters(filters: {
+    userId?: number;
+    userIdNot?: number;
+    disabled?: boolean;
+  }) {
+    return await this.systemRepo.updateTokensDisabledByUserFilters(filters);
+  }
+
+  async deleteAllTokens() {
+    return await this.systemRepo.deleteAllTokens();
   }
 }
