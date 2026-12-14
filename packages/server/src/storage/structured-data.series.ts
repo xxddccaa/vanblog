@@ -760,6 +760,8 @@ export class StructuredDataSeriesRepository {
 
   async clearAllSeries(): Promise<number> {
     return await this.runInTransaction(async (query) => {
+      // Acquire parent series row locks in deterministic order before cascade delete.
+      await query('SELECT id FROM vanblog_series ORDER BY id ASC FOR UPDATE');
       const deletedRes = await query<{ id: string }>(
         'DELETE FROM vanblog_series RETURNING id::text AS id',
       );
@@ -975,7 +977,9 @@ export class StructuredDataSeriesRepository {
 
     const summary = await this.runInTransaction(async (query) => {
       if (replaceAll) {
-        await query('DELETE FROM vanblog_series_items');
+        // Lock and delete parent series rows directly so ON DELETE CASCADE maintains the same
+        // parent-then-child lock order as replaceSeriesItems().
+        await query('SELECT id FROM vanblog_series ORDER BY id ASC FOR UPDATE');
         await query('DELETE FROM vanblog_series');
       }
 

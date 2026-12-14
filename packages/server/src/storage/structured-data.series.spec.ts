@@ -203,7 +203,13 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
     );
 
     expect(res).toEqual({ seriesCount: 2, itemCount: 2, skippedItems: 2 });
-    expect(txQueries.some((q) => q.sql === 'DELETE FROM vanblog_series')).toBe(true);
+    const lockAllIdx = txQueries.findIndex(
+      (q) => q.sql === 'SELECT id FROM vanblog_series ORDER BY id ASC FOR UPDATE',
+    );
+    const deleteAllSeriesIdx = txQueries.findIndex((q) => q.sql === 'DELETE FROM vanblog_series');
+    expect(lockAllIdx).toBeGreaterThan(-1);
+    expect(lockAllIdx).toBeLessThan(deleteAllSeriesIdx);
+    expect(txQueries.some((q) => q.sql === 'DELETE FROM vanblog_series_items')).toBe(false);
     const clearedItemsCall = txQueries.find((q) =>
       q.sql.includes('DELETE FROM vanblog_series_items WHERE series_id = ANY($1::bigint[])'),
     );

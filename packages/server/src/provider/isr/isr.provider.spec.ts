@@ -688,11 +688,18 @@ describe('ISRProvider', () => {
     );
   });
 
-  it('purges html-series tag and triggers sitemap rebuild during activeSeries', async () => {
+  it('regenerates sitemap before purging html-series and artifact:sitemap tags during activeSeries', async () => {
+    const callOrder: string[] = [];
     const sitemapProvider = {
       generateSiteMap: jest.fn(),
+      generateSiteMapFn: jest.fn(async () => {
+        callOrder.push('sitemap');
+      }),
     };
     const cloudflareCacheProvider = createCloudflareCacheProvider();
+    cloudflareCacheProvider.purgeByTagsAndUrls.mockImplementation(async () => {
+      callOrder.push('purge');
+    });
     const provider = new ISRProvider(
       {} as any,
       { generateRssFeed: jest.fn() } as any,
@@ -707,7 +714,8 @@ describe('ISRProvider', () => {
     await provider.activeSeries(['guide-a'], ['post-1'], 'series-update');
 
     expect(activeUrls).toHaveBeenCalledWith(['/series', '/series/guide-a', '/post/post-1'], false);
-    expect(sitemapProvider.generateSiteMap).toHaveBeenCalledWith('series-update', 1000);
+    expect(sitemapProvider.generateSiteMapFn).toHaveBeenCalledWith('series-update');
+    expect(callOrder).toEqual(['sitemap', 'purge']);
     expect(cloudflareCacheProvider.purgeByTagsAndUrls).toHaveBeenCalledWith(
       expect.arrayContaining([
         'public-api',
@@ -716,10 +724,11 @@ describe('ISRProvider', () => {
         'series-detail',
         'series-items',
         'article-series',
+        'artifact:sitemap',
         'series:guide-a',
         'post:post-1',
       ]),
-      ['/series', '/series/guide-a', '/post/post-1'],
+      ['/series', '/sitemap.xml', '/series/guide-a', '/post/post-1'],
       'series-update',
     );
   });

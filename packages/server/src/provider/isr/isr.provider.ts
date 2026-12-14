@@ -488,10 +488,19 @@ export class ISRProvider {
     );
     const urls = [
       '/series',
+      '/sitemap.xml',
       ...cleanSlugs.map((slug) => `/series/${encodeURIComponent(slug)}`),
       ...cleanPostPaths.map((pathSegment) => `/post/${encodeURIComponent(pathSegment)}`),
     ];
-    await this.activeUrls(urls, false);
+    await this.activeUrls(
+      urls.filter((u) => u !== '/sitemap.xml'),
+      false,
+    );
+    if (typeof (this.sitemapProvider as any).generateSiteMapFn === 'function') {
+      await (this.sitemapProvider as any).generateSiteMapFn(reason).catch(() => undefined);
+    } else {
+      this.sitemapProvider.generateSiteMap(reason, 1000);
+    }
     const tags = [
       'public-api',
       'html-series',
@@ -499,10 +508,10 @@ export class ISRProvider {
       'series-detail',
       'series-items',
       'article-series',
+      'artifact:sitemap',
       ...cleanSlugs.map((slug) => toCacheTag('series', slug)),
       ...cleanPostPaths.map((pathSegment) => toCacheTag('post', pathSegment)),
     ];
-    this.sitemapProvider.generateSiteMap(reason, 1000);
     await this.cloudflareCacheProvider.purgeByTagsAndUrls(tags, urls, reason);
   }
   async activePath(type: 'archive' | 'category' | 'tag' | 'post', postId?: number) {
