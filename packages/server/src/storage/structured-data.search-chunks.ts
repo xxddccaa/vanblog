@@ -944,7 +944,12 @@ export class StructuredDataSearchChunksRepository {
 
       // If HNSW ef_search truncated before returning enough external articles, retry once without index cutoff.
       const expandedOverfetch = Math.min(400, Math.max(160, safeLimit * 32));
-      const expanded = await runCandidateQuery(expandedOverfetch, true);
+      let expanded: RelatedSemanticArticleCandidate[] = [];
+      try {
+        expanded = await runCandidateQuery(expandedOverfetch, true);
+      } catch {
+        return primary;
+      }
       if (!expanded.length) {
         return primary;
       }

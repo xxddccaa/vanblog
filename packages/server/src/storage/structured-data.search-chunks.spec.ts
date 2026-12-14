@@ -261,4 +261,38 @@ describe('StructuredDataSearchChunksRepository', () => {
     expect(fallbackSql).toContain('::halfvec) + 0.0 ASC');
     expect(fallbackParams[2]).toBe(160);
   });
+
+  it('preserves primary semantic hits when the expanded fallback query fails or times out', async () => {
+    const store = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+        .mockResolvedValueOnce({
+          rows: [{ embedding_text: '[0.1,0.2,0.3]', embedding_profile: null }],
+        })
+        // Pass 1 returns fewer than limit (1 < 5)
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              article_id: '42',
+              similarity: '0.88',
+              source_created_at: new Date('2026-12-01T00:00:00.000Z'),
+            },
+          ],
+        })
+        // Pass 2 fails (e.g. statement_timeout 57014)
+        .mockRejectedValueOnce(new Error('canceling statement due to statement timeout')),
+    };
+    const repo = new StructuredDataSearchChunksRepository(store as any);
+
+    const hits = await repo.findRelatedPublicArticleIdsByVector(12, { limit: 5 });
+
+    expect(hits).toEqual([
+      {
+        articleId: 42,
+        similarity: 0.88,
+        sourceCreatedAt: new Date('2026-12-01T00:00:00.000Z'),
+      },
+    ]);
+  });
 });
