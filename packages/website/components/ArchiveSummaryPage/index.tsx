@@ -1,9 +1,11 @@
-"use client";
+'use client';
 
-import React, { useMemo } from "react";
-import Link from "next/link";
-import { ArchiveSummaryData } from "../../api/getArticles";
-import { getTarget } from "../Link/tools";
+import React, { useMemo } from 'react';
+import Link from 'next/link';
+import { ArchiveSummaryData } from '../../api/getArticles';
+import { getTarget } from '../Link/tools';
+import SectionHeading from '../SectionHeading';
+import styles from '../../styles/directory.module.css';
 
 export default function ArchiveSummaryPage(props: {
   title: string;
@@ -23,31 +25,28 @@ export default function ArchiveSummaryPage(props: {
   const totalArticles = years.reduce((sum, year) => sum + Number(year.articleCount || 0), 0);
 
   return (
-    <div className="vb-surface-card card-shadow dark:card-shadow-dark py-4 px-8 md:py-6 md:px-8">
-      <div className="text-center mb-8">
-        <h1 className="text-2xl md:text-3xl text-gray-700 dark:text-dark font-bold mb-3">
-          {props.title}
-        </h1>
-        <div className="text-center text-gray-600 text-sm font-light dark:text-dark mb-2">
-          {props.description}
-        </div>
-        <div className="text-center text-gray-500 text-sm dark:text-dark-light">
-          共 {totalArticles} 篇文章，按月份稳定归档
-        </div>
-      </div>
+    <section
+      aria-label={props.description}
+      className={`vb-surface-card card-shadow ${styles.directory}`}
+    >
+      <SectionHeading
+        kind="archive"
+        title={props.title}
+        meta={`共 ${totalArticles} 篇文章 · 按月归档`}
+      />
 
       <div className="space-y-6">
         {years.map((year) => (
-          <section key={year.year} className="rounded-xl border border-gray-200 px-5 py-5 dark:border-dark-2">
+          <section key={year.year} className="rounded-vb-md border border-vb-border p-4 md:p-5">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div>
-                <div className="text-xl font-semibold text-gray-800 dark:text-dark">{year.year} 年</div>
-                <div className="text-sm text-gray-500 dark:text-dark-light">{year.articleCount} 篇文章</div>
+                <h2 className={styles.archiveYear}>{year.year} 年</h2>
+                <div className={styles.archiveCount}>{year.articleCount} 篇文章</div>
               </div>
               <Link
                 href={`${props.basePath}/${year.year}`}
                 target={getTarget(props.openArticleLinksInNewWindow)}
-                className="text-sm text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                className="text-sm text-vb-accent hover:underline"
               >
                 查看年份目录
               </Link>
@@ -59,20 +58,16 @@ export default function ArchiveSummaryPage(props: {
                   key={`${year.year}-${month.month}`}
                   href={`${props.basePath}/${year.year}/${month.month}`}
                   target={getTarget(props.openArticleLinksInNewWindow)}
-                  className="group rounded-lg border border-gray-200 px-4 py-3 transition hover:border-blue-400 hover:bg-blue-50 dark:border-dark-2 dark:hover:border-blue-400 dark:hover:bg-dark-1"
+                  className="rounded-vb-sm border border-vb-border px-4 py-3 transition hover:border-vb-accent hover:bg-vb-accent-soft"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div>
-                      <div className="text-base font-medium text-gray-700 group-hover:text-blue-700 dark:text-dark dark:group-hover:text-blue-300">
+                      <div className={styles.archiveMonth}>
                         {year.year} / {month.month}
                       </div>
-                      <div className="mt-1 text-sm text-gray-500 dark:text-dark-light">
-                        {month.articleCount} 篇文章
-                      </div>
+                      <div className={styles.archiveCount}>{month.articleCount} 篇文章</div>
                     </div>
-                    <div className="text-gray-400 group-hover:text-blue-600 dark:text-dark-light dark:group-hover:text-blue-300">
-                      ›
-                    </div>
+                    <div className="text-vb-ink-muted">›</div>
                   </div>
                 </Link>
               ))}
@@ -80,6 +75,6 @@ export default function ArchiveSummaryPage(props: {
           </section>
         ))}
       </div>
-    </div>
+    </section>
   );
 }

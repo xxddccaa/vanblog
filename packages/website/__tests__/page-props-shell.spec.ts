@@ -209,27 +209,38 @@ describe("page props cache shells", () => {
     });
   });
 
-  it("builds category archive summary props without touching fragment endpoints", async () => {
-    getCategoryArchiveSummary.mockResolvedValue({
-      totalArticles: 2,
-      years: [
-        { year: "2026", articleCount: 2, months: [{ month: "04", articleCount: 2 }] },
-      ],
+  it("loads one category page without year summaries or article bodies", async () => {
+    getArticlesByOption.mockResolvedValue({
+      total: 21,
+      articles: [{ id: 8, title: "Guide", pathname: "guide", content: "Body" }],
     });
 
     const { getCategoryArchivePageProps } = await import("../utils/getPageProps");
-    const result = await getCategoryArchivePageProps("Caching");
+    const result = await getCategoryArchivePageProps("Frontend", 2);
 
-    expect(getCategoryArchiveSummary).toHaveBeenCalledWith("Caching");
-    expect(result).toEqual({
-      layoutProps: expect.objectContaining({ homePageSize: 5 }),
-      authorCardProps: expect.objectContaining({ author: "xxddccaa" }),
-      category: "Caching",
-      summary: {
-        totalArticles: 2,
-        years: [{ year: "2026", articleCount: 2, months: [{ month: "04", articleCount: 2 }] }],
-      },
+    expect(getArticlesByOption).toHaveBeenCalledWith({
+      category: "Frontend", page: 2, pageSize: 20, toListView: true,
     });
+    expect(getCategoryArchiveSummary).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ category: "Frontend", page: 2, total: 21, totalPages: 2 });
+    expect(result.articles[0]).toMatchObject({ id: 8, pathname: "guide" });
+    expect(result.articles[0]).not.toHaveProperty("content");
+  });
+
+  it('loads one exact tag page without pulling month summaries or article bodies', async () => {
+    getArticlesByOption.mockResolvedValue({
+      total: 21,
+      articles: [{ id: 9, title: 'Typesetting', pathname: 'math', content: 'Body' }],
+    });
+    const { getTagArchivePageProps } = await import('../utils/getPageProps');
+    const result = await getTagArchivePageProps('KaTeX', 2);
+    expect(getArticlesByOption).toHaveBeenCalledWith({
+      tags: 'KaTeX', page: 2, pageSize: 20, toListView: true,
+    });
+    expect(getTagArchiveSummary).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ page: 2, total: 21, totalPages: 2 });
+    expect(result.articles[0]).toMatchObject({ id: 9, pathname: 'math' });
+    expect(result.articles[0]).not.toHaveProperty('content');
   });
 
   it("builds tag archive month props with stable article shells only", async () => {

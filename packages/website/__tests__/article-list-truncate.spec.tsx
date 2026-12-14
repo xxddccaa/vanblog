@@ -22,6 +22,23 @@ const articles = [
 ] as any;
 
 describe("ArticleList truncateTitle", () => {
+  it('keeps archive titles on their own line with linked dates, categories and tags', async () => {
+    const { default: ArchiveMonthPage } = await import('../components/ArchiveMonthPage');
+    const html = renderToStaticMarkup(
+      React.createElement(ArchiveMonthPage, {
+        title: 'January',
+        description: 'Monthly archive',
+        articles: [{ ...articles[0], tags: ['PostgreSQL'], category: 'Backend' }],
+        openArticleLinksInNewWindow: false,
+      }),
+    );
+    expect(html).toContain('href="/post/1"');
+    expect(html).toContain(`<h2>${LONG_TITLE}</h2>`);
+    expect(html.indexOf('</h2>')).toBeLessThan(html.indexOf('<time'));
+    expect(html).toContain('Backend');
+    expect(html).toContain('PostgreSQL');
+  });
+
   it("单行省略：truncateTitle 时标题套用 truncate 且容器加 min-w-0，完整标题仍在 DOM", async () => {
     const { default: ArticleList } = await import("../components/ArticleList");
     const html = renderToStaticMarkup(

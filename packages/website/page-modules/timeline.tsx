@@ -20,9 +20,9 @@ const TimeLine = (props: TimeLinePageProps) => {
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
       <TimelinePageComponent
+        defaultExpanded
         summaries={props.summaries}
         openArticleLinksInNewWindow={props.layoutProps.openArticleLinksInNewWindow === "true"}
-        pageTitle="时间线"
       />
     </Layout>
   );

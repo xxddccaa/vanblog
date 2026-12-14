@@ -4,11 +4,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { LinkItem } from '../api/getAllData';
 import AuthorCard, { AuthorCardProps } from '../components/AuthorCard';
 import Layout from '../components/Layout';
-import LinkCard from '../components/LinkCard';
+import SectionHeading from '../components/SectionHeading';
 import RenderedMarkdown from '../components/RenderedMarkdown';
 import Comments from '../components/Comments';
 import { LayoutProps } from '../utils/getLayoutProps';
 import { resolveLinkRequirementHtml } from '../utils/linkRequirement';
+import styles from './link-moment.module.css';
 
 export interface LinkPageDataProps {
   layoutProps: LayoutProps;
@@ -19,6 +20,47 @@ export interface LinkPageDataProps {
 
 export interface LinkPageProps extends LinkPageDataProps {
   initialRenderedHtml: string;
+}
+
+function LinkCard({ link }: { link: LinkItem }) {
+  const host = link.url.replace(/^https?:\/\//i, '').split('/')[0] || link.url;
+  const name = link.name?.trim() || host;
+  const subtitle = link.desc?.trim() || host;
+
+  return (
+    <a className={styles.site} href={link.url} target="_blank" rel="noopener noreferrer">
+      <span className={styles.logo} aria-hidden="true">
+        {Array.from(name)[0]}
+        {link.logo?.trim() && (
+          <img
+            src={link.logo.trim()}
+            alt=""
+            loading="lazy"
+            onError={(event) => {
+              event.currentTarget.hidden = true;
+            }}
+          />
+        )}
+      </span>
+      <span>
+        <strong title={name}>{name}</strong>
+        {subtitle !== name && (
+          <span className={styles.description} title={subtitle}>
+            {subtitle}
+          </span>
+        )}
+      </span>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <path
+          d="M4 12 12 4M4 4h8v8"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </a>
+  );
 }
 
 export default function LinkPage(props: LinkPageProps) {
@@ -42,29 +84,21 @@ export default function LinkPage(props: LinkPageProps) {
       title="友情链接"
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
-      <div className="vb-surface-card dark:text-dark card-shadow dark:card-shadow-dark py-4 px-8 md:py-6 md:px-8">
-        <div className="text-center mb-8">
-          <h1 className="text-2xl md:text-3xl text-gray-700 dark:text-dark font-bold mb-4">
-            友情链接
-          </h1>
-          <div className="text-center text-gray-600 text-sm font-light dark:text-dark mb-6">以下是本站的友情链接，排名不分先后</div>
-        </div>
-        <div className="flex flex-col mt-6 mb-2">
-          <p className="mb-6 ">以下是本站的友情链接，排名不分先后：</p>
-          <div className="grid gap-2 sm:gap-4 grid-cols-2 lg:grid-cols-3">
+      <div className={styles.page}>
+        <SectionHeading kind="link" title="友链" meta={`${props.links.length} 个站点`} />
+        {props.links.length ? (
+          <div className={styles.sites}>
             {props.links.map((link) => (
               <LinkCard key={`${link.url}${link.name}`} link={link} />
             ))}
           </div>
-          <hr className="mt-8 dark:border-hr-dark" />
-          <div className="mt-4 text-sm md:text-base ">
-            <RenderedMarkdown html={requirementHtml} content="" />
-          </div>
-          <div>
-            <blockquote>
-              <p></p>
-            </blockquote>
-          </div>
+        ) : (
+          <p className={styles.empty} role="status">
+            暂无友链
+          </p>
+        )}
+        <div className={styles.requirements}>
+          <RenderedMarkdown html={requirementHtml} content="" />
         </div>
       </div>
       <Comments enable={props.layoutProps.enableComment} target="page:link" />

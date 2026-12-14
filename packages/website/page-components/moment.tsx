@@ -7,11 +7,13 @@ import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 import zhCN from 'dayjs/locale/zh-cn';
 import Layout from '../components/Layout';
+import SectionHeading from '../components/SectionHeading';
 import { LayoutProps } from '../utils/getLayoutProps';
 import { getMoments, createMoment } from '../api/getMoments';
 import AuthorCard from '../components/AuthorCard';
 import RenderedMarkdown from '../components/RenderedMarkdown';
 import ImageUpload from '../components/ImageUpload';
+import styles from './link-moment.module.css';
 
 const MarkdownClient = dynamic(() => import('../components/Markdown'), {
   ssr: false,
@@ -34,7 +36,12 @@ export interface MomentPageProps extends LayoutProps {
   authorCardProps: any;
 }
 
-export default function MomentPage({ initialMoments, initialTotal, authorCardProps, ...layoutProps }: MomentPageProps) {
+export default function MomentPage({
+  initialMoments,
+  initialTotal,
+  authorCardProps,
+  ...layoutProps
+}: MomentPageProps) {
   const [moments, setMoments] = useState<Moment[]>(initialMoments || []);
   const [total, setTotal] = useState(initialTotal || 0);
   const [page, setPage] = useState(1);
@@ -158,32 +165,31 @@ export default function MomentPage({ initialMoments, initialTotal, authorCardPro
   const hasMore = moments.length < total;
 
   return (
-    <Layout option={layoutProps}
-      contentWidthMode={layoutProps.articleWidthMode} title={`动态 - ${layoutProps.siteName}`} sideBar={<AuthorCard option={authorCardProps} />}>
-      <div className="max-w-4xl mx-auto">
-        <div className="mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-dark mb-2">动态</h1>
-          <p className="text-gray-600 dark:text-dark-light">分享日常生活的点滴</p>
-        </div>
+    <Layout
+      option={layoutProps}
+      contentWidthMode={layoutProps.articleWidthMode}
+      title={`动态 - ${layoutProps.siteName}`}
+      sideBar={<AuthorCard option={authorCardProps} />}
+    >
+      <div className={styles.page}>
+        <SectionHeading kind="moment" title="动态" meta={`${total} 条动态`} />
 
         {isAdmin && (
-          <div className="vb-surface-card-subtle rounded-lg shadow-md p-6 mb-8">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-dark mb-4">发布动态</h2>
+          <div className={styles.composer}>
+            <label htmlFor="moment-content">发布动态</label>
             <textarea
+              id="moment-content"
               value={newMoment}
-              onChange={(e) => setNewMoment(e.target.value)}
+              onChange={(event) => setNewMoment(event.target.value)}
               placeholder="分享一下你的想法..."
-              className="w-full p-3 border border-gray-300 dark:border-dark-3 rounded-lg bg-white dark:bg-dark-2 text-gray-900 dark:text-dark placeholder-gray-500 dark:placeholder-dark-light focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-vertical min-h-[100px]"
               rows={4}
             />
-            <div className="mt-4 flex justify-between items-center">
-              <div className="flex items-center space-x-2">
-                <ImageUpload onImageInsert={handleImageInsert} disabled={submitting} />
-              </div>
+            <div className={styles.actions}>
+              <ImageUpload onImageInsert={handleImageInsert} disabled={submitting} />
               <button
                 onClick={handleSubmitMoment}
                 disabled={submitting || !newMoment.trim()}
-                className="px-6 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-gray-400 text-white rounded-lg font-medium transition-colors disabled:cursor-not-allowed"
+                className={styles.publish}
               >
                 {submitting ? '发布中...' : '发布动态'}
               </button>
@@ -191,57 +197,48 @@ export default function MomentPage({ initialMoments, initialTotal, authorCardPro
           </div>
         )}
 
-        <div className="space-y-6">
-          {moments.map((moment, index) => (
-            <div key={moment.id} className="vb-surface-card rounded-lg shadow-md p-6">
-              <div className="prose dark:prose-invert max-w-none">
-                {moment.initialRenderedHtml ? (
-                  <RenderedMarkdown
-                    html={moment.initialRenderedHtml}
-                    content={moment.content}
-                    embedded
-                  />
-                ) : (
-                  <MarkdownClient content={moment.content} embedded />
-                )}
-              </div>
-              <div className="mt-4 flex items-center justify-between text-sm text-gray-500 dark:text-dark-light">
-                <span>{formatTime(moment.createdAt)}</span>
-                {justPublished && index === 0 && (
-                  <div className="flex items-center text-sm text-green-600 dark:text-green-400">
-                    <svg className="w-4 h-4 mr-1" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                    </svg>
-                    刚刚发布
-                  </div>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+        {moments.length > 0 && (
+          <ol className={styles.timeline}>
+            {moments.map((moment, index) => (
+              <li key={moment.id} className={styles.entry}>
+                <div className={styles.timestamp}>
+                  <time dateTime={moment.createdAt} suppressHydrationWarning>
+                    {formatTime(moment.createdAt)}
+                  </time>
+                  {justPublished && index === 0 && <span role="status">刚刚发布</span>}
+                </div>
+                <div className={styles.content}>
+                  {moment.initialRenderedHtml ? (
+                    <RenderedMarkdown
+                      html={moment.initialRenderedHtml}
+                      content={moment.content}
+                      embedded
+                    />
+                  ) : (
+                    <MarkdownClient content={moment.content} embedded />
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
 
         {moments.length === 0 && !loading && (
-          <div className="text-center py-12">
-            <div className="text-gray-500 dark:text-dark-light">还没有任何动态</div>
-          </div>
+          <p className={styles.empty} role="status">
+            还没有任何动态
+          </p>
         )}
 
         {hasMore && (
-          <div className="text-center mt-8">
-            <button
-              onClick={handleLoadMore}
-              disabled={loading}
-              className="px-6 py-3 bg-gray-100 hover:bg-gray-200 dark:bg-dark-2 dark:hover:bg-dark-3 text-gray-700 dark:text-dark rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {loading ? '加载中...' : '加载更多'}
-            </button>
-          </div>
+          <button onClick={handleLoadMore} disabled={loading} className={styles.more}>
+            {loading ? '加载中...' : '加载更多'}
+          </button>
         )}
 
         {loading && page === 1 && (
-          <div className="flex justify-center py-4">
-            <div className="text-gray-500 dark:text-dark-light">加载中...</div>
-          </div>
+          <p className={styles.empty} role="status">
+            加载中...
+          </p>
         )}
       </div>
     </Layout>

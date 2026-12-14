@@ -1,41 +1,17 @@
 import React from "react";
-import AuthorCard, { AuthorCardProps } from "../../components/AuthorCard";
-import ArchiveSummaryPage from "../../components/ArchiveSummaryPage";
-import Layout from "../../components/Layout";
-import { ArchiveSummaryData } from "../../api/getArticles";
-import { LayoutProps } from "../../utils/getLayoutProps";
+import ArticleDirectory, { type ArticleDirectoryProps } from "../../components/ArticleDirectory";
 import { getCategoryArchivePageProps } from "../../utils/getPageProps";
 import { revalidate } from "../../utils/loadConfig";
-import { getCategoryArchiveBasePath } from "../../utils/archive";
+import { safeDecodeRouteParam } from "../../utils/seoMetadata";
 import { getPublicMeta } from "../../api/getAllData";
 
-export interface CategoryArchivePageProps {
-  layoutProps: LayoutProps;
-  authorCardProps: AuthorCardProps;
+export interface CategoryArchivePageProps extends ArticleDirectoryProps {
   category: string;
-  summary: ArchiveSummaryData;
 }
 
-const CategoryArchivePage = (props: CategoryArchivePageProps) => {
-  return (
-    <Layout
-      option={props.layoutProps}
-      contentWidthMode={props.layoutProps.articleWidthMode}
-      title={props.category}
-      sideBar={<AuthorCard option={props.authorCardProps}></AuthorCard>}
-    >
-      <ArchiveSummaryPage
-        title={props.category}
-        description={`按月份查看 ${props.category} 分类下的稳定归档。`}
-        summary={props.summary}
-        basePath={getCategoryArchiveBasePath(props.category)}
-        openArticleLinksInNewWindow={props.layoutProps.openArticleLinksInNewWindow === "true"}
-      />
-    </Layout>
-  );
-};
-
-export default CategoryArchivePage;
+export default function CategoryArchivePage({ category, ...props }: CategoryArchivePageProps) {
+  return <ArticleDirectory {...props} kind="category" name={category} />;
+}
 
 export async function getStaticPaths() {
   const data = await getPublicMeta();
@@ -51,9 +27,15 @@ export async function getStaticPaths() {
   };
 }
 
-export async function getStaticProps({ params }: any): Promise<{ props: CategoryArchivePageProps; revalidate?: number }> {
+export async function getStaticProps({
+  params,
+  page = 1,
+}: {
+  params: { category: string };
+  page?: number;
+}) {
   return {
-    props: await getCategoryArchivePageProps(decodeURIComponent(params.category)),
+    props: await getCategoryArchivePageProps(safeDecodeRouteParam(params.category), page),
     ...revalidate,
   };
 }

@@ -86,18 +86,16 @@ vi.mock("../utils/getPageProps", () => ({
       { name: "Fragments", url: "https://example.org" },
     ],
   } as any),
-  getCategoryArchivePageProps: vi.fn().mockImplementation(async (category: string) => ({
+  getCategoryArchivePageProps: vi.fn().mockImplementation(async (category: string, page: number) => ({
     layoutProps: {
       openArticleLinksInNewWindow: "false",
     },
     authorCardProps: {},
     category,
-    summary: {
-      totalArticles: 2,
-      years: [
-        { year: "2026", articleCount: 2, months: [{ month: "04", articleCount: 2 }] },
-      ],
-    },
+    articles: [{ id: 2, title: "Frontend guide", pathname: "frontend-guide" }],
+    page,
+    total: 41,
+    totalPages: 3,
   }) as any),
   getCategoryArchiveYearPageProps: vi.fn().mockImplementation(async (category: string, year: string) => ({
     layoutProps: {
@@ -131,12 +129,10 @@ vi.mock("../utils/getPageProps", () => ({
     },
     authorCardProps: {},
     tag,
-    summary: {
-      totalArticles: 2,
-      years: [
-        { year: "2026", articleCount: 2, months: [{ month: "04", articleCount: 2 }] },
-      ],
-    },
+    articles: [],
+    page: 1,
+    total: 0,
+    totalPages: 1,
   }) as any),
   getTagArchiveYearPageProps: vi.fn().mockImplementation(async (tag: string, year: string) => ({
     layoutProps: {
@@ -316,7 +312,7 @@ describe("static content and archive detail page cache shells", () => {
     expect(html).not.toContain("个人动态");
   });
 
-  it("keeps category archive summary, year, and month props free of fragment fetches", async () => {
+  it("keeps category list, year, and month props free of fragment fetches", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -343,20 +339,15 @@ describe("static content and archive detail page cache shells", () => {
     });
   });
 
-  it("renders category archive routes as stable shells", async () => {
-    const summaryPage = await import("../page-modules/category/[category]");
+  it("links directly to category posts and keeps historical year and month routes", async () => {
+    const categoryPage = await import("../app/category/[category]/page");
     const yearPage = await import("../page-modules/category/[category]/archive/[year]");
     const monthPage = await import("../page-modules/category/[category]/archive/[year]/[month]");
 
-    const summaryHtml = renderToStaticMarkup(
-      React.createElement(summaryPage.default as any, {
-        layoutProps: { openArticleLinksInNewWindow: "false" },
-        authorCardProps: {},
-        category: "Caching",
-        summary: {
-          totalArticles: 2,
-          years: [{ year: "2026", articleCount: 2, months: [{ month: "04", articleCount: 2 }] }],
-        },
+    const categoryHtml = renderToStaticMarkup(
+      await categoryPage.default({
+        params: Promise.resolve({ category: "Front%20End" }),
+        searchParams: Promise.resolve({ page: "2" }),
       }),
     );
     const yearHtml = renderToStaticMarkup(
@@ -384,8 +375,10 @@ describe("static content and archive detail page cache shells", () => {
       }),
     );
 
-    expect(summaryHtml).toContain("Caching|2|2026");
-    expect(summaryHtml).toContain('data-base-path="/category/Caching/archive"');
+    expect(categoryHtml).toContain('href="/post/frontend-guide"');
+    expect(categoryHtml).toContain('href="/category/Front%20End"');
+    expect(categoryHtml).toContain('href="/category/Front%20End?page=3"');
+    expect(categoryHtml).not.toContain('/archive/');
     expect(yearHtml).toContain('data-selected-year="2026"');
     expect(monthHtml).toContain("Caching · 2026 年 04 月|Caching Archive Article");
     expect(monthHtml).not.toContain("正在加载文章碎片");
@@ -418,7 +411,7 @@ describe("static content and archive detail page cache shells", () => {
     });
   });
 
-  it("renders tag archive routes as stable shells", async () => {
+  it('links directly to tagged posts and keeps historical year and month routes', async () => {
     const summaryPage = await import("../page-modules/tag/[tag]");
     const yearPage = await import("../page-modules/tag/[tag]/archive/[year]");
     const monthPage = await import("../page-modules/tag/[tag]/archive/[year]/[month]");
@@ -428,10 +421,13 @@ describe("static content and archive detail page cache shells", () => {
         layoutProps: { openArticleLinksInNewWindow: "false" },
         authorCardProps: {},
         tag: "Cloudflare",
-        summary: {
-          totalArticles: 2,
-          years: [{ year: "2026", articleCount: 2, months: [{ month: "04", articleCount: 2 }] }],
-        },
+        articles: [
+          { id: 2, title: 'Cache guide', pathname: 'cache-guide', createdAt: '2026-04-10' },
+          { id: 8, title: 'Origin guide', createdAt: '2026-04-09' },
+        ],
+        page: 1,
+        total: 21,
+        totalPages: 2,
       }),
     );
     const yearHtml = renderToStaticMarkup(
@@ -459,8 +455,11 @@ describe("static content and archive detail page cache shells", () => {
       }),
     );
 
-    expect(summaryHtml).toContain("Cloudflare|2|2026");
-    expect(summaryHtml).toContain('data-base-path="/tag/Cloudflare/archive"');
+    expect(summaryHtml).toContain('href="/post/cache-guide"');
+    expect(summaryHtml).toContain('href="/post/8"');
+    expect(summaryHtml).toContain('Cache guide');
+    expect(summaryHtml).toContain('href="/tag/Cloudflare?page=2"');
+    expect(summaryHtml).not.toContain('/archive/');
     expect(yearHtml).toContain('data-selected-year="2026"');
     expect(monthHtml).toContain("Cloudflare · 2026 年 04 月|Cloudflare Archive Article");
     expect(monthHtml).not.toContain("正在加载文章碎片");

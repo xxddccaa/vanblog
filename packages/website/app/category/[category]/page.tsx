@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import CategoryArchivePage, { getStaticPaths, getStaticProps } from '../../../page-modules/category/[category]';
 import { getPublicMeta } from '../../../api/getAllData';
 import { buildNamedPageMetadata, safeDecodeRouteParam } from '../../../utils/seoMetadata';
-import { toStaticParams } from '../../route-helpers';
+import { getDirectoryPage, toStaticParams } from '../../route-helpers';
 
 export const dynamicParams = true;
 
@@ -26,8 +26,15 @@ export async function generateMetadata({
   );
 }
 
-export default async function CategoryArchiveRoute({ params }: { params: Promise<{ category: string }> }) {
-  const resolvedParams = await params;
-  const { props } = await getStaticProps({ params: resolvedParams });
+export default async function CategoryArchiveRoute({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ category: string }>;
+  searchParams: Promise<{ page?: string | string[] }>;
+}) {
+  const [resolvedParams, query] = await Promise.all([params, searchParams]);
+  const page = getDirectoryPage(query.page);
+  const { props } = await getStaticProps({ params: resolvedParams, page });
   return <CategoryArchivePage {...props} />;
 }

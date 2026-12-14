@@ -95,16 +95,16 @@ export default function ImageUpload({ onImageInsert, disabled = false }: ImageUp
         accept="image/*"
         onChange={handleFileSelect}
         disabled={disabled || uploading}
-        className="hidden"
+        className="peer sr-only"
         id="image-upload-input"
       />
       <label
         htmlFor="image-upload-input"
-        className={`inline-flex items-center px-3 py-2 text-sm font-medium rounded-lg border transition-colors cursor-pointer
-          ${disabled || uploading 
-            ? 'bg-gray-100 text-gray-400 border-gray-200 cursor-not-allowed' 
-            : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50 dark:bg-dark-2 dark:text-dark dark:border-dark-3 dark:hover:bg-dark-1'
-          }`}
+        className={`inline-flex items-center rounded-vb-sm bg-transparent px-3 py-2.5 text-sm font-medium text-vb-ink-secondary transition-colors peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-vb-accent ${
+          disabled || uploading
+            ? 'cursor-not-allowed opacity-50'
+            : 'cursor-pointer hover:bg-vb-accent-soft hover:text-vb-accent'
+        }`}
       >
         {uploading ? (
           <>

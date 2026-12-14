@@ -91,7 +91,8 @@ describe("summary page cache shells", () => {
     expect(html).toContain("7 篇文章");
     expect(html).not.toContain("正在加载文章列表");
     expect(html).not.toContain("category-loaded-article");
-    expect(html).toContain("-- 分类 × -- 文章 × -- 标签 × -- 字");
+    expect(html).toContain('data-section="category"');
+    expect(html).toContain('href="/category/Architecture"');
     expect(html).not.toContain("9999 字");
   });
 
@@ -135,9 +136,10 @@ describe("summary page cache shells", () => {
 
     expect(html).toContain("2026");
     expect(html).toContain("6 篇文章");
-    expect(html).not.toContain("正在加载文章列表");
+    expect(html.match(/aria-expanded="true"/g)).toHaveLength(1);
+    expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("timeline-loaded-article");
-    expect(html).toContain("-- 分类 × -- 文章 × -- 标签 × -- 字");
+    expect(html).toContain('data-section="timeline"');
     expect(html).not.toContain("9999 字");
   });
 });

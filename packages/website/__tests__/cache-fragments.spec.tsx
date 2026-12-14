@@ -213,7 +213,7 @@ describe("public cache fragments", () => {
 
     expect(html).toContain("Architecture");
     expect(html).toContain("7 篇文章");
-    expect(html).toContain("-- 分类 × -- 文章 × -- 标签 × -- 字");
+    expect(html).toContain('data-section="category"');
     expect(html).not.toContain("category-loaded-article");
     expect(html).not.toContain("正在加载文章列表");
     expect(html).not.toContain("9999");
@@ -233,7 +233,7 @@ describe("public cache fragments", () => {
 
     expect(html).toContain("2026");
     expect(html).toContain("6 篇文章");
-    expect(html).toContain("-- 分类 × -- 文章 × -- 标签 × -- 字");
+    expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("timeline-loaded-article");
     expect(html).not.toContain("正在加载文章列表");
     expect(html).not.toContain("9999");
@@ -281,8 +281,8 @@ describe("public cache fragments", () => {
 
     expect(firstCategoryHtml).toBe(secondCategoryHtml);
     expect(firstTimelineHtml).toBe(secondTimelineHtml);
-    expect(firstCategoryHtml).toContain("-- 分类 × -- 文章 × -- 标签 × -- 字");
-    expect(firstTimelineHtml).toContain("-- 分类 × -- 文章 × -- 标签 × -- 字");
+    expect(firstCategoryHtml).toContain('aria-expanded="false"');
+    expect(firstTimelineHtml).toContain('aria-expanded="false"');
     expect(firstCategoryHtml).not.toContain("9999");
     expect(firstCategoryHtml).not.toContain("123456");
     expect(firstTimelineHtml).not.toContain("9999");

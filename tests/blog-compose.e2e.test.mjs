@@ -608,10 +608,10 @@ test('split stack supports init, login, draft publish, and frontend browsing', {
 
     await waitForHtml(baseUrl, '/', articleTitle);
     await waitForHtml(baseUrl, '/tag', 'compose');
-    await waitForHtml(baseUrl, '/tag/compose', '查看年份目录');
+    await waitForHtml(baseUrl, '/tag/compose', articleTitle);
     await waitForHtml(baseUrl, `/tag/compose/archive/${archiveYear}/${archiveMonth}`, articleTitle);
     await waitForHtml(baseUrl, '/category', '分类');
-    await waitForHtml(baseUrl, '/category/Testing', '查看年份目录');
+    await waitForHtml(baseUrl, '/category/Testing', articleTitle);
     await waitForHtml(baseUrl, `/category/Testing/archive/${archiveYear}/${archiveMonth}`, articleTitle);
     await waitForHtml(baseUrl, `/post/${articlePathname}`, articleTitle);
     await waitForHtml(baseUrl, `/post/${articlePathname}`, draftContent);

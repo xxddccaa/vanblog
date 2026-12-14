@@ -1,41 +1,17 @@
-import React from "react";
-import AuthorCard, { AuthorCardProps } from "../../components/AuthorCard";
-import ArchiveSummaryPage from "../../components/ArchiveSummaryPage";
-import Layout from "../../components/Layout";
-import { ArchiveSummaryData } from "../../api/getArticles";
-import { LayoutProps } from "../../utils/getLayoutProps";
-import { getTagArchivePageProps } from "../../utils/getPageProps";
-import { revalidate } from "../../utils/loadConfig";
-import { getTagArchiveBasePath } from "../../utils/archive";
-import { getPublicMeta } from "../../api/getAllData";
+import React from 'react';
+import ArticleDirectory, { type ArticleDirectoryProps } from '../../components/ArticleDirectory';
+import { getTagArchivePageProps } from '../../utils/getPageProps';
+import { revalidate } from '../../utils/loadConfig';
+import { safeDecodeRouteParam } from '../../utils/seoMetadata';
+import { getPublicMeta } from '../../api/getAllData';
 
-export interface TagArchivePageProps {
-  layoutProps: LayoutProps;
-  authorCardProps: AuthorCardProps;
+export interface TagArchivePageProps extends ArticleDirectoryProps {
   tag: string;
-  summary: ArchiveSummaryData;
 }
 
-const TagArchivePage = (props: TagArchivePageProps) => {
-  return (
-    <Layout
-      option={props.layoutProps}
-      contentWidthMode={props.layoutProps.articleWidthMode}
-      title={props.tag}
-      sideBar={<AuthorCard option={props.authorCardProps}></AuthorCard>}
-    >
-      <ArchiveSummaryPage
-        title={props.tag}
-        description={`按月份查看 ${props.tag} 标签下的稳定归档。`}
-        summary={props.summary}
-        basePath={getTagArchiveBasePath(props.tag)}
-        openArticleLinksInNewWindow={props.layoutProps.openArticleLinksInNewWindow === "true"}
-      />
-    </Layout>
-  );
-};
-
-export default TagArchivePage;
+export default function TagArchivePage({ tag, ...props }: TagArchivePageProps) {
+  return <ArticleDirectory {...props} kind="tag" name={tag} />;
+}
 
 export async function getStaticPaths() {
   const data = await getPublicMeta();
@@ -46,13 +22,19 @@ export async function getStaticPaths() {
   }));
   return {
     paths,
-    fallback: "blocking",
+    fallback: 'blocking',
   };
 }
 
-export async function getStaticProps({ params }: any): Promise<{ props: TagArchivePageProps; revalidate?: number }> {
+export async function getStaticProps({
+  params,
+  page = 1,
+}: {
+  params: { tag: string };
+  page?: number;
+}) {
   return {
-    props: await getTagArchivePageProps(decodeURIComponent(params.tag)),
+    props: await getTagArchivePageProps(safeDecodeRouteParam(params.tag), page),
     ...revalidate,
   };
 }

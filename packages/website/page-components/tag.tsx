@@ -1,228 +1,185 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
-import AuthorCard, { AuthorCardProps } from '../components/AuthorCard';
+import AuthorCard, { type AuthorCardProps } from '../components/AuthorCard';
 import Layout from '../components/Layout';
+import SectionHeading from '../components/SectionHeading';
 import { getTarget } from '../components/Link/tools';
-import { encodeQuerystring } from '../utils/encode';
-import { LayoutProps } from '../utils/getLayoutProps';
-
-interface TagWithCount {
-  name: string;
-  articleCount: number;
-}
+import type { LayoutProps } from '../utils/getLayoutProps';
+import {
+  defaultTagQuery,
+  fetchTagPage,
+  filterTagPage,
+  type TagPageData,
+  type TagQuery,
+} from '../api/tagPage';
+import styles from '../styles/directory.module.css';
 
 export interface TagPageProps {
   layoutProps: LayoutProps;
   authorCardProps: AuthorCardProps;
-  tags: string[];
+  initialPage: TagPageData;
+  unavailable?: boolean;
 }
 
-const PAGE_SIZE = 120;
-const toStaticTagShell = (tags: string[]): TagWithCount[] =>
-  (tags || []).map((tag) => ({ name: tag, articleCount: 0 }));
-
 export default function TagPage(props: TagPageProps) {
-  const [tags, setTags] = useState<TagWithCount[]>(() => toStaticTagShell(props.tags));
+  const [source, setSource] = useState(props.unavailable ? null : props.initialPage);
+  const [page, setPage] = useState(props.initialPage);
+  const [query, setQuery] = useState(defaultTagQuery);
+  const [keyword, setKeyword] = useState('');
+  const [failed, setFailed] = useState<TagQuery | null>(props.unavailable ? defaultTagQuery : null);
   const [loading, setLoading] = useState(false);
-  const [searchKeyword, setSearchKeyword] = useState('');
-  const [appliedSearch, setAppliedSearch] = useState('');
-  const [sortBy, setSortBy] = useState<'name' | 'articleCount'>('articleCount');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [currentPage, setCurrentPage] = useState(1);
-  const [totalTags, setTotalTags] = useState(props.tags.length);
-  const [totalPages, setTotalPages] = useState(1);
+  const complete = source !== null && source.total === source.tags.length;
 
-  const loadTags = useCallback(
-    async (
-      page: number,
-      nextSearch: string,
-      nextSortBy: 'name' | 'articleCount',
-      nextSortOrder: 'asc' | 'desc'
-    ) => {
-      setLoading(true);
-      try {
-        const search = nextSearch.trim();
-        const params = new URLSearchParams({
-          page: String(page),
-          pageSize: String(PAGE_SIZE),
-          sortBy: nextSortBy,
-          sortOrder: nextSortOrder,
-        });
-        if (search) {
-          params.set('search', search);
-        }
+  async function apply(next: TagQuery) {
+    if (loading) return;
+    setFailed(null);
+    if (complete) {
+      setPage(filterTagPage(source, next));
+      setQuery(next);
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await fetchTagPage(next);
+      if (!next.search && next.page === 1) setSource(result);
+      setPage(result);
+      setQuery(next);
+    } catch {
+      setFailed(next);
+    } finally {
+      setLoading(false);
+    }
+  }
 
-        const response = await fetch(`/api/public/tags/paginated?${params.toString()}`);
-        const result = await response.json();
-
-        if (result.statusCode === 200 && result.data) {
-          setTags(result.data.tags || []);
-          setCurrentPage(result.data.page || page);
-          setTotalTags(result.data.total || 0);
-          setTotalPages(result.data.totalPages || 1);
-          return;
-        }
-
-        throw new Error('Failed to load tags');
-      } catch (error) {
-        console.error('加载标签失败:', error);
-        const fallback = toStaticTagShell(props.tags);
-        setTags(fallback.slice(0, PAGE_SIZE));
-        setCurrentPage(1);
-        setTotalTags(fallback.length);
-        setTotalPages(Math.max(1, Math.ceil(fallback.length / PAGE_SIZE)));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [props.tags]
-  );
-
-  useEffect(() => {
-    void loadTags(1, '', 'articleCount', 'desc');
-  }, [loadTags]);
-
-  const handleSearch = async () => {
-    const nextSearch = searchKeyword.trim();
-    setAppliedSearch(nextSearch);
-    await loadTags(1, nextSearch, sortBy, sortOrder);
-  };
-
-  const handleSortChange = async (
-    nextSortBy: 'name' | 'articleCount',
-    nextSortOrder: 'asc' | 'desc'
-  ) => {
-    setSortBy(nextSortBy);
-    setSortOrder(nextSortOrder);
-    await loadTags(1, appliedSearch, nextSortBy, nextSortOrder);
-  };
-
-  const handleReload = async () => {
-    await loadTags(currentPage, appliedSearch, sortBy, sortOrder);
-  };
-
-  const handlePageChange = async (page: number) => {
-    await loadTags(page, appliedSearch, sortBy, sortOrder);
-  };
+  function sort(sortBy: TagQuery['sortBy']) {
+    const sortOrder =
+      query.sortBy === sortBy
+        ? query.sortOrder === 'desc'
+          ? 'asc'
+          : 'desc'
+        : sortBy === 'name'
+          ? 'asc'
+          : 'desc';
+    void apply({ ...query, page: 1, sortBy, sortOrder });
+  }
 
   return (
     <Layout
       option={props.layoutProps}
       contentWidthMode={props.layoutProps.articleWidthMode}
       title="标签"
-      sideBar={<AuthorCard option={props.authorCardProps}></AuthorCard>}
+      sideBar={<AuthorCard option={props.authorCardProps} />}
     >
-      <div className="vb-surface-card card-shadow dark:card-shadow-dark py-4 px-8 md:py-6 md:px-8">
-        <div className="text-center mb-8">
-          <h1 className="text-2xl md:text-3xl text-gray-700 dark:text-dark font-bold mb-4">
-            标签
-          </h1>
-          <div className="text-center text-gray-600 text-sm font-light dark:text-dark mb-6">
-            共有 {totalTags} 个标签
+      <section className={`vb-surface-card card-shadow ${styles.directory}`}>
+        <SectionHeading
+          kind="tag"
+          title="标签"
+          meta={`共 ${source?.total ?? props.initialPage.total} 个标签`}
+        />
+        <div className={styles.tools}>
+          <form
+            className={styles.search}
+            role="search"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void apply({ ...query, search: keyword.trim(), page: 1 });
+            }}
+          >
+            <input
+              type="search"
+              placeholder="查找标签"
+              aria-label="查找标签"
+              value={keyword}
+              disabled={loading}
+              onChange={(event) => {
+                const value = event.target.value;
+                setKeyword(value);
+                if (complete || !value) void apply({ ...query, search: value.trim(), page: 1 });
+              }}
+            />
+            <button type="submit" aria-label="搜索" disabled={loading}>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" />
+              </svg>
+            </button>
+          </form>
+          <div className={styles.sort}>
+            {(['articleCount', 'name'] as const).map((key) => (
+              <button
+                type="button"
+                key={key}
+                disabled={loading}
+                aria-pressed={query.sortBy === key}
+                onClick={() => sort(key)}
+              >
+                {key === 'name' ? '名称' : '文章数'}
+                {query.sortBy === key && (query.sortOrder === 'asc' ? ' ↑' : ' ↓')}
+              </button>
+            ))}
           </div>
         </div>
-        <div className="mb-8 rounded-xl border border-dashed border-gray-300 p-4 dark:border-dark-3">
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-            <div className="flex-1">
-              <label className="mb-2 block text-sm font-medium text-gray-600 dark:text-dark-light">搜索标签</label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={searchKeyword}
-                  onChange={(event) => setSearchKeyword(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      void handleSearch();
-                    }
-                  }}
-                  placeholder="输入标签名关键字"
-                  className="flex-1 rounded-lg border border-gray-300 px-3 py-2 text-sm outline-none transition focus:border-gray-500 dark:border-dark-3 dark:bg-dark-2 dark:text-dark"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleSearch()}
-                  className="rounded-lg bg-gray-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-gray-700 dark:bg-dark-hover dark:hover:bg-dark-light"
-                >
-                  搜索
-                </button>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void handleSortChange('articleCount', sortBy === 'articleCount' && sortOrder === 'desc' ? 'asc' : 'desc')}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm transition hover:border-gray-500 dark:border-dark-3"
-              >
-                按文章数{sortBy === 'articleCount' ? (sortOrder === 'desc' ? '↓' : '↑') : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSortChange('name', sortBy === 'name' && sortOrder === 'asc' ? 'desc' : 'asc')}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm transition hover:border-gray-500 dark:border-dark-3"
-              >
-                按名称{sortBy === 'name' ? (sortOrder === 'asc' ? '↑' : '↓') : ''}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleReload()}
-                className="rounded-lg border border-gray-300 px-3 py-2 text-sm transition hover:border-gray-500 dark:border-dark-3"
-              >
-                刷新
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="py-12 text-center text-gray-500 dark:text-dark-light">加载中...</div>
-        ) : tags.length === 0 ? (
-          <div className="py-12 text-center text-gray-500 dark:text-dark-light">未找到匹配标签</div>
-        ) : (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {tags.map((tag) => (
+        {failed && (
+          <p role="alert" className={styles.notice}>
+            标签统计暂时不可用，<button onClick={() => void apply(failed)}>重试</button>
+          </p>
+        )}
+        <div aria-live="polite" aria-busy={loading}>
+          {query.search && <p className={styles.notice}>找到 {page.total} 个匹配标签</p>}
+          {!page.tags.length && !failed && !query.search && (
+            <p className={styles.notice}>还没有公开标签</p>
+          )}
+          <div className={styles.tags}>
+            {page.tags.map((tag) => (
               <Link
-                href={`/tag/${encodeQuerystring(tag.name)}`}
                 key={tag.name}
-                target={getTarget(props.layoutProps.openArticleLinksInNewWindow == 'true')}
-                className="group rounded-xl border border-gray-200 px-4 py-3 transition hover:border-gray-400 hover:bg-gray-50 dark:border-dark-3 dark:hover:bg-dark-2"
+                href={`/tag/${encodeURIComponent(tag.name)}`}
+                target={getTarget(props.layoutProps.openArticleLinksInNewWindow === 'true')}
+                className={styles.tag}
               >
-                <div className="flex items-center justify-between gap-3">
-                  <span className="truncate font-medium text-gray-700 dark:text-dark">#{tag.name}</span>
-                  <span className="rounded-full bg-gray-100 px-2 py-1 text-xs text-gray-500 dark:bg-dark-3 dark:text-dark-light">
+                <span className={styles.hash} aria-hidden="true">
+                  #
+                </span>
+                <span className={styles.name}>{tag.name}</span>
+                {tag.articleCount != null && (
+                  <span className={styles.count} aria-label={`${tag.articleCount} 篇文章`}>
                     {tag.articleCount}
                   </span>
-                </div>
+                )}
               </Link>
             ))}
           </div>
-        )}
-
-        {totalPages > 1 && (
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-2 text-sm">
+        </div>
+        {page.totalPages > 1 && (
+          <nav className={styles.pages} aria-label="标签分页">
             <button
-              type="button"
-              disabled={currentPage <= 1 || loading}
-              onClick={() => void handlePageChange(currentPage - 1)}
-              className="rounded-lg border border-gray-300 px-3 py-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-3"
+              disabled={loading || page.page <= 1}
+              onClick={() => void apply({ ...query, page: page.page - 1 })}
             >
               上一页
             </button>
-            <span className="px-3 py-2 text-gray-500 dark:text-dark-light">
-              第 {currentPage} / {totalPages} 页
+            <span>
+              {page.page} / {page.totalPages}
             </span>
             <button
-              type="button"
-              disabled={currentPage >= totalPages || loading}
-              onClick={() => void handlePageChange(currentPage + 1)}
-              className="rounded-lg border border-gray-300 px-3 py-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-3"
+              disabled={loading || page.page >= page.totalPages}
+              onClick={() => void apply({ ...query, page: page.page + 1 })}
             >
               下一页
             </button>
-          </div>
+          </nav>
         )}
-      </div>
+      </section>
     </Layout>
   );
 }

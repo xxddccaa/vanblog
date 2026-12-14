@@ -84,6 +84,25 @@ describe("page props request concurrency", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('fetches tag counts alongside metadata and keeps names when statistics fail', async () => {
+    const { getTagPageProps } = await import('../utils/getPageProps');
+    const meta = deferred<Omit<typeof publicMeta, 'tags'> & { tags: string[] }>();
+    getPublicMeta.mockReturnValueOnce(meta.promise);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = getTagPageProps();
+    expect(getPublicMeta).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('https://blog.example.com/api/public/tags/paginated?page=1&pageSize=100'),
+      { next: { revalidate: 60 } },
+    );
+    meta.resolve({ ...publicMeta, tags: ['Cache'] });
+    const props = await result;
+    expect(props.unavailable).toBe(true);
+    expect(props.initialPage.tags).toEqual([{ name: 'Cache' }]);
   });
 
   it("starts independent layout and page requests together", async () => {
@@ -122,8 +141,8 @@ describe("page props request concurrency", () => {
       },
       {
         invoke: () => pageProps.getCategoryArchivePageProps("category"),
-        request: getCategoryArchiveSummary,
-        value: summary,
+        request: getArticlesByOption,
+        value: { articles: [], total: 0 },
       },
       {
         invoke: () =>
@@ -143,8 +162,8 @@ describe("page props request concurrency", () => {
       },
       {
         invoke: () => pageProps.getTagArchivePageProps("tag"),
-        request: getTagArchiveSummary,
-        value: summary,
+        request: getArticlesByOption,
+        value: { articles: [], total: 0 },
       },
       {
         invoke: () => pageProps.getTagArchiveYearPageProps("tag", "2026"),

@@ -2,7 +2,8 @@ import { getPublicMeta } from "../api/getAllData";
 import { getMoments } from "../api/getMoments";
 import { Article } from "../types/article";
 import { IndexPageProps } from "../page-modules/index";
-import { TagPageProps } from "../page-modules/tag";
+import type { TagPageProps } from '../page-components/tag';
+import { defaultTagQuery, fetchTagPage } from '../api/tagPage';
 import { TimeLinePageProps } from "../page-modules/timeline";
 import { CategoryPageProps } from "../page-modules/category";
 import { getAuthorCardShellProps, getLayoutProps } from "./getLayoutProps";
@@ -139,11 +140,22 @@ export async function getTimeLinePageProps(): Promise<TimeLinePageProps> {
 }
 
 export async function getTagPageProps(): Promise<TagPageProps> {
-  const { data, layoutProps, authorCardProps } = await getCommonLayoutPayload();
+  const [{ data, layoutProps, authorCardProps }, initialPage] = await Promise.all([
+    getCommonLayoutPayload(),
+    fetchTagPage(defaultTagQuery, getServerBaseUrl(), getServerFetchOptions({ next: { revalidate: 60 } }))
+      .catch(() => null),
+  ]);
+  const fallback = data.tags || [];
   return {
     layoutProps,
     authorCardProps,
-    tags: data.tags,
+    initialPage: initialPage ?? {
+      tags: fallback.slice(0, 100).map((name) => ({ name })),
+      total: fallback.length,
+      page: 1,
+      totalPages: Math.max(1, Math.ceil(fallback.length / 100)),
+    },
+    unavailable: !initialPage,
   };
 }
 
@@ -227,19 +239,29 @@ export async function getPostPagesProps(curId: string): Promise<PostPagesProps> 
   };
 }
 
-export async function getCategoryArchivePageProps(
-  category: string
-): Promise<CategoryArchivePageProps> {
-  const [{ layoutProps, authorCardProps }, summary] = await Promise.all([
+async function getDirectoryArticles(filter: { category: string } | { tags: string }, page: number) {
+  const pageSize = 20;
+  const [{ layoutProps, authorCardProps }, { articles, total }] = await Promise.all([
     getCommonLayoutPayload(),
-    getCategoryArchiveSummary(category),
+    getArticlesByOption({ ...filter, page, pageSize, toListView: true }),
   ]);
   return {
     layoutProps,
     authorCardProps,
-    category,
-    summary,
+    page,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    articles: articles.map(({ id, title, pathname, createdAt, category, categories }) => ({
+      id, title, pathname, createdAt, category, categories,
+    })),
   };
+}
+
+export async function getCategoryArchivePageProps(
+  category: string,
+  page = 1
+): Promise<CategoryArchivePageProps> {
+  return { category, ...(await getDirectoryArticles({ category }, page)) };
 }
 
 export async function getCategoryArchiveYearPageProps(
@@ -278,17 +300,8 @@ export async function getCategoryArchiveMonthPageProps(
   };
 }
 
-export async function getTagArchivePageProps(tag: string): Promise<TagArchivePageProps> {
-  const [{ layoutProps, authorCardProps }, summary] = await Promise.all([
-    getCommonLayoutPayload(),
-    getTagArchiveSummary(tag),
-  ]);
-  return {
-    layoutProps,
-    authorCardProps,
-    tag,
-    summary,
-  };
+export async function getTagArchivePageProps(tag: string, page = 1): Promise<TagArchivePageProps> {
+  return { tag, ...(await getDirectoryArticles({ tags: tag }, page)) };
 }
 
 export async function getTagArchiveYearPageProps(
