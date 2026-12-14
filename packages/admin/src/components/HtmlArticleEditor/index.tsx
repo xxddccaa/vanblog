@@ -269,7 +269,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
       const target = event.currentTarget;
       const start = target.selectionStart;
       const end = target.selectionEnd;
-      const current = value || '';
+      const current = latestValueRef.current || '';
 
       if (start === end && !event.shiftKey) {
         const next = `${current.slice(0, start)}  ${current.slice(end)}`;

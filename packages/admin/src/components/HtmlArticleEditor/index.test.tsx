@@ -257,5 +257,16 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
       confirmSpy.mock.calls[0][0].onOk?.();
     });
     expect(onChange).toHaveBeenCalledWith('<h1>Delayed Import</h1>');
+
+    // Verify stable onChange handler reads latestValueRef after prop updates on Tab/Shift+Tab.
+    latestValue = 'initial';
+    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+    latestValue = 'updated-line';
+    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
+    const updatedTextarea = screen.getByTestId('html-article-textarea') as HTMLTextAreaElement;
+    updatedTextarea.selectionStart = 0;
+    updatedTextarea.selectionEnd = 0;
+    fireEvent.keyDown(updatedTextarea, { key: 'Tab' });
+    expect(latestValue).toBe('  updated-line');
   });
 });
