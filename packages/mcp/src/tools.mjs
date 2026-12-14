@@ -506,6 +506,40 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: 'hybrid_search_blog',
+    description:
+      'Run keyword + pgvector semantic hybrid search across historical articles, drafts, moments, and private documents (plus mindmaps with admin:full) to recall prior posts, avoid duplicate topics, and insert internal links (/post/<pathname || id> or /post/<pathname || id>#<headingAnchor>). Requires content:read scope.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Search keywords, phrase, or natural-language question',
+        },
+        type: {
+          type: 'string',
+          enum: ['article', 'moment', 'draft', 'document', 'mindmap'],
+          description: 'Optional content type filter (mindmap requires admin:full scope)',
+        },
+        mode: {
+          type: 'string',
+          enum: ['auto', 'hybrid', 'keyword'],
+          default: 'auto',
+          description: 'Retrieval mode: auto, hybrid, or keyword',
+        },
+        limit: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 100,
+          default: 20,
+          description: 'Maximum number of matched sources to return (1-100)',
+        },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_document',
     description: 'Fetch a single private document or library by numeric ID.',
     inputSchema: {
@@ -1067,6 +1101,15 @@ export async function executeTool(client, name, args = {}) {
       );
     case 'search_documents':
       return client.searchDocuments(requireString(args.value, 'value'));
+    case 'hybrid_search_blog': {
+      const payload = {
+        query: requireString(args.query, 'query'),
+      };
+      if (args.limit !== undefined) payload.limit = args.limit;
+      if (args.mode !== undefined) payload.mode = args.mode;
+      if (args.type !== undefined) payload.type = args.type;
+      return client.hybridSearchBlog(payload);
+    }
     case 'get_document':
       return client.getDocument(requirePositiveInt(args.id, 'id'));
     case 'create_document': {

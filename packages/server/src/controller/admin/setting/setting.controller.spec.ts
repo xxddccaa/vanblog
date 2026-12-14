@@ -91,6 +91,7 @@ describe('SettingController search', () => {
         dimensions: 1536,
       }),
       invalidateEmbeddingsForModelChange: jest.fn().mockResolvedValue(undefined),
+      invalidateRelatedArticlesCache: jest.fn().mockResolvedValue(undefined),
       scheduleEmbeddingBackfill: jest.fn(),
     };
     const controller = new SettingController(
@@ -112,6 +113,7 @@ describe('SettingController search', () => {
     expect(putRes.statusCode).toBe(200);
     expect(searchIndexProvider.syncVectorDimensions).toHaveBeenCalledWith(1536);
     expect(searchIndexProvider.invalidateEmbeddingsForModelChange).not.toHaveBeenCalled();
+    expect(searchIndexProvider.invalidateRelatedArticlesCache).toHaveBeenCalledTimes(1);
     expect(searchIndexProvider.scheduleEmbeddingBackfill).toHaveBeenCalledWith(
       'search setting updated',
     );
@@ -131,5 +133,6 @@ describe('SettingController search', () => {
       dimensions: 1024,
     });
     expect(searchIndexProvider.invalidateEmbeddingsForModelChange).toHaveBeenCalledTimes(1);
+    expect(searchIndexProvider.invalidateRelatedArticlesCache).toHaveBeenCalledTimes(2);
   });
 });

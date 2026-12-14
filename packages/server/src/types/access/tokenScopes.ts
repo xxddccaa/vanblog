@@ -162,6 +162,7 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'get-/api/admin/tag/search',
     'get-/api/admin/tag/:name',
     'get-/api/admin/meta',
+    'get-/api/admin/search/all',
   ]),
   'content:write': new Set([
     'post-/api/admin/article',

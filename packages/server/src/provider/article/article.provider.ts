@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Optional,
   forwardRef,
   NotFoundException,
   NotAcceptableException,
@@ -30,6 +31,9 @@ export interface PublicArticleOutputOptions {
 }
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { StructuredDataService } from 'src/storage/structured-data.service';
+import { CacheProvider } from '../cache/cache.provider';
+import { SEARCH_DEFAULT_DIMENSIONS } from 'src/types/search.dto';
+import { normalizeStoredSearchSetting } from 'src/utils/searchSetting';
 import { escapeRegExp } from 'src/utils/escapeRegExp';
 import {
   hashPasswordCredential,
@@ -69,6 +73,7 @@ export class ArticleProvider {
     private readonly metaProvider: MetaProvider,
     private readonly visitProvider: VisitProvider,
     private readonly structuredDataService: StructuredDataService,
+    @Optional() private readonly cacheProvider?: CacheProvider,
   ) {}
   publicView = {
     title: 1,
@@ -790,10 +795,137 @@ export class ArticleProvider {
     return this.trimArticleList(articles, limit, excludeId);
   }
 
+  private async resolveSemanticSearchConfig(): Promise<{ enabled: boolean; profile: string | null }> {
+    if (typeof this.structuredDataService?.getSetting !== 'function') {
+      return { enabled: true, profile: null };
+    }
+    try {
+      const record = await this.structuredDataService.getSetting('search');
+      const setting = normalizeStoredSearchSetting(record?.value);
+      if (!setting.semanticEnabled) {
+        return { enabled: false, profile: null };
+      }
+      const baseUrl = String(setting.baseUrl || '')
+        .trim()
+        .replace(/\/+$/, '')
+        .toLowerCase();
+      const model = String(setting.model || '').trim();
+      const dimensions = Number(setting.dimensions || SEARCH_DEFAULT_DIMENSIONS);
+      const profile = baseUrl && model ? `${baseUrl}|${model}|${dimensions}` : null;
+      return { enabled: true, profile };
+    } catch {
+      return { enabled: false, profile: null };
+    }
+  }
+
+  private async getSemanticRelatedPublicArticles(
+    current: any,
+    limit: number,
+  ): Promise<any[] | null> {
+    const safeLimit = Math.max(0, Math.trunc(limit || 0));
+    if (
+      !safeLimit ||
+      !current?.id ||
+      current.private ||
+      current.hidden ||
+      typeof this.structuredDataService?.findRelatedPublicArticleIdsByVector !== 'function' ||
+      typeof this.structuredDataService?.getArticlesByIds !== 'function'
+    ) {
+      return null;
+    }
+
+    const searchConfig = await this.resolveSemanticSearchConfig();
+    if (!searchConfig.enabled) {
+      return null;
+    }
+
+    const cacheKey = `public:article:related:vec:${current.id}:${safeLimit}`;
+    let candidateIds: number[] | null = null;
+    if (this.cacheProvider) {
+      try {
+        const cached = await this.cacheProvider.get(cacheKey);
+        if (Array.isArray(cached) && cached.every((item) => Number.isSafeInteger(item) && item > 0)) {
+          candidateIds = cached;
+        }
+      } catch {
+        // Ignore cache read errors and query PostgreSQL directly.
+      }
+    }
+
+    if (!candidateIds) {
+      const hits = await this.structuredDataService.findRelatedPublicArticleIdsByVector(current.id, {
+        limit: safeLimit,
+        embeddingProfile: searchConfig.profile,
+      });
+      if (!Array.isArray(hits) || hits.length === 0) {
+        return null;
+      }
+      candidateIds = hits
+        .map((item) => Number(item.articleId))
+        .filter((item) => Number.isSafeInteger(item) && item > 0 && item !== current.id);
+      if (!candidateIds.length) {
+        return null;
+      }
+      if (this.cacheProvider) {
+        try {
+          await this.cacheProvider.set(cacheKey, candidateIds, 1800);
+        } catch {
+          // Ignore cache write errors.
+        }
+      }
+    }
+
+    const semanticArticles = await this.structuredDataService.getArticlesByIds(candidateIds, {
+      includeHidden: false,
+      includeContent: false,
+      excludePrivate: true,
+    });
+    const uniqueSemantic: any[] = [];
+    const seenIds = new Set<number>([current.id]);
+    for (const article of semanticArticles || []) {
+      if (!article?.id || seenIds.has(article.id)) {
+        continue;
+      }
+      seenIds.add(article.id);
+      uniqueSemantic.push(article);
+    }
+    if (!uniqueSemantic.length) {
+      return null;
+    }
+    if (uniqueSemantic.length >= safeLimit) {
+      return uniqueSemantic.slice(0, safeLimit);
+    }
+
+    // Top up remaining slots with taxonomy/recency fallback when fewer than `limit` semantic matches exist.
+    const fallbackArticles = await this.structuredDataService.getRelatedPublicArticles(
+      current.id,
+      safeLimit + uniqueSemantic.length,
+    );
+    for (const article of fallbackArticles || []) {
+      if (!article?.id || seenIds.has(article.id)) {
+        continue;
+      }
+      seenIds.add(article.id);
+      uniqueSemantic.push(article);
+      if (uniqueSemantic.length >= safeLimit) {
+        break;
+      }
+    }
+    return uniqueSemantic;
+  }
+
   async getRelatedPublicArticles(id: string | number, limit: number = 5) {
+    const safeLimit = Math.max(0, Math.trunc(limit || 0));
+    if (safeLimit === 0) {
+      return [];
+    }
     const current = await this.getPublicArticleByIdOrPathname(id, 'list');
     if (this.structuredDataService.isInitialized()) {
-      const articles = await this.structuredDataService.getRelatedPublicArticles(current.id, limit);
+      const semanticArticles = await this.getSemanticRelatedPublicArticles(current, safeLimit);
+      if (semanticArticles && semanticArticles.length > 0) {
+        return semanticArticles.map((article) => this.projectArticleForView(article, 'list')) as any;
+      }
+      const articles = await this.structuredDataService.getRelatedPublicArticles(current.id, safeLimit);
       return articles.map((article) => this.projectArticleForView(article, 'list')) as any;
     }
 
@@ -836,15 +968,15 @@ export class ArticleProvider {
         return new Date(right.article.createdAt).getTime() - new Date(left.article.createdAt).getTime();
       })
       .map((item) => item.article)
-      .slice(0, limit);
+      .slice(0, safeLimit);
 
-    if (scored.length >= limit) {
+    if (scored.length >= safeLimit) {
       return scored;
     }
 
     const fallback = articles.filter((article) => article.id !== current.id);
-    return [...scored, ...this.trimArticleList(fallback, limit, current.id).filter((item) => !scored.includes(item))]
-      .slice(0, limit);
+    return [...scored, ...this.trimArticleList(fallback, safeLimit, current.id).filter((item) => !scored.includes(item))]
+      .slice(0, safeLimit);
   }
 
   async getTimeLineInfo() {

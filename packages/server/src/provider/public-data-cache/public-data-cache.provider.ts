@@ -23,6 +23,7 @@ export class PublicDataCacheProvider {
       this.cacheProvider.delPattern('public:timeline*'),
       this.cacheProvider.delPattern('public:article:engagement:*'),
       this.cacheProvider.delPattern('public:article:fragments:*'),
+      this.cacheProvider.delPattern('public:article:related:*'),
       this.cacheProvider.delPattern('tag:*'),
       this.cacheProvider.delPattern('analysis:*'),
     ]);

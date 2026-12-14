@@ -159,6 +159,53 @@ describe('SearchController', () => {
     expect(result.data.mode).toBe('hybrid');
   });
 
+  it('restricts scoped content:read API tokens to non-mindmap sources on /api/admin/search/all', async () => {
+    const { controller, searchIndexProvider } = createController();
+    const scopedReq = {
+      user: {
+        id: 0,
+        tokenType: 'api',
+        scopes: ['content:read'],
+      },
+    } as any;
+
+    await controller.searchAllContent('pgvector', '15', 'hybrid', undefined, scopedReq);
+    expect(searchIndexProvider.searchAdmin).toHaveBeenLastCalledWith({
+      value: 'pgvector',
+      limit: 15,
+      mode: 'hybrid',
+      type: undefined,
+      sourceTypes: ['article', 'moment', 'draft', 'document'],
+    });
+
+    await controller.searchAllContent('pgvector', '10', 'auto', 'document', scopedReq);
+    expect(searchIndexProvider.searchAdmin).toHaveBeenLastCalledWith({
+      value: 'pgvector',
+      limit: 10,
+      mode: 'auto',
+      type: 'document',
+    });
+
+    await expect(
+      controller.searchAllContent('pgvector', '10', 'auto', 'mindmap', scopedReq),
+    ).rejects.toThrow('admin:full');
+
+    const fullReq = {
+      user: {
+        id: 0,
+        tokenType: 'api',
+        scopes: ['content:read', 'admin:full'],
+      },
+    } as any;
+    await controller.searchAllContent('pgvector', '10', 'auto', 'mindmap', fullReq);
+    expect(searchIndexProvider.searchAdmin).toHaveBeenLastCalledWith({
+      value: 'pgvector',
+      limit: 10,
+      mode: 'auto',
+      type: 'mindmap',
+    });
+  });
+
   it('returns search index status and reindex progress', async () => {
     const { controller } = createController();
 

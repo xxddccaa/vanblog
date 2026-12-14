@@ -46,7 +46,7 @@ VanBlog 在不引入 Elasticsearch / Meilisearch / Qdrant 等外部搜索引擎�
 | `POST` | `/api/admin/search/test` | 使用草稿或已保存配置探测 `/embeddings` 连通性与实际返回维度（返回 `latencyMs`、`dimensions`、`dimensionMismatch`） |
 | `GET` | `/api/admin/search/status` | 查看 `pgvectorAvailable`、向量维度、公开/后台分块数与向量化进度 |
 | `GET` / `POST` | `/api/admin/search/reindex` | 查询或触发后台全量重建（`{ backfillEmbeddings: true }` 或 `{ onlyMissingEmbeddings: true }`） |
-| `GET` | `/api/admin/search/all` | 后台统一搜索（`visibility = 'admin'`），覆盖文章、动态、草稿、私密文档与思维导图，支持 `type` 与 `mode` 筛选 |
+| `GET` | `/api/admin/search/all` | 后台统一搜索（`visibility = 'admin'`），覆盖文章、动态、草稿、私密文档与思维导图，支持 `type` 与 `mode` 筛选（`content:read` 可检索文章/动态/草稿/私密文档，`mindmap` 需 `admin:full`） |
 
 ---
 
@@ -68,5 +68,5 @@ VanBlog 在不引入 Elasticsearch / Meilisearch / Qdrant 等外部搜索引擎�
 
 ## 5. AI 交互方式与后续接入建议
 
-- **写作与内容维护 AI**：继续使用 `packages/mcp` 提供的常规工具（文章、草稿、动态、文档查询与修改），增删改后服务端自动同步搜索分块，无需手动维护索引文件。
-- **权限边界**：`/api/admin/search*` 与 `/api/admin/setting/search*` 默认归属高危路由前缀（`HIGH_RISK_ROUTE_PREFIXES`），仅 `admin:full` 与超管会话可访问，普通 scoped API Token 无法读取/修改 Embedding 密钥或查询涵盖草稿与私密文档的 `admin` 全量检索。
+- **写作与内容维护 AI**：`packages/mcp` 提供 `hybrid_search_blog` 工具（对应 `GET /api/admin/search/all`），持有 `content:read` 即可在写新文章、整理选题或答疑前执行关键词 + 向量混合检索，一次召回历史文章、草稿、动态与私密文档并获取 `pathname` / `headingAnchor` 以插入站内内链；增删改文章/草稿/动态/文档后服务端会自动增量同步分块与向量。
+- **权限边界**：`/api/admin/search/status`、`/api/admin/search/reindex`、`/api/admin/search/test` 与 `/api/admin/setting/search*` 仍归属高危路由，仅 `admin:full` 与超管会话可访问；`GET /api/admin/search/all` 对 `content:read` Token 放行文章、动态、草稿与私密文档检索，并在服务端强制隔离 `mindmap`（仅 `admin:full` 可搜）。

@@ -63,7 +63,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 
 ---
 
-## 4. 可用工具清单（54 个安全工具）
+## 4. 可用工具清单（55 个安全工具）
 
 | 分组 | 工具名 | 说明 | 所需 Token Scope |
 | --- | --- | --- | --- |
@@ -92,6 +92,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 | 私密文档 | `list_document_libraries` | 获取全部私密文档库列表 | `content:read` |
 | 私密文档 | `get_document_tree` | 获取私密文档库树形目录（可选指定 `library_id`） | `content:read` |
 | 私密文档 | `search_documents` | 按标题或正文关键词检索私密文档 | `content:read` |
+| 混合检索 | `hybrid_search_blog` | 关键词 + pgvector 语义融合检索全站文章、草稿、动态与私密文档（可选 `type`/`mode`/`limit`；`type: 'mindmap'` 需 `admin:full`），写作前召回旧文并提取站内锚点内链 | `content:read` |
 | 私密文档 | `get_document` | 按 ID 获取单篇私密文档正文与属性 | `content:read` |
 | 私密文档 | `create_document` | 新建私密文档库或子文档 | `content:write` |
 | 私密文档 | `update_document` | 按 ID 更新私密文档标题、正文或排序 | `content:write` |

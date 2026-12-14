@@ -312,6 +312,18 @@ export class VanBlogClient {
     });
   }
 
+  hybridSearchBlog(params = {}) {
+    const query = params.query ?? params.value;
+    return this.request('GET', '/api/admin/search/all', {
+      query: {
+        value: query,
+        limit: params.limit ?? 20,
+        mode: params.mode,
+        type: params.type,
+      },
+    });
+  }
+
   getDocument(id) {
     return this.request('GET', `/api/admin/document/${requirePositiveIntId(id, 'id')}`);
   }

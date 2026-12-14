@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Optional, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Optional, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
 import { config } from 'src/config';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { SearchEmbeddingService } from 'src/provider/search-index/search-embedding.service';
@@ -48,13 +49,36 @@ export class SearchController {
     @Query('limit') limit: string = '20',
     @Query('mode') mode?: string,
     @Query('type') type?: string,
+    @Req() req?: Request,
   ) {
     const size = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
+    const parsedType = this.parseSearchType(type);
+    const user: any = (req as any)?.user;
+    let sourceTypes: SearchSourceType[] | undefined;
+
+    if (user?.tokenType === 'api') {
+      const scopes: string[] = Array.isArray(user?.scopes) ? user.scopes : [];
+      if (!scopes.includes('admin:full')) {
+        if (!scopes.includes('content:read')) {
+          throw new ForbiddenException('content:read scope is required to search blog content');
+        }
+        if (parsedType === 'mindmap') {
+          throw new ForbiddenException(
+            'Scoped API tokens require admin:full scope to search mindmaps',
+          );
+        }
+        if (!parsedType) {
+          sourceTypes = ['article', 'moment', 'draft', 'document'];
+        }
+      }
+    }
+
     const data = await this.searchIndexProvider.searchAdmin({
       value: search,
       limit: size,
       mode: this.parseSearchMode(mode),
-      type: this.parseSearchType(type),
+      type: parsedType,
+      ...(sourceTypes ? { sourceTypes } : {}),
     });
 
     return {

@@ -167,6 +167,9 @@ describe('tokenScopes', () => {
       false,
     );
     expect(isRouteAllowedForApiTokenScopes('get-/api/admin/search/all', ['content:read'])).toBe(
+      true,
+    );
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/search/status', ['content:read'])).toBe(
       false,
     );
     expect(isRouteAllowedForApiTokenScopes('post-/api/admin/search/reindex', ['content:write'])).toBe(

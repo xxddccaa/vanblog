@@ -32,6 +32,7 @@ describe('PublicDataCacheProvider', () => {
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:timeline*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:article:engagement:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:article:fragments:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:article:related:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('tag:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('analysis:*');
   });

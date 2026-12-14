@@ -790,6 +790,56 @@ describe('SearchIndexProvider', () => {
       const kwOnlyRes = await provider.searchPublic({ value: 'pgvector', mode: 'keyword' });
       expect(kwOnlyRes.mode).toBe('keyword');
       expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(2);
+
+      await provider.searchAdmin({
+        value: 'pgvector',
+        mode: 'keyword',
+        sourceTypes: ['article', 'moment', 'draft', 'document'],
+      });
+      expect(structuredDataService.searchHybridChunks).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          visibility: 'admin',
+          sourceTypes: ['article', 'moment', 'draft', 'document'],
+        }),
+      );
+    });
+
+    it('invalidates related-article vector caches after embedding backfill updates', async () => {
+      const delPattern = jest.fn().mockResolvedValue(undefined);
+      const { provider } = createMockHarness({
+        cacheProvider: {
+          get: jest.fn().mockResolvedValue(null),
+          set: jest.fn().mockResolvedValue(undefined),
+          delPattern,
+        },
+        structuredDataService: {
+          listPendingSearchEmbeddingChunks: jest
+            .fn()
+            .mockResolvedValueOnce([
+              {
+                id: 301,
+                visibility: 'public',
+                source_type: 'article',
+                source_id: '42',
+                title: 'Vector Post',
+                heading: null,
+                category: 'AI',
+                tags: [],
+                content_plain: 'Body',
+                content_hash: 'hash-301',
+              },
+            ])
+            .mockResolvedValueOnce([]),
+        },
+        searchEmbeddingService: {
+          embedTexts: jest.fn().mockResolvedValue([[0.25, 0.75]]),
+        },
+      });
+
+      const res = await provider.runEmbeddingBackfillPass('test-backfill');
+      expect(res.updated).toBe(1);
+      expect(delPattern).toHaveBeenCalledWith('public:article:related:*');
+      expect(delPattern).toHaveBeenCalledWith('public:article:fragments:*');
     });
   });
 });

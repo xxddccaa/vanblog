@@ -81,6 +81,7 @@ test('MCP tools/list exposes curated safe blog tools and excludes destructive sy
   assert.ok(names.includes('update_moment'));
   assert.ok(names.includes('delete_moment'));
   assert.ok(names.includes('list_documents'));
+  assert.ok(names.includes('hybrid_search_blog'));
   assert.ok(names.includes('convert_document_to_draft'));
   assert.ok(names.includes('list_images'));
   assert.ok(names.includes('upload_image'));
@@ -564,6 +565,45 @@ test('MCP tools support drafts/moments deletion, media listing, documents workfl
       res.end(JSON.stringify({ statusCode: 200, data: { id: 10, content: body.content } }));
       return;
     }
+    if (req.method === 'GET' && url.pathname === '/api/admin/search/all') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: {
+            total: 2,
+            mode: 'hybrid',
+            semanticEnabled: true,
+            pgvectorAvailable: true,
+            data: [
+              {
+                id: 42,
+                type: 'article',
+                pathname: 'pgvector-notes',
+                title: 'pgvector Hybrid Notes',
+                heading: 'HNSW Tuning',
+                headingAnchor: 'HNSW Tuning',
+                snippet: 'Use halfvec HNSW index for semantic recall.',
+                matchType: 'hybrid',
+                score: 0.032,
+              },
+              {
+                id: 7,
+                type: 'document',
+                title: 'Private Architecture Memo',
+                snippet: 'Internal memo about vector chunks.',
+                matchType: 'semantic',
+                score: 0.016,
+              },
+            ],
+            requestedValue: url.searchParams.get('value'),
+            requestedType: url.searchParams.get('type'),
+            requestedMode: url.searchParams.get('mode'),
+            requestedLimit: url.searchParams.get('limit'),
+          },
+        }),
+      );
+      return;
+    }
 
     res.statusCode = 404;
     res.end(JSON.stringify({ statusCode: 404, message: `Unhandled ${req.method} ${url.pathname}` }));
@@ -630,6 +670,45 @@ test('MCP tools support drafts/moments deletion, media listing, documents workfl
       content: 'Thanks!',
     });
     assert.deepEqual(await call('get_site_meta'), { version: '2.1.2', enableComment: 'true' });
+    assert.deepEqual(
+      await call('hybrid_search_blog', {
+        query: 'pgvector HNSW',
+        mode: 'hybrid',
+        type: 'article',
+        limit: 8,
+      }),
+      {
+        total: 2,
+        mode: 'hybrid',
+        semanticEnabled: true,
+        pgvectorAvailable: true,
+        data: [
+          {
+            id: 42,
+            type: 'article',
+            pathname: 'pgvector-notes',
+            title: 'pgvector Hybrid Notes',
+            heading: 'HNSW Tuning',
+            headingAnchor: 'HNSW Tuning',
+            snippet: 'Use halfvec HNSW index for semantic recall.',
+            matchType: 'hybrid',
+            score: 0.032,
+          },
+          {
+            id: 7,
+            type: 'document',
+            title: 'Private Architecture Memo',
+            snippet: 'Internal memo about vector chunks.',
+            matchType: 'semantic',
+            score: 0.016,
+          },
+        ],
+        requestedValue: 'pgvector HNSW',
+        requestedType: 'article',
+        requestedMode: 'hybrid',
+        requestedLimit: '8',
+      },
+    );
 
     // Void backend endpoints without `data` still produce valid TextContent JSON strings.
     assert.deepEqual(await call('manage_category', { action: 'create', name: 'AI' }), { ok: true });
@@ -719,6 +798,14 @@ test('MCP tools support drafts/moments deletion, media listing, documents workfl
     const traversalTag = await callRaw('manage_tag', { action: 'delete', name: 'a/b' });
     assert.equal(traversalTag.result.isError, true);
     assert.match(traversalTag.result.content[0].text, /single path segment/);
+
+    const badSearchMode = await callRaw('hybrid_search_blog', { query: 'test', mode: 'invalid' });
+    assert.equal(badSearchMode.result.isError, true);
+    assert.match(badSearchMode.result.content[0].text, /must be one of/);
+
+    const blankSearchQuery = await callRaw('hybrid_search_blog', { query: '   ' });
+    assert.equal(blankSearchQuery.result.isError, true);
+    assert.match(blankSearchQuery.result.content[0].text, /query must be a non-empty string/);
 
     const arrayArgsRes = await handle({
       jsonrpc: '2.0',

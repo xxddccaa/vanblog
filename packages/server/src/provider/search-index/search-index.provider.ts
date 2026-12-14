@@ -65,6 +65,7 @@ export interface SearchExecutionOptions {
   mode?: SearchMode;
   limit?: number;
   type?: SearchSourceType;
+  sourceTypes?: SearchSourceType[];
 }
 
 const EMBEDDING_BACKFILL_BATCH_SIZE = 16;
@@ -154,6 +155,16 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       return null;
     }
     return `${baseUrl}|${model}|${dimensions}`;
+  }
+
+  async invalidateRelatedArticlesCache(): Promise<void> {
+    if (typeof (this.cacheProvider as any)?.delPattern !== 'function') {
+      return;
+    }
+    await Promise.all([
+      this.cacheProvider!.delPattern('public:article:related:*'),
+      this.cacheProvider!.delPattern('public:article:fragments:*'),
+    ]).catch(() => undefined);
   }
 
   private async runPerSourceExclusive(sourceKey: string, task: () => Promise<void>): Promise<void> {
@@ -609,6 +620,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         } else {
           await this.structuredDataService!.deleteSearchChunks('article', idStr, 'public');
         }
+        await this.invalidateRelatedArticlesCache();
         this.scheduleEmbeddingBackfill(reason || `sync article ${idStr}`);
         return;
       }
@@ -686,6 +698,9 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     await this.runPerSourceExclusive(`${sourceType}:${idStr}`, async () => {
       await this.structuredDataService!.deleteSearchChunks(sourceType, idStr);
     });
+    if (sourceType === 'article') {
+      await this.invalidateRelatedArticlesCache();
+    }
   }
 
   async syncPublicArticlesForMaskOrCategoryChange(reason = 'visibility-change'): Promise<void> {
@@ -756,6 +771,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       }
       await this.structuredDataService!.deleteStaleSearchChunkSources('public', 'moment', publicMomentIds);
 
+      await this.invalidateRelatedArticlesCache();
       this.scheduleEmbeddingBackfill(reason);
     } catch (error: any) {
       this.logger.warn(`Failed to refresh public search chunks (${reason}): ${error?.message || error}`);
@@ -808,7 +824,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         dimensions: targetDimensions,
       };
     }
-    return await this.structuredDataService.syncSearchVectorDimensions(targetDimensions);
+    const res = await this.structuredDataService.syncSearchVectorDimensions(targetDimensions);
+    if (res?.dimensionsChanged) {
+      await this.invalidateRelatedArticlesCache();
+    }
+    return res;
   }
 
   scheduleEmbeddingBackfill(reason = 'incremental', delayMs = EMBEDDING_QUEUE_DEBOUNCE_MS): void {
@@ -849,6 +869,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     if (typeof this.structuredDataService?.invalidateSearchChunkEmbeddings === 'function') {
       await this.structuredDataService.invalidateSearchChunkEmbeddings();
     }
+    await this.invalidateRelatedArticlesCache();
   }
 
   async runEmbeddingBackfillPass(
@@ -970,6 +991,9 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     const remaining = stats?.pendingEmbeddingChunks ?? 0;
 
     // Self-schedule continuation only when batches actively advanced and chunks still remain.
+    if (totalUpdated > 0) {
+      await this.invalidateRelatedArticlesCache();
+    }
     if (remaining > 0 && totalUpdated > 0 && !options.trackReindexProgress) {
       this.scheduleEmbeddingBackfill(`${reason}-continue`, EMBEDDING_CONTINUATION_DELAY_MS);
     }
@@ -1094,6 +1118,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           await this.refreshReindexSnapshotFromStats(setting);
         }
       }
+      await this.invalidateRelatedArticlesCache();
+
       this.reindexState = {
         ...this.reindexState,
         running: false,
@@ -1301,6 +1327,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         await this.refreshReindexSnapshotFromStats(setting);
       }
 
+      await this.invalidateRelatedArticlesCache();
+
       this.reindexState = {
         ...this.reindexState,
         running: false,
@@ -1430,9 +1458,13 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     }
 
     if (!this.hasChunkStorage()) {
-      const legacy = await this.searchContent(rawQuery, limit, visibility);
-      const filtered = options.type ? legacy.filter((item) => item.type === options.type) : legacy;
-      const items = filtered.slice(0, limit).map((item) => {
+      const allowedTypes = options.type
+        ? new Set<SearchSourceType>([options.type])
+        : Array.isArray(options.sourceTypes) && options.sourceTypes.length > 0
+          ? new Set<SearchSourceType>(options.sourceTypes)
+          : undefined;
+      const legacy = await this.searchContent(rawQuery, limit, visibility, allowedTypes);
+      const items = legacy.slice(0, limit).map((item) => {
         const mapped = this.mapUnifiedToSearchResultItem(item, rawQuery);
         if (visibility === 'public' && masker.active) {
           mapped.title = masker.mask(mapped.title);
@@ -1479,9 +1511,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       embeddingProfile: this.buildEmbeddingProfile(setting),
       sourceTypes: options.type
         ? [options.type]
-        : visibility === 'public'
-          ? (['article', 'moment'] as SearchSourceType[])
-          : undefined,
+        : Array.isArray(options.sourceTypes) && options.sourceTypes.length > 0
+          ? options.sourceTypes
+          : visibility === 'public'
+            ? (['article', 'moment'] as SearchSourceType[])
+            : undefined,
       limit,
     };
 
@@ -1548,17 +1582,32 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     return await this.executeHybridSearch('admin', options);
   }
 
-  async searchContent(keyword: string, limit = 20, scope: 'public' | 'admin' = 'public') {
+  async searchContent(
+    keyword: string,
+    limit = 20,
+    scope: 'public' | 'admin' = 'public',
+    allowedTypes?: ReadonlySet<SearchSourceType>,
+  ) {
     if (!keyword?.trim()) {
       return [];
     }
 
+    const canSearchType = (type: SearchSourceType) => !allowedTypes || allowedTypes.has(type);
+
     const [articles, moments, drafts, documents, mindMaps] = await Promise.all([
-      this.articleProvider.searchByString(keyword, scope === 'admin'),
-      this.momentProvider.searchByString(keyword),
-      scope === 'admin' ? this.draftProvider.searchByString(keyword) : Promise.resolve([]),
-      scope === 'admin' ? this.documentProvider.searchByString(keyword) : Promise.resolve([]),
-      scope === 'admin' ? this.mindMapProvider.searchByString(keyword) : Promise.resolve([]),
+      canSearchType('article')
+        ? this.articleProvider.searchByString(keyword, scope === 'admin')
+        : Promise.resolve([]),
+      canSearchType('moment') ? this.momentProvider.searchByString(keyword) : Promise.resolve([]),
+      scope === 'admin' && canSearchType('draft')
+        ? this.draftProvider.searchByString(keyword)
+        : Promise.resolve([]),
+      scope === 'admin' && canSearchType('document')
+        ? this.documentProvider.searchByString(keyword)
+        : Promise.resolve([]),
+      scope === 'admin' && canSearchType('mindmap')
+        ? this.mindMapProvider.searchByString(keyword)
+        : Promise.resolve([]),
     ]);
 
     return [

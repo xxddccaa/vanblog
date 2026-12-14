@@ -188,6 +188,99 @@ describe('ArticleProvider', () => {
     expect(articleModel.find).not.toHaveBeenCalled();
   });
 
+  it('prefers semantic vector related articles with cache and tops up remaining slots with taxonomy fallback', async () => {
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getSetting: jest.fn().mockResolvedValue({
+        value: {
+          semanticEnabled: true,
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'secret',
+          model: 'BAAI/bge-m3',
+          dimensions: 1024,
+        },
+      }),
+      findRelatedPublicArticleIdsByVector: jest.fn().mockResolvedValue([
+        { articleId: 21, similarity: 0.91 },
+        { articleId: 35, similarity: 0.84 },
+      ]),
+      getArticlesByIds: jest.fn().mockResolvedValue([
+        { id: 21, title: 'Semantic One', category: 'Infra', content: 'secret body', password: 'pw' },
+        { id: 35, title: 'Semantic Two', category: 'AI', content: '', tags: ['rag'] },
+      ]),
+      getRelatedPublicArticles: jest.fn().mockResolvedValue([
+        { id: 35, title: 'Semantic Two', category: 'AI', content: '' },
+        { id: 40, title: 'Taxonomy Fill', category: 'Engineering', content: '' },
+      ]),
+    };
+    const cacheProvider = {
+      get: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce([21, 35]),
+      set: jest.fn().mockResolvedValue(undefined),
+    };
+    const provider = new ArticleProvider(
+      { find: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+      cacheProvider as any,
+    );
+    jest.spyOn(provider, 'getPublicArticleByIdOrPathname').mockResolvedValue({
+      id: 12,
+      title: 'Current',
+      tags: ['typescript'],
+      category: 'Engineering',
+      hidden: false,
+      private: false,
+    } as any);
+
+    const first = await provider.getRelatedPublicArticles('current', 3);
+    expect(first).toEqual([
+      expect.objectContaining({ id: 21, title: 'Semantic One' }),
+      expect.objectContaining({ id: 35, title: 'Semantic Two' }),
+      expect.objectContaining({ id: 40, title: 'Taxonomy Fill' }),
+    ]);
+    expect(first[0].password).toBeUndefined();
+    expect(first[0].content).toBeUndefined();
+    expect(structuredDataService.findRelatedPublicArticleIdsByVector).toHaveBeenCalledWith(12, {
+      limit: 3,
+      embeddingProfile: 'https://api.example.com/v1|BAAI/bge-m3|1024',
+    });
+    expect(cacheProvider.set).toHaveBeenCalledWith('public:article:related:vec:12:3', [21, 35], 1800);
+
+    const second = await provider.getRelatedPublicArticles('current', 3);
+    expect(second).toHaveLength(3);
+    expect(structuredDataService.findRelatedPublicArticleIdsByVector).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips semantic vector recommendations for hidden or private articles and falls back to taxonomy query', async () => {
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      findRelatedPublicArticleIdsByVector: jest.fn(),
+      getArticlesByIds: jest.fn(),
+      getRelatedPublicArticles: jest.fn().mockResolvedValue([
+        { id: 8, title: 'Fallback Related', content: '' },
+      ]),
+    };
+    const provider = new ArticleProvider(
+      { find: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+    );
+    jest.spyOn(provider, 'getPublicArticleByIdOrPathname').mockResolvedValue({
+      id: 12,
+      title: 'Private Current',
+      private: true,
+    } as any);
+
+    await expect(provider.getRelatedPublicArticles(12, 5)).resolves.toEqual([
+      expect.objectContaining({ id: 8, title: 'Fallback Related' }),
+    ]);
+    expect(structuredDataService.findRelatedPublicArticleIdsByVector).not.toHaveBeenCalled();
+  });
+
   it('requests summary articles only for list views', async () => {
     const structuredDataService = {
       listArticles: jest.fn().mockResolvedValue([]),

@@ -216,6 +216,9 @@ export class SettingController {
       } else if (profileChanged) {
         await this.searchIndexProvider.invalidateEmbeddingsForModelChange();
       }
+      if (res.semanticEnabled !== previous.semanticEnabled) {
+        await this.searchIndexProvider.invalidateRelatedArticlesCache?.();
+      }
       if (res.semanticEnabled) {
         this.searchIndexProvider.scheduleEmbeddingBackfill('search setting updated');
       }
