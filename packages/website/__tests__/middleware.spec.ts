@@ -300,5 +300,41 @@ describe("website proxy private site gate", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("serves /sandbox/html-runner with strict isolated CSP and bypasses private-site redirect", async () => {
+    stubPrivateSiteAccess({ privateSite: true, allowed: false });
+    const result = await proxy({
+      method: "GET",
+      url: "https://example.com/sandbox/html-runner",
+      nextUrl: new URL("https://example.com/sandbox/html-runner"),
+      headers: new Headers(),
+    } as any);
+
+    expect(result.status).toBe(200);
+    const csp = result.headers.get("content-security-policy") || "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("script-src 'unsafe-inline'");
+    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("form-action 'none'");
+    expect(csp).toContain("img-src data: blob:");
+    expect(csp).toContain("font-src data:");
+    expect(csp).toContain("frame-ancestors 'self'");
+    expect(csp).not.toContain("'unsafe-eval'");
+    expect(csp).not.toMatch(/script-src[^;]*(https:|blob:)/);
+    expect(csp).not.toMatch(/img-src[^;]*https:/);
+    expect(result.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(result.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(result.headers.get("cache-control")).toBe("no-store");
+
+    const homeResult = await proxy({
+      method: "GET",
+      url: "https://example.com/",
+      nextUrl: new URL("https://example.com/"),
+      headers: new Headers(),
+    } as any);
+    const homeCsp = homeResult.headers.get("content-security-policy") || "";
+    expect(homeCsp).toMatch(/script-src 'self' 'nonce-[^']+' 'strict-dynamic'/);
+    expect(homeCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
+  });
 });
 

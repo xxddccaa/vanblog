@@ -7,6 +7,10 @@ import {
   stripTrackingSearchParams,
 } from "./utils/cacheKeyNormalization";
 import {
+  buildHtmlSandboxContentSecurityPolicy,
+  HTML_SANDBOX_RUNNER_PATH,
+} from "./utils/htmlSandbox";
+import {
   buildPrivateSiteLoginPath,
   checkPrivateSiteAccess,
   isPrivateSitePagePath,
@@ -64,6 +68,16 @@ const applyPrivateCacheHeaders = (response: NextResponse) => {
 };
 
 export async function proxy(request: NextRequest) {
+  if (request.nextUrl.pathname === HTML_SANDBOX_RUNNER_PATH) {
+    const sandboxCsp = buildHtmlSandboxContentSecurityPolicy();
+    const response = NextResponse.next();
+    response.headers.set("Content-Security-Policy", sandboxCsp);
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
+
   const nonce = btoa(crypto.randomUUID());
   const contentSecurityPolicy = buildContentSecurityPolicy(nonce);
   const securedRequestHeaders = new Headers(request.headers);
