@@ -37,7 +37,7 @@ describe('sidebar Headroom ownership', () => {
     document.body.innerHTML = '';
   });
 
-  it('updates the home count and sidebar with a single statistics response', async () => {
+  it('updates the sidebar with a single statistics response and removes redundant home copy', async () => {
     const { default: HomeFeed } = await import('../components/HomeFeed');
     const { getSiteStats } = await import('../api/getSiteStats');
     const container = document.createElement('div');
@@ -52,7 +52,10 @@ describe('sidebar Headroom ownership', () => {
       />));
       expect(getSiteStats).toHaveBeenCalledTimes(1);
       expect(container.querySelector('#author-card')?.textContent).toContain('123');
-      expect(container.querySelector('header')?.textContent).toContain('123');
+      expect(container.querySelector('header')).toBeNull();
+      expect(container.textContent).not.toContain('最新文章');
+      expect(container.textContent).not.toContain('首页只保留最新文章');
+      expect(container.textContent).toContain('查看全部归档');
     } finally {
       await act(async () => root.unmount());
     }

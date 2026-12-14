@@ -25,8 +25,6 @@ export interface HomeFeedProps {
 }
 
 export default function HomeFeed(props: HomeFeedProps) {
-  const [liveCount, setLiveCount] = React.useState<number>();
-  const totalPosts = props.previewStats?.postNum ?? liveCount ?? props.totalPosts;
   const effectiveStyle = useEffectiveStyleConfig(props.layoutProps.styleConfig);
   const homeLayout = effectiveStyle.layout.home;
   const sideBar =
@@ -34,7 +32,6 @@ export default function HomeFeed(props: HomeFeedProps) {
       <AuthorCard
         option={props.authorCardProps}
         staticStats={props.previewStats}
-        onPostCount={setLiveCount}
       />
     ) : null;
 
@@ -58,16 +55,6 @@ export default function HomeFeed(props: HomeFeedProps) {
         ></meta>
       </Head>
       <div className={homeLayout === 'minimal-list' ? 'mx-auto max-w-3xl' : undefined}>
-        <header className="mb-4 flex items-baseline justify-between gap-4 border-b border-vb-border pb-2 md:mb-6">
-          <h1 className="font-vb-heading text-sm font-semibold uppercase tracking-[0.2em] text-vb-ink-secondary">
-            最新文章
-          </h1>
-          {totalPosts > 0 ? (
-            <span className="shrink-0 text-xs tabular-nums text-vb-ink-muted">
-              共 {totalPosts} 篇
-            </span>
-          ) : null}
-        </header>
         <div
           className={listClassName}
           data-vb-home-feed={homeLayout}
@@ -118,10 +105,7 @@ export default function HomeFeed(props: HomeFeedProps) {
           return card;
         })}
         </div>
-        <div className="mt-8 flex flex-col items-start gap-2 border-t border-vb-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="text-sm text-vb-ink-muted">
-            首页只保留最新文章，历史内容已迁移到稳定归档页。
-          </div>
+        <div className="mt-8 flex justify-end border-t border-vb-border pt-4">
           <Link
             href="/archive"
             target={getTarget(

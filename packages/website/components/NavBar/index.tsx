@@ -83,11 +83,9 @@ export default function (props: {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
         ev.preventDefault();
         setShowSearch(true);
-        document.body.style.overflow = "hidden";
       }
       if (ev.key === "Escape") {
         setShowSearch(false);
-        document.body.style.overflow = "auto";
       }
     };
 
@@ -187,7 +185,6 @@ export default function (props: {
               <div
                 onClick={() => {
                   setShowSearch(true);
-                  document.body.style.overflow = "hidden";
                 }}
                 title="搜索"
                 className="flex items-center group rounded-vb-sm px-1.5 py-1 transition-colors hover:bg-vb-surface-muted select-none cursor-pointer"

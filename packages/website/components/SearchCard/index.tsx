@@ -69,8 +69,35 @@ export default function SearchCard(props: {
     setSemanticExpanding(false);
     setTyping(false);
     props.setVisible(false);
-    document.body.style.overflow = "auto";
   }, [cancelActiveSearch, props.setVisible]);
+
+  useEffect(() => {
+    if (!props.visible) {
+      return;
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    const previousPaddingRight = document.body.style.paddingRight;
+    const beforeClientWidth = document.documentElement.clientWidth;
+
+    document.body.style.overflow = "hidden";
+
+    const widthShift = Math.max(
+      0,
+      document.documentElement.clientWidth - beforeClientWidth,
+    );
+    if (widthShift > 0) {
+      // Avoid double compensation when scrollbar-gutter: stable already reserves space.
+      const basePaddingRight =
+        Number.parseFloat(window.getComputedStyle(document.body).paddingRight) || 0;
+      document.body.style.paddingRight = `${basePaddingRight + widthShift}px`;
+    }
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.paddingRight = previousPaddingRight;
+    };
+  }, [props.visible]);
 
   useEffect(() => {
     if (!props.visible) {
@@ -81,7 +108,7 @@ export default function SearchCard(props: {
       return;
     }
 
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
 
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
@@ -208,7 +235,7 @@ export default function SearchCard(props: {
     setSemanticExpanding(false);
     setTyping(false);
     setSearchError(false);
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
   }, [cancelActiveSearch]);
 
   const showClear = useMemo(() => search.trim() !== "", [search]);
@@ -365,7 +392,7 @@ export default function SearchCard(props: {
 
   return (
     <div
-      className="fixed w-full h-full top-0 left-0 right-0 bottom-0 justify-center items-center flex px-3"
+      className="fixed w-full h-full top-0 left-0 right-0 bottom-0 justify-center items-center flex px-3 overscroll-contain"
       style={{
         zIndex: 100,
         backgroundColor: "rgba(0,0,0,0.4)",
@@ -387,7 +414,7 @@ export default function SearchCard(props: {
         }}
         onTransitionEnd={() => {
           if (props.visible) {
-            inputRef.current?.focus();
+            inputRef.current?.focus({ preventScroll: true });
           }
         }}
       >
@@ -455,7 +482,7 @@ export default function SearchCard(props: {
         </div>
         <hr className="my-2 dark:border-hr-dark" />
         <div
-          className="dark:text-dark"
+          className="dark:text-dark overscroll-contain"
           style={{ maxHeight: 400, overflowY: "auto" }}
         >
           {renderResult()}

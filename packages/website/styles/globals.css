@@ -86,6 +86,7 @@
     font-family: var(--vb-font-body, sans-serif);
     line-break: strict;
     overscroll-behavior-y: none;
+    scrollbar-gutter: stable;
   }
   html.dark {
     background-color: var(--vb-color-bg, #0b1120);
