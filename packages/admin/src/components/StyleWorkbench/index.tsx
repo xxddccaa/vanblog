@@ -310,8 +310,26 @@ export default function StyleWorkbench(props: {
       key: 'presets',
       label: '风格预设',
       children: (
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            width: '100%',
+            minWidth: 0,
+          }}
+        >
+          <div
+            data-testid="preset-mode-filter-scroll"
+            style={{
+              width: '100%',
+              maxWidth: '100%',
+              minWidth: 0,
+              overflowX: 'auto',
+              WebkitOverflowScrolling: 'touch',
+              paddingBottom: 2,
+            }}
+          >
             <Segmented
               size="small"
               data-testid="preset-mode-filter"
@@ -364,7 +382,7 @@ export default function StyleWorkbench(props: {
               );
             })}
           </Row>
-        </Space>
+        </div>
       ),
     },
     {
@@ -802,7 +820,7 @@ export default function StyleWorkbench(props: {
         </div>
       ) : null}
       <Row gutter={[20, 20]} align="top">
-        <Col xs={24} lg={14}>
+        <Col xs={24} lg={14} style={{ minWidth: 0 }}>
           <Tabs
             activeKey={activeSubTab}
             onChange={setActiveSubTab}

@@ -321,14 +321,24 @@ export default function AdminStyleWorkbench(props: {
       key: 'presets',
       label: '风格预设',
       children: (
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            width: '100%',
+            minWidth: 0,
+          }}
+        >
           <div
+            data-testid="admin-preset-category-filter-scroll"
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: 8,
+              width: '100%',
+              maxWidth: '100%',
+              minWidth: 0,
+              overflowX: 'auto',
+              WebkitOverflowScrolling: 'touch',
+              paddingBottom: 2,
             }}
           >
             <Segmented
@@ -365,7 +375,7 @@ export default function AdminStyleWorkbench(props: {
               );
             })}
           </Row>
-        </Space>
+        </div>
       ),
     },
     {
@@ -777,7 +787,7 @@ export default function AdminStyleWorkbench(props: {
       </div>
 
       <Row gutter={[20, 20]} align="top">
-        <Col xs={24} lg={14}>
+        <Col xs={24} lg={14} style={{ minWidth: 0 }}>
           <Tabs activeKey={activeSubTab} onChange={setActiveSubTab} items={tabItems} />
         </Col>
         <Col xs={24} lg={10}>

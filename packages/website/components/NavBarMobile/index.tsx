@@ -2,10 +2,14 @@
 
 import { slide as Menu } from "react-burger-menu";
 import Link from "../Link";
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { MenuItem } from "../../api/getAllData";
 import { useNavPathname } from '../NavBar/useNavPathname';
 import { isMenuItemActive, normalizeDisplayMenus } from "../NavBar/navState";
+import { acquireBodyScrollLock } from "../../utils/bodyScrollLock";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export default function (props: {
   isOpen: boolean;
@@ -20,6 +24,13 @@ export default function (props: {
     () => normalizeDisplayMenus(props.menus, pathname),
     [props.menus, pathname],
   );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!props.isOpen) {
+      return;
+    }
+    return acquireBodyScrollLock();
+  }, [props.isOpen]);
 
   const renderItem = useCallback((item: MenuItem, isSub?: boolean) => {
     const active = isMenuItemActive(item.value, pathname);
@@ -82,19 +93,11 @@ export default function (props: {
           itemListElement="nav"
           isOpen={props.isOpen}
           onStateChange={(state) => {
-            if (state.isOpen) {
-              // 要打开
-              document.body.style.overflow = "hidden";
-            } else {
-              document.body.style.overflow = "auto";
-            }
-
             props.setIsOpen(state.isOpen);
           }}
         >
           <ul
             onClick={() => {
-              document.body.style.overflow = "auto";
               props.setIsOpen(false);
             }}
             className="list-none m-0 p-0 sm:flex h-full items-center text-sm text-gray-600 hidden divide-y divide-dashed dark:text-dark"

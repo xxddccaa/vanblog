@@ -42,10 +42,14 @@ describe('AdminStyleWorkbench', () => {
     expect(nextConfig.editor.codeTheme).toBe('github-clean');
   });
 
-  it('filters preset cards by category and selects newly added presets cleanly', () => {
+  it('filters preset cards by category and constrains filter overflow for narrow viewports', () => {
     const onChange = vi.fn();
     render(<AdminStyleWorkbench value={DEFAULT_ADMIN_STYLE_CONFIG} onChange={onChange} />);
 
+    const scrollContainer = screen.getByTestId('admin-preset-category-filter-scroll');
+    expect(scrollContainer.style.overflowX).toBe('auto');
+    expect(scrollContainer.style.maxWidth).toBe('100%');
+    expect(scrollContainer.style.minWidth).toBe('0px');
     expect(screen.getByTestId('admin-preset-category-filter')).toBeTruthy();
 
     fireEvent.click(screen.getByText(/写作护眼/));

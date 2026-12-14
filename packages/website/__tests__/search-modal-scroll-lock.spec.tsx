@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import postcss from 'postcss';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resetBodyScrollLocks } from '../utils/bodyScrollLock';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,6 +26,32 @@ vi.mock('next/link', () => ({
 
 vi.mock('../components/KeyCard', () => ({
   default: ({ type }: { type: string }) => React.createElement('span', { 'data-keycard': type }, type),
+}));
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/',
+}));
+
+vi.mock('react-burger-menu', () => ({
+  slide: ({
+    children,
+    isOpen,
+    onStateChange,
+  }: {
+    children: React.ReactNode;
+    isOpen: boolean;
+    onStateChange?: (state: { isOpen: boolean }) => void;
+  }) =>
+    React.createElement(
+      'div',
+      { 'data-testid': 'mock-burger-menu', 'data-open': String(isOpen) },
+      React.createElement('button', {
+        type: 'button',
+        'data-testid': 'mock-burger-close',
+        onClick: () => onStateChange?.({ isOpen: false }),
+      }),
+      children,
+    ),
 }));
 
 let container: HTMLDivElement;
@@ -73,6 +100,7 @@ afterEach(async () => {
     root.unmount();
   });
   container.remove();
+  resetBodyScrollLocks();
   delete (document.documentElement as unknown as Record<string, unknown>).clientWidth;
   delete (document.body as unknown as Record<string, unknown>).clientWidth;
   document.body.style.overflow = '';
@@ -226,5 +254,68 @@ describe('SearchCard scroll lock and horizontal jolt prevention', () => {
 
     expect(focusSpy).toHaveBeenCalledTimes(2);
     expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true });
+  });
+
+  it('keeps body locked across overlapping NavBarMobile and SearchCard open/close transitions and restores styles when both close', async () => {
+    const [{ default: SearchCard }, { default: NavBarMobile }] = await Promise.all([
+      import('../components/SearchCard'),
+      import('../components/NavBarMobile'),
+    ]);
+
+    document.body.style.overflow = 'auto';
+    document.body.style.paddingRight = '4px';
+    mockBodyRectWidth(() => (document.body.style.overflow === 'hidden' ? 1280 : 1265));
+
+    const renderBoth = async (navOpen: boolean, searchVisible: boolean) => {
+      await act(async () => {
+        root.render(
+          React.createElement(
+            React.Fragment,
+            null,
+            React.createElement(NavBarMobile, {
+              isOpen: navOpen,
+              setIsOpen: vi.fn(),
+              showFriends: 'false',
+              showAdminButton: 'false',
+              menus: [],
+            }),
+            React.createElement(SearchCard, {
+              visible: searchVisible,
+              setVisible: vi.fn(),
+              openArticleLinksInNewWindow: false,
+            }),
+          ),
+        );
+      });
+    };
+
+    await renderBoth(true, false);
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.body.style.paddingRight).toBe('19px');
+
+    await renderBoth(true, true);
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.body.style.paddingRight).toBe('19px');
+
+    // Closing NavBarMobile while SearchCard stays visible must keep the lock intact.
+    await renderBoth(false, true);
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.body.style.paddingRight).toBe('19px');
+
+    // Closing SearchCard as the final overlay restores original styles.
+    await renderBoth(false, false);
+    expect(document.body.style.overflow).toBe('auto');
+    expect(document.body.style.paddingRight).toBe('4px');
+
+    // Verify reverse close order too: open Search -> open Nav -> close Search -> close Nav.
+    await renderBoth(false, true);
+    expect(document.body.style.overflow).toBe('hidden');
+    await renderBoth(true, true);
+    expect(document.body.style.overflow).toBe('hidden');
+    await renderBoth(true, false);
+    expect(document.body.style.overflow).toBe('hidden');
+    await renderBoth(false, false);
+    expect(document.body.style.overflow).toBe('auto');
+    expect(document.body.style.paddingRight).toBe('4px');
   });
 });

@@ -10,6 +10,7 @@ import {
 import { getArticleCategories } from "../../types/article";
 import KeyCard from "../KeyCard";
 import { getTarget } from "../Link/tools";
+import { acquireBodyScrollLock } from "../../utils/bodyScrollLock";
 
 const SEARCH_DEBOUNCE_MS = 180;
 
@@ -35,11 +36,6 @@ const isAbortError = (error: unknown) =>
 
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
-
-const getBodyLayoutWidth = () => {
-  const rectWidth = document.body.getBoundingClientRect().width;
-  return rectWidth > 0 ? rectWidth : document.body.clientWidth;
-};
 
 export default function SearchCard(props: {
   visible: boolean;
@@ -84,26 +80,7 @@ export default function SearchCard(props: {
       return;
     }
 
-    const previousOverflow = document.body.style.overflow;
-    const previousPaddingRight = document.body.style.paddingRight;
-    const beforeBodyWidth = getBodyLayoutWidth();
-
-    document.body.style.overflow = "hidden";
-
-    // Chromium expands documentElement.clientWidth under scrollbar-gutter: stable
-    // even when body keeps the exact same width; measure body's layout box to
-    // avoid double padding while retaining fallback compensation when unsupported.
-    const widthShift = Math.max(0, getBodyLayoutWidth() - beforeBodyWidth);
-    if (widthShift > 0) {
-      const basePaddingRight =
-        Number.parseFloat(window.getComputedStyle(document.body).paddingRight) || 0;
-      document.body.style.paddingRight = `${basePaddingRight + widthShift}px`;
-    }
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      document.body.style.paddingRight = previousPaddingRight;
-    };
+    return acquireBodyScrollLock();
   }, [props.visible]);
 
   useEffect(() => {

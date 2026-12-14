@@ -23,6 +23,7 @@ import { Toaster } from "react-hot-toast";
 import Footer from "../Footer";
 import LayoutBody from "../LayoutBody";
 import { checkLoginAsync } from "../../utils/auth";
+import { resetBodyScrollLocks } from "../../utils/bodyScrollLock";
 
 const NavBarMobile = dynamic(() => import("../NavBarMobile"), {
   ssr: false,
@@ -143,7 +144,7 @@ export default function (props: {
       return;
     }
     return () => {
-      document.body.style.overflow = "auto";
+      resetBodyScrollLocks("auto");
     };
   }, [props.preview]);
 

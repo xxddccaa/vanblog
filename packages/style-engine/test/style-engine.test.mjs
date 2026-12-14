@@ -548,7 +548,9 @@ test('enforces strict WCAG AA checks on muted/accent pairs, strict enum typing, 
     }
   }
 
-  // Also verify built-in code themes keep bodyText & title legible for language tags.
+  // Also verify built-in code themes keep bodyText & title legible for language tags,
+  // and enforce >= 4.5 across every syntax token and header chrome for newly added themes.
+  const fullAuditCodeThemes = new Set(['catppuccin', 'rose-pine', 'tokyo-night', 'solarized-craft']);
   for (const codeTheme of ADMIN_CODE_THEMES) {
     for (const mode of ['light', 'dark']) {
       const t = codeTheme[mode];
@@ -560,6 +562,18 @@ test('enforces strict WCAG AA checks on muted/accent pairs, strict enum typing, 
         getRawContrastRatio(t.bodyText, t.panelBg) >= 4.5,
         `${codeTheme.id}.${mode} bodyText contrast < 4.5`,
       );
+      if (fullAuditCodeThemes.has(codeTheme.id)) {
+        for (const key of syntaxTextKeys) {
+          assert.ok(
+            getRawContrastRatio(t[key], t.panelBg) >= 4.5,
+            `${codeTheme.id}.${mode}.${key} contrast < 4.5 against panelBg (${t[key]} on ${t.panelBg})`,
+          );
+        }
+        assert.ok(
+          getRawContrastRatio(t.mutedText, t.headerBg) >= 4.5,
+          `${codeTheme.id}.${mode}.mutedText contrast < 4.5 against headerBg (${t.mutedText} on ${t.headerBg})`,
+        );
+      }
     }
   }
 
