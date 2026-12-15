@@ -1310,7 +1310,7 @@ export class ArticleProvider {
     if (result.articles.length || this.structuredDataService.isInitialized()) {
       return result.articles.map((article) => this.projectArticleForView(article, 'list')) as any;
     }
-    return await this.articleModel
+    const fallbackArticles = await this.articleModel
       .find(
         {
           $and: [
@@ -1342,11 +1342,16 @@ export class ArticleProvider {
             },
           ],
         },
-        this.listView,
+        { ...this.listView, password: 1 },
       )
       .sort({ createdAt: -1 })
       .lean()
       .exec();
+    const normalizedFallback = fallbackArticles.map((article) =>
+      this.withNormalizedCategoryFields(article),
+    );
+    const privacyCheckedFallback = await this.applyPublicPrivacyToArticles(normalizedFallback);
+    return privacyCheckedFallback.map((article) => this.projectArticleForView(article, 'list')) as any;
   }
 
   async getArchiveSummary(filter?: { category?: string; tag?: string }): Promise<ArchiveSummaryPayload> {

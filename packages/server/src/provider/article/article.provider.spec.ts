@@ -1515,5 +1515,22 @@ describe('ArticleProvider', () => {
     expect((fbSingle as any).coverImage).toBeNull();
     expect((fbSingle as any).summary).toBeNull();
     expect((fbSingle as any).publicDiscoverable).toBe(false);
+
+    const fbTimeline = await fallbackProvider.getTimeLineArticlesByYear('2026');
+    const fbTimelineOpen = fbTimeline.find((item: any) => item.id === 60);
+    const fbTimelinePw = fbTimeline.find((item: any) => item.id === 61);
+    const fbTimelineVip = fbTimeline.find((item: any) => item.id === 62);
+    expect(fbTimelineOpen).toBeDefined();
+    expect(fbTimelineOpen.publicDiscoverable).toBe(true);
+    expect(fbTimelineOpen.coverImage).toBeTruthy();
+    expect(fbTimelinePw.private).toBe(true);
+    expect(fbTimelinePw.password).toBeUndefined();
+    expect(fbTimelinePw.coverImage).toBeNull();
+    expect(fbTimelinePw.summary).toBeNull();
+    expect(fbTimelinePw.publicDiscoverable).toBe(false);
+    expect(fbTimelineVip.private).toBe(true);
+    expect(fbTimelineVip.coverImage).toBeNull();
+    expect(fbTimelineVip.summary).toBeNull();
+    expect(fbTimelineVip.publicDiscoverable).toBe(false);
   });
 });
