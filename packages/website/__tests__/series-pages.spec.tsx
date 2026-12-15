@@ -82,6 +82,7 @@ describe("Series list and detail pages", () => {
             pathname: "chapter-alpha",
             position: 1,
             contentFormat: "markdown",
+            tags: ["TypeScript", "Design"],
             createdAt: "2026-12-08T00:00:00.000Z",
           } as any,
           {
@@ -100,6 +101,10 @@ describe("Series list and detail pages", () => {
     expect(html).not.toContain('data-visually-hidden="true"');
     expect(html).toContain('list-none');
     expect(html).toContain('list-style:none');
+    expect(html).toContain('postMain');
+    expect(html).toContain('postDate');
+    expect(html).toContain('TypeScript');
+    expect(html).toContain('Design');
     expect(html).not.toContain("p-4 sm:p-6");
     expect(html).not.toContain("sm:px-2");
     expect(html).not.toContain(">01<");

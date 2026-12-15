@@ -619,6 +619,14 @@ export class StructuredDataSeriesRepository {
             a.title,
             a.pathname,
             a.content_format,
+            COALESCE(
+              (
+                SELECT array_agg(t.tag_name ORDER BY t.tag_name)
+                FROM vanblog_article_tags t
+                WHERE t.article_id = a.id
+              ),
+              ARRAY[]::text[]
+            ) AS tags,
             a.created_at,
             a.updated_at,
             ROW_NUMBER() OVER (ORDER BY si.position ASC, a.id ASC)::int AS position
@@ -629,7 +637,7 @@ export class StructuredDataSeriesRepository {
             AND s.status = 'published'
             AND ${publicPredicate}
         )
-        SELECT id, title, pathname, content_format, created_at, updated_at, position
+        SELECT id, title, pathname, content_format, tags, created_at, updated_at, position
         FROM visible_items
         ORDER BY position ASC
         ${limitSql}
@@ -643,6 +651,9 @@ export class StructuredDataSeriesRepository {
         title: String(row.title || ''),
         ...(row.pathname ? { pathname: String(row.pathname) } : {}),
         contentFormat: normalizeContentFormat(row.content_format),
+        tags: Array.isArray(row.tags)
+          ? row.tags.map((item: unknown) => String(item)).filter(Boolean)
+          : [],
         position: Number(row.position),
         createdAt: this.toDate(row.created_at),
         updatedAt: this.toDate(row.updated_at),

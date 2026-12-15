@@ -58,7 +58,7 @@ export default function PostFragments(props: {
               articles={section.articles}
               showYear={false}
               openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
-              showTags={false}
+              showTags={true}
               truncateTitle
             />
           </div>

@@ -56,32 +56,46 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
           style={{ listStyle: "none" }}
           data-testid="series-chapters-list"
         >
-          {items.map((item) => (
-            <li key={item.id}>
-              <Link
-                href={`/post/${getArticlePath(item)}`}
-                target={linkTarget}
-                data-testid={`series-chapter-link-${item.position}`}
-                className="group flex items-center justify-between gap-3 py-3.5 transition-colors hover:bg-vb-surface-muted/40"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="truncate text-sm font-medium text-vb-ink transition-colors group-hover:text-vb-accent">
-                    {item.title}
-                  </span>
-                  {item.contentFormat === "html" && (
-                    <span className="shrink-0 rounded border border-vb-border px-1.5 py-0.5 text-xs text-vb-ink-muted">
-                      HTML 作品
+          {items.map((item) => {
+            const tags = item.tags || [];
+            const hasMeta = item.contentFormat === "html" || tags.length > 0;
+            return (
+              <li key={item.id}>
+                <Link
+                  href={`/post/${getArticlePath(item)}`}
+                  target={linkTarget}
+                  title={item.title}
+                  data-testid={`series-chapter-link-${item.position}`}
+                  className="group flex flex-nowrap items-center justify-between gap-3 py-3 transition-colors hover:bg-vb-surface-muted/40"
+                >
+                  <div className={styles.postMain}>
+                    <span className={`${styles.articleTitle} transition-colors group-hover:text-vb-accent`}>
+                      {item.title}
                     </span>
-                  )}
-                </div>
-                <span className="shrink-0 text-xs text-vb-ink-muted tabular-nums">
-                  {dayjs(item.createdAt).isValid()
-                    ? dayjs(item.createdAt).format("YYYY-MM-DD")
-                    : ""}
-                </span>
-              </Link>
-            </li>
-          ))}
+                    {hasMeta && (
+                      <div className={styles.postMeta}>
+                        {item.contentFormat === "html" && (
+                          <span className="shrink-0 whitespace-nowrap rounded border border-vb-border px-1.5 py-0.5 text-xs text-vb-ink-muted">
+                            HTML 作品
+                          </span>
+                        )}
+                        {tags.map((tag) => (
+                          <span className={styles.postTag} key={`tag-${tag}`}>
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <time className={styles.postDate} dateTime={item.createdAt}>
+                    {dayjs(item.createdAt).isValid()
+                      ? dayjs(item.createdAt).format("YYYY-MM-DD")
+                      : ""}
+                  </time>
+                </Link>
+              </li>
+            );
+          })}
         </ol>
 
         {totalPages > 1 && (

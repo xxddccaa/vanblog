@@ -25,8 +25,12 @@ function TimelineArticle({ article, target }: { article: Article; target: string
 
   return (
     <li>
-      <Link className={styles.article} href={`/post/${getArticlePath(article)}`} target={target}>
-        <time dateTime={date.format('YYYY-MM-DD')}>{date.format('MM-DD')}</time>
+      <Link
+        className={styles.article}
+        href={`/post/${getArticlePath(article)}`}
+        target={target}
+        title={article.title}
+      >
         <span className={styles.articleRow}>
           <span className={styles.articleTitle}>{article.title}</span>
           {(categories.length > 0 || tags.length > 0) && (
@@ -36,15 +40,17 @@ function TimelineArticle({ article, target }: { article: Article; target: string
                   {category}
                 </span>
               ))}
-              {tags.slice(0, 3).map((tag) => (
+              {tags.map((tag) => (
                 <span className={styles.tag} key={`tag-${tag}`}>
                   {tag}
                 </span>
               ))}
-              {tags.length > 3 && <span className={styles.tag}>+{tags.length - 3}</span>}
             </span>
           )}
         </span>
+        <time className={styles.articleDate} dateTime={date.format('YYYY-MM-DD')}>
+          {date.format('MM-DD')}
+        </time>
       </Link>
     </li>
   );

@@ -57,6 +57,7 @@ export interface SeriesPublicItem {
   title: string;
   pathname?: string;
   contentFormat: ContentFormat;
+  tags?: string[];
   position: number;
   createdAt: Date;
   updatedAt: Date;

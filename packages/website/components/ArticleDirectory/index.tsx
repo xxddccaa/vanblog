@@ -40,6 +40,7 @@ export default function ArticleDirectory(
           articles={props.articles}
           openArticleLinksInNewWindow={props.layoutProps.openArticleLinksInNewWindow === 'true'}
           hideCategory={props.kind === 'category'}
+          excludeTag={props.kind === 'tag' ? props.name : undefined}
         />
         {!props.articles.length && (
           <p className={styles.notice}>

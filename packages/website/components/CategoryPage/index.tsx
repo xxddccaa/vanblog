@@ -89,17 +89,27 @@ function CategoryEntry({
         {articles?.length === 0 && <p className={styles.notice}>暂无文章</p>}
         {expanded &&
           articles?.map((article) => (
-            <Link key={article.id} href={`/post/${getArticlePath(article)}`} target={target}>
-              <time>{dayjs(article.createdAt).format('YYYY-MM-DD')}</time>
-              <span>{article.title}</span>
-              {showTags && !!article.tags?.length && (
-                <small>
-                  {article.tags
-                    .slice(0, 3)
-                    .map((tag) => `#${tag}`)
-                    .join(' ')}
-                </small>
-              )}
+            <Link
+              key={article.id}
+              href={`/post/${getArticlePath(article)}`}
+              target={target}
+              title={article.title}
+            >
+              <span className={styles.postMain}>
+                <span className={styles.articleTitle}>{article.title}</span>
+                {showTags && !!article.tags?.length && (
+                  <span className={styles.postMeta}>
+                    {article.tags.map((tag) => (
+                      <span className={styles.postTag} key={tag}>
+                        {tag}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </span>
+              <time className={styles.postDate} dateTime={article.createdAt}>
+                {dayjs(article.createdAt).format('YYYY-MM-DD')}
+              </time>
             </Link>
           ))}
       </div>

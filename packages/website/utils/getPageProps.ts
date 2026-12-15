@@ -263,8 +263,14 @@ async function getDirectoryArticles(filter: { category: string } | { tags: strin
     page,
     total,
     totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    articles: articles.map(({ id, title, pathname, createdAt, category, categories }) => ({
-      id, title, pathname, createdAt, category, categories,
+    articles: articles.map(({ id, title, pathname, createdAt, category, categories, tags }) => ({
+      id,
+      title,
+      pathname,
+      createdAt,
+      category,
+      categories,
+      ...(Array.isArray(tags) ? { tags } : {}),
     })),
   };
 }

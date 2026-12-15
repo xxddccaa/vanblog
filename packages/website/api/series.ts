@@ -17,6 +17,7 @@ export interface PublicSeriesChapterItem {
   title: string;
   pathname?: string;
   contentFormat: "markdown" | "html";
+  tags?: string[];
   position: number;
   createdAt: string;
   updatedAt: string;

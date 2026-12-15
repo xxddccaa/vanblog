@@ -155,9 +155,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: nowrap;
   gap: 12px;
   padding-block: 11px;
-  overflow-wrap: anywhere;
 }
 
 .post:first-child {
@@ -175,16 +175,28 @@
 .postMain {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 8px;
   min-width: 0;
   flex: 1 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
 }
 
 .post h2 {
   margin: 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: inherit;
+  font-size: var(--vb-type-item);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.articleTitle {
+  flex-shrink: 0;
   white-space: nowrap;
   color: inherit;
   font-size: var(--vb-type-item);
@@ -195,6 +207,7 @@
 .postMeta {
   display: inline-flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: 6px;
   flex-shrink: 0;
   white-space: nowrap;
@@ -204,6 +217,8 @@
 }
 
 .postTag {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 1px 7px;
   border-radius: var(--vb-radius-sm);
   background: var(--vb-color-surface-muted);
@@ -220,6 +235,7 @@
 }
 
 .post:is(:hover, :focus-visible) h2,
+.articles a:is(:hover, :focus-visible) .articleTitle,
 .pages a:is(:hover, :focus-visible),
 .back:is(:hover, :focus-visible) {
   color: var(--vb-color-accent);
@@ -298,14 +314,12 @@
 }
 
 .articles a {
-  display: grid;
-  grid-template-columns: 6rem minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 10px;
-  padding-block: 6px;
-  font-size: 0.875rem;
-  line-height: 1.55;
-  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 12px;
+  padding-block: 7px;
 }
 
 .articles time,
@@ -352,20 +366,5 @@
   }
   .articles {
     padding-left: 0;
-  }
-  .articles a {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 3px;
-  }
-  .post {
-    flex-wrap: wrap;
-    gap: 4px 10px;
-    padding-block: 10px;
-  }
-  .postMain {
-    flex-wrap: wrap;
-  }
-  .post h2 {
-    white-space: normal;
   }
 }

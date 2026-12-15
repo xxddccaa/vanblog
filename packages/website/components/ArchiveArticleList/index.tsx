@@ -15,19 +15,21 @@ export default function ArchiveArticleList(props: {
   articles: ArchiveArticle[];
   openArticleLinksInNewWindow: boolean;
   hideCategory?: boolean;
+  excludeTag?: string;
 }) {
   const target = getTarget(props.openArticleLinksInNewWindow);
   return (
     <div>
       {props.articles.map((article) => {
         const categories = props.hideCategory ? [] : getArticleCategories(article);
-        const tags = article.tags || [];
+        const tags = (article.tags || []).filter((tag) => !props.excludeTag || tag !== props.excludeTag);
         const hasPills = categories.length > 0 || tags.length > 0;
         return (
           <Link
             key={article.id}
             href={`/post/${getArticlePath(article)}`}
             target={target}
+            title={article.title}
             className={styles.post}
           >
             <div className={styles.postMain}>
@@ -39,14 +41,11 @@ export default function ArchiveArticleList(props: {
                       {category}
                     </span>
                   ))}
-                  {tags.slice(0, 3).map((tag) => (
+                  {tags.map((tag) => (
                     <span className={styles.postTag} key={`tag-${tag}`}>
                       {tag}
                     </span>
                   ))}
-                  {tags.length > 3 && (
-                    <span className={styles.postTag}>+{tags.length - 3}</span>
-                  )}
                 </div>
               )}
             </div>

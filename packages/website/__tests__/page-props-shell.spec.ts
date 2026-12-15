@@ -214,7 +214,7 @@ describe("page props cache shells", () => {
   it("loads one category page without year summaries or article bodies", async () => {
     getArticlesByOption.mockResolvedValue({
       total: 21,
-      articles: [{ id: 8, title: "Guide", pathname: "guide", content: "Body" }],
+      articles: [{ id: 8, title: "Guide", pathname: "guide", content: "Body", tags: ["Nginx", "Cache"] }],
     });
 
     const { getCategoryArchivePageProps } = await import("../utils/getPageProps");
@@ -225,7 +225,7 @@ describe("page props cache shells", () => {
     });
     expect(getCategoryArchiveSummary).not.toHaveBeenCalled();
     expect(result).toMatchObject({ category: "Frontend", page: 2, total: 21, totalPages: 2 });
-    expect(result.articles[0]).toMatchObject({ id: 8, pathname: "guide" });
+    expect(result.articles[0]).toMatchObject({ id: 8, pathname: "guide", tags: ["Nginx", "Cache"] });
     expect(result.articles[0]).not.toHaveProperty("content");
   });
 
