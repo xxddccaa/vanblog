@@ -171,14 +171,14 @@ body[data-theme='dark'] .vb-text-color-panel,
   );
   border-color: var(--vb-editor-dark-border, rgba(111, 186, 255, 0.18));
   box-shadow: 0 16px 38px rgba(6, 15, 32, 0.42);
-  color: var(--vb-editor-dark-text, #eceff4);
+  color: var(--vb-editor-dark-text, #ffffff);
 }
 
 html.dark .vb-text-color-panel__title,
 html[data-theme='dark'] .vb-text-color-panel__title,
 body[data-theme='dark'] .vb-text-color-panel__title,
 .dark .vb-text-color-panel__title {
-  color: var(--vb-editor-dark-text, #eceff4);
+  color: var(--vb-editor-dark-text, #ffffff);
 }
 
 html.dark .vb-text-color-panel__preset,
@@ -209,7 +209,7 @@ body[data-theme='dark'] .vb-text-color-panel__preview,
 }
 
 body .bytemd-preview {
-  background: var(--vb-color-surface, var(--admin-editor-preview-bg));
+  background-color: var(--vb-color-surface, var(--admin-editor-preview-bg));
 }
 
 body .bytemd-preview .markdown-body {
@@ -245,6 +245,21 @@ body .bytemd-preview .markdown-body {
 .editor-wrapper .CodeMirror {
   background: var(--admin-cm-bg, var(--admin-editor-bg));
   color: var(--admin-cm-text, var(--admin-editor-text));
+  font-family: var(--admin-font-sans);
+  font-weight: 400;
+  -webkit-font-smoothing: subpixel-antialiased;
+  -moz-osx-font-smoothing: auto;
+}
+
+.editor-wrapper .bytemd .bytemd-editor .CodeMirror {
+  // Override bytemd/dist/index.css imported after Editor/index.less so editor prose matches preview font thickness.
+  font-family: var(--admin-font-sans) !important;
+  font-weight: 400;
+  -webkit-font-smoothing: subpixel-antialiased;
+  -moz-osx-font-smoothing: auto;
+}
+
+.editor-wrapper .bytemd .bytemd-editor .CodeMirror .cm-comment {
   font-family: var(--admin-font-mono);
 }
 
@@ -329,7 +344,7 @@ body.dark,
   --vb-editor-dark-preview: var(--admin-editor-preview-bg, #1a1e24);
   --vb-editor-dark-border: var(--admin-editor-border, rgba(255, 255, 255, 0.08));
   --vb-editor-dark-border-strong: var(--admin-editor-border-strong, rgba(255, 255, 255, 0.14));
-  --vb-editor-dark-text: var(--admin-editor-text, #f1f5f9);
+  --vb-editor-dark-text: var(--admin-cm-text, var(--admin-editor-text, #ffffff));
   --vb-editor-dark-muted: var(--admin-editor-muted, #b8c2d0);
   --vb-editor-dark-subtle: var(--admin-editor-subtle, #8e9aab);
   --vb-editor-dark-accent: var(--admin-editor-accent, #58a6ff);
@@ -578,12 +593,15 @@ body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-url,
 }
 
 html.dark .editor-wrapper .CodeMirror .cm-comment,
-html.dark .editor-wrapper .CodeMirror .cm-quote,
 html[data-theme='dark'] .editor-wrapper .CodeMirror .cm-comment,
-html[data-theme='dark'] .editor-wrapper .CodeMirror .cm-quote,
 body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-comment,
+.dark .editor-wrapper .CodeMirror .cm-comment {
+  color: var(--vb-editor-dark-text) !important;
+}
+
+html.dark .editor-wrapper .CodeMirror .cm-quote,
+html[data-theme='dark'] .editor-wrapper .CodeMirror .cm-quote,
 body[data-theme='dark'] .editor-wrapper .CodeMirror .cm-quote,
-.dark .editor-wrapper .CodeMirror .cm-comment,
 .dark .editor-wrapper .CodeMirror .cm-quote {
   color: var(--admin-cm-quote, var(--vb-editor-dark-muted)) !important;
 }

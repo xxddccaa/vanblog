@@ -19,18 +19,24 @@ const toPx = (value: string) => {
 };
 
 describe('markdown theme typography', () => {
-  it('gives the markdown body its own 16px size instead of the 14px mobile wrapper', () => {
+  it('gives the markdown body its own 15px size instead of the 14px mobile wrapper and preserves subpixel CJK smoothing', () => {
     const sizes: string[] = [];
+    const smoothings: string[] = [];
     postcss.parse(read('../styles/markdown-tokens.css')).walkRules(/\.markdown-body/, (rule) => {
       if (!rule.selectors.some((selector) => selector === '.markdown-body')) return;
       rule.walkDecls('font-size', (declaration) => {
         sizes.push(declaration.value);
       });
+      rule.walkDecls('-webkit-font-smoothing', (declaration) => {
+        smoothings.push(declaration.value);
+      });
     });
-    expect(sizes).toEqual(['16px']);
+    expect(sizes).toEqual(['15px']);
+    expect(smoothings).toEqual(['subpixel-antialiased']);
+    expect(read('../styles/globals.css')).not.toContain('-webkit-font-smoothing: antialiased');
   });
 
-  it('keeps headings on the compact 28/24/20/18/16px scale and body >= 16px', () => {
+  it('keeps headings on the calibrated 20/18/16.5/15.5/15/14px scale and body >= 15px', () => {
     const tokensCss = postcss.parse(read('../styles/markdown-tokens.css'));
     const headingSizes: Record<string, string> = {};
     const bodySizes: number[] = [];
@@ -48,15 +54,15 @@ describe('markdown theme typography', () => {
     });
 
     expect(headingSizes).toEqual({
-      h1: '1.75em',
-      h2: '1.5em',
-      h3: '1.25em',
-      h4: '1.125em',
+      h1: '1.333em',
+      h2: '1.2em',
+      h3: '1.1em',
+      h4: '1.033em',
       h5: '1em',
-      h6: '1em',
+      h6: '0.933em',
     });
     for (const size of bodySizes) {
-      expect(size).toBeGreaterThanOrEqual(16);
+      expect(size).toBeGreaterThanOrEqual(15);
     }
     expect(toPx(headingSizes.h1)).toBeLessThanOrEqual(28.8);
   });
@@ -134,6 +140,8 @@ describe('markdown theme typography', () => {
         `var(--vb-color-md-heading-${level}, var(--vb-color-ink))`,
       );
     }
+    expect(rules.get('.markdown-body')?.color).toBe('var(--vb-color-ink)');
+    expect(rules.get('#write.vb-embedded-markdown')?.color).toBe('var(--vb-color-ink-secondary)');
     expect(rules.get('.markdown-body :is(strong, b)')?.color).toBe(
       'var(--vb-md-prose-strong, inherit)',
     );

@@ -20,6 +20,8 @@ import codeDarkCss from '../style/code-dark.css?inline';
 // @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
 import editorLessCss from '../components/Editor/index.less?inline';
 // @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
+import bytemdCss from 'bytemd/dist/index.css?inline';
+// @ts-expect-error Vite ?inline asset import compiled for real stylesheet cascade verification.
 import documentViewerLessCss from '../components/DocumentViewer/index.less?inline';
 import { buildAdminMarkdownTokenCss, useAdminMarkdownTheme } from './markdownTheme';
 
@@ -74,6 +76,11 @@ function Harness({
             <div className="bytemd-editor">
               <div className="CodeMirror" data-testid="bytemd-cm">
                 markdown source
+                <pre className="CodeMirror-line">
+                  <span className="cm-comment" data-testid="bytemd-cm-comment">
+                    code fence
+                  </span>
+                </pre>
               </div>
             </div>
             <div className="bytemd-preview" data-testid="bytemd-preview">
@@ -139,6 +146,7 @@ function resolveCssValue(el: HTMLElement, valueOrVarName: string): string {
 afterEach(() => {
   cleanup();
   document.documentElement.className = '';
+  document.documentElement.style.cssText = '';
   document.head.innerHTML = '';
 });
 
@@ -267,11 +275,19 @@ describe('admin markdownTheme style-engine bridge', () => {
   });
 
   it('wins real CSS and LESS cascade across both light and dark modes in DocumentViewer and Bytemd', () => {
-    for (const cssText of [githubMarkdownCss, editorLessCss, documentViewerLessCss]) {
+    expect(editorLessCss.length).toBeGreaterThan(0);
+    expect(bytemdCss.length).toBeGreaterThan(0);
+    // Load bytemdCss after editorLessCss to mirror engines/bytemd.tsx import order.
+    for (const cssText of [githubMarkdownCss, editorLessCss, bytemdCss, documentViewerLessCss]) {
       const el = document.createElement('style');
       el.textContent = cssText;
       document.head.appendChild(el);
     }
+
+    const compiledDefaultAdmin = compileAdminStyleConfig(DEFAULT_ADMIN_STYLE_CONFIG);
+    Object.entries(compiledDefaultAdmin.chromeVars).forEach(([key, val]) => {
+      document.documentElement.style.setProperty(key, val);
+    });
 
     const nordicPreset = STYLE_PRESETS.find((item) => item.id === 'nordic-citron')!;
     const geekPreset = STYLE_PRESETS.find((item) => item.id === 'geek-terminal')!;
@@ -302,14 +318,83 @@ describe('admin markdownTheme style-engine bridge', () => {
     const darkBytemdMd = view.getByTestId('bytemd-md');
     const darkViewerMd = view.getByTestId('doc-viewer-md');
 
+    const darkBytemdCm = view.getByTestId('bytemd-cm');
+    const darkBytemdCmComment = view.getByTestId('bytemd-cm-comment');
+    const darkViewerH1 = view.getByTestId('doc-viewer-h1');
+    const darkViewerStrong = view.getByTestId('doc-viewer-strong');
+
+    expect(resolveCssValue(darkBytemdCm, window.getComputedStyle(darkBytemdCm).color)).toBe(
+      '#ffffff',
+    );
+    expect(
+      resolveCssValue(darkBytemdCmComment, window.getComputedStyle(darkBytemdCmComment).color),
+    ).toBe('#ffffff');
     expect(resolveCssValue(darkBytemdMd, window.getComputedStyle(darkBytemdMd).color)).toBe(
-      compiledGeek.darkTokens.ink,
+      '#ffffff',
     );
     expect(resolveCssValue(darkViewerMd, window.getComputedStyle(darkViewerMd).color)).toBe(
-      compiledGeek.darkTokens.ink,
+      '#ffffff',
     );
+    expect(
+      normalizeFontList(
+        resolveCssValue(darkBytemdCm, window.getComputedStyle(darkBytemdCm).fontFamily),
+      ),
+    ).toBe(normalizeFontList(compiledDefaultAdmin.chromeVars['--admin-font-sans']));
+    expect(
+      normalizeFontList(
+        resolveCssValue(darkBytemdCmComment, window.getComputedStyle(darkBytemdCmComment).fontFamily),
+      ),
+    ).toBe(normalizeFontList(compiledDefaultAdmin.chromeVars['--admin-font-mono']));
+    expect(
+      normalizeFontList(
+        resolveCssValue(darkBytemdMd, window.getComputedStyle(darkBytemdMd).fontFamily),
+      ),
+    ).toBe(normalizeFontList(compiledGeek.surfaceVars['--vb-font-body']));
     expect(resolveCssValue(darkBytemdMd, '--color-fg-default')).toBe(compiledGeek.darkTokens.ink);
     expect(resolveCssValue(darkViewerMd, '--color-fg-default')).toBe(compiledGeek.darkTokens.ink);
+    expect(resolveCssValue(darkViewerH1, window.getComputedStyle(darkViewerH1).color)).toBe(
+      compiledGeek.darkTokens.ink,
+    );
+    expect(resolveCssValue(darkViewerStrong, window.getComputedStyle(darkViewerStrong).color)).toBe(
+      'inherit',
+    );
+
+    // Follow-admin mode also keeps left CodeMirror and right preview crisp white in dark mode.
+    view.rerender(
+      <Harness
+        mode="dark"
+        config={{ styleConfig: geekPreset.config }}
+        previewModeOverride="follow-admin"
+      />,
+    );
+    expect(resolveCssValue(darkBytemdCm, window.getComputedStyle(darkBytemdCm).color)).toBe(
+      '#ffffff',
+    );
+    expect(
+      resolveCssValue(darkBytemdCmComment, window.getComputedStyle(darkBytemdCmComment).color),
+    ).toBe('#ffffff');
+    expect(resolveCssValue(darkBytemdMd, window.getComputedStyle(darkBytemdMd).color)).toBe(
+      '#ffffff',
+    );
+    expect(resolveCssValue(darkViewerMd, window.getComputedStyle(darkViewerMd).color)).toBe(
+      '#ffffff',
+    );
+    expect(
+      normalizeFontList(
+        resolveCssValue(darkBytemdCm, window.getComputedStyle(darkBytemdCm).fontFamily),
+      ),
+    ).toBe(normalizeFontList(compiledDefaultAdmin.chromeVars['--admin-font-sans']));
+    expect(
+      normalizeFontList(
+        resolveCssValue(darkBytemdCmComment, window.getComputedStyle(darkBytemdCmComment).fontFamily),
+      ),
+    ).toBe(normalizeFontList(compiledDefaultAdmin.chromeVars['--admin-font-mono']));
+    expect(
+      normalizeFontList(
+        resolveCssValue(darkBytemdMd, window.getComputedStyle(darkBytemdMd).fontFamily),
+      ),
+    ).toBe(normalizeFontList(compiledDefaultAdmin.chromeVars['--admin-font-sans']));
+    view.rerender(<Harness mode="dark" config={{ styleConfig: geekPreset.config }} />);
     expect(resolveCssValue(darkBytemdMd, '--color-canvas-default')).toBe(
       compiledGeek.darkTokens.surface,
     );

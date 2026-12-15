@@ -68,6 +68,19 @@ test('all 31 built-in palettes have unique ids, valid hex tokens, and pass 38-pa
       `Palette ${palette.id} failed WCAG AA checks: ${JSON.stringify(failedChecks)}`,
     );
   }
+
+  for (const darkPalette of DARK_PALETTES) {
+    assert.equal(
+      darkPalette.tokens.ink,
+      '#ffffff',
+      `Dark palette ${darkPalette.id} must anchor ink to crisp #ffffff`,
+    );
+    assert.notEqual(
+      darkPalette.tokens.inkSecondary,
+      '#ffffff',
+      `Dark palette ${darkPalette.id} should keep inkSecondary softer than #ffffff`,
+    );
+  }
 });
 
 test('all 19 style presets validate strictly, pass contrast audit, and cover every surface and layout mode', () => {
@@ -434,6 +447,34 @@ test('all 36 built-in admin palettes, 18 admin presets, and 8 code themes pass W
     );
   }
 
+  for (const darkAdminPalette of ADMIN_DARK_PALETTES) {
+    assert.equal(
+      darkAdminPalette.tokens.ink,
+      '#ffffff',
+      `Admin dark palette ${darkAdminPalette.id} must anchor ink to crisp #ffffff`,
+    );
+    assert.notEqual(
+      darkAdminPalette.tokens.inkSecondary,
+      '#ffffff',
+      `Admin dark palette ${darkAdminPalette.id} should keep inkSecondary softer than #ffffff`,
+    );
+    const compiledPalette = compileAdminStyleConfig({
+      ...DEFAULT_ADMIN_STYLE_CONFIG,
+      presetId: 'custom',
+      darkPaletteId: darkAdminPalette.id,
+    });
+    assert.equal(
+      compiledPalette.darkVars['--admin-sider-text'],
+      '#ffffff',
+      `Admin dark palette ${darkAdminPalette.id} must resolve --admin-sider-text to #ffffff`,
+    );
+    assert.equal(
+      compiledPalette.darkVars['--admin-sider-secondary-text'],
+      '#ffffff',
+      `Admin dark palette ${darkAdminPalette.id} must resolve --admin-sider-secondary-text to #ffffff`,
+    );
+  }
+
   for (const preset of ADMIN_STYLE_PRESETS) {
     assert.ok(
       validPresetCategories.has(preset.category),
@@ -451,6 +492,33 @@ test('all 36 built-in admin palettes, 18 admin presets, and 8 code themes pass W
     const compiled = compileAdminStyleConfig(preset.config);
     assert.equal(compiled.contrastAudit.light.pass, true, `Preset ${preset.id} light failed audit`);
     assert.equal(compiled.contrastAudit.dark.pass, true, `Preset ${preset.id} dark failed audit`);
+    assert.equal(
+      compiled.darkVars['--admin-sider-text'],
+      '#ffffff',
+      `Admin preset ${preset.id} dark sider text must stay #ffffff`,
+    );
+    assert.equal(
+      compiled.darkVars['--admin-sider-secondary-text'],
+      '#ffffff',
+      `Admin preset ${preset.id} dark sider secondary text must stay #ffffff`,
+    );
+    assert.equal(
+      compiled.lightVars['--admin-sider-text'],
+      compiled.lightTokens.inkSecondary,
+      `Admin preset ${preset.id} light sider text should keep inkSecondary hierarchy`,
+    );
+    assert.ok(
+      compiled.chromeVars['--admin-font-sans'].includes("'PingFang SC'") &&
+        compiled.chromeVars['--admin-font-sans'].includes("'Hiragino Sans GB'") &&
+        compiled.chromeVars['--admin-font-sans'].includes("'Microsoft YaHei'"),
+      `Admin preset ${preset.id} --admin-font-sans must include CJK sans stack`,
+    );
+    assert.ok(
+      compiled.chromeVars['--admin-font-mono'].includes("'PingFang SC'") &&
+        compiled.chromeVars['--admin-font-mono'].includes("'Hiragino Sans GB'") &&
+        compiled.chromeVars['--admin-font-mono'].includes("'Microsoft YaHei'"),
+      `Admin preset ${preset.id} --admin-font-mono must include CJK fallback stack`,
+    );
   }
 });
 

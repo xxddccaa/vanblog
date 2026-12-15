@@ -23,7 +23,7 @@
 
 .vb-article-title {
   font-size: var(--vb-type-article);
-  line-height: 1.4;
+  line-height: 1.32;
   overflow-wrap: anywhere;
 }
 
@@ -84,15 +84,15 @@
     background-color: var(--vb-color-bg, #f8fafc);
     color: var(--vb-color-ink, #0f172a);
     font-family: var(--vb-font-body, sans-serif);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+    -webkit-font-smoothing: subpixel-antialiased;
+    -moz-osx-font-smoothing: auto;
     line-break: strict;
     overscroll-behavior-y: none;
     scrollbar-gutter: stable;
   }
   html.dark {
     background-color: var(--vb-color-bg, #0b1120);
-    color: var(--vb-color-ink, #f1f5f9);
+    color: var(--vb-color-ink, #ffffff);
   }
   body {
     min-height: 100vh;
@@ -110,7 +110,7 @@
   body.dark,
   body[data-theme="dark"] {
     background-color: var(--vb-color-bg, #0b1120) !important;
-    color: var(--vb-color-ink, #f1f5f9);
+    color: var(--vb-color-ink, #ffffff);
     background-image: var(--bg-image-dark);
     background-size: cover;
     background-position: center;
@@ -328,10 +328,10 @@ html.dark {
   --vb-front-dark-hover-soft: var(--vb-color-surface-elevated, #1a2436);
   --vb-front-dark-border: var(--vb-color-border, #1e293b);
   --vb-front-dark-border-strong: var(--vb-color-border-strong, #334155);
-  --vb-front-dark-text: var(--vb-color-ink, #f1f5f9);
+  --vb-front-dark-text: var(--vb-color-ink, #ffffff);
   --vb-front-dark-text-muted: var(--vb-color-ink-secondary, #cbd5e1);
   --vb-front-dark-text-soft: var(--vb-color-ink-muted, #94a3b8);
-  --vb-front-dark-text-strong: var(--vb-color-ink, #f1f5f9);
+  --vb-front-dark-text-strong: var(--vb-color-ink, #ffffff);
   --vb-front-dark-text-on-accent: var(--vb-color-accent-ink, #082f49);
   --vb-front-dark-fill: var(--vb-color-ink-secondary, #cbd5e1);
 }

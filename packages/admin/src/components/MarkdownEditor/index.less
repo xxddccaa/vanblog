@@ -156,14 +156,7 @@
 .vb-milkdown-editor .milkdown pre,
 .vb-milkdown-editor .milkdown code,
 .vb-milkdown-editor .milkdown .cm-editor {
-  font-family:
-    'JetBrains Mono',
-    'Fira Code',
-    'SFMono-Regular',
-    Consolas,
-    'Liberation Mono',
-    Menlo,
-    monospace;
+  font-family: var(--admin-font-mono);
 }
 
 .vb-milkdown-editor .milkdown pre {
@@ -276,17 +269,17 @@
 .vb-milkdown-editor.dark .vb-milkdown-toolbar .ant-btn {
   background: rgba(6, 15, 32, 0.26);
   border-color: var(--admin-editor-border, rgba(111, 186, 255, 0.18));
-  color: var(--admin-editor-text, #e9f3ff);
+  color: var(--admin-editor-text, #ffffff);
 }
 
 .vb-milkdown-editor.dark .vb-milkdown-toolbar .ant-btn:hover,
 .vb-milkdown-editor.dark .vb-milkdown-toolbar .ant-btn:focus {
   background: var(--admin-editor-active, rgba(124, 183, 255, 0.18));
-  color: var(--admin-editor-text, #e9f3ff);
+  color: var(--admin-editor-text, #ffffff);
 }
 
 .vb-milkdown-editor.dark .milkdown .editor {
-  color: var(--admin-editor-text, #e9f3ff);
+  color: var(--admin-editor-text, #ffffff);
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0))
     transparent;
@@ -301,7 +294,7 @@
 .vb-milkdown-editor.dark .milkdown blockquote,
 .vb-milkdown-editor.dark .milkdown p,
 .vb-milkdown-editor.dark .milkdown li {
-  color: var(--admin-editor-text, #e9f3ff);
+  color: var(--admin-editor-text, #ffffff);
 }
 
 .vb-milkdown-editor.dark .milkdown pre,
@@ -310,12 +303,12 @@
 .vb-milkdown-editor.dark .milkdown span[data-type='html'] {
   background: rgba(6, 15, 32, 0.32);
   border-color: var(--admin-editor-border, rgba(111, 186, 255, 0.18));
-  color: var(--admin-editor-muted, #bdd1e8);
+  color: var(--admin-editor-text, #ffffff);
 }
 
 .vb-milkdown-editor.dark .vb-milkdown-container__label {
   background: rgba(103, 215, 255, 0.12);
-  color: var(--admin-editor-text, #e9f3ff);
+  color: var(--admin-editor-text, #ffffff);
   border-bottom-color: var(--admin-editor-border, rgba(111, 186, 255, 0.18));
 }
 

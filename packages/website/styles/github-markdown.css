@@ -107,7 +107,8 @@
   /* font: 400 16px/1.75 "Open Sans", "PingFang SC", "Hiragino Sans GB",
     "Microsoft Yahei", "WenQuanYi Micro Hei", "Segoe UI Emoji",
     "Segoe UI Symbol", Helvetica, Arial, -apple-system, system-ui, sans-serif; */
-  -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: subpixel-antialiased;
+  -moz-osx-font-smoothing: auto;
   -ms-text-size-adjust: 100%;
   -webkit-text-size-adjust: 100%;
   margin: 0;

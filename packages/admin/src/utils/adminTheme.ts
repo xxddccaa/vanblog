@@ -296,6 +296,8 @@ export const buildAntdThemeConfig = (
         headerBg: tokens.cardBg,
       },
       Menu: {
+        itemColor: isDark ? tokens.colorText : tokens.colorTextSecondary,
+        darkItemColor: tokens.colorText,
         itemSelectedBg: tokens.menuItemSelectedBg,
         itemSelectedColor: tokens.menuItemSelectedColor,
         itemHoverBg: tokens.menuItemHoverBg,
@@ -381,9 +383,10 @@ export const getAdminLayoutToken = (
   value?: unknown,
 ) => {
   const themeMode = resolveAdminThemeMode(theme);
+  const isDark = themeMode === 'dark';
   const compiled = compileAdminStyleConfig(value);
   const tokens =
-    themeMode === 'dark' ? compiled.antdTokens.dark : compiled.antdTokens.light;
+    isDark ? compiled.antdTokens.dark : compiled.antdTokens.light;
 
   return {
     layout: {
@@ -391,11 +394,11 @@ export const getAdminLayoutToken = (
       sider: {
         colorMenuBackground: tokens.siderBg,
         colorBgCollapsedButton: tokens.cardBg,
-        colorTextCollapsedButton: tokens.colorTextSecondary,
+        colorTextCollapsedButton: isDark ? tokens.colorText : tokens.colorTextSecondary,
         colorTextCollapsedButtonHover: tokens.colorPrimary,
         colorMenuItemDivider: tokens.siderBorder,
-        colorTextMenu: tokens.colorTextSecondary,
-        colorTextMenuSecondary: tokens.colorTextTertiary,
+        colorTextMenu: isDark ? tokens.colorText : tokens.colorTextSecondary,
+        colorTextMenuSecondary: isDark ? tokens.colorText : tokens.colorTextTertiary,
         colorTextMenuTitle: tokens.colorText,
         colorTextMenuItemHover: tokens.colorText,
         colorTextMenuActive: tokens.colorPrimary,

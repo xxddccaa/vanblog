@@ -27,7 +27,7 @@ export default function ArticleBody(props: {
       )}
       <div
         className={`${props.compactTop ? 'mt-0' : 'mt-6'} w-full text-sm text-vb-ink-secondary md:text-base vanblog-prose`}
-        style={{ lineHeight: 'var(--vb-prose-line-height, 1.78)' }}
+        style={{ lineHeight: 'var(--vb-prose-line-height, 1.68)' }}
       >
         {props.children}
       </div>

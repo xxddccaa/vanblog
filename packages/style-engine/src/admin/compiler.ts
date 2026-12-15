@@ -274,18 +274,20 @@ const TYPOGRAPHY_METRICS: Record<
   }
 > = {
   'sans-studio': {
-    sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-    mono: "'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', monospace",
-    writing: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', Roboto, sans-serif",
+    sans: "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+    mono: "'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', monospace",
+    writing:
+      "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif",
   },
   'mono-accent': {
-    sans: "'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', Roboto, sans-serif",
-    mono: "'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace",
-    writing: "'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif",
+    sans: "'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif",
+    mono: "'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Menlo, Monaco, Consolas, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', monospace",
+    writing:
+      "'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', sans-serif",
   },
   'editorial-writing': {
-    sans: "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', Roboto, sans-serif",
-    mono: "'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, monospace",
+    sans: "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif",
+    mono: "'JetBrains Mono', 'SFMono-Regular', Menlo, Consolas, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', monospace",
     writing: "'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', Georgia, 'Times New Roman', serif",
   },
 };
@@ -516,8 +518,8 @@ function buildModeCssVars(
     '--admin-modal-warning-text': tokens.warning,
     '--admin-overlay-mask': isDark ? 'rgba(0, 0, 0, 0.68)' : 'rgba(15, 23, 42, 0.2)',
     '--admin-sider-bg': siderSurface,
-    '--admin-sider-text': tokens.inkSecondary,
-    '--admin-sider-secondary-text': tokens.inkMuted,
+    '--admin-sider-text': isDark ? tokens.ink : tokens.inkSecondary,
+    '--admin-sider-secondary-text': isDark ? tokens.ink : tokens.inkMuted,
     '--admin-sider-strong-text': tokens.ink,
     '--admin-sider-hover-bg': isDark ? toRgba('#ffffff', 0.055) : toRgba(tokens.ink, 0.045),
     '--admin-sider-selected-bg': tokens.accentSoft,

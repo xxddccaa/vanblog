@@ -25,8 +25,8 @@ canvas {
 
 body {
   text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-smoothing: subpixel-antialiased;
+  -moz-osx-font-smoothing: auto;
 }
 
 ul,
@@ -322,9 +322,9 @@ body .ant-page-header-heading-title {
   --admin-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.03);
   --admin-elevated-shadow: 0 16px 38px rgba(15, 23, 42, 0.1);
   --admin-sider-backdrop: blur(14px) saturate(160%);
-  --admin-font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --admin-font-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
-  --admin-font-writing: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', Roboto, sans-serif;
+  --admin-font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --admin-font-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, 'Liberation Mono', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', monospace;
+  --admin-font-writing: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Segoe UI', Roboto, sans-serif;
   --admin-editor-max-width: 74ch;
   --admin-writing-paper-bg: #fcf9f2;
   --admin-primary: #0b66d4;
@@ -517,6 +517,7 @@ body.admin-sider-measuring .ant-pro-layout > .ant-layout > div[style*='width'] {
 }
 
 .ant-pro-sider .ant-pro-sider-collapsed-button {
+  color: var(--admin-sider-text) !important;
   border: 1px solid var(--admin-surface-border) !important;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08) !important;
   transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -766,10 +767,16 @@ body.admin-sider-measuring .ant-pro-layout > .ant-layout > div[style*='width'] {
 }
 
 .ant-pro-sider .ant-menu-item,
+.ant-pro-sider .ant-menu-item a,
+.ant-pro-sider .ant-menu-item .anticon,
 .ant-pro-sider .ant-menu-submenu-title,
+.ant-pro-sider .ant-menu-submenu-title .anticon,
+.ant-pro-sider .ant-menu-submenu-arrow,
 .ant-pro-sider .ant-menu-title-content,
 .ant-pro-sider .ant-pro-base-menu-inline-item-title,
-.ant-pro-sider .ant-pro-base-menu-inline-item-text {
+.ant-pro-sider .ant-pro-base-menu-inline-item-text,
+.ant-pro-sider .ant-pro-base-menu-vertical-item-title,
+.ant-pro-sider .ant-pro-base-menu-vertical-item-text {
   color: var(--admin-sider-text) !important;
 }
 
@@ -790,10 +797,17 @@ body.admin-sider-measuring .ant-pro-layout > .ant-layout > div[style*='width'] {
   font-weight: 600;
 }
 
+.ant-pro-sider .ant-menu-item-selected a,
 .ant-pro-sider .ant-menu-item-selected .ant-menu-title-content,
+.ant-pro-sider .ant-menu-item-selected .ant-pro-base-menu-inline-item-title,
 .ant-pro-sider .ant-menu-item-selected .ant-pro-base-menu-inline-item-text,
+.ant-pro-sider .ant-menu-item-selected .ant-pro-base-menu-vertical-item-title,
+.ant-pro-sider .ant-menu-item-selected .ant-pro-base-menu-vertical-item-text,
 .ant-pro-sider .ant-menu-item-selected .anticon,
 .ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-title-content,
+.ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-pro-base-menu-inline-item-title,
+.ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-pro-base-menu-inline-item-text,
+.ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title .ant-menu-submenu-arrow,
 .ant-pro-sider .ant-menu-submenu-selected > .ant-menu-submenu-title .anticon {
   color: var(--admin-sider-selected-text) !important;
 }

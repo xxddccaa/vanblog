@@ -320,7 +320,7 @@ export function buildAdminMarkdownTokenCss(
       `html.dark,\n.document-viewer.dark,\n.dark .editor-wrapper,\n.dark .bytemd-preview {\n  color-scheme: dark;\n${formatDeclarations(
         compiledSite.darkVars,
       )}\n}`,
-      `.light .bytemd-preview,\n.dark .bytemd-preview,\nhtml.dark .bytemd-preview {\n  background: var(--vb-color-surface) !important;\n  background-color: var(--vb-color-surface) !important;\n}`,
+      `.light .bytemd-preview,\n.dark .bytemd-preview,\nhtml.dark .bytemd-preview,\nhtml body .dark .bytemd-preview {\n  background-color: var(--vb-color-surface) !important;\n}`,
       `${adminMarkdownScopes} {
   --color-fg-default: var(--vb-color-ink) !important;
   --color-fg-muted: var(--vb-color-ink-secondary) !important;
@@ -357,7 +357,7 @@ export function buildAdminMarkdownTokenCss(
   --vb-md-code-deleted-text: #fda4af;
   color: var(--vb-color-ink) !important;
   font-family: var(--vb-font-body) !important;
-  line-height: var(--vb-prose-line-height, 1.78);
+  line-height: var(--vb-prose-line-height, 1.68);
 }`,
       editorSplitAlignmentCss,
       `.document-viewer .markdown-body h1,
@@ -374,11 +374,24 @@ export function buildAdminMarkdownTokenCss(
 .bytemd-preview .markdown-body h6 {
   font-family: var(--vb-font-heading) !important;
   color: var(--vb-color-ink);
-  border-bottom-color: var(--vb-color-border);
+  font-weight: 600;
+  line-height: 1.42;
 }`,
-      ...[1, 2, 3, 4, 5, 6].map(
-        (level) =>
-          `.document-viewer .markdown-body h${level},\n.bytemd-preview .markdown-body h${level} {\n  color: var(--vb-color-md-heading-${level}, var(--vb-color-ink));\n}`,
+      `.document-viewer .markdown-body :is(h1, h2),
+.bytemd-preview .markdown-body :is(h1, h2) {
+  border-bottom: 0;
+  padding-bottom: 0;
+}`,
+      ...[
+        [1, '1.333em'],
+        [2, '1.2em'],
+        [3, '1.1em'],
+        [4, '1.033em'],
+        [5, '1em'],
+        [6, '0.933em'],
+      ].map(
+        ([level, size]) =>
+          `.document-viewer .markdown-body h${level},\n.bytemd-preview .markdown-body h${level} {\n  color: var(--vb-color-md-heading-${level}, var(--vb-color-ink));\n  font-size: ${size};\n}`,
       ),
       `.document-viewer .markdown-body a,
 .bytemd-preview .markdown-body a {
@@ -422,8 +435,9 @@ export function buildAdminMarkdownTokenCss(
 .bytemd-preview .markdown-body :not(pre) > :is(code, tt) {
   background-color: var(--vb-color-inline-code-bg);
   color: var(--vb-color-inline-code-ink);
-  border: 1px solid var(--vb-color-border);
+  border: 1px solid rgb(var(--vb-color-border-rgb) / 0.55);
   font-family: var(--vb-font-mono);
+  font-size: 0.88em;
 }`,
       `.document-viewer .markdown-body pre code,
 .bytemd-preview .markdown-body pre code {
@@ -483,7 +497,7 @@ export function buildAdminMarkdownTokenCss(
       makeAdminModeVars(darkEditor, darkSurface),
     )}\n}`,
     `.light .bytemd-preview,\n.document-viewer.light {\n  background: ${lightSurface} !important;\n  background-color: ${lightSurface} !important;\n}`,
-    `.dark .bytemd-preview,\nhtml.dark .bytemd-preview,\n.document-viewer.dark {\n  background: ${darkSurface} !important;\n  background-color: ${darkSurface} !important;\n}`,
+    `.dark .bytemd-preview,\nhtml.dark .bytemd-preview,\nhtml body .dark .bytemd-preview,\n.document-viewer.dark {\n  background-color: ${darkSurface} !important;\n}`,
     `${adminMarkdownScopes} {
   --color-fg-default: var(--vb-color-ink) !important;
   --color-fg-muted: var(--vb-color-ink-secondary) !important;

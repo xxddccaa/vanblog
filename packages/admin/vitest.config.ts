@@ -14,6 +14,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    css: {
+      include: [/\?inline$/],
+    },
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     restoreMocks: true,
     setupFiles: ['./tests/setupTests.ts'],
