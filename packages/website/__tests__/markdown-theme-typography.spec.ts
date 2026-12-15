@@ -77,6 +77,28 @@ describe('markdown theme typography', () => {
     }
   });
 
+  it('inherits the 14px embedded font size on child blocks inside embedded markdown', () => {
+    const tokensCss = postcss.parse(read('../styles/markdown-tokens.css'));
+    let embeddedSize: string | undefined;
+    let embeddedChildSize: string | undefined;
+
+    tokensCss.walkRules((rule) => {
+      if (rule.selector === '#write.vb-embedded-markdown') {
+        rule.walkDecls('font-size', (decl) => {
+          embeddedSize = decl.value;
+        });
+      }
+      if (rule.selector === '#write.vb-embedded-markdown :is(p, li, ul, ol, blockquote)') {
+        rule.walkDecls('font-size', (decl) => {
+          embeddedChildSize = decl.value;
+        });
+      }
+    });
+
+    expect(embeddedSize).toBe('14px');
+    expect(embeddedChildSize).toBe('inherit');
+  });
+
   it('compiles all 30 built-in style-engine palettes cleanly with passing contrast audits', () => {
     expect(BUILT_IN_PALETTES).toHaveLength(30);
     for (const palette of BUILT_IN_PALETTES) {

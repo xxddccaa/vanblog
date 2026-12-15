@@ -116,6 +116,15 @@
   color: var(--vb-color-ink-secondary);
 }
 
+#write.vb-embedded-markdown {
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+#write.vb-embedded-markdown :is(p, li, ul, ol, blockquote) {
+  font-size: inherit;
+}
+
 .markdown-body a,
 #write a {
   color: var(--vb-color-accent);
