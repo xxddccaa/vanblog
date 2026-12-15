@@ -127,6 +127,7 @@ export const superAdminOnlyRoutePrefixes = [
   'post-/api/admin/analysis',
   'put-/api/admin/analysis',
   'delete-/api/admin/analysis',
+  'get-/api/admin/welcome/insights',
   'get-/api/admin/log',
   'post-/api/admin/log',
   'put-/api/admin/log',

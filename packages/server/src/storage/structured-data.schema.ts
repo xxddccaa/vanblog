@@ -57,6 +57,25 @@ async function ensureSeriesSchema(store: PostgresStoreService) {
   );
 }
 
+async function ensureReactionSchema(store: PostgresStoreService) {
+  // article_id intentionally omits a hard FK because article refresh truncates vanblog_articles CASCADE.
+  await store.query(`
+      CREATE TABLE IF NOT EXISTS vanblog_article_reactions (
+        article_id BIGINT NOT NULL,
+        reaction TEXT NOT NULL,
+        voter_hash BYTEA NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (article_id, reaction, voter_hash),
+        CHECK (article_id > 0),
+        CHECK (reaction IN ('like', 'fire', 'idea', 'celebrate')),
+        CHECK (octet_length(voter_hash) = 32)
+      )
+    `);
+  await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_article_reactions_created_article ON vanblog_article_reactions (created_at DESC, article_id)',
+  );
+}
+
 async function ensureCommentSchema(store: PostgresStoreService) {
   await store.query(`
       CREATE TABLE IF NOT EXISTS vanblog_comments (
@@ -590,6 +609,7 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await ensureCommentSchema(store);
   await ensureSearchChunksSchema(store);
   await ensureSeriesSchema(store);
+  await ensureReactionSchema(store);
 
   await store.query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[]`,

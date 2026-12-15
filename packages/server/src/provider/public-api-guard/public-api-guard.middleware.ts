@@ -35,7 +35,7 @@ const INTERACTIVE_GET_EXACT_PATHS = new Set([
 const INTERACTIVE_GET_PATTERNS = [
   /^\/api\/public\/icon\/[^/]+$/,
   /^\/api\/public\/article\/viewer\/[^/]+$/,
-  /^\/api\/public\/article\/[^/]+\/(engagement|fragments|nav|series)$/,
+  /^\/api\/public\/article\/[^/]+\/(engagement|fragments|nav|series|reactions)$/,
   /^\/api\/public\/series\/[^/]+\/items$/,
   /^\/api\/public\/timeline\/[^/]+\/articles$/,
   /^\/api\/public\/category\/[^/]+\/articles$/,
@@ -52,6 +52,7 @@ const INTERACTIVE_POST_PATTERNS = [
   /^\/api\/public\/comment\/[^/]+\/like$/,
   /^\/api\/public\/article\/[^/]+$/,
   /^\/api\/public\/article\/[^/]+\/admin$/,
+  /^\/api\/public\/article\/[^/]+\/reactions$/,
 ];
 
 export const isPublicApiInternalOnlyEnabled = (): boolean => {

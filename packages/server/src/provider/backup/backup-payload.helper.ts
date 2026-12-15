@@ -33,6 +33,7 @@ export interface PreparedImportPayload {
   commentLikes: any[];
   series: any[];
   seriesItems: any[];
+  articleReactions: any[];
 }
 
 export type StructuredImportCollection =
@@ -145,6 +146,7 @@ export function buildImportSummary(prepared: PreparedImportPayload) {
       commentLikes: prepared.commentLikes?.length || 0,
       series: prepared.series?.length || 0,
       seriesItems: prepared.seriesItems?.length || 0,
+      articleReactions: prepared.articleReactions?.length || 0,
       settings: prepared.settings?.length || 0,
       staticItems: prepared.staticItems.length,
       tokens: prepared.tokens.length,
@@ -245,6 +247,13 @@ export function buildImportStages(prepared: PreparedImportPayload) {
   if ((prepared.series?.length || 0) > 0) {
     stages.push({ key: 'series', label: '恢复专栏合集', total: prepared.series.length });
   }
+  if ((prepared.articleReactions?.length || 0) > 0) {
+    stages.push({
+      key: 'articleReactions',
+      label: '恢复文章轻互动表态',
+      total: prepared.articleReactions.length,
+    });
+  }
   stages.push({ key: 'syncTags', label: '同步标签与前台缓存', total: 1 });
   return stages;
 }
@@ -319,6 +328,9 @@ export function normalizeBackupPayload(data: any) {
     series: data?.series ?? getCollection(mongoCollections, ['series']),
     seriesItems:
       data?.seriesItems ?? getCollection(mongoCollections, ['series_items', 'seriesItems']),
+    articleReactions:
+      data?.articleReactions ??
+      getCollection(mongoCollections, ['article_reactions', 'articleReactions']),
   };
 }
 

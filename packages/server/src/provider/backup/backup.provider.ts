@@ -183,6 +183,7 @@ export class BackupProvider {
           : [],
       series: Array.isArray(data.series) ? data.series : [],
       seriesItems: Array.isArray(data.seriesItems) ? data.seriesItems : [],
+      articleReactions: Array.isArray(data.articleReactions) ? data.articleReactions : [],
     };
 
     if (prepared.setting?.static) {
@@ -341,6 +342,7 @@ export class BackupProvider {
         commentLikes: 0,
         series: 0,
         seriesItems: 0,
+        articleReactions: 0,
         other: 0,
       };
 
@@ -660,6 +662,39 @@ export class BackupProvider {
           }
         } else if (prepared.series.length > 0) {
           await skipStage('series', '当前存储驱动不支持专栏恢复');
+        }
+      }
+
+      if (prepared.articleReactions.length > 0 || !prepared.canRestoreProtectedData) {
+        if (prepared.articleReactions.length > 0) {
+          await startStage(
+            'articleReactions',
+            `正在恢复 ${prepared.articleReactions.length} 条文章表态`,
+          );
+        }
+        if (typeof this.structuredDataService?.restoreReactionsForBackup === 'function') {
+          const restoredReactions = await this.structuredDataService.restoreReactionsForBackup(
+            prepared.articleReactions,
+            {
+              articleIdMap: articleImportResult?.idMap,
+              ambiguousOldIds: articleImportResult?.ambiguousOldIds,
+              replaceAll: !prepared.canRestoreProtectedData,
+            },
+          );
+          importResults.articleReactions = restoredReactions.restoredCount;
+          if (restoredReactions.skippedCount > 0) {
+            this.logger.warn(
+              `Skipped ${restoredReactions.skippedCount} unmapped or invalid article reactions during restore`,
+            );
+          }
+          if (prepared.articleReactions.length > 0) {
+            await completeStage(
+              'articleReactions',
+              `已恢复 ${restoredReactions.restoredCount} 条文章表态`,
+            );
+          }
+        } else if (prepared.articleReactions.length > 0) {
+          await skipStage('articleReactions', '当前存储驱动不支持表态恢复');
         }
       }
 

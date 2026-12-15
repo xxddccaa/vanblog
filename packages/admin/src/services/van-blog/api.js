@@ -676,6 +676,13 @@ export async function getWelcomeData(tab, overviewNum = 5, viewNum = 5, articleT
     },
   );
 }
+export async function getWelcomeInsights(days = 7, limit = 5, options = {}) {
+  return request(`/api/admin/welcome/insights?days=${days}&limit=${limit}`, {
+    method: 'GET',
+    skipErrorHandler: true,
+    ...(options || {}),
+  });
+}
 export async function getPiplelines() {
   return request(`/api/admin/pipeline`, {
     method: 'GET',

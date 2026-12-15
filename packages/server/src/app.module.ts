@@ -138,6 +138,9 @@ import { SearchController } from './controller/admin/search/search.controller';
 import { SeriesController } from './controller/admin/series/series.controller';
 import { PublicSeriesController } from './controller/public/series/series.controller';
 import { SeriesProvider } from './provider/series/series.provider';
+import { PublicReactionController } from './controller/public/reaction/reaction.controller';
+import { WelcomeInsightsController } from './controller/admin/welcome/welcome-insights.controller';
+import { ReactionProvider } from './provider/reaction/reaction.provider';
 import { BackupImportJobProvider } from './provider/backup-import-job/backup-import-job.provider';
 import { BackupProvider } from './provider/backup/backup.provider';
 import { CloudflareCacheProvider } from './provider/cloudflare-cache/cloudflare-cache.provider';
@@ -245,6 +248,8 @@ import {
     CommentImageController,
     SeriesController,
     PublicSeriesController,
+    PublicReactionController,
+    WelcomeInsightsController,
   ],
   providers: [
     // Applies to every handler; it only acts on /api/public controllers.
@@ -314,6 +319,7 @@ import {
     BackupImportJobProvider,
     BackupProvider,
     SeriesProvider,
+    ReactionProvider,
   ],
 })
 export class AppModule implements NestModule {

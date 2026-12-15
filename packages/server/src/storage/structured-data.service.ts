@@ -13,7 +13,9 @@ import {
 import { StructuredDataSiteRepository } from './structured-data.site';
 import { StructuredDataSystemRepository } from './structured-data.system';
 import { StructuredDataSeriesRepository } from './structured-data.series';
+import { StructuredDataReactionsRepository } from './structured-data.reactions';
 import type { SearchChunkInput, SearchSourceType, SearchVisibility } from 'src/types/search.dto';
+import type { ReactionType } from 'src/types/reaction.dto';
 import type { CreateSeriesDto, SeriesStatus, UpdateSeriesDto } from 'src/types/series.dto';
 import { dedupeRecords, normalizeNumericId } from './structured-data.mappers';
 
@@ -31,6 +33,7 @@ export class StructuredDataService implements OnModuleInit {
   private readonly siteRepo: StructuredDataSiteRepository;
   private readonly systemRepo: StructuredDataSystemRepository;
   private readonly seriesRepo: StructuredDataSeriesRepository;
+  private readonly reactionsRepo: StructuredDataReactionsRepository;
 
   constructor(private readonly store: PostgresStoreService) {
     const dedupe = <T>(
@@ -61,6 +64,7 @@ export class StructuredDataService implements OnModuleInit {
       () => this.nextSeriesId(),
       ensureSeq,
     );
+    this.reactionsRepo = new StructuredDataReactionsRepository(this.store);
   }
 
   private async runExclusive<T>(
@@ -442,6 +446,7 @@ export class StructuredDataService implements OnModuleInit {
       'TRUNCATE TABLE vanblog_search_chunks CASCADE',
       'TRUNCATE TABLE vanblog_settings CASCADE',
       'TRUNCATE TABLE vanblog_series_items, vanblog_series CASCADE',
+      'TRUNCATE TABLE vanblog_article_reactions',
     ];
 
     for (const sql of cleanupSql) {
@@ -1546,5 +1551,56 @@ export class StructuredDataService implements OnModuleInit {
     } = {},
   ) {
     return await this.seriesRepo.restoreSeriesForBackup(seriesRows, seriesItemRows, options);
+  }
+
+  async getArticleReactionSummary(articleId: number, voterHash: Buffer | null) {
+    return await this.reactionsRepo.getArticleReactionSummary(articleId, voterHash);
+  }
+
+  async setArticleReaction(
+    articleId: number,
+    reaction: ReactionType,
+    voterHash: Buffer,
+    active: boolean,
+  ) {
+    return await this.reactionsRepo.setArticleReaction(articleId, reaction, voterHash, active);
+  }
+
+  async countAllReactions() {
+    return await this.reactionsRepo.countAllReactions();
+  }
+
+  async clearAllReactions() {
+    return await this.reactionsRepo.clearAllReactions();
+  }
+
+  async deleteReactionsByArticleIds(articleIds: number[] = []) {
+    return await this.reactionsRepo.deleteReactionsByArticleIds(articleIds);
+  }
+
+  async remapReactionArticleIds(
+    idMapping: Map<number, number>,
+    deletedArticleIds: number[] = [],
+  ) {
+    return await this.reactionsRepo.remapReactionArticleIds(idMapping, deletedArticleIds);
+  }
+
+  async exportAllReactionsForBackup() {
+    return await this.reactionsRepo.exportAllReactionsForBackup();
+  }
+
+  async restoreReactionsForBackup(
+    reactionRows: any[],
+    options: {
+      articleIdMap?: Map<number, number>;
+      ambiguousOldIds?: Set<number>;
+      replaceAll?: boolean;
+    } = {},
+  ) {
+    return await this.reactionsRepo.restoreReactionsForBackup(reactionRows, options);
+  }
+
+  async getWelcomeInsights(options: { days?: number; limit?: number } = {}) {
+    return await this.reactionsRepo.getWelcomeInsights(options);
   }
 }

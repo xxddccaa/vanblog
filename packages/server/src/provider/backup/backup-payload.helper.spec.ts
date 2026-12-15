@@ -138,4 +138,49 @@ describe('backup-payload.helper', () => {
     expect(buildImportSummary(preparedWithSeries).counts.seriesItems).toBe(1);
     expect(buildImportStages(preparedWithSeries).map((s) => s.key)).toContain('series');
   });
+
+  it('tracks articleReactions in summary and stages when present', () => {
+    const normalizedLegacy = normalizeBackupPayload({ articles: [] });
+    expect(normalizedLegacy.articleReactions).toBeUndefined();
+
+    const normalizedWithReactions = normalizeBackupPayload({
+      articleReactions: [{ articleId: 10, reaction: 'like', voterHashHex: 'a'.repeat(64) }],
+    });
+    expect(normalizedWithReactions.articleReactions).toHaveLength(1);
+
+    const preparedWithReactions: any = {
+      backupVersion: '4.1.0',
+      canRestoreProtectedData: true,
+      includeAnalytics: false,
+      meta: {},
+      users: [],
+      settings: [],
+      categories: [],
+      tags: [],
+      articles: [],
+      drafts: [],
+      viewer: [],
+      visit: [],
+      staticItems: [],
+      moments: [],
+      customPages: [],
+      pipelines: [],
+      tokens: [],
+      navTools: [],
+      navCategories: [],
+      icons: [],
+      documents: [],
+      mindMaps: [],
+      comments: [],
+      commentLikes: [],
+      series: [],
+      seriesItems: [],
+      articleReactions: [{ articleId: 10, reaction: 'like', voterHashHex: 'a'.repeat(64) }],
+    };
+
+    expect(buildImportSummary(preparedWithReactions).counts.articleReactions).toBe(1);
+    expect(buildImportStages(preparedWithReactions).map((s) => s.key)).toContain(
+      'articleReactions',
+    );
+  });
 });

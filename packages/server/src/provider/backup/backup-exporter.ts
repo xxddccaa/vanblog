@@ -48,6 +48,7 @@ export class BackupExporter {
         mindMaps,
         rawCollections,
         seriesExport,
+        articleReactions,
       ] = await Promise.all([
         this.deps.articleProvider.getAll('admin', true),
         this.deps.categoryProvider.getAllCategories(true),
@@ -80,6 +81,9 @@ export class BackupExporter {
         typeof this.deps.structuredDataService?.exportAllSeriesForBackup === 'function'
           ? this.deps.structuredDataService.exportAllSeriesForBackup()
           : Promise.resolve({ series: [], seriesItems: [] }),
+        typeof this.deps.structuredDataService?.exportAllReactionsForBackup === 'function'
+          ? this.deps.structuredDataService.exportAllReactionsForBackup()
+          : Promise.resolve([]),
       ]);
 
       const safeTokens = sanitizeTokensForBackup(tokens);
@@ -125,6 +129,7 @@ export class BackupExporter {
         mindMaps,
         series: seriesExport?.series || [],
         seriesItems: seriesExport?.seriesItems || [],
+        articleReactions: Array.isArray(articleReactions) ? articleReactions : [],
         rawCollections: safeRawCollections,
         mongoCollections: safeRawCollections,
         backupInfo: {
@@ -160,6 +165,7 @@ export class BackupExporter {
             'mindMaps',
             'series',
             'seriesItems',
+            'articleReactions',
             'rawCollections',
             'mongoCollections',
           ],
@@ -184,6 +190,7 @@ export class BackupExporter {
             mindMaps: mindMaps?.length || 0,
             series: seriesExport?.series?.length || 0,
             seriesItems: seriesExport?.seriesItems?.length || 0,
+            articleReactions: Array.isArray(articleReactions) ? articleReactions.length : 0,
             comments: rawCollectionCounts.comments || 0,
             commentLikes: rawCollectionCounts.comment_likes || 0,
           },

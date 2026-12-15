@@ -105,6 +105,7 @@ const HIGH_RISK_ROUTE_PREFIXES = [
   'put-/api/admin/ai-tagging',
   'delete-/api/admin/ai-tagging',
   'get-/api/admin/analysis',
+  'get-/api/admin/welcome/insights',
   'get-/api/admin/search',
   'post-/api/admin/search',
   'put-/api/admin/search',

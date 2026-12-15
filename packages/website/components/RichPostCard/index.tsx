@@ -17,6 +17,7 @@ import TocMobile from '../TocMobile';
 import { hasToc } from '../../utils/hasToc';
 import RenderedMarkdown from '../RenderedMarkdown';
 import SeriesNavBar from '../SeriesNavBar';
+import ArticleReactions from '../ArticleReactions';
 import { buildPostCommentTarget } from '../../api/comments';
 
 const MarkdownClient = dynamic(() => import('../Markdown'), {
@@ -53,6 +54,7 @@ export default function RichPostCard(props: {
   hideDonate?: boolean;
   hideCopyRight?: boolean;
   openArticleLinksInNewWindow: boolean;
+  publicDiscoverable?: boolean;
   copyrightAggreement: string;
   customCopyRight: string | null;
   showExpirationReminder: boolean;
@@ -211,6 +213,13 @@ export default function RichPostCard(props: {
           tags={props.tags}
           openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
         />
+        {props.type === 'article' &&
+          !lock &&
+          !props.previewNav &&
+          Boolean(props.articleId) &&
+          props.publicDiscoverable !== false && (
+            <ArticleReactions articleId={props.articleId!} />
+          )}
         {props.type === 'article' && !lock && !props.previewNav && Boolean(props.articleId) && (
           <SeriesNavBar
             articleId={props.articleId!}

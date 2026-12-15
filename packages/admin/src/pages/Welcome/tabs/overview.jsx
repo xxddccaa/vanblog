@@ -1,8 +1,8 @@
 import NumSelect from '@/components/NumSelect';
-import { getWelcomeData } from '@/services/van-blog/api';
+import { getWelcomeData, getWelcomeInsights } from '@/services/van-blog/api';
 import { useNum } from '@/services/van-blog/useNum';
 import { Area, Line } from '@ant-design/plots';
-import { Empty, Segmented, Spin } from 'antd';
+import { Empty, Segmented, Spin, Tag } from 'antd';
 import {
   BarChartOutlined,
   CalendarOutlined,
@@ -14,6 +14,7 @@ import {
   FolderOpenOutlined,
   ThunderboltOutlined,
   ApartmentOutlined,
+  HeartOutlined,
 } from '@ant-design/icons';
 import { history } from '@umijs/max';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -23,14 +24,21 @@ import { useWelcomeThemePalette } from '../theme';
 
 const OverView = ({ compact = false }) => {
   const [data, setData] = useState();
+  const [insights, setInsights] = useState(null);
   const [loading, setLoading] = useState(true);
   const [num, setNum] = useNum(5);
   const [trendMode, setTrendMode] = useState('visited');
   const palette = useWelcomeThemePalette();
 
   const fetchData = useCallback(async () => {
-    const { data: res } = await getWelcomeData('overview', num);
+    const [{ data: res }, insightsRes] = await Promise.all([
+      getWelcomeData('overview', num),
+      typeof getWelcomeInsights === 'function'
+        ? getWelcomeInsights(7, 5).catch(() => ({ data: null }))
+        : Promise.resolve({ data: null }),
+    ]);
     setData(res);
+    setInsights(insightsRes?.data || null);
   }, [num]);
 
   useEffect(() => {
@@ -297,6 +305,157 @@ const OverView = ({ compact = false }) => {
               children: renderMetricList(todayMetrics),
             })}
           </div>
+
+          {insights ? (
+            <section
+              className={style['chart-container']}
+              data-testid="welcome-content-insights"
+              aria-label="内容洞察"
+            >
+              <div className={style['chart-header']}>
+                <div className={style['chart-title']}>
+                  <HeartOutlined className={style['chart-icon']} />
+                  <span>内容洞察</span>
+                </div>
+                <span className={style['metric-helper']}>
+                  专栏 · HTML 作品 · 近 {insights.days || 7} 天互动
+                </span>
+              </div>
+
+              <div className={style['section-grid-3']}>
+                <div className={style['insight-item']}>
+                  <div className={style['insight-label']}>已公开专栏</div>
+                  <div className={style['insight-value']} data-testid="insight-published-series">
+                    {insights.publishedSeries ?? 0}
+                  </div>
+                  <div className={style['insight-copy']}>
+                    共 {insights.totalPublishedSeries ?? 0} 个已发布专栏
+                  </div>
+                </div>
+                <div className={style['insight-item']}>
+                  <div className={style['insight-label']}>HTML 交互作品</div>
+                  <div className={style['insight-value']} data-testid="insight-published-works">
+                    {insights.publishedWorks ?? 0}
+                  </div>
+                  <div className={style['insight-copy']}>仅统计公开可发现作品</div>
+                </div>
+                <div className={style['insight-item']}>
+                  <div className={style['insight-label']}>累计有效表态</div>
+                  <div className={style['insight-value']} data-testid="insight-active-reactions">
+                    {insights.activeReactions ?? 0}
+                  </div>
+                  <div className={style['insight-copy']}>
+                    近 {insights.days || 7} 天新增 {insights.periodReactions ?? 0} 次
+                  </div>
+                </div>
+              </div>
+
+              <div className={style['section-grid-2']} style={{ marginTop: 16 }}>
+                <div>
+                  <h3 className={style['trend-title']}>最受好评文章</h3>
+                  {Array.isArray(insights.topReactedArticles) &&
+                  insights.topReactedArticles.length > 0 ? (
+                    <div className={style['article-list-modern']}>
+                      {insights.topReactedArticles.map((item, idx) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-testid={`insight-top-reacted-${item.id}`}
+                          className={`${style['article-item']} ${style['insight-article-btn']}`}
+                          onClick={() => history.push(`/editor?type=article&id=${item.id}`)}
+                        >
+                          <div className={style['article-itemRow']}>
+                            <span
+                              className={`${style['rank-badge']} ${
+                                idx < 3 ? style['rank-badge-top'] : style['rank-badge-neutral']
+                              }`}
+                              style={
+                                idx < 3
+                                  ? { background: palette.chartColors.primary[0] }
+                                  : undefined
+                              }
+                            >
+                              {idx + 1}
+                            </span>
+                            <div className={style['article-itemBody']}>
+                              <div className={style['article-title']}>
+                                {item.title || `文章 #${item.id}`}
+                                {item.contentFormat === 'html' ? (
+                                  <Tag style={{ marginLeft: 8 }} color="geekblue">
+                                    HTML 作品
+                                  </Tag>
+                                ) : null}
+                              </div>
+                              <div className={style['article-meta']}>
+                                <span className={style['meta-item']}>
+                                  总表态 {item.reactionCount}
+                                </span>
+                                <span className={style['meta-item']}>
+                                  👍 {item.breakdown?.like ?? 0} · 🔥 {item.breakdown?.fire ?? 0} · 💡{' '}
+                                  {item.breakdown?.idea ?? 0} · 🎉 {item.breakdown?.celebrate ?? 0}
+                                </span>
+                                <span className={style['meta-item']}>
+                                  累计阅读 {item.viewer ?? 0}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无文章互动记录" />
+                  )}
+                </div>
+
+                <div>
+                  <h3 className={style['trend-title']}>累计阅读榜</h3>
+                  {Array.isArray(insights.topViewedArticles) &&
+                  insights.topViewedArticles.length > 0 ? (
+                    <div className={style['article-list-modern']}>
+                      {insights.topViewedArticles.map((item, idx) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          data-testid={`insight-top-viewed-${item.id}`}
+                          className={`${style['article-item']} ${style['insight-article-btn']}`}
+                          onClick={() => history.push(`/editor?type=article&id=${item.id}`)}
+                        >
+                          <div className={style['article-itemRow']}>
+                            <span
+                              className={`${style['rank-badge']} ${style['rank-badge-neutral']}`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <div className={style['article-itemBody']}>
+                              <div className={style['article-title']}>
+                                {item.title || `文章 #${item.id}`}
+                                {item.contentFormat === 'html' ? (
+                                  <Tag style={{ marginLeft: 8 }} color="geekblue">
+                                    HTML 作品
+                                  </Tag>
+                                ) : null}
+                              </div>
+                              <div className={style['article-meta']}>
+                                <span className={style['meta-item']}>
+                                  累计阅读 {item.viewer ?? 0}
+                                </span>
+                                <span className={style['meta-item']}>
+                                  累计访客 {item.visited ?? 0}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无阅读数据" />
+                  )}
+                </div>
+              </div>
+            </section>
+          ) : null}
         </div>
       </Spin>
     </div>

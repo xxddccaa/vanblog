@@ -958,4 +958,19 @@ describe('PublicCacheMiddleware', () => {
     expect(String(res.headers.get('Cache-Tag') || '')).toContain('works-list');
     expect(String(res.headers.get('Cache-Tag') || '')).toContain('public-api');
   });
+
+  it('forces private, no-store and Vary Cookie on article reaction endpoints', () => {
+    const middleware = new PublicCacheMiddleware();
+    const res = createRes();
+    middleware.use(
+      { method: 'GET', path: '/API/PUBLIC/article/42/reactions', headers: {} } as any,
+      res as any,
+      jest.fn(),
+    );
+    res.setHeader('Set-Cookie', 'vanblog_reaction_uid=test');
+    expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(res.headers.get('CDN-Cache-Control')).toBe('no-store');
+    expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBe('no-store');
+    expect(res.headers.get('Vary')).toBe('Cookie');
+  });
 });

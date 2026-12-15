@@ -15,6 +15,11 @@ const setNoStoreHeaders = (res: Response) => {
   setEdgeCacheHeaders(res, 'no-store', 'no-store');
 };
 
+const setPrivateNoStoreHeaders = (res: Response) => {
+  setEdgeCacheHeaders(res, 'private, no-store', 'no-store');
+  res.setHeader('Vary', 'Cookie');
+};
+
 /**
  * Cache headers are set before the handler runs. If the handler then fails
  * (429 rate limit, 404 closed thread, ...), switch to no-store just before the
@@ -420,6 +425,14 @@ const getPublicCacheTags = (path: string, query: Record<string, unknown> = {}) =
 export class PublicCacheMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction) {
     const headers = req.headers || {};
+    const normalizedPath = String(req.path || '')
+      .toLowerCase()
+      .replace(/\/+$/, '');
+
+    if (/^\/api\/public\/article\/[^/]+\/reactions$/.test(normalizedPath)) {
+      setPrivateNoStoreHeaders(res);
+      return next();
+    }
 
     if (!['GET', 'HEAD'].includes(req.method)) {
       setNoStoreHeaders(res);

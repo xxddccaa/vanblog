@@ -17,6 +17,7 @@ vi.mock('@umijs/max', () => {
 vi.mock('@/services/van-blog/api', () => ({
   __esModule: true,
   getWelcomeData: vi.fn(),
+  getWelcomeInsights: vi.fn(),
 }));
 
 vi.mock('@/services/van-blog/useNum', () => ({
@@ -86,11 +87,14 @@ const getPushMock = () =>
     __welcomePushMock: { mockClear: () => void; mock: { calls: unknown[][] } };
   }).__welcomePushMock;
 
-const mockOverviewPayload = async (payload: unknown) => {
+const mockOverviewPayload = async (payload: unknown, insightsPayload: unknown = null) => {
   const api = await import('@/services/van-blog/api');
   (
     api.getWelcomeData as unknown as { mockResolvedValue: (value: unknown) => void }
   ).mockResolvedValue({ data: payload });
+  (
+    api.getWelcomeInsights as unknown as { mockResolvedValue: (value: unknown) => void }
+  ).mockResolvedValue({ data: insightsPayload });
 };
 
 let OverView: ComponentType;
@@ -170,5 +174,48 @@ describe('Welcome overview bento panel', () => {
     expect(screen.getByTestId('welcome-bento-quick-actions')).toBeTruthy();
     expect(screen.queryByTestId('line-chart')).toBeNull();
     expect(screen.queryByTestId('area-chart')).toBeNull();
+  }, 30000);
+
+  it('renders content insights card and navigates cleanly when clicking top reacted article', async () => {
+    await mockOverviewPayload(overviewFixture, {
+      days: 7,
+      publishedSeries: 2,
+      totalPublishedSeries: 3,
+      publishedWorks: 4,
+      activeReactions: 19,
+      periodReactions: 6,
+      topReactedArticles: [
+        {
+          id: 42,
+          title: 'Interactive Shader Guide',
+          pathname: 'shader-guide',
+          contentFormat: 'html',
+          reactionCount: 11,
+          periodReactionCount: 5,
+          breakdown: { like: 6, fire: 3, idea: 1, celebrate: 1 },
+          viewer: 320,
+        },
+      ],
+      topViewedArticles: [
+        {
+          id: 42,
+          title: 'Interactive Shader Guide',
+          pathname: 'shader-guide',
+          contentFormat: 'html',
+          viewer: 320,
+          visited: 180,
+        },
+      ],
+    });
+
+    render(<OverView />);
+
+    await screen.findByTestId('welcome-content-insights');
+    expect((await screen.findByTestId('insight-published-series')).textContent).toBe('2');
+    expect(screen.getByTestId('insight-published-works').textContent).toBe('4');
+    expect(screen.getByTestId('insight-active-reactions').textContent).toBe('19');
+
+    fireEvent.click(screen.getByTestId('insight-top-reacted-42'));
+    expect(getPushMock().mock.calls.map((call) => call[0])).toContain('/editor?type=article&id=42');
   }, 30000);
 });

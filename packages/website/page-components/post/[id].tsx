@@ -76,6 +76,7 @@ export default function PostPages(props: PostPagesProps) {
         pay={props.pay}
         payDark={props.payDark}
         private={props.article.private}
+        publicDiscoverable={props.article.publicDiscoverable}
         author={props.author}
         tags={props.article.tags}
         enableComment={props.layoutProps.enableComment}

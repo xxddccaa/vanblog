@@ -2437,6 +2437,9 @@ export class ArticleProvider {
         if (typeof this.structuredDataService?.remapSeriesArticleIds === 'function') {
           await this.structuredDataService.remapSeriesArticleIds(idMapping, deletedArticleIds);
         }
+        if (typeof this.structuredDataService?.remapReactionArticleIds === 'function') {
+          await this.structuredDataService.remapReactionArticleIds(idMapping, deletedArticleIds);
+        }
       },
       deleteArticleIds: async (articleIds: number[]) => {
         if (typeof this.structuredDataService?.deleteArticleRevisionsByArticleIds === 'function') {
@@ -2444,6 +2447,9 @@ export class ArticleProvider {
         }
         if (typeof this.structuredDataService?.deleteSeriesItemsByArticleIds === 'function') {
           await this.structuredDataService.deleteSeriesItemsByArticleIds(articleIds);
+        }
+        if (typeof this.structuredDataService?.deleteReactionsByArticleIds === 'function') {
+          await this.structuredDataService.deleteReactionsByArticleIds(articleIds);
         }
       },
     };

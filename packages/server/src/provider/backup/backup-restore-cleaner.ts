@@ -38,6 +38,7 @@ export class BackupRestoreCleaner {
         documents: 0,
         comments: 0,
         series: 0,
+        articleReactions: 0,
       };
 
       try {
@@ -181,6 +182,18 @@ export class BackupRestoreCleaner {
       }
 
       try {
+        clearResults.articleReactions =
+          typeof this.deps.structuredDataService?.clearAllReactions === 'function'
+            ? await this.deps.structuredDataService.clearAllReactions()
+            : 0;
+        this.deps.logger.log(`Article reactions cleared: ${clearResults.articleReactions}`);
+      } catch (error) {
+        this.deps.logger.error(
+          `Failed to clear article reactions: ${error?.message || error}`,
+        );
+      }
+
+      try {
         const categories = (await this.deps.categoryProvider.getAllCategories(true)) as any[];
         for (const category of categories) {
           try {
@@ -309,6 +322,7 @@ export class BackupRestoreCleaner {
       mindMaps,
       comments,
       seriesCount,
+      reactionCount,
     ] = await Promise.all([
       this.deps.articleProvider.getTotalNum(true),
       this.deps.draftProvider.getAll().then((items) => items.length),
@@ -325,6 +339,9 @@ export class BackupRestoreCleaner {
       typeof this.deps.structuredDataService?.countAllSeries === 'function'
         ? this.deps.structuredDataService.countAllSeries()
         : Promise.resolve(0),
+      typeof this.deps.structuredDataService?.countAllReactions === 'function'
+        ? this.deps.structuredDataService.countAllReactions()
+        : Promise.resolve(0),
     ]);
 
     return (
@@ -338,7 +355,8 @@ export class BackupRestoreCleaner {
       (documents || 0) === 0 &&
       (mindMaps || 0) === 0 &&
       (comments || 0) === 0 &&
-      (seriesCount || 0) === 0
+      (seriesCount || 0) === 0 &&
+      (reactionCount || 0) === 0
     );
   }
 

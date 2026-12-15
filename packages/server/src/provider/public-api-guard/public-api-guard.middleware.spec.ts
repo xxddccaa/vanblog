@@ -281,4 +281,13 @@ describe('public api guard middleware', () => {
     });
     expect(sessionRes.next).toHaveBeenCalled();
   });
+
+  it('keeps GET and POST article reaction endpoints interactively reachable', async () => {
+    const provider = createProvider();
+    const getRes = await runApiGuard(provider, 'GET', '/api/public/article/my-post/reactions');
+    expect(getRes.next).toHaveBeenCalled();
+
+    const postRes = await runApiGuard(provider, 'POST', '/api/public/article/42/reactions');
+    expect(postRes.next).toHaveBeenCalled();
+  });
 });
