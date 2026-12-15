@@ -1,5 +1,18 @@
 # Changelog
 
+### [2.1.4](https://github.com/xxddccaa/vanblog/compare/v2.1.3...v2.1.4) (2026-12-14)
+
+### 新功能
+
+* **style-engine / admin:** 新增紫罗兰、猫布奇诺、玫瑰松木等 8 套前端风格预设与 16 套高对比配色，新增 8 套后台风格预设、16 套后台配色与 4 套代码高亮主题；首次进入后台默认收拢左侧边栏
+* **mcp / server:** MCP 服务端新增 `hybrid_search_blog` 混合检索工具；文章详情页相关文章推荐升级为基于 `pgvector` 的向量语义召回
+
+### 重构与修复
+
+* **server:** 按业务领域拆分 `structured-data.service.ts` 与 `backup.provider.ts`；修复相关文章推荐的私有分类/文章过滤、长文向量召回截断与扩容查询失败回退逻辑
+* **website:** 修复搜索弹窗页面抖动、`scrollbar-gutter` 重复补宽左移及叠加弹层锁滚残留；移除首页冗余提示文案及标签页标签前的 `#` 号
+* **admin:** 统一编辑器编辑区与预览区字号并修复分栏预览区过窄；禁用 ProLayout 默认 `lg` 断点避免首屏侧栏闪烁展开；修复窄屏筛选溢出与新增代码主题对比度
+
 ### [2.1.3](https://github.com/xxddccaa/vanblog/compare/v2.1.2...v2.1.3) (2026-12-14)
 
 ### 新功能
