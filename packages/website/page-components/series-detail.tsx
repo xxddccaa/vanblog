@@ -10,6 +10,7 @@ import SectionHeading from "../components/SectionHeading";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import { getArticlePath } from "../utils/getArticlePath";
 import type { PublicSeriesChapterItem, PublicSeriesSummary } from "../api/series";
+import styles from "../styles/directory.module.css";
 
 export interface SeriesDetailPageProps {
   layoutProps: LayoutProps;
@@ -33,15 +34,10 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
       title={series.title}
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
-      <section className="vb-surface-card card-shadow p-4 sm:p-6">
-        <div className="mb-3">
-          <Link
-            href="/series"
-            className="text-xs text-vb-ink-secondary transition-colors hover:text-vb-accent"
-          >
-            ← 返回全部专栏
-          </Link>
-        </div>
+      <section className={`vb-surface-card card-shadow ${styles.directory}`}>
+        <Link href="/series" className={styles.back}>
+          ← 返回全部专栏
+        </Link>
 
         <SectionHeading
           kind="series"
@@ -66,7 +62,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 href={`/post/${getArticlePath(item)}`}
                 target={linkTarget}
                 data-testid={`series-chapter-link-${item.position}`}
-                className="group flex items-center justify-between gap-3 py-3.5 transition-colors hover:bg-vb-surface-muted/40 sm:px-2"
+                className="group flex items-center justify-between gap-3 py-3.5 transition-colors hover:bg-vb-surface-muted/40"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="truncate text-base font-medium text-vb-ink transition-colors group-hover:text-vb-accent">

@@ -116,6 +116,7 @@ describe("/works API and gallery page", () => {
     );
 
     expect(unfilteredHtml).not.toContain("<iframe");
+    expect(unfilteredHtml).not.toContain("p-4 sm:p-6");
     expect(unfilteredHtml).not.toContain('data-testid="works-filter-bar"');
     expect(unfilteredHtml).not.toContain("HTML 作品");
     expect(unfilteredHtml).not.toContain("Demos");

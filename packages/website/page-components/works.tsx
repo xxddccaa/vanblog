@@ -7,6 +7,7 @@ import Layout from "../components/Layout";
 import SectionHeading from "../components/SectionHeading";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import type { PublicWorkItem } from "../api/works";
+import styles from "../styles/directory.module.css";
 
 export interface WorksPageProps {
   layoutProps: LayoutProps;
@@ -61,7 +62,7 @@ export default function WorksPage(props: WorksPageProps) {
       title="作品"
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
-      <section className="vb-surface-card card-shadow p-4 sm:p-6">
+      <section className={`vb-surface-card card-shadow ${styles.directory}`}>
         <SectionHeading
           kind="works"
           title="作品"

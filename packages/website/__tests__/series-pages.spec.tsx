@@ -50,6 +50,7 @@ describe("Series list and detail pages", () => {
     expect(html).toContain(">专栏<");
     expect(html).not.toContain("专栏合集");
     expect(html).not.toContain("进入阅读");
+    expect(html).not.toContain("p-4 sm:p-6");
     expect(html).toContain("共 5 篇章节");
     expect(html).toContain("py-3 text-xs leading-none");
   });
@@ -95,6 +96,8 @@ describe("Series list and detail pages", () => {
 
     expect(html).toContain('list-none');
     expect(html).toContain('list-style:none');
+    expect(html).not.toContain("p-4 sm:p-6");
+    expect(html).not.toContain("sm:px-2");
     expect(html).not.toContain(">01<");
     expect(html).not.toContain(">02<");
     expect(html).toContain("Chapter Alpha");

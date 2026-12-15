@@ -7,6 +7,7 @@ import Layout from "../components/Layout";
 import SectionHeading from "../components/SectionHeading";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import type { PublicSeriesSummary } from "../api/series";
+import styles from "../styles/directory.module.css";
 
 export interface SeriesListPageProps {
   layoutProps: LayoutProps;
@@ -23,7 +24,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
       title="专栏"
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
-      <section className="vb-surface-card card-shadow p-4 sm:p-6">
+      <section className={`vb-surface-card card-shadow ${styles.directory}`}>
         <SectionHeading
           kind="series"
           title="专栏"
