@@ -34,6 +34,9 @@ export function normalizeAuthority(
       }
     } else {
       const colonIdx = trimmed.lastIndexOf(':');
+      if (colonIdx === 0) {
+        return null;
+      }
       if (colonIdx > 0) {
         const maybePort = trimmed.slice(colonIdx + 1);
         if (!/^\d+$/.test(maybePort)) {
@@ -41,6 +44,9 @@ export function normalizeAuthority(
         }
         explicitPort = maybePort;
         bareHost = trimmed.slice(0, colonIdx);
+        if (bareHost.includes(':')) {
+          return null;
+        }
       }
     }
 
@@ -49,6 +55,7 @@ export function normalizeAuthority(
       if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
         return null;
       }
+      explicitPort = String(portNum);
     }
 
     // Canonicalize hostname/IPv6/punycode safely without losing explicit :80/:443 ports first.

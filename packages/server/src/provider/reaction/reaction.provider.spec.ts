@@ -534,6 +534,58 @@ describe('ReactionProvider & PublicReactionController', () => {
       ),
     ).rejects.toMatchObject({ status: 403 });
 
+    // Leading-zero default ports (:00443 HTTPS, :00080 HTTP) normalize cleanly; malformed multi-colon hosts fail.
+    await expect(
+      httpsController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: true,
+          protocol: 'https',
+          headers: {
+            host: 'example.com:00443',
+            origin: 'https://example.com',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).resolves.toMatchObject({ statusCode: 200 });
+
+    await expect(
+      controller.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          headers: {
+            host: '127.0.0.1:00080',
+            origin: 'http://127.0.0.1',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).resolves.toMatchObject({ statusCode: 200 });
+
+    for (const malformedHost of ['example.com::80', 'example.com:80:443', ':80']) {
+      await expect(
+        httpsController.setArticleReaction(
+          '12',
+          { reaction: 'like', active: true },
+          {
+            secure: true,
+            protocol: 'https',
+            headers: {
+              host: malformedHost,
+              origin: 'https://example.com',
+              'content-type': 'application/json',
+            },
+          } as any,
+          createMockResponse() as any,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    }
+
     // Advance past 5s TTL and verify refresh triggers and stale HTTPS value is retained if refresh fails.
     nowSpy.mockReturnValue(20000);
     timedGetSiteInfo.mockRejectedValueOnce(new Error('transient db glitch'));
