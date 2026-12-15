@@ -1,5 +1,15 @@
 # Changelog
 
+### [2.1.7](https://github.com/xxddccaa/vanblog/compare/v2.1.6...v2.1.7) (2026-12-15)
+
+### 新功能
+
+* **mcp:** 新增按 Token 权限作用域过滤 MCP 工具列表、工具注解元数据（annotations）以及站点分析统计工具
+
+### 安全与修复
+
+* **mcp / server / admin:** 收紧 `meta:write` Token 作用域边界并同步后台 Token 权限说明与安全文档；加固 MCP 日期（含 `0000-0099` 年份日历校验）、批量目标与草稿参数校验
+
 ### [2.1.6](https://github.com/xxddccaa/vanblog/compare/v2.1.5...v2.1.6) (2026-12-15)
 
 ### 新功能
