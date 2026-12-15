@@ -40,6 +40,11 @@ describe('StyleWorkbench', () => {
       }
     }
 
+    const prismTile = screen.getByTestId('preset-card-obsidian-prism');
+    expect(prismTile.style.height).toBe('100%');
+    expect(prismTile.style.display).toBe('flex');
+    expect(prismTile.style.flexDirection).toBe('column');
+
     fireEvent.click(screen.getByTestId('preset-card-geek-terminal'));
 
     expect(onChange).toHaveBeenCalledTimes(1);
@@ -266,5 +271,28 @@ describe('StyleWorkbench', () => {
     expect(onChangeSpy).toHaveBeenCalledTimes(2);
     expect(onChangeSpy.mock.calls[1][0].presetId).toBe('custom');
     expect(onChangeSpy.mock.calls[1][0].customTokens?.dark?.mdStrong).toBe('#fde047');
+
+    const h4Input = screen.getByLabelText('四级标题色 (mdHeading4) hex') as HTMLInputElement;
+    const h5Input = screen.getByLabelText('五级标题色 (mdHeading5) hex') as HTMLInputElement;
+    const h6Input = screen.getByLabelText('六级标题色 (mdHeading6) hex') as HTMLInputElement;
+    expect(h4Input.value).toBe('#ffa657');
+    expect(h5Input.value).toBe('#7ee787');
+    expect(h6Input.value).toBe('#ff7b72');
+
+    fireEvent.change(h5Input, { target: { value: '#86efac' } });
+    expect(onChangeSpy).toHaveBeenCalledTimes(3);
+    expect(onChangeSpy.mock.calls[2][0].customTokens?.dark?.mdHeading5).toBe('#86efac');
+
+    // Switching preview mode to light keeps the dark override isolated and edits light tokens separately.
+    fireEvent.click(screen.getByText('预览亮色'));
+    expect(
+      (screen.getByLabelText('五级标题色 (mdHeading5) hex') as HTMLInputElement).value,
+    ).toBe('#0f172a');
+    fireEvent.change(screen.getByLabelText('五级标题色 (mdHeading5) hex'), {
+      target: { value: '#15803d' },
+    });
+    expect(onChangeSpy).toHaveBeenCalledTimes(4);
+    expect(onChangeSpy.mock.calls[3][0].customTokens?.dark?.mdHeading5).toBe('#86efac');
+    expect(onChangeSpy.mock.calls[3][0].customTokens?.light?.mdHeading5).toBe('#15803d');
   });
 });

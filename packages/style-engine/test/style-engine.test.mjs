@@ -46,7 +46,7 @@ test('exports identical built-in catalogs across ESM and CJS entrypoints', () =>
   assert.equal(compiledFromCjs.cssText, compiledFromEsm.cssText);
 });
 
-test('all 31 built-in palettes have unique ids, valid hex tokens, and pass 20-pair WCAG AA contrast audit', () => {
+test('all 31 built-in palettes have unique ids, valid hex tokens, and pass 38-pair WCAG AA contrast audit', () => {
   const seenIds = new Set();
 
   for (const palette of BUILT_IN_PALETTES) {
@@ -268,12 +268,20 @@ test('compiles prose semantic tokens cleanly for obsidian-prism, ink propagation
   assert.equal(compiledPrism.darkVars['--vb-color-md-heading-3'], '#d2a8ff');
   assert.equal(compiledPrism.darkVars['--vb-color-md-strong'], '#f2cc60');
   assert.equal(compiledPrism.darkVars['--vb-color-md-list-marker'], '#8bb3ff');
+  assert.equal(compiledPrism.darkVars['--vb-md-prose-strong'], '#f2cc60');
+  assert.equal(compiledPrism.darkVars['--vb-md-prose-emphasis'], '#d2a8ff');
+  assert.equal(compiledPrism.darkVars['--vb-md-prose-list-marker'], '#8bb3ff');
+  assert.equal(compiledPrism.darkVars['--vb-md-table-th-bg'], 'var(--vb-color-surface-muted)');
+  assert.equal(compiledPrism.lightVars['--vb-md-prose-strong'], 'initial');
+  assert.equal(compiledPrism.lightVars['--vb-md-prose-emphasis'], 'initial');
+  assert.equal(compiledPrism.lightVars['--vb-md-prose-list-marker'], 'currentColor');
+  assert.equal(compiledPrism.lightVars['--vb-md-table-th-bg'], 'transparent');
 
   // Ensure both :root (light) and html.dark emit all prose variables so modes stay isolated.
   assert.match(compiledPrism.cssText, /:root \{[\s\S]*--vb-color-md-strong: #0f172a;/);
   assert.match(compiledPrism.cssText, /html\.dark \{[\s\S]*--vb-color-md-strong: #f2cc60;/);
 
-  // Overriding ink on a standard palette propagates to unspecified prose tokens.
+  // Overriding ink on a standard palette propagates to unspecified prose tokens while keeping quote inheritance intact.
   const compiledInkOverride = compileStyleConfig({
     ...DEFAULT_STYLE_CONFIG,
     presetId: 'custom',
@@ -286,8 +294,11 @@ test('compiles prose semantic tokens cleanly for obsidian-prism, ink propagation
   assert.equal(compiledInkOverride.lightTokens.mdStrong, '#121212');
   assert.equal(compiledInkOverride.darkTokens.mdHeading3, '#fafafa');
   assert.equal(compiledInkOverride.darkTokens.mdListMarker, '#fafafa');
+  assert.equal(compiledInkOverride.lightVars['--vb-md-prose-strong'], 'initial');
+  assert.equal(compiledInkOverride.darkVars['--vb-md-prose-emphasis'], 'initial');
+  assert.equal(compiledInkOverride.darkVars['--vb-md-table-th-bg'], 'transparent');
 
-  // Explicit prose token overrides pass strict validation, emit CSS vars, and undergo WCAG audit.
+  // Explicit prose token overrides pass strict validation, opt into presentation vars, and undergo WCAG audit.
   const customProseConfig = {
     ...DEFAULT_STYLE_CONFIG,
     presetId: 'custom',
@@ -305,6 +316,41 @@ test('compiles prose semantic tokens cleanly for obsidian-prism, ink propagation
   assert.equal(compiledCustomProse.darkTokens.mdStrong, '#f2cc60');
   assert.equal(compiledCustomProse.darkTokens.mdListMarker, '#8bb3ff');
   assert.equal(compiledCustomProse.darkTokens.mdHeading1, compiledCustomProse.darkTokens.ink);
+  assert.equal(compiledCustomProse.darkVars['--vb-md-prose-strong'], '#f2cc60');
+  assert.equal(compiledCustomProse.darkVars['--vb-md-prose-emphasis'], 'initial');
+  assert.equal(compiledCustomProse.darkVars['--vb-md-prose-list-marker'], '#8bb3ff');
+  assert.equal(compiledCustomProse.darkVars['--vb-md-table-th-bg'], 'transparent');
+
+  // Counter-example: #767676 passes white surface (4.54:1) yet fails muted/quote #f1f5f9 (4.15:1).
+  const mutedQuoteFailProse = compileStyleConfig({
+    ...DEFAULT_STYLE_CONFIG,
+    presetId: 'custom',
+    customTokens: {
+      light: {
+        mdHeading2: '#767676',
+        mdStrong: '#767676',
+        mdEmphasis: '#767676',
+        mdListMarker: '#767676',
+      },
+    },
+  });
+  assert.equal(mutedQuoteFailProse.contrastAudit.light.pass, false);
+  for (const checkId of [
+    'md-heading-2-on-surface-muted',
+    'md-strong-on-surface-muted',
+    'md-emphasis-on-surface-muted',
+    'md-list-marker-on-surface-muted',
+    'md-heading-2-on-quote-bg',
+    'md-strong-on-quote-bg',
+    'md-emphasis-on-quote-bg',
+    'md-list-marker-on-quote-bg',
+  ]) {
+    assert.equal(
+      mutedQuoteFailProse.contrastAudit.light.checks.find((item) => item.id === checkId)?.pass,
+      false,
+      `Expected ${checkId} to fail WCAG AA contrast against #f1f5f9`,
+    );
+  }
 
   const lowContrastProse = compileStyleConfig({
     ...DEFAULT_STYLE_CONFIG,

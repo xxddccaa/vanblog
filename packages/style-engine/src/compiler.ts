@@ -67,6 +67,27 @@ function mergePaletteTokens(
   return merged;
 }
 
+function getProsePresentationVars(
+  palette: PaletteDefinition,
+  tokens: PaletteTokens,
+  overrides?: PaletteTokenOverrides,
+): Record<string, string> {
+  const isExplicitProse = (key: keyof NonNullable<PaletteDefinition['proseTokens']>): boolean =>
+    Boolean(palette.proseTokens?.[key] || (overrides?.[key] && normalizeHexColor(overrides[key])));
+
+  // Standard palettes reset inline emphasis via CSS-wide `initial` so var(--vb-md-prose-*, inherit)
+  // triggers its fallback even across nested light/dark preview containers (never leaking :root overrides),
+  // and keep table headers transparent unless explicit proseTokens or per-token overrides opt in.
+  return {
+    '--vb-md-prose-strong': isExplicitProse('mdStrong') ? tokens.mdStrong : 'initial',
+    '--vb-md-prose-emphasis': isExplicitProse('mdEmphasis') ? tokens.mdEmphasis : 'initial',
+    '--vb-md-prose-list-marker': isExplicitProse('mdListMarker')
+      ? tokens.mdListMarker
+      : 'currentColor',
+    '--vb-md-table-th-bg': palette.proseTokens ? 'var(--vb-color-surface-muted)' : 'transparent',
+  };
+}
+
 function formatCssDeclarationBlock(
   selector: string,
   declarations: Record<string, string>,
@@ -92,8 +113,14 @@ export function compileStyleConfig(
   const darkTokens = mergePaletteTokens(darkPalette, config.customTokens?.dark);
 
   const surfaceVars = getSurfaceCssVars(config.surface);
-  const lightVars = getPaletteCssVars(lightTokens);
-  const darkVars = getPaletteCssVars(darkTokens);
+  const lightVars = {
+    ...getPaletteCssVars(lightTokens),
+    ...getProsePresentationVars(lightPalette, lightTokens, config.customTokens?.light),
+  };
+  const darkVars = {
+    ...getPaletteCssVars(darkTokens),
+    ...getProsePresentationVars(darkPalette, darkTokens, config.customTokens?.dark),
+  };
 
   const rootDataAttributes: Record<string, string> = {
     'data-vb-preset': config.presetId,

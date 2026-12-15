@@ -57,6 +57,9 @@ const OVERRIDE_FIELDS: ReadonlyArray<{
   { key: 'mdHeading1', label: '一级标题色 (mdHeading1)' },
   { key: 'mdHeading2', label: '二级标题色 (mdHeading2)' },
   { key: 'mdHeading3', label: '三级标题色 (mdHeading3)' },
+  { key: 'mdHeading4', label: '四级标题色 (mdHeading4)' },
+  { key: 'mdHeading5', label: '五级标题色 (mdHeading5)' },
+  { key: 'mdHeading6', label: '六级标题色 (mdHeading6)' },
   { key: 'mdStrong', label: '加粗强调色 (mdStrong)' },
   { key: 'mdEmphasis', label: '斜体强调色 (mdEmphasis)' },
   { key: 'mdListMarker', label: '列表序号/圆点 (mdListMarker)' },
@@ -78,6 +81,10 @@ function SelectionTile(props: {
       onClick={props.onClick}
       style={{
         width: '100%',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'flex-start',
         textAlign: 'left',
         padding: '10px 12px',
         borderRadius: 'var(--admin-radius-md)',
@@ -92,6 +99,7 @@ function SelectionTile(props: {
     >
       <div
         style={{
+          width: '100%',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',

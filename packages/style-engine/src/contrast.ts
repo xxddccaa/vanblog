@@ -1,7 +1,9 @@
 import type {
   ContrastAuditResult,
   ContrastCheckItem,
+  CorePaletteTokenKey,
   PaletteTokens,
+  ProsePaletteTokenKey,
   StyleMode,
 } from './types.js';
 
@@ -82,6 +84,32 @@ export function getContrastRatio(foregroundHex: string, backgroundHex: string): 
   return Math.round(getRawContrastRatio(foregroundHex, backgroundHex) * 100) / 100;
 }
 
+const PROSE_CONTRAST_TOKENS: ReadonlyArray<{
+  key: ProsePaletteTokenKey;
+  label: string;
+  idPrefix: string;
+}> = [
+  { key: 'mdHeading1', label: 'Markdown H1 heading', idPrefix: 'md-heading-1' },
+  { key: 'mdHeading2', label: 'Markdown H2 heading', idPrefix: 'md-heading-2' },
+  { key: 'mdHeading3', label: 'Markdown H3 heading', idPrefix: 'md-heading-3' },
+  { key: 'mdHeading4', label: 'Markdown H4 heading', idPrefix: 'md-heading-4' },
+  { key: 'mdHeading5', label: 'Markdown H5 heading', idPrefix: 'md-heading-5' },
+  { key: 'mdHeading6', label: 'Markdown H6 heading', idPrefix: 'md-heading-6' },
+  { key: 'mdStrong', label: 'Markdown bold text', idPrefix: 'md-strong' },
+  { key: 'mdEmphasis', label: 'Markdown italic text', idPrefix: 'md-emphasis' },
+  { key: 'mdListMarker', label: 'Markdown list marker', idPrefix: 'md-list-marker' },
+];
+
+const PROSE_BACKGROUNDS: ReadonlyArray<{
+  key: CorePaletteTokenKey;
+  label: string;
+  idSuffix: string;
+}> = [
+  { key: 'surface', label: 'card surface', idSuffix: 'surface' },
+  { key: 'surfaceMuted', label: 'muted surface', idSuffix: 'surface-muted' },
+  { key: 'quoteBg', label: 'quote background', idSuffix: 'quote-bg' },
+];
+
 const CONTRAST_AUDIT_PAIRS: ReadonlyArray<{
   id: string;
   label: string;
@@ -160,73 +188,19 @@ const CONTRAST_AUDIT_PAIRS: ReadonlyArray<{
     bgKey: 'quoteBg',
     minRatio: 4.5,
   },
-  {
-    id: 'md-heading-1-on-surface',
-    label: 'Markdown H1 heading on card surface',
-    fgKey: 'mdHeading1',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-heading-2-on-surface',
-    label: 'Markdown H2 heading on card surface',
-    fgKey: 'mdHeading2',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-heading-3-on-surface',
-    label: 'Markdown H3 heading on card surface',
-    fgKey: 'mdHeading3',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-heading-4-on-surface',
-    label: 'Markdown H4 heading on card surface',
-    fgKey: 'mdHeading4',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-heading-5-on-surface',
-    label: 'Markdown H5 heading on card surface',
-    fgKey: 'mdHeading5',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-heading-6-on-surface',
-    label: 'Markdown H6 heading on card surface',
-    fgKey: 'mdHeading6',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-strong-on-surface',
-    label: 'Markdown bold text on card surface',
-    fgKey: 'mdStrong',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-emphasis-on-surface',
-    label: 'Markdown italic text on card surface',
-    fgKey: 'mdEmphasis',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
-  {
-    id: 'md-list-marker-on-surface',
-    label: 'Markdown list marker on card surface',
-    fgKey: 'mdListMarker',
-    bgKey: 'surface',
-    minRatio: 4.5,
-  },
+  ...PROSE_BACKGROUNDS.flatMap((bg) =>
+    PROSE_CONTRAST_TOKENS.map((token) => ({
+      id: `${token.idPrefix}-on-${bg.idSuffix}`,
+      label: `${token.label} on ${bg.label}`,
+      fgKey: token.key,
+      bgKey: bg.key,
+      minRatio: 4.5,
+    })),
+  ),
 ];
 
 /**
- * Runs a 20-pair WCAG AA readability audit against a complete palette token map.
+ * Runs a 38-pair WCAG AA readability audit against a complete palette token map.
  */
 export function auditPaletteContrast(tokens: PaletteTokens, mode: StyleMode): ContrastAuditResult {
   const checks: ContrastCheckItem[] = CONTRAST_AUDIT_PAIRS.map((pair) => {

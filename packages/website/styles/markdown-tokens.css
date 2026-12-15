@@ -167,33 +167,36 @@
 
 .markdown-body :is(strong, b),
 #write :is(strong, b) {
-  color: var(--vb-color-md-strong, inherit);
+  color: var(--vb-md-prose-strong, inherit);
   font-weight: 600;
 }
 
 .markdown-body :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b),
 #write :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b),
-#write.vb-embedded-markdown :is(strong, b) {
+#write.vb-embedded-markdown :is(strong, b),
+.markdown-body.vb-embedded-markdown :is(strong, b) {
   color: inherit;
 }
 
 .markdown-body em,
 #write em {
-  color: var(--vb-color-md-emphasis, inherit);
+  color: var(--vb-md-prose-emphasis, inherit);
 }
 
 .markdown-body :is(h1, h2, h3, h4, h5, h6, a) em,
 #write :is(h1, h2, h3, h4, h5, h6, a) em,
-#write.vb-embedded-markdown em {
+#write.vb-embedded-markdown em,
+.markdown-body.vb-embedded-markdown em {
   color: inherit;
 }
 
 .markdown-body li::marker,
 #write li::marker {
-  color: var(--vb-color-md-list-marker, currentColor);
+  color: var(--vb-md-prose-list-marker, currentColor);
 }
 
-#write.vb-embedded-markdown li::marker {
+#write.vb-embedded-markdown li::marker,
+.markdown-body.vb-embedded-markdown li::marker {
   color: currentColor;
 }
 
@@ -316,8 +319,14 @@ html:not(.dark) .hljs-selector-pseudo {
 }
 
 .markdown-body table th {
-  background-color: var(--vb-color-surface-muted);
+  background-color: var(--vb-md-table-th-bg, transparent);
   color: var(--vb-color-md-heading-2, var(--vb-color-ink));
+}
+
+#write.vb-embedded-markdown table th,
+.markdown-body.vb-embedded-markdown table th {
+  background-color: transparent;
+  color: inherit;
 }
 
 .markdown-body table th,

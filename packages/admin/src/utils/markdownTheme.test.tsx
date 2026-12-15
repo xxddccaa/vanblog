@@ -40,10 +40,31 @@ function Harness({
       <div className={`document-viewer ${mode}`}>
         <div className="bytemd-viewer">
           <div className="markdown-body" data-testid="doc-viewer-md">
+            <h1 data-testid="doc-viewer-h1">h1</h1>
+            <h3 data-testid="doc-viewer-h3">h3</h3>
             <a href="#top" data-testid="doc-viewer-link">
               link
             </a>
-            <p>viewer text</p>
+            <p>
+              viewer <strong data-testid="doc-viewer-strong">bold</strong>{' '}
+              <em data-testid="doc-viewer-em">italic</em>
+            </p>
+            <blockquote data-testid="doc-viewer-quote">
+              <p>
+                <strong data-testid="doc-viewer-quote-strong">qbold</strong>{' '}
+                <em data-testid="doc-viewer-quote-em">qem</em>
+              </p>
+              <ul>
+                <li data-testid="doc-viewer-quote-li">qitem</li>
+              </ul>
+            </blockquote>
+            <table>
+              <thead>
+                <tr>
+                  <th data-testid="doc-viewer-th">col</th>
+                </tr>
+              </thead>
+            </table>
           </div>
         </div>
       </div>
@@ -365,8 +386,15 @@ describe('admin markdownTheme style-engine bridge', () => {
     expect(getContrastRatio(adaptiveTagColor, '#f6f8fa')).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('emits per-level heading and prose semantic color rules in match-site mode for obsidian-prism', () => {
+  it('emits prose rules that preserve legacy quote inheritance and table headers while styling obsidian-prism', () => {
+    for (const cssText of [githubMarkdownCss, editorLessCss, documentViewerLessCss]) {
+      const el = document.createElement('style');
+      el.textContent = cssText;
+      document.head.appendChild(el);
+    }
+
     const prismPreset = STYLE_PRESETS.find((item) => item.id === 'obsidian-prism')!;
+    const compiledDefault = compileStyleConfig(STYLE_PRESETS[0].config);
     const compiledPrism = compileStyleConfig(prismPreset.config);
     const css = buildAdminMarkdownTokenCss(compiledPrism, undefined, 'match-site');
 
@@ -375,12 +403,51 @@ describe('admin markdownTheme style-engine bridge', () => {
     }
     expect(css).toContain('--vb-color-md-heading-1: #8bb3ff');
     expect(css).toContain('--vb-color-md-heading-3: #d2a8ff');
-    expect(css).toContain('--vb-color-md-strong: #f2cc60');
-    expect(css).toContain('--vb-color-md-emphasis: #d2a8ff');
-    expect(css).toContain('--vb-color-md-list-marker: #8bb3ff');
-    expect(css).toContain('color: var(--vb-color-md-strong, inherit);');
-    expect(css).toContain('color: var(--vb-color-md-emphasis, inherit);');
-    expect(css).toContain('color: var(--vb-color-md-list-marker, currentColor);');
+    expect(css).toContain('--vb-md-prose-strong: #f2cc60');
+    expect(css).toContain('--vb-md-prose-emphasis: #d2a8ff');
+    expect(css).toContain('--vb-md-prose-list-marker: #8bb3ff');
+    expect(css).toContain('--vb-md-table-th-bg: var(--vb-color-surface-muted)');
+    expect(css).toContain('color: var(--vb-md-prose-strong, inherit);');
+    expect(css).toContain('color: var(--vb-md-prose-emphasis, inherit);');
+    expect(css).toContain('color: var(--vb-md-prose-list-marker, currentColor);');
+    expect(css).toContain('background-color: var(--vb-md-table-th-bg, transparent);');
     expect(css).toContain('color: var(--vb-color-md-heading-2, var(--vb-color-ink));');
+
+    // Verify computed cascade on standard observatory preset keeps blockquote emphasis inheriting quoteInk and th transparent.
+    const view = render(<Harness mode="light" config={{ styleConfig: compiledDefault.config }} />);
+    const lightQuoteStrong = view.getByTestId('doc-viewer-quote-strong');
+    const lightQuoteEm = view.getByTestId('doc-viewer-quote-em');
+    const lightTh = view.getByTestId('doc-viewer-th');
+    const lightMd = view.getByTestId('doc-viewer-md');
+    expect(window.getComputedStyle(lightMd).getPropertyValue('--vb-md-prose-strong').trim()).toBe('');
+    expect(resolveCssValue(lightMd, '--vb-md-table-th-bg')).toBe('transparent');
+    expect(
+      resolveCssValue(lightQuoteStrong, window.getComputedStyle(lightQuoteStrong).color),
+    ).toBe('inherit');
+    expect(resolveCssValue(lightQuoteEm, window.getComputedStyle(lightQuoteEm).color)).toBe(
+      'inherit',
+    );
+    expect(resolveCssValue(lightTh, window.getComputedStyle(lightTh).backgroundColor)).toBe(
+      'transparent',
+    );
+
+    // Switch to obsidian-prism dark mode: heading colors, strong/em, and th background apply distinctly.
+    document.documentElement.classList.add('dark');
+    view.rerender(<Harness mode="dark" config={{ styleConfig: prismPreset.config }} />);
+    const darkMd = view.getByTestId('doc-viewer-md');
+    const darkH1 = view.getByTestId('doc-viewer-h1');
+    const darkH3 = view.getByTestId('doc-viewer-h3');
+    const darkQuoteStrong = view.getByTestId('doc-viewer-quote-strong');
+    const darkTh = view.getByTestId('doc-viewer-th');
+    expect(resolveCssValue(darkMd, '--vb-md-prose-strong')).toBe('#f2cc60');
+    expect(resolveCssValue(darkH1, window.getComputedStyle(darkH1).color)).toBe('#8bb3ff');
+    expect(resolveCssValue(darkH3, window.getComputedStyle(darkH3).color)).toBe('#d2a8ff');
+    expect(
+      resolveCssValue(darkQuoteStrong, window.getComputedStyle(darkQuoteStrong).color),
+    ).toBe('#f2cc60');
+    expect(resolveCssValue(darkTh, window.getComputedStyle(darkTh).backgroundColor)).toBe(
+      compiledPrism.darkTokens.surfaceMuted,
+    );
+    expect(resolveCssValue(darkTh, window.getComputedStyle(darkTh).color)).toBe('#8bb3ff');
   });
 });

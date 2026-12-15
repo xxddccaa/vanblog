@@ -378,7 +378,7 @@ export const STYLE_PRESETS: readonly StylePresetDefinition[] = [
   {
     id: 'obsidian-prism',
     label: '暗黑棱镜',
-    description: '纯黑画布与炭灰卡片搭配分色 Markdown 语义高亮（蓝紫分级标题、暖黄加粗、亮蓝标号与天蓝行内代码）',
+    description: '纯黑画布与炭灰卡片配蓝紫标题、暖黄加粗与天蓝行内代码，层次分明',
     config: {
       version: 1,
       presetId: 'obsidian-prism',

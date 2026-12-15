@@ -1258,7 +1258,7 @@ const RAW_BUILT_IN_PALETTES: readonly RawPaletteDefinition[] = [
     mode: 'dark',
     label: '暗黑棱镜',
     englishLabel: 'Obsidian Prism',
-    description: '纯黑画布与炭灰卡片配多色语义 Markdown 层次（蓝紫分级标题、暖黄加粗与天蓝行内代码）',
+    description: '纯黑画布与炭灰卡片配蓝紫标题、暖黄加粗与天蓝行内代码层次',
     swatches: ['#0d0f0e', '#151816', '#d2a8ff', '#f2cc60'],
     tokens: {
       bg: '#0d0f0e',

@@ -135,19 +135,41 @@ describe('markdown theme typography', () => {
       );
     }
     expect(rules.get('.markdown-body :is(strong, b)')?.color).toBe(
-      'var(--vb-color-md-strong, inherit)',
+      'var(--vb-md-prose-strong, inherit)',
     );
-    expect(rules.get('.markdown-body em')?.color).toBe('var(--vb-color-md-emphasis, inherit)');
+    expect(rules.get('.markdown-body em')?.color).toBe('var(--vb-md-prose-emphasis, inherit)');
     expect(rules.get('.markdown-body li::marker')?.color).toBe(
-      'var(--vb-color-md-list-marker, currentColor)',
+      'var(--vb-md-prose-list-marker, currentColor)',
     );
     expect(rules.get('.markdown-body :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b)')?.color).toBe(
       'inherit',
     );
     expect(rules.get('#write.vb-embedded-markdown :is(strong, b)')?.color).toBe('inherit');
+    expect(rules.get('.markdown-body.vb-embedded-markdown :is(strong, b)')?.color).toBe('inherit');
     expect(rules.get('#write.vb-embedded-markdown li::marker')?.color).toBe('currentColor');
+    expect(rules.get('.markdown-body.vb-embedded-markdown li::marker')?.color).toBe(
+      'currentColor',
+    );
+    expect(rules.get('.markdown-body table th')?.['background-color']).toBe(
+      'var(--vb-md-table-th-bg, transparent)',
+    );
     expect(rules.get('.markdown-body table th')?.color).toBe(
       'var(--vb-color-md-heading-2, var(--vb-color-ink))',
     );
+    expect(rules.get('#write.vb-embedded-markdown table th')?.['background-color']).toBe(
+      'transparent',
+    );
+    expect(rules.get('#write.vb-embedded-markdown table th')?.color).toBe('inherit');
+    expect(rules.get('.markdown-body.vb-embedded-markdown table th')?.['background-color']).toBe(
+      'transparent',
+    );
+    expect(rules.get('.markdown-body.vb-embedded-markdown table th')?.color).toBe('inherit');
+
+    // Legacy palettes keep quote inheritance and transparent table headers unchanged.
+    const compiledDefault = compileStyleConfig(DEFAULT_STYLE_CONFIG);
+    expect(compiledDefault.lightVars['--vb-md-prose-strong']).toBe('initial');
+    expect(compiledDefault.lightVars['--vb-md-table-th-bg']).toBe('transparent');
+    expect(compiledDefault.darkVars['--vb-md-prose-strong']).toBe('initial');
+    expect(compiledDefault.darkVars['--vb-md-table-th-bg']).toBe('transparent');
   });
 });
