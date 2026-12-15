@@ -227,7 +227,7 @@ export default function SearchCard(props: {
   const renderSnippet = (item: SearchResultItem) => {
     if (Array.isArray(item.snippetSegments) && item.snippetSegments.length > 0) {
       return (
-        <p className="mt-1.5 text-sm leading-relaxed text-gray-600 dark:text-dark-400 break-words">
+        <p className="mt-1.5 text-[13px] leading-relaxed text-gray-600 dark:text-dark-400 break-words">
           {item.snippetSegments.map((segment, index) =>
             segment.highlight ? (
               <mark
@@ -250,7 +250,7 @@ export default function SearchCard(props: {
     }
 
     return (
-      <p className="mt-1.5 text-sm leading-relaxed text-gray-600 dark:text-dark-400 break-words">
+      <p className="mt-1.5 text-[13px] leading-relaxed text-gray-600 dark:text-dark-400 break-words">
         {fallbackText}
       </p>
     );
@@ -260,7 +260,7 @@ export default function SearchCard(props: {
     if (loading) {
       return (
         <div className="mt-16 text-center">
-          <div className="text-gray-600 dark:text-dark select-none">搜索中...</div>
+          <div className="text-sm text-gray-600 dark:text-dark select-none">搜索中...</div>
         </div>
       );
     }
@@ -268,7 +268,7 @@ export default function SearchCard(props: {
     if (search.trim() === "") {
       return (
         <div className="mt-16 text-center">
-          <div className="text-gray-600 dark:text-dark select-none">请输入并搜索</div>
+          <div className="text-sm text-gray-600 dark:text-dark select-none">请输入并搜索</div>
         </div>
       );
     }
@@ -276,7 +276,7 @@ export default function SearchCard(props: {
     if (searchError) {
       return (
         <div className="mt-16 text-center">
-          <div className="text-gray-600 dark:text-dark select-none">搜索暂时不可用，请稍后重试</div>
+          <div className="text-sm text-gray-600 dark:text-dark select-none">搜索暂时不可用，请稍后重试</div>
         </div>
       );
     }
@@ -285,7 +285,7 @@ export default function SearchCard(props: {
       if (semanticExpanding) {
         return (
           <div className="mt-16 text-center">
-            <div className="inline-flex items-center gap-2 text-gray-600 dark:text-dark select-none">
+            <div className="inline-flex items-center gap-2 text-sm text-gray-600 dark:text-dark select-none">
               <span className="inline-block h-2 w-2 rounded-full bg-purple-500 animate-pulse" />
               <span>语义扩展中…</span>
             </div>
@@ -294,7 +294,7 @@ export default function SearchCard(props: {
       }
       return (
         <div className="mt-16 text-center">
-          <div className="text-gray-600 dark:text-dark select-none">
+          <div className="text-sm text-gray-600 dark:text-dark select-none">
             {typing ? "输入中" : "暂无结果"}
           </div>
         </div>
@@ -341,7 +341,7 @@ export default function SearchCard(props: {
                       {dateText}
                     </span>
                   )}
-                  <span className="min-w-0 flex-1 text-base font-medium text-gray-800 dark:text-dark break-words">
+                  <span className="min-w-0 flex-1 text-sm font-medium text-gray-800 dark:text-dark break-words">
                     {item.title}
                   </span>
                   {item.heading && (
@@ -408,8 +408,8 @@ export default function SearchCard(props: {
             version="1.1"
             xmlns="http://www.w3.org/2000/svg"
             p-id="2305"
-            width="24"
-            height="24"
+            width="18"
+            height="18"
             fill="currentColor"
             className="shrink-0"
           >
@@ -427,7 +427,7 @@ export default function SearchCard(props: {
             value={search}
             onChange={(ev) => handleSearchChange(ev.currentTarget.value)}
             placeholder="搜索内容"
-            className="w-full ml-2 text-base"
+            className="w-full ml-2 text-sm"
             style={{
               height: 32,
               appearance: "none",

@@ -216,7 +216,7 @@ export default function SeriesNavBar(props: {
             <div className="flex items-start justify-between gap-3 border-b border-vb-border pb-3">
               <div className="min-w-0">
                 <div className="text-xs text-vb-ink-muted">专栏目录</div>
-                <h2 className="mt-0.5 truncate text-base font-semibold text-vb-ink">
+                <h2 className="mt-0.5 truncate text-sm font-semibold text-vb-ink">
                   {activeEntry.title}
                 </h2>
               </div>

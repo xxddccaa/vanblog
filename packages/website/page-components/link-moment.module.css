@@ -8,6 +8,7 @@
 .empty {
   padding: 2.5rem 1rem;
   text-align: center;
+  font-size: 0.875rem;
   color: var(--vb-color-ink-secondary);
   background: var(--vb-color-surface-muted);
   border-radius: var(--vb-radius-md);
@@ -155,6 +156,7 @@
 }
 
 .composer > label {
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
@@ -164,6 +166,7 @@
   margin: 0.75rem 0;
   padding: 0.75rem;
   resize: vertical;
+  font-size: 0.875rem;
   background: var(--vb-color-surface);
   color: var(--vb-color-ink);
   border-radius: var(--vb-radius-sm);
@@ -179,9 +182,9 @@
 
 .publish,
 .more {
-  padding: 0.625rem 1.25rem;
+  padding: 0.5rem 1rem;
   border-radius: var(--vb-radius-sm);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 500;
 }
 

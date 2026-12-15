@@ -374,15 +374,15 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
       className="vb-comments mt-4 vb-surface-card card-shadow dark:card-shadow-dark px-3 py-4 text-gray-700 dark:text-dark sm:px-5 md:px-6 md:py-6"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 id={headingId} className="text-lg font-medium text-gray-800 dark:text-dark">
+        <h2 id={headingId} className="text-[15px] font-medium text-gray-800 dark:text-dark">
           评论
           {loadState === 'ready' && (
-            <span className="ml-1.5 text-sm font-normal text-gray-500 dark:text-dark-light">
+            <span className="ml-1.5 text-xs font-normal text-gray-500 dark:text-dark-light">
               {visibleCount}
             </span>
           )}
         </h2>
-        <div role="group" aria-label="评论排序" className="flex items-center gap-1 text-sm">
+        <div role="group" aria-label="评论排序" className="flex items-center gap-1 text-xs">
           {COMMENT_SORTS.map((value) => (
             <button
               key={value}

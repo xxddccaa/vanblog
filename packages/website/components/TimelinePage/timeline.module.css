@@ -1,6 +1,6 @@
 .archive {
   --rail: 1.25rem;
-  --row: 3.5rem;
+  --row: 2.75rem;
   padding: var(--vb-space-card-y) var(--vb-space-card-x);
   font-variant-numeric: tabular-nums;
 }
@@ -160,7 +160,7 @@
 @media (max-width: 640px) {
   .archive {
     --rail: 0.625rem;
-    --row: 3.25rem;
+    --row: 2.625rem;
     padding: 18px 16px;
   }
 

@@ -92,7 +92,7 @@ export default function (props: {
     <>
       <Loading loading={loading}>
         <div className="mb-2">
-          <p className="mb-2 text-gray-600 dark:text-dark ">
+          <p className="mb-2 text-sm text-gray-600 dark:text-dark ">
             文章已加密，请输入密码后查看：
           </p>
           <div className="flex items-center">
@@ -104,7 +104,7 @@ export default function (props: {
                   setValue(ev.currentTarget.value);
                 }}
                 placeholder={"请输入密码"}
-                className="ml-2 w-full text-base dark:text-dark "
+                className="ml-2 w-full text-sm dark:text-dark "
                 style={{
                   height: 32,
                   appearance: "none",
@@ -116,7 +116,7 @@ export default function (props: {
             </div>
             <button
               onClick={handleClick}
-              className="flex-grow-0 ml-2 h-8 w-20 rounded-md vb-surface-card-subtle text-gray-600 dark:text-dark transition-all hover:text-lg"
+              className="flex-grow-0 ml-2 h-8 w-20 rounded-md vb-surface-card-subtle text-sm text-gray-600 dark:text-dark transition-colors hover:text-gray-900 dark:hover:text-white"
             >
               确认
             </button>

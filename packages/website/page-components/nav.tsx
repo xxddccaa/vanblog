@@ -189,8 +189,8 @@ export default function NavPage({ initialNavData, authorCardProps, layoutProps }
           <label className={styles.search}>
             <svg
               aria-hidden="true"
-              width="21"
-              height="21"
+              width="17"
+              height="17"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"

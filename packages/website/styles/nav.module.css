@@ -7,8 +7,8 @@
 .search {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 16px;
+  gap: 10px;
+  padding: 0 12px;
   color: var(--vb-color-accent);
   background: var(--vb-color-surface-muted);
   border-radius: var(--vb-radius-md);
@@ -18,13 +18,13 @@
 .search input {
   flex: 1;
   min-width: 0;
-  height: 52px;
+  height: 40px;
   padding: 0;
   border: 0;
   outline: none;
   color: var(--vb-color-ink);
   background: transparent;
-  font-size: 16px;
+  font-size: 0.875rem;
   caret-color: var(--vb-color-accent);
 }
 
@@ -49,7 +49,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 16px 0 24px;
+  margin: 12px 0 16px;
 }
 
 .categories button {
@@ -57,12 +57,12 @@
   align-items: center;
   gap: 8px;
   max-width: 100%;
-  min-height: 36px;
-  padding: 6px 13px;
+  min-height: 30px;
+  padding: 4px 11px;
   overflow-wrap: anywhere;
   border-radius: var(--vb-radius-pill);
   color: var(--vb-color-ink-secondary);
-  font-size: 14px;
+  font-size: 0.8125rem;
   font-weight: 500;
 }
 
@@ -88,13 +88,13 @@
 .status:not(:empty) {
   margin: 0 0 12px;
   color: var(--vb-color-ink-secondary);
-  font-size: 13px;
+  font-size: 0.75rem;
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
-  gap: 14px;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -105,8 +105,8 @@
   height: 100%;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-rows: auto 1fr;
-  gap: 12px;
-  padding: 18px;
+  gap: 8px 10px;
+  padding: 13px 14px;
   color: var(--vb-color-ink);
   background: color-mix(in srgb, var(--vb-color-surface-muted) 72%, var(--vb-color-surface));
   border-radius: var(--vb-radius-md);
@@ -114,8 +114,8 @@
 }
 
 .tool img {
-  width: 42px;
-  height: 42px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
   border-radius: var(--vb-radius-sm);
 }
@@ -156,7 +156,7 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   font-size: var(--vb-type-meta);
-  line-height: 1.6;
+  line-height: 1.5;
   color: var(--vb-color-ink-secondary);
 }
 
@@ -177,6 +177,7 @@
   padding: 40px 12px;
   text-align: center;
   overflow-wrap: anywhere;
+  font-size: 0.875rem;
   color: var(--vb-color-ink-secondary);
 }
 
@@ -214,7 +215,7 @@
   }
 
   .categories button {
-    min-height: 40px;
+    min-height: 32px;
     padding-inline: 10px;
   }
 
