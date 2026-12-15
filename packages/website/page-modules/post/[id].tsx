@@ -38,7 +38,9 @@ const PostPages = (props: PostPagesProps) => {
       sideBar={
         hasToc(content) ? (
           <Toc content={content} showSubMenu={props.showSubMenu} />
-        ) : null
+        ) : (
+          <div aria-hidden="true" data-testid="toc-sidebar-placeholder" className="w-full" />
+        )
       }
       contentWidthMode={props.layoutProps.articleWidthMode}
     >

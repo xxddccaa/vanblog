@@ -50,8 +50,12 @@ export default function PostPages(props: PostPagesProps) {
       option={props.layoutProps}
       title={props.article.title}
       sideBar={
-        postLayout !== 'focus' && !isHtmlArticle && hasToc(content) ? (
-          <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />
+        postLayout !== 'focus' && !isHtmlArticle ? (
+          hasToc(content) ? (
+            <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />
+          ) : (
+            <div aria-hidden="true" data-testid="toc-sidebar-placeholder" className="w-full" />
+          )
         ) : null
       }
       contentWidthMode={effectiveWidthMode}

@@ -250,6 +250,51 @@ describe('style-engine website layout variants and visitor switcher', () => {
     expect(focusHtml).toContain('data-has-sidebar="false"');
     expect(focusHtml).not.toContain('data-testid="toc-sidebar"');
     expect(focusHtml).toContain('data-testid="mobile-toc"');
+
+    const headinglessArticle = {
+      ...article,
+      content: 'Plain body paragraph without Markdown headings.',
+    };
+    const headinglessWithTocHtml = renderToStaticMarkup(
+      React.createElement(PostPages, {
+        layoutProps: {
+          ...baseLayoutProps,
+          styleConfig: {
+            ...DEFAULT_STYLE_CONFIG,
+            layout: { ...DEFAULT_STYLE_CONFIG.layout, post: 'with-toc' },
+          },
+        },
+        article: headinglessArticle,
+        pay: [],
+        payDark: [],
+        author: 'xxddccaa',
+        showSubMenu: 'false',
+        initialRenderedHtml: '<p>Plain body paragraph without Markdown headings.</p>',
+      }),
+    );
+    expect(headinglessWithTocHtml).toContain('data-has-sidebar="true"');
+    expect(headinglessWithTocHtml).toContain('data-testid="toc-sidebar-placeholder"');
+    expect(headinglessWithTocHtml).not.toContain('data-testid="toc-sidebar"');
+
+    const headinglessFocusHtml = renderToStaticMarkup(
+      React.createElement(PostPages, {
+        layoutProps: {
+          ...baseLayoutProps,
+          styleConfig: {
+            ...DEFAULT_STYLE_CONFIG,
+            layout: { ...DEFAULT_STYLE_CONFIG.layout, post: 'focus' },
+          },
+        },
+        article: headinglessArticle,
+        pay: [],
+        payDark: [],
+        author: 'xxddccaa',
+        showSubMenu: 'false',
+        initialRenderedHtml: '<p>Plain body paragraph without Markdown headings.</p>',
+      }),
+    );
+    expect(headinglessFocusHtml).toContain('data-has-sidebar="false"');
+    expect(headinglessFocusHtml).not.toContain('data-testid="toc-sidebar-placeholder"');
   });
 
   it('respects locked mode in ThemeButton and allows live preset switching in presets mode', async () => {
