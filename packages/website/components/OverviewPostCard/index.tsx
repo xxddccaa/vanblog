@@ -131,15 +131,15 @@ export default function OverviewPostCard(props: {
               title={props.title}
               className={`ua ua-link block break-words font-vb-heading font-semibold tracking-tight text-vb-ink transition-colors hover:text-vb-accent ${
                 isFeatured
-                  ? 'text-2xl leading-[1.25] md:text-[30px]'
-                  : 'text-xl leading-snug md:text-[22px]'
+                  ? 'text-base leading-snug md:text-[17px]'
+                  : 'text-base leading-snug'
               }`}
             >
               {props.title}
             </Link>
           </h2>
 
-          <div className="post-card-sub-title mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-vb-ink-muted md:text-sm">
+          <div className="post-card-sub-title mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-vb-ink-muted">
             <span className="inline-flex items-center tabular-nums">
               {dayjs(props.createdAt).format('YYYY-MM-DD')}
             </span>
@@ -161,11 +161,7 @@ export default function OverviewPostCard(props: {
             ) : null}
           </div>
 
-          <div
-            className={`mt-4 text-sm leading-relaxed text-vb-ink-secondary ${
-              isFeatured ? 'md:text-[17px]' : 'md:text-base'
-            }`}
-          >
+          <div className="mt-3 text-sm leading-relaxed text-vb-ink-secondary">
             {props.private ? (
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
                 该文章已加密，点击「阅读全文」并输入密码后方可查看。
@@ -185,7 +181,7 @@ export default function OverviewPostCard(props: {
           <Link
             href={`/post/${props.id}`}
             target={getTarget(props.openArticleLinksInNewWindow)}
-            className="inline-flex items-center text-sm font-medium text-vb-accent transition-colors hover:text-vb-accent-hover"
+            className="inline-flex items-center text-xs font-medium text-vb-accent transition-colors hover:text-vb-accent-hover"
           >
             阅读全文 →
           </Link>

@@ -61,7 +61,7 @@ export function Title(props: {
           href={`/post/${props.id}`}
           target={getTarget(newTab)}
           title={props.title}
-          className="ua ua-link mb-2 mt-1 block cursor-pointer break-words font-vb-heading text-lg font-semibold leading-snug tracking-tight text-vb-ink md:text-xl"
+          className="ua ua-link mb-2 mt-1 block cursor-pointer break-words font-vb-heading text-base font-semibold leading-snug tracking-tight text-vb-ink"
           onClick={handleTitleClick}
         >
           <span

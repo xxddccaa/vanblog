@@ -176,7 +176,7 @@ export default function (props: {
                 <div className="truncate">{props.siteName}</div>
               </Link>
             </div>
-            <ul className="list-none m-0 p-0 lg:flex whitespace-nowrap h-full items-center text-[15px] text-vb-ink-secondary hidden">
+            <ul className="list-none m-0 p-0 lg:flex whitespace-nowrap h-full items-center text-base text-vb-ink-secondary hidden">
               {displayMenus.map((m) => {
                 return <Item key={m.id} item={m} />;
               })}
