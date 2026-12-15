@@ -16,18 +16,56 @@ export function normalizeAuthority(
     return null;
   }
   try {
-    const parsed = new URL(`http://${trimmed}`);
+    let bareHost = trimmed;
+    let explicitPort = '';
+    if (trimmed.startsWith('[')) {
+      const closing = trimmed.indexOf(']');
+      if (closing <= 1) {
+        return null;
+      }
+      const rest = trimmed.slice(closing + 1);
+      if (rest) {
+        const portMatch = rest.match(/^:(\d+)$/);
+        if (!portMatch) {
+          return null;
+        }
+        explicitPort = portMatch[1];
+        bareHost = trimmed.slice(0, closing + 1);
+      }
+    } else {
+      const colonIdx = trimmed.lastIndexOf(':');
+      if (colonIdx > 0) {
+        const maybePort = trimmed.slice(colonIdx + 1);
+        if (!/^\d+$/.test(maybePort)) {
+          return null;
+        }
+        explicitPort = maybePort;
+        bareHost = trimmed.slice(0, colonIdx);
+      }
+    }
+
+    if (explicitPort) {
+      const portNum = Number(explicitPort);
+      if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+        return null;
+      }
+    }
+
+    // Canonicalize hostname/IPv6/punycode safely without losing explicit :80/:443 ports first.
+    const parsed = new URL(`http://${bareHost}`);
+    if (parsed.port) {
+      return null;
+    }
     const hostname = parsed.hostname.toLowerCase().replace(/\.+$/u, '');
     if (!hostname) {
       return null;
     }
-    const rawPort = parsed.port || '';
-    const effectivePort = rawPort && rawPort !== defaultPort ? rawPort : '';
+    const effectivePort = explicitPort && explicitPort !== defaultPort ? explicitPort : '';
     const formattedHost = hostname.includes(':') ? `[${hostname}]` : hostname;
     return {
       authority: effectivePort ? `${formattedHost}:${effectivePort}` : formattedHost,
       hostname,
-      port: rawPort,
+      port: explicitPort,
     };
   } catch {
     return null;

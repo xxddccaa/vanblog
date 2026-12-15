@@ -516,6 +516,24 @@ describe('ReactionProvider & PublicReactionController', () => {
     ]);
     expect(timedGetSiteInfo).toHaveBeenCalledTimes(1);
 
+    // Explicit non-default port on HTTPS origin (e.g. https://example.com:80) must be rejected against Host: example.com.
+    await expect(
+      httpsController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: true,
+          protocol: 'https',
+          headers: {
+            host: 'example.com',
+            origin: 'https://example.com:80',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
     // Advance past 5s TTL and verify refresh triggers and stale HTTPS value is retained if refresh fails.
     nowSpy.mockReturnValue(20000);
     timedGetSiteInfo.mockRejectedValueOnce(new Error('transient db glitch'));
@@ -536,6 +554,46 @@ describe('ReactionProvider & PublicReactionController', () => {
       ),
     ).rejects.toMatchObject({ status: 403 });
     expect(timedGetSiteInfo).toHaveBeenCalledTimes(2);
+
+    // Next expired read succeeds, updates cached value (http:// -> allows HTTP same-origin), and renews TTL.
+    nowSpy.mockReturnValue(26000);
+    timedGetSiteInfo.mockResolvedValueOnce({ baseUrl: 'http://example.com' });
+    await expect(
+      cacheController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: false,
+          protocol: 'http',
+          headers: {
+            host: 'example.com',
+            'sec-fetch-site': 'same-origin',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).resolves.toMatchObject({ statusCode: 200 });
+    expect(timedGetSiteInfo).toHaveBeenCalledTimes(3);
+
+    nowSpy.mockReturnValue(28000);
+    await expect(
+      cacheController.setArticleReaction(
+        '12',
+        { reaction: 'fire', active: true },
+        {
+          secure: false,
+          protocol: 'http',
+          headers: {
+            host: 'example.com',
+            'sec-fetch-site': 'same-origin',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).resolves.toMatchObject({ statusCode: 200 });
+    expect(timedGetSiteInfo).toHaveBeenCalledTimes(3);
     nowSpy.mockRestore();
 
     // Cheap validation rejections (cross-site host, non-JSON, invalid body) must not query getSiteInfo.
