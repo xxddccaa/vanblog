@@ -136,8 +136,8 @@ export default function OverviewPostCard(props: {
               title={props.title}
               className={`ua ua-link block break-words font-vb-heading font-semibold tracking-tight text-vb-ink transition-colors hover:text-vb-accent ${
                 isFeatured
-                  ? 'text-[17px] leading-snug md:text-[18px]'
-                  : 'text-[17px] leading-snug'
+                  ? 'text-lg leading-snug md:text-[20px]'
+                  : 'text-[18px] leading-snug'
               }`}
             >
               {props.title}

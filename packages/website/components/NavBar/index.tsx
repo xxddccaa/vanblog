@@ -164,7 +164,7 @@ export default function (props: {
           </div>
           {props.headerLeftContent == "siteName" && (
             <Link href="/" className="hidden lg:block">
-              <div className="text-vb-ink font-vb-heading cursor-pointer select-none whitespace-nowrap tracking-tight text-[22px] font-semibold mr-6">
+              <div className="text-vb-ink font-vb-heading cursor-pointer select-none whitespace-nowrap tracking-tight text-xl font-semibold mr-6">
                 {props.siteName}
               </div>
             </Link>
@@ -176,7 +176,7 @@ export default function (props: {
                 <div className="truncate">{props.siteName}</div>
               </Link>
             </div>
-            <ul className="list-none m-0 p-0 lg:flex whitespace-nowrap h-full items-center text-[17px] text-vb-ink-secondary hidden">
+            <ul className="list-none m-0 p-0 lg:flex whitespace-nowrap h-full items-center text-[15px] text-vb-ink-secondary hidden">
               {displayMenus.map((m) => {
                 return <Item key={m.id} item={m} />;
               })}

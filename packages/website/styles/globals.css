@@ -84,6 +84,8 @@
     background-color: var(--vb-color-bg, #f8fafc);
     color: var(--vb-color-ink, #0f172a);
     font-family: var(--vb-font-body, sans-serif);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     line-break: strict;
     overscroll-behavior-y: none;
     scrollbar-gutter: stable;

@@ -20,10 +20,10 @@ function LinkItemAtom(props: {
   const { item, active = false } = props;
   const cls =
     "nav-item group relative h-full flex items-center transition-colors duration-150";
-  const clsA = `relative h-full flex items-center px-2 md:px-2.5 font-medium transition-colors duration-150 ${
+  const clsA = `relative h-full flex items-center px-2 md:px-3 transition-colors duration-150 ${
     active
       ? "text-vb-accent font-semibold"
-      : "text-vb-ink-secondary hover:text-vb-ink"
+      : "font-normal text-vb-ink-secondary hover:text-vb-ink"
   }`;
 
   const indicator = !props.cls ? (
