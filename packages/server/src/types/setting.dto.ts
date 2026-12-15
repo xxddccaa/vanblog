@@ -57,6 +57,7 @@ export interface ISRSetting {
 
 export interface MenuSetting {
   data: MenuItem[];
+  builtinMenuVersion?: number;
 }
 
 export type StorageType = 'picgo' | 'local';

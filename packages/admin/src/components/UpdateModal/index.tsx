@@ -108,7 +108,7 @@ export default function (props: {
           修改信息
         </a>
       }
-      width={450}
+      width={600}
       autoFocusFirstInput
       submitTimeout={3000}
       initialValues={currObj || {}}
@@ -152,8 +152,8 @@ export default function (props: {
       }}
       layout="horizontal"
       labelCol={{ span: 6 }}
+      wrapperCol={{ span: 16 }}
       key="editForm"
-      // wrapperCol: { span: 14 },
     >
       <ProFormText
         width="md"

@@ -203,14 +203,9 @@ export default function SharePosterModal(props: SharePosterModalProps) {
     >
       <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-dark-border dark:bg-dark">
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-dark-border">
-          <div>
-            <h3 className="text-base font-semibold text-slate-900 dark:text-dark">
-              生成分享卡片
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-dark-light">
-              选择排版模板并保存高清 PNG 分享图（含本文二维码）
-            </p>
-          </div>
+          <h3 className="text-base font-semibold text-slate-900 dark:text-dark">
+            生成分享卡片
+          </h3>
           <button
             type="button"
             onClick={props.onClose}
@@ -260,12 +255,7 @@ export default function SharePosterModal(props: SharePosterModalProps) {
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-5 py-3.5 dark:border-dark-border">
-          <div className="text-xs text-slate-500 dark:text-dark-light">
-            {copySupported
-              ? '可直接复制图片或下载本地 PNG 文件'
-              : '当前非 HTTPS 环境，浏览器禁用图片剪贴板，请使用「下载 PNG」'}
-          </div>
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 px-5 py-3.5 dark:border-dark-border">
           <div className="flex items-center gap-2.5">
             {copySupported && (
               <button

@@ -1,4 +1,5 @@
-import { SettingProvider } from './setting.provider';
+import { BUILTIN_MENU_VERSION, SettingProvider } from './setting.provider';
+import { defaultMenu } from 'src/types/menu.dto';
 import { defaultAdminThemeSetting } from 'src/types/setting.dto';
 import { decode } from 'js-base64';
 
@@ -252,6 +253,52 @@ describe('SettingProvider adminTheme', () => {
           model: 'text-embedding-3-small',
         }),
       );
+    });
+  });
+
+  describe('washDefaultMenu upgrade', () => {
+    it('upgrades legacy 8-item menus once with /series first and /works included, then respects manual edits', async () => {
+      const { provider, structuredDataService } = createProvider();
+      let storedMenu: any = {
+        value: {
+          data: [
+            { id: 0, name: '首页', value: '/', level: 0 },
+            { id: 1, name: '标签', value: '/tag', level: 0 },
+            { id: 2, name: '分类', value: '/category', level: 0 },
+            { id: 3, name: '时间线', value: '/timeline', level: 0 },
+            { id: 4, name: '友链', value: '/link', level: 0 },
+            { id: 5, name: '个人动态', value: '/moment', level: 0 },
+            { id: 6, name: '导航', value: '/nav', level: 0 },
+            { id: 7, name: '关于', value: '/about', level: 0 },
+          ],
+        },
+      };
+      structuredDataService.getSetting.mockImplementation(async (type: string) =>
+        type === 'menu' ? storedMenu : null,
+      );
+      structuredDataService.upsertSetting.mockImplementation(async (_type: string, value: any) => {
+        storedMenu = { value };
+      });
+
+      await provider.washDefaultMenu();
+
+      expect(storedMenu.value.builtinMenuVersion).toBe(BUILTIN_MENU_VERSION);
+      expect(storedMenu.value.data[0].value).toBe('/series');
+      expect(storedMenu.value.data[1].value).toBe('/');
+      expect(storedMenu.value.data[2].value).toBe('/works');
+      expect(storedMenu.value.data.find((m: any) => m.value === '/moment')?.name).toBe('动态');
+      expect(storedMenu.value.data).toHaveLength(defaultMenu.length);
+
+      // Simulate admin explicitly removing /nav after upgrade; restart must not re-add it.
+      await provider.updateMenuSetting({
+        data: storedMenu.value.data.filter((item: any) => item.value !== '/nav'),
+      });
+      expect(storedMenu.value.builtinMenuVersion).toBe(BUILTIN_MENU_VERSION);
+      expect(storedMenu.value.data.some((item: any) => item.value === '/nav')).toBe(false);
+
+      structuredDataService.upsertSetting.mockClear();
+      await provider.washDefaultMenu();
+      expect(structuredDataService.upsertSetting).not.toHaveBeenCalled();
     });
   });
 });

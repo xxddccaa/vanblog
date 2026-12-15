@@ -125,7 +125,7 @@ describe('Feature B single-file HTML post safeguards', () => {
   } as any;
 
   it('replaces public contentFormat=html body in renderHomeArticles without leaking raw HTML or scripts', () => {
-    const [rendered] = renderHomeArticles([
+    const [noSummaryRendered, withSummaryRendered] = renderHomeArticles([
       {
         id: 201,
         title: 'Solar System Toy',
@@ -140,14 +140,32 @@ describe('Feature B single-file HTML post safeguards', () => {
         category: 'Interactive',
         top: 0,
       } as any,
+      {
+        id: 202,
+        title: 'Custom Summary Toy',
+        pathname: 'custom-summary-toy',
+        contentFormat: 'html',
+        summary: 'Interactive solar simulation summary',
+        content:
+          '<!doctype html><html><body><div>SecretFullHtmlDom2</div></body></html>',
+        private: false,
+        createdAt: '2026-12-10T00:00:00.000Z',
+        updatedAt: '2026-12-10T00:00:00.000Z',
+        tags: ['Canvas'],
+        category: 'Interactive',
+        top: 0,
+      } as any,
     ]);
 
-    expect(rendered.summaryHtml).toContain('HTML 作品');
-    expect(rendered.summaryHtml).toContain('单页交互 HTML 作品，点击查看体验');
-    expect(rendered.summaryHtml).not.toContain('SecretFullHtmlDom');
-    expect(rendered.summaryHtml).not.toContain('__fullHtmlLeak');
-    expect(rendered.content).not.toContain('SecretFullHtmlDom');
-    expect(rendered.content).not.toContain('__fullHtmlLeak');
+    expect(noSummaryRendered.summaryHtml).toBe('');
+    expect(noSummaryRendered.content).toBe('');
+    expect(noSummaryRendered.summaryHtml).not.toContain('单页交互 HTML 作品，点击查看体验');
+    expect(noSummaryRendered.summaryHtml).not.toContain('SecretFullHtmlDom');
+    expect(noSummaryRendered.content).not.toContain('__fullHtmlLeak');
+
+    expect(withSummaryRendered.summaryHtml).toContain('HTML 作品');
+    expect(withSummaryRendered.summaryHtml).toContain('Interactive solar simulation summary');
+    expect(withSummaryRendered.summaryHtml).not.toContain('SecretFullHtmlDom2');
   });
 
   it('sanitizes buildPostMetadata and buildArticleJsonLd for public and private contentFormat=html posts', () => {

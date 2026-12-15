@@ -5,7 +5,7 @@ import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 
 import { config } from 'src/config';
-import { SettingProvider } from 'src/provider/setting/setting.provider';
+import { BUILTIN_MENU_VERSION, SettingProvider } from 'src/provider/setting/setting.provider';
 import { MenuSetting } from 'src/types/setting.dto';
 import { ApiToken } from 'src/provider/swagger/token';
 import { defaultMenu } from 'src/types/menu.dto';
@@ -52,7 +52,10 @@ export class MenuMetaController {
         message: '演示站禁止修改此项！',
       };
     }
-    await this.settingProvider.updateMenuSetting({ data: defaultMenu });
+    await this.settingProvider.updateMenuSetting({
+      data: defaultMenu,
+      builtinMenuVersion: BUILTIN_MENU_VERSION,
+    });
     const data = await this.isrProvider.activeAll('恢复默认菜单设置触发增量渲染！');
     return {
       statusCode: 200,

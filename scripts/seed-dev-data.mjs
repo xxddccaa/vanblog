@@ -173,6 +173,8 @@ const loadLocalizedFixture = () => {
     navCategories: parsed.navCategories || [],
     navTools: parsed.navTools || [],
     commentsByPathname: parsed.commentsByPathname || {},
+    series: parsed.series || [],
+    reactionsByPathname: parsed.reactionsByPathname || {},
   };
 };
 
@@ -516,6 +518,9 @@ const sampleNavTools = [
   },
   ...(zhFixture.navTools || []),
 ];
+
+const sampleSeries = zhFixture.series || [];
+const sampleReactionsByPathname = zhFixture.reactionsByPathname || {};
 
 const sampleAboutContent = [
   '# About This Blog',
@@ -874,6 +879,140 @@ const main = async () => {
         headers: publicCommentHeaders,
         body: JSON.stringify({}),
       });
+    }
+  }
+
+  // 11. Series (idempotent by slug).
+  const existingSeries = await fetchAllPaginated(
+    '/api/admin/series',
+    'items',
+    { token },
+    'list series',
+  );
+  const seriesBySlug = new Map(
+    existingSeries.filter((s) => s?.slug).map((s) => [s.slug, s]),
+  );
+  for (const spec of sampleSeries) {
+    let series = seriesBySlug.get(spec.slug);
+    if (!series) {
+      series = ensureOk(
+        `create series ${spec.slug}`,
+        await requestJson('/api/admin/series', {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({
+            slug: spec.slug,
+            title: spec.title,
+            description: spec.description,
+            status: spec.status || 'published',
+            sortOrder: spec.sortOrder || 0,
+          }),
+        }),
+      );
+      seriesBySlug.set(spec.slug, series);
+      console.log(`[seed-dev] created series #${series.id}: ${spec.title}`);
+    }
+    const targetIds = (spec.itemPathnames || [])
+      .map((pathname) => seededByPathname.get(pathname)?.id)
+      .filter((id) => Number.isFinite(Number(id)) && Number(id) > 0)
+      .map(Number);
+    if (targetIds.length > 0 && Number(series?.itemCount || 0) === 0) {
+      await requestJson(`/api/admin/series/${series.id}/items`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          expectedVersion: Number(series.version || 1),
+          articleIds: targetIds,
+        }),
+      }).then((res) => ensureOk(`attach series items ${spec.slug}`, res));
+      console.log(`[seed-dev] attached ${targetIds.length} chapters to series ${spec.slug}`);
+    }
+  }
+
+  // 12. Anonymous article reactions (idempotent when an article already has >= 1 reaction).
+  const reactionEntries = Object.entries(sampleReactionsByPathname);
+  if (reactionEntries.length > 0) {
+    const firstMatched = reactionEntries
+      .map(([pathname]) => seededByPathname.get(pathname))
+      .find((item) => item?.id);
+    if (firstMatched?.id) {
+      const voterCookies = [];
+      let publicReactionsEnabled = true;
+      for (let voterIdx = 0; voterIdx < 5; voterIdx += 1) {
+        const cookieProbe = await fetch(`${baseUrl}/api/public/article/${firstMatched.id}/reactions`);
+        if (cookieProbe.status === 401 || cookieProbe.status === 403 || cookieProbe.status === 404) {
+          publicReactionsEnabled = false;
+          break;
+        }
+        const rawSetCookies =
+          typeof cookieProbe.headers.getSetCookie === 'function'
+            ? cookieProbe.headers.getSetCookie()
+            : [cookieProbe.headers.get('set-cookie')].filter(Boolean);
+        const cookiePair = rawSetCookies
+          .map((item) => String(item || '').split(';')[0].trim())
+          .find((pair) => pair.startsWith('vanblog_reaction_uid='));
+        if (cookiePair) {
+          voterCookies.push(cookiePair);
+        }
+      }
+
+      if (publicReactionsEnabled && voterCookies.length > 0) {
+        for (let entryIdx = 0; entryIdx < reactionEntries.length; entryIdx += 1) {
+          const [pathname, counts] = reactionEntries[entryIdx];
+          const matched = seededByPathname.get(pathname);
+          if (!matched?.id) {
+            continue;
+          }
+          const currentRes = await requestJson(`/api/public/article/${matched.id}/reactions`);
+          const existingTotal = Object.values(currentRes.body?.data?.counts || {}).reduce(
+            (sum, value) => sum + Number(value || 0),
+            0,
+          );
+          if (currentRes.response.ok && existingTotal > 0) {
+            continue;
+          }
+          let applied = 0;
+          const reactionTypes = ['like', 'fire', 'idea', 'celebrate'];
+          for (let typeIdx = 0; typeIdx < reactionTypes.length; typeIdx += 1) {
+            const reactionType = reactionTypes[typeIdx];
+            const desiredCount = Math.min(Number(counts?.[reactionType] || 0), voterCookies.length);
+            for (let k = 0; k < desiredCount; k += 1) {
+              // Spread writes across simulated voters so no single voter exceeds per-minute limits.
+              const voterCookie = voterCookies[(entryIdx + typeIdx + k) % voterCookies.length];
+              let res = await requestJson(`/api/public/article/${matched.id}/reactions`, {
+                method: 'POST',
+                headers: {
+                  'content-type': 'application/json',
+                  origin: baseOrigin,
+                  cookie: voterCookie,
+                },
+                body: JSON.stringify({ reaction: reactionType, active: true }),
+              });
+              if (res.response.status === 429) {
+                const retrySeconds = Math.min(
+                  Math.max(Number(res.body?.retryAfterSeconds || 60), 1),
+                  65,
+                );
+                await new Promise((resolve) => setTimeout(resolve, (retrySeconds + 1) * 1000));
+                res = await requestJson(`/api/public/article/${matched.id}/reactions`, {
+                  method: 'POST',
+                  headers: {
+                    'content-type': 'application/json',
+                    origin: baseOrigin,
+                    cookie: voterCookie,
+                  },
+                  body: JSON.stringify({ reaction: reactionType, active: true }),
+                });
+              }
+              ensureOk(`seed reaction ${reactionType} on ${pathname}`, res);
+              applied += 1;
+            }
+          }
+          if (applied > 0) {
+            console.log(`[seed-dev] seeded ${applied} reactions on ${pathname}`);
+          }
+        }
+      }
     }
   }
 

@@ -50,7 +50,7 @@ export default function (props) {
           新建文章
         </Button>
       }
-      width={450}
+      width={600}
       autoFocusFirstInput
       submitTimeout={3000}
       onFinish={async (values) => {
@@ -96,7 +96,7 @@ export default function (props) {
       }}
       layout="horizontal"
       labelCol={{ span: 6 }}
-      // wrapperCol: { span: 14 },
+      wrapperCol={{ span: 16 }}
     >
       <ProFormText
         width="md"

@@ -44,8 +44,6 @@ export function renderMarkdownToHtml(content: string, codeMaxLines = 15) {
   return String(getServerMarkdownProcessor(codeMaxLines).processSync(content || ''));
 }
 
-const HTML_ARTICLE_SUMMARY_TEXT = '单页交互 HTML 作品，点击查看体验';
-
 const escapeHtml = (value: string): string =>
   value
     .replace(/&/g, '&amp;')
@@ -60,11 +58,12 @@ export function renderHomeArticles(articles: Article[], codeMaxLines?: number) {
     if (!article.private && article.contentFormat === 'html') {
       const customSummary =
         typeof article.summary === 'string' ? article.summary.trim() : '';
-      const displayText = customSummary || HTML_ARTICLE_SUMMARY_TEXT;
       return {
         ...article,
-        content: displayText,
-        summaryHtml: `<div class="vb-html-preview-summary"><span class="vb-html-preview-summary-badge">HTML 作品</span><span class="vb-html-preview-summary-text">${escapeHtml(displayText)}</span></div>`,
+        content: customSummary,
+        summaryHtml: customSummary
+          ? `<div class="vb-html-preview-summary"><span class="vb-html-preview-summary-badge">HTML 作品</span><span class="vb-html-preview-summary-text">${escapeHtml(customSummary)}</span></div>`
+          : '',
       };
     }
     const content = article.private ? '' : (article.content || '').trim();

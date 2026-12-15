@@ -107,7 +107,7 @@ export default function () {
       content: (
         <div>
           <p>确定要恢复到系统默认的菜单设置吗？</p>
-          <p style={{ color: '#ff4d4f' }}>此操作将清除所有自定义菜单设置，恢复为系统默认的8个菜单项。</p>
+          <p style={{ color: '#ff4d4f' }}>此操作将清除所有自定义菜单设置，恢复为系统默认的10个菜单项。</p>
         </div>
       ),
       onOk: async () => {

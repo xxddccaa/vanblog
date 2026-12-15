@@ -1,6 +1,4 @@
 import type { BytemdPlugin } from 'bytemd';
-import copy from 'copy-to-clipboard';
-import toast from 'react-hot-toast';
 import { visit } from 'unist-util-visit';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
@@ -75,7 +73,6 @@ function createHtmlPreviewCard(
 
   let currentTheme = normalizeSandboxTheme(initialTheme);
   let currentHeight = fixedHeight ?? clampSandboxHeight(DEFAULT_INITIAL_HEIGHT);
-  let showingSource = false;
   let isFullscreen = false;
   let destroyed = false;
 
@@ -85,7 +82,6 @@ function createHtmlPreviewCard(
   let activeLivePort: MessagePort | null = null;
   let observer: IntersectionObserver | null = null;
   let debounceTimer: number | null = null;
-  let copyFeedbackTimer: number | null = null;
   let releaseScrollLock: (() => void) | null = null;
 
   const cardEl = document.createElement('div');
@@ -112,13 +108,9 @@ function createHtmlPreviewCard(
   const actionsEl = document.createElement('div');
   actionsEl.className = 'vb-html-preview-actions';
 
-  const sourceBtn = createActionButton('查看源码', 'source', false);
-  const copyBtn = createActionButton('复制', 'copy');
   const resetBtn = createActionButton('重置', 'reset');
   const fullscreenBtn = createActionButton('全屏', 'fullscreen', false);
 
-  actionsEl.appendChild(sourceBtn);
-  actionsEl.appendChild(copyBtn);
   actionsEl.appendChild(resetBtn);
   actionsEl.appendChild(fullscreenBtn);
 
@@ -134,21 +126,8 @@ function createHtmlPreviewCard(
   loadingEl.textContent = '加载交互预览中...';
   stageEl.appendChild(loadingEl);
 
-  const sourceWrapEl = document.createElement('div');
-  sourceWrapEl.className = 'vb-html-preview-source';
-  sourceWrapEl.hidden = true;
-
-  const sourcePreEl = document.createElement('pre');
-  sourcePreEl.className = 'vb-html-preview-source-pre';
-  const sourceCodeEl = document.createElement('code');
-  sourceCodeEl.className = 'vb-html-preview-source-code';
-  sourceCodeEl.textContent = source;
-  sourcePreEl.appendChild(sourceCodeEl);
-  sourceWrapEl.appendChild(sourcePreEl);
-
   cardEl.appendChild(toolbarEl);
   cardEl.appendChild(stageEl);
-  cardEl.appendChild(sourceWrapEl);
 
   const closePort = (port: MessagePort | null) => {
     if (!port) return;
@@ -193,18 +172,6 @@ function createHtmlPreviewCard(
     stageEl.appendChild(iframe);
   };
 
-  const setSourceVisible = (nextVisible: boolean) => {
-    showingSource = nextVisible;
-    stageEl.hidden = nextVisible;
-    sourceWrapEl.hidden = !nextVisible;
-    cardEl.dataset.vbHtmlMode = nextVisible ? 'source' : 'preview';
-    const nextLabel = nextVisible ? '返回预览' : '查看源码';
-    sourceBtn.textContent = nextLabel;
-    sourceBtn.title = nextLabel;
-    sourceBtn.setAttribute('aria-label', nextLabel);
-    sourceBtn.setAttribute('aria-pressed', nextVisible ? 'true' : 'false');
-  };
-
   const onEscapeKey = (event: KeyboardEvent) => {
     if (event.key === 'Escape' && isFullscreen) {
       event.preventDefault();
@@ -218,9 +185,6 @@ function createHtmlPreviewCard(
     isFullscreen = nextFullscreen;
     cardEl.classList.toggle('vb-html-preview-card--fullscreen', nextFullscreen);
     if (nextFullscreen) {
-      if (showingSource) {
-        setSourceVisible(false);
-      }
       stageEl.style.removeProperty('height');
       releaseScrollLock = acquireBodyScrollLock();
       document.addEventListener('keydown', onEscapeKey);
@@ -314,27 +278,7 @@ function createHtmlPreviewCard(
     }
   };
 
-  sourceBtn.addEventListener('click', () => {
-    setSourceVisible(!showingSource);
-  });
-
-  copyBtn.addEventListener('click', () => {
-    copy(source);
-    toast.success('源码已复制', { className: 'toast' });
-    copyBtn.textContent = '已复制';
-    if (copyFeedbackTimer !== null) {
-      window.clearTimeout(copyFeedbackTimer);
-    }
-    copyFeedbackTimer = window.setTimeout(() => {
-      copyFeedbackTimer = null;
-      copyBtn.textContent = '复制';
-    }, 1500);
-  });
-
   resetBtn.addEventListener('click', () => {
-    if (showingSource) {
-      setSourceVisible(false);
-    }
     mountSandbox();
   });
 
@@ -384,10 +328,6 @@ function createHtmlPreviewCard(
       if (debounceTimer !== null) {
         window.clearTimeout(debounceTimer);
         debounceTimer = null;
-      }
-      if (copyFeedbackTimer !== null) {
-        window.clearTimeout(copyFeedbackTimer);
-        copyFeedbackTimer = null;
       }
       if (observer) {
         observer.disconnect();

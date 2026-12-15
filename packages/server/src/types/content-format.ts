@@ -3,7 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 export const CONTENT_FORMATS = ['markdown', 'html'] as const;
 export type ContentFormat = (typeof CONTENT_FORMATS)[number];
 
-export const HTML_ARTICLE_PREVIEW_TEXT = '单页交互 HTML 作品，点击查看体验';
+export const HTML_ARTICLE_PREVIEW_TEXT = '';
 
 export function normalizeContentFormat(value: unknown): ContentFormat {
   return value === 'html' ? 'html' : 'markdown';

@@ -89,7 +89,7 @@ test('seed-dev-data paginates beyond page 1 when articles, drafts, and moments e
     ...seededMomentsPage2,
   ];
 
-  const requestedPages = { article: [], draft: [], moment: [] };
+  const requestedPages = { article: [], draft: [], moment: [], series: [] };
   const unexpectedCreates = [];
 
   const server = http.createServer((req, res) => {
@@ -146,12 +146,43 @@ test('seed-dev-data paginates beyond page 1 when articles, drafts, and moments e
         moments: allMoments.slice((page - 1) * pageSize, page * pageSize),
       });
     }
+    if (req.method === 'GET' && url.pathname === '/api/admin/series') {
+      const page = Number(url.searchParams.get('page') || 1);
+      const pageSize = Number(url.searchParams.get('pageSize') || 100);
+      requestedPages.series.push(page);
+      const items = (zhFixture.series || []).map((s, idx) => ({
+        id: idx + 1,
+        slug: s.slug,
+        title: s.title,
+        description: s.description,
+        status: s.status || 'published',
+        version: 1,
+        itemCount: (s.itemPathnames || []).length,
+      }));
+      return json(200, {
+        total: items.length,
+        items: items.slice((page - 1) * pageSize, page * pageSize),
+      });
+    }
     if (
-      req.method === 'POST' &&
-      ['/api/admin/article', '/api/admin/draft', '/api/admin/moment'].includes(url.pathname)
+      (req.method === 'POST' &&
+        ['/api/admin/article', '/api/admin/draft', '/api/admin/moment', '/api/admin/series'].includes(
+          url.pathname,
+        )) ||
+      (req.method === 'POST' && /^\/api\/public\/article\/\d+\/reactions$/.test(url.pathname))
     ) {
       unexpectedCreates.push(url.pathname);
       return json(400, { message: `Duplicate create on ${url.pathname}` });
+    }
+    if (/^\/api\/public\/article\/\d+\/reactions$/.test(url.pathname) && req.method === 'GET') {
+      res.setHeader(
+        'set-cookie',
+        'vanblog_reaction_uid=v1.dummyToken123456789012345678901234567890123.dummySig1234567890123456789012345678901234; Path=/api/public/article/; HttpOnly',
+      );
+      return json(200, {
+        counts: { like: 1, fire: 0, idea: 0, celebrate: 0 },
+        mine: [],
+      });
     }
     if (req.method === 'GET' && url.pathname === '/api/admin/meta/link') {
       return json(200, [
@@ -205,6 +236,7 @@ test('seed-dev-data paginates beyond page 1 when articles, drafts, and moments e
     assert.deepEqual(requestedPages.article, [1, 2]);
     assert.deepEqual(requestedPages.draft, [1, 2]);
     assert.deepEqual(requestedPages.moment, [1, 2]);
+    assert.deepEqual(requestedPages.series, [1]);
     assert.deepEqual(unexpectedCreates, []);
   } finally {
     await new Promise((resolve) => server.close(resolve));

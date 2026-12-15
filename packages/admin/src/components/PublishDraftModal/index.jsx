@@ -30,7 +30,7 @@ export default function (props) {
         title={`发布草稿: ${title}`}
         key={`publishModal-${id}`}
         trigger={trigger}
-        width={460}
+        width={600}
         autoFocusFirstInput
         modalProps={{ destroyOnClose: true }}
         submitTimeout={3000}
@@ -119,6 +119,7 @@ export default function (props) {
         }}
         layout="horizontal"
         labelCol={{ span: 6 }}
+        wrapperCol={{ span: 16 }}
       >
         <ProFormSelect
           width="md"

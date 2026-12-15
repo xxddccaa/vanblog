@@ -25,7 +25,7 @@ export async function generateMetadata(): Promise<Metadata> {
   if (publicMeta?.meta?.siteInfo?.privateSite === "true") {
     return buildSiteMetadata(publicMeta, { noIndex: true });
   }
-  return buildNamedPageMetadata(publicMeta, "作品实验室", "/works");
+  return buildNamedPageMetadata(publicMeta, "作品", "/works");
 }
 
 export default async function WorksRoute({ searchParams }: WorksRouteProps) {

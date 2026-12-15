@@ -61,14 +61,14 @@ export default function WorksPage(props: WorksPageProps) {
     <Layout
       option={props.layoutProps}
       contentWidthMode={props.layoutProps.articleWidthMode}
-      title="作品实验室"
+      title="作品"
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
       <section className="vb-surface-card card-shadow p-4 sm:p-6">
         <SectionHeading
           kind="works"
-          title="作品实验室"
-          meta={`共 ${props.total} 件交互 HTML 作品`}
+          title="作品"
+          meta={`共 ${props.total} 件作品`}
         />
 
         {(props.activeTag || props.activeCategory || availableTags.length > 0) && (
@@ -170,9 +170,11 @@ export default function WorksPage(props: WorksPageProps) {
                           </h2>
                         </Link>
                       </div>
-                      <p className="mt-2 text-sm leading-relaxed text-vb-ink-secondary line-clamp-3">
-                        {work.summary || "单页交互 HTML 作品，点击查看体验"}
-                      </p>
+                      {work.summary && (
+                        <p className="mt-2 text-sm leading-relaxed text-vb-ink-secondary line-clamp-3">
+                          {work.summary}
+                        </p>
+                      )}
                       {Array.isArray(work.tags) && work.tags.length > 0 && (
                         <div className="mt-3 flex flex-wrap gap-1.5">
                           {work.tags.slice(0, 5).map((tag) => (

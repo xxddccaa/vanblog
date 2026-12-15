@@ -2,8 +2,6 @@
 
 import '../../styles/html-preview.css';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import copy from 'copy-to-clipboard';
-import toast from 'react-hot-toast';
 import { normalizeMermaidThemeMode } from '../Markdown/mermaidTheme';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
@@ -41,8 +39,6 @@ export default function HtmlArticleViewer(props: {
 
   const [height, setHeight] = useState<number>(() => clampSandboxHeight(initialHeight));
   const [loading, setLoading] = useState(true);
-  const [showingSource, setShowingSource] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [mountVersion, setMountVersion] = useState(0);
 
@@ -55,7 +51,6 @@ export default function HtmlArticleViewer(props: {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
   const livePortRef = useRef<MessagePort | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setHeight(clampSandboxHeight(initialHeight));
@@ -67,15 +62,6 @@ export default function HtmlArticleViewer(props: {
       setMountVersion((prev) => prev + 1);
     }
   }, [html]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
 
   useEffect(() => {
     if (!isFullscreen) {
@@ -199,21 +185,7 @@ export default function HtmlArticleViewer(props: {
     };
   }, [mountVersion]);
 
-  const handleCopy = useCallback(() => {
-    copy(html || '');
-    toast.success('源码已复制', { className: 'toast' });
-    setCopied(true);
-    if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
-    }
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopied(false);
-    }, 1500);
-  }, [html]);
-
   const handleReset = useCallback(() => {
-    setShowingSource(false);
     setLoading(true);
     setMountVersion((prev) => prev + 1);
   }, []);
@@ -222,7 +194,7 @@ export default function HtmlArticleViewer(props: {
     <div className="vb-html-article-viewer" data-html-article-viewer="true">
       <div
         className={`vb-html-preview-card${isFullscreen ? ' vb-html-preview-card--fullscreen' : ''}`}
-        data-vb-html-mode={showingSource ? 'source' : 'preview'}
+        data-vb-html-mode="preview"
       >
         <div className="vb-html-preview-toolbar">
           <div className="vb-html-preview-meta">
@@ -230,27 +202,6 @@ export default function HtmlArticleViewer(props: {
             <span className="vb-html-preview-title">{title || '单页交互 HTML'}</span>
           </div>
           <div className="vb-html-preview-actions">
-            <button
-              type="button"
-              className="vb-html-preview-btn"
-              data-vb-action="source"
-              aria-label={showingSource ? '返回预览' : '查看源码'}
-              aria-pressed={showingSource}
-              title={showingSource ? '返回预览' : '查看源码'}
-              onClick={() => setShowingSource((prev) => !prev)}
-            >
-              {showingSource ? '返回预览' : '查看源码'}
-            </button>
-            <button
-              type="button"
-              className="vb-html-preview-btn"
-              data-vb-action="copy"
-              aria-label="复制源码"
-              title="复制源码"
-              onClick={handleCopy}
-            >
-              {copied ? '已复制' : '复制'}
-            </button>
             <button
               type="button"
               className="vb-html-preview-btn"
@@ -270,7 +221,6 @@ export default function HtmlArticleViewer(props: {
               aria-pressed={isFullscreen}
               title={isFullscreen ? '退出全屏' : '全屏预览'}
               onClick={() => {
-                setShowingSource(false);
                 setIsFullscreen((prev) => !prev);
               }}
             >
@@ -281,7 +231,6 @@ export default function HtmlArticleViewer(props: {
 
         <div
           className="vb-html-preview-stage"
-          hidden={showingSource}
           style={isFullscreen ? undefined : { height: `${height}px` }}
         >
           <div className="vb-html-preview-loading" hidden={!loading}>
@@ -295,12 +244,6 @@ export default function HtmlArticleViewer(props: {
             title={title || '单页交互 HTML 作品'}
             src={HTML_SANDBOX_HOST_PATH}
           />
-        </div>
-
-        <div className="vb-html-preview-source" hidden={!showingSource}>
-          <pre className="vb-html-preview-source-pre">
-            <code className="vb-html-preview-source-code">{html || ''}</code>
-          </pre>
         </div>
       </div>
     </div>

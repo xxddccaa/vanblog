@@ -117,7 +117,9 @@ describe("/works API and gallery page", () => {
     expect(html).not.toContain("<iframe");
     expect(html).toContain('src="/static/img/c.png"');
     expect(html).toContain("Custom work description");
-    expect(html).toContain("单页交互 HTML 作品，点击查看体验");
+    expect(html).toContain(">作品<");
+    expect(html).not.toContain("作品实验室");
+    expect(html).not.toContain("单页交互 HTML 作品，点击查看体验");
     expect(html).toContain('href="/post/covered-work"');
     expect(html).toContain('href="/post/2"');
     expect(html).toContain('href="/works?tag=svg"');

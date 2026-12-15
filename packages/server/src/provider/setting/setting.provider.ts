@@ -47,6 +47,42 @@ import {
   PublicMaskValidationError,
   validatePublicMaskSetting,
 } from 'src/utils/publicMask';
+export const BUILTIN_MENU_VERSION = 2;
+
+const cloneMenuItems = (items: MenuItem[]): MenuItem[] =>
+  (Array.isArray(items) ? items : []).map((item) => ({
+    ...item,
+    ...(Array.isArray(item.children)
+      ? ({ children: cloneMenuItems(item.children) } as any)
+      : {}),
+  }));
+
+const collectMenuValuesAndIds = (items: any[]) => {
+  const values = new Set<string>();
+  const ids = new Set<number>();
+  let maxId = 0;
+  const visit = (list: any[]) => {
+    for (const item of list || []) {
+      const val = String(item?.value || '').trim();
+      if (val) {
+        values.add(val);
+      }
+      const numId = Number(item?.id);
+      if (Number.isFinite(numId)) {
+        ids.add(numId);
+        if (numId > maxId) {
+          maxId = numId;
+        }
+      }
+      if (Array.isArray(item?.children)) {
+        visit(item.children);
+      }
+    }
+  };
+  visit(items);
+  return { values, ids, maxId };
+};
+
 @Injectable()
 export class SettingProvider {
   logger = new Logger(SettingProvider.name);
@@ -139,7 +175,16 @@ export class SettingProvider {
   }
   async updateMenuSetting(dto: MenuSetting) {
     const oldValue = await this.getMenuSetting();
-    const newValue = { ...oldValue, ...dto };
+    const prevVersion = Number(oldValue?.builtinMenuVersion || 0);
+    const newValue = {
+      ...oldValue,
+      ...dto,
+      builtinMenuVersion: Math.max(
+        Number(dto?.builtinMenuVersion || 0),
+        prevVersion,
+        BUILTIN_MENU_VERSION,
+      ),
+    };
     return await this.upsertSettingValue('menu', newValue);
   }
   async importSetting(setting: any) {
@@ -398,22 +443,114 @@ export class SettingProvider {
   async washDefaultMenu() {
     const r = await this.findSettingRecord('menu');
     if (!r) {
-      // 没有的话需要清洗
-      const toInsert: MenuItem[] = defaultMenu;
+      const toInsert: MenuItem[] = cloneMenuItems(defaultMenu);
+      const { values: existingValues, ids: usedIds, maxId } = collectMenuValuesAndIds(toInsert);
       const meta = await this.metaProvider.getAll();
-      const oldMenus = meta?.menus || [];
-      const d = Date.now();
-      oldMenus.forEach((item: any, index: number) => {
+      const oldMenus = Array.isArray(meta?.menus) ? meta.menus : [];
+      let nextFallbackId = Math.max(Date.now(), maxId + 1);
+      oldMenus.forEach((item: any) => {
+        const val = String(item?.value || '').trim();
+        if (!val || existingValues.has(val)) {
+          return;
+        }
+        while (usedIds.has(nextFallbackId)) {
+          nextFallbackId += 1;
+        }
+        usedIds.add(nextFallbackId);
+        existingValues.add(val);
         toInsert.push({
-          id: d + index,
+          id: nextFallbackId,
           level: 0,
           name: item.name,
-          value: item.value,
+          value: val,
         });
       });
-      await this.updateMenuSetting({ data: toInsert });
+      await this.upsertSettingValue('menu', {
+        data: toInsert,
+        builtinMenuVersion: BUILTIN_MENU_VERSION,
+      });
       this.logger.log('清洗老 menu 数据成功！');
+      return;
     }
+
+    const storedValue = (r.value || {}) as Partial<MenuSetting>;
+    if (Number(storedValue.builtinMenuVersion || 0) >= BUILTIN_MENU_VERSION) {
+      return;
+    }
+
+    const merged = cloneMenuItems(Array.isArray(storedValue.data) ? storedValue.data : []);
+    for (const item of merged) {
+      if (item.value === '/moment' && item.name === '个人动态') {
+        item.name = '动态';
+      }
+    }
+
+    const { values: existingValues, ids: usedIds, maxId } = collectMenuValuesAndIds(merged);
+    let maxAllocatedId = maxId;
+    const allocateMenuId = (preferredId: number) => {
+      if (!usedIds.has(preferredId)) {
+        usedIds.add(preferredId);
+        if (preferredId > maxAllocatedId) {
+          maxAllocatedId = preferredId;
+        }
+        return preferredId;
+      }
+      maxAllocatedId += 1;
+      while (usedIds.has(maxAllocatedId)) {
+        maxAllocatedId += 1;
+      }
+      usedIds.add(maxAllocatedId);
+      return maxAllocatedId;
+    };
+
+    const seriesDefault = defaultMenu.find((item) => item.value === '/series');
+    if (seriesDefault && !existingValues.has('/series')) {
+      existingValues.add('/series');
+      merged.unshift({
+        ...seriesDefault,
+        id: allocateMenuId(seriesDefault.id),
+      });
+    }
+
+    const worksDefault = defaultMenu.find((item) => item.value === '/works');
+    if (worksDefault && !existingValues.has('/works')) {
+      existingValues.add('/works');
+      const homeIdx = merged.findIndex((item) => item.value === '/');
+      const seriesIdx = merged.findIndex((item) => item.value === '/series');
+      const insertIdx =
+        homeIdx !== -1 ? homeIdx + 1 : seriesIdx !== -1 ? seriesIdx + 1 : 0;
+      merged.splice(insertIdx, 0, {
+        ...worksDefault,
+        id: allocateMenuId(worksDefault.id),
+      });
+    }
+
+    for (const defItem of defaultMenu) {
+      if (defItem.value === '/series' || defItem.value === '/works') {
+        continue;
+      }
+      if (existingValues.has(defItem.value)) {
+        continue;
+      }
+      existingValues.add(defItem.value);
+      const entry: MenuItem = {
+        ...defItem,
+        id: allocateMenuId(defItem.id),
+      };
+      const aboutIdx = merged.findIndex((item) => item.value === '/about');
+      if (aboutIdx !== -1) {
+        merged.splice(aboutIdx, 0, entry);
+      } else {
+        merged.push(entry);
+      }
+    }
+
+    await this.upsertSettingValue('menu', {
+      ...storedValue,
+      data: merged,
+      builtinMenuVersion: BUILTIN_MENU_VERSION,
+    });
+    this.logger.log('Upgraded navigation menu defaults successfully.');
   }
 
   async getAutoBackupSetting(): Promise<AutoBackupSetting> {

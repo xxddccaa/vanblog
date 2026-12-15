@@ -232,7 +232,7 @@ async function bootstrap() {
     userProvider.washUserWithSalt();
     const settingProvider = app.get(SettingProvider);
     // 老版本菜单数据洗一下。
-    settingProvider.washDefaultMenu();
+    await settingProvider.washDefaultMenu();
     const metaProvider = app.get(MetaProvider);
     metaProvider.updateTotalWords('首次启动');
     process.on('SIGINT', async () => {

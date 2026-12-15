@@ -34,6 +34,10 @@ describe('htmlPreview DOM fullscreen height preservation', () => {
       const iframe = root.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
       const stage = root.querySelector('.vb-html-preview-stage') as HTMLElement;
       const fsBtn = root.querySelector('button[data-vb-action="fullscreen"]') as HTMLButtonElement;
+      const resetBtn = root.querySelector('button[data-vb-action="reset"]') as HTMLButtonElement;
+      expect(resetBtn).toBeTruthy();
+      expect(root.querySelector('button[data-vb-action="source"]')).toBeNull();
+      expect(root.querySelector('button[data-vb-action="copy"]')).toBeNull();
       const posted: any[] = [];
       const mockHost = {
         postMessage: (m: any, o: string, t?: Transferable[]) => posted.push({ m, o, t }),
