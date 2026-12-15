@@ -257,7 +257,7 @@ describe('SettingProvider adminTheme', () => {
   });
 
   describe('washDefaultMenu upgrade', () => {
-    it('upgrades legacy 8-item menus once with /series first and /works included, then respects manual edits', async () => {
+    it('upgrades legacy 8-item menus with / first, /series second, and /works included, then respects manual edits', async () => {
       const { provider, structuredDataService } = createProvider();
       let storedMenu: any = {
         value: {
@@ -282,9 +282,10 @@ describe('SettingProvider adminTheme', () => {
 
       await provider.washDefaultMenu();
 
+      expect(storedMenu.value.builtinMenuVersion).toBe(3);
       expect(storedMenu.value.builtinMenuVersion).toBe(BUILTIN_MENU_VERSION);
-      expect(storedMenu.value.data[0].value).toBe('/series');
-      expect(storedMenu.value.data[1].value).toBe('/');
+      expect(storedMenu.value.data[0].value).toBe('/');
+      expect(storedMenu.value.data[1].value).toBe('/series');
       expect(storedMenu.value.data[2].value).toBe('/works');
       expect(storedMenu.value.data.find((m: any) => m.value === '/moment')?.name).toBe('动态');
       expect(storedMenu.value.data).toHaveLength(defaultMenu.length);
@@ -299,6 +300,47 @@ describe('SettingProvider adminTheme', () => {
       structuredDataService.upsertSetting.mockClear();
       await provider.washDefaultMenu();
       expect(structuredDataService.upsertSetting).not.toHaveBeenCalled();
+    });
+
+    it('upgrades existing v2 menu order from [/series, /, /works] to [/, /series, /works]', async () => {
+      const { provider, structuredDataService } = createProvider();
+      let storedMenu: any = {
+        value: {
+          builtinMenuVersion: 2,
+          data: [
+            { id: 8, name: '专栏', value: '/series', level: 0 },
+            { id: 0, name: '首页', value: '/', level: 0 },
+            { id: 9, name: '作品', value: '/works', level: 0 },
+            { id: 1, name: '标签', value: '/tag', level: 0 },
+            { id: 2, name: '分类', value: '/category', level: 0 },
+            { id: 3, name: '时间线', value: '/timeline', level: 0 },
+            { id: 4, name: '友链', value: '/link', level: 0 },
+            { id: 5, name: '动态', value: '/moment', level: 0 },
+            { id: 7, name: '关于', value: '/about', level: 0 },
+          ],
+        },
+      };
+      structuredDataService.getSetting.mockImplementation(async (type: string) =>
+        type === 'menu' ? storedMenu : null,
+      );
+      structuredDataService.upsertSetting.mockImplementation(async (_type: string, value: any) => {
+        storedMenu = { value };
+      });
+
+      await provider.washDefaultMenu();
+
+      expect(storedMenu.value.builtinMenuVersion).toBe(3);
+      expect(storedMenu.value.data.map((m: any) => m.value)).toEqual([
+        '/',
+        '/series',
+        '/works',
+        '/tag',
+        '/category',
+        '/timeline',
+        '/link',
+        '/moment',
+        '/about',
+      ]);
     });
   });
 });

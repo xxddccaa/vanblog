@@ -55,7 +55,11 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
           </p>
         )}
 
-        <ol className="divide-y divide-vb-border border-t border-vb-border" data-testid="series-chapters-list">
+        <ol
+          className="m-0 list-none divide-y divide-vb-border border-t border-vb-border p-0"
+          style={{ listStyle: "none" }}
+          data-testid="series-chapters-list"
+        >
           {items.map((item) => (
             <li key={item.id}>
               <Link
@@ -64,10 +68,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 data-testid={`series-chapter-link-${item.position}`}
                 className="group flex items-center justify-between gap-3 py-3.5 transition-colors hover:bg-vb-surface-muted/40 sm:px-2"
               >
-                <div className="flex min-w-0 items-baseline gap-3">
-                  <span className="shrink-0 font-mono text-sm font-semibold text-vb-accent tabular-nums">
-                    {String(item.position).padStart(2, "0")}
-                  </span>
+                <div className="flex min-w-0 items-center gap-3">
                   <span className="truncate text-base font-medium text-vb-ink transition-colors group-hover:text-vb-accent">
                     {item.title}
                   </span>

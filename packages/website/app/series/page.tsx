@@ -11,7 +11,7 @@ export async function generateMetadata(): Promise<Metadata> {
   if (publicMeta?.meta?.siteInfo?.privateSite === 'true') {
     return buildSiteMetadata(publicMeta, { noIndex: true });
   }
-  return buildNamedPageMetadata(publicMeta, '专栏合集', '/series');
+  return buildNamedPageMetadata(publicMeta, '专栏', '/series');
 }
 
 export default async function SeriesRoute() {

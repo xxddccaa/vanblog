@@ -33,15 +33,15 @@ export type PresetIconType =
   | 'custom';
 export const defaultMenu: MenuItem[] = [
   {
-    id: 8,
-    name: "专栏",
-    value: "/series",
-    level: 0,
-  },
-  {
     id: 0,
     name: "首页",
     value: "/",
+    level: 0,
+  },
+  {
+    id: 8,
+    name: "专栏",
+    value: "/series",
     level: 0,
   },
   {

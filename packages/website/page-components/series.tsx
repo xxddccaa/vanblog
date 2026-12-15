@@ -20,19 +20,19 @@ export default function SeriesListPage(props: SeriesListPageProps) {
     <Layout
       option={props.layoutProps}
       contentWidthMode={props.layoutProps.articleWidthMode}
-      title="专栏合集"
+      title="专栏"
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
       <section className="vb-surface-card card-shadow p-4 sm:p-6">
         <SectionHeading
           kind="series"
-          title="专栏合集"
+          title="专栏"
           meta={`共 ${props.items.length} 个已发布专栏`}
         />
 
         {props.items.length === 0 ? (
           <div className="py-12 text-center text-sm text-vb-ink-muted" data-testid="series-empty-state">
-            {props.unavailable ? "暂时无法加载专栏列表，请稍后重试。" : "暂无已发布的专栏合集。"}
+            {props.unavailable ? "暂时无法加载专栏列表，请稍后重试。" : "暂无已发布的专栏。"}
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2" data-testid="series-list-grid">
@@ -53,21 +53,18 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                     />
                   </div>
                 )}
-                <div className="flex flex-1 flex-col justify-between p-4">
-                  <div>
-                    <h2 className="text-base font-semibold text-vb-ink transition-colors group-hover:text-vb-accent line-clamp-2">
-                      {series.title}
-                    </h2>
-                    {series.description && (
-                      <p className="mt-2 text-sm leading-relaxed text-vb-ink-secondary line-clamp-3">
-                        {series.description}
-                      </p>
-                    )}
-                  </div>
-                  <div className="mt-4 flex items-center justify-between border-t border-vb-border pt-2.5 text-xs text-vb-ink-muted">
-                    <span className="tabular-nums">共 {series.publishedCount} 篇章节</span>
-                    <span className="text-vb-accent group-hover:underline">进入阅读 →</span>
-                  </div>
+                <div className="flex-1 p-4">
+                  <h2 className="text-base font-semibold text-vb-ink transition-colors group-hover:text-vb-accent line-clamp-2">
+                    {series.title}
+                  </h2>
+                  {series.description && (
+                    <p className="mt-2 text-sm leading-relaxed text-vb-ink-secondary line-clamp-3">
+                      {series.description}
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center border-t border-vb-border px-4 py-3 text-xs leading-none text-vb-ink-muted">
+                  <span className="tabular-nums">共 {series.publishedCount} 篇章节</span>
                 </div>
               </Link>
             ))}

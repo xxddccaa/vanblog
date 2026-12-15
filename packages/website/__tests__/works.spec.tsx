@@ -57,7 +57,7 @@ describe("/works API and gallery page", () => {
     expect(errResult.items).toEqual([]);
   });
 
-  it("renders responsive works gallery with zero iframes, cover/gradient fallback, tag pills, and pagination", async () => {
+  it("renders minimal works gallery cards with whole-card link, omitted redundant labels/tags, and clearable active filter", async () => {
     vi.resetModules();
     vi.doMock("../components/Layout", () => ({
       default: ({ children, title }: { children: React.ReactNode; title: string }) =>
@@ -71,8 +71,65 @@ describe("/works API and gallery page", () => {
         React.createElement("a", { href, ...rest }, children),
     }));
 
+    const sampleItems = [
+      {
+        id: 1,
+        title: "Covered Work",
+        pathname: "covered-work",
+        path: "covered-work",
+        contentFormat: "html" as const,
+        coverImage: "/static/img/c.png",
+        summary: "Custom work description",
+        category: "Demos",
+        categories: ["Demos"],
+        tags: ["canvas", "svg"],
+        top: 2,
+        createdAt: "2026-12-10T00:00:00.000Z",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+      },
+      {
+        id: 2,
+        title: "Gradient Fallback Work",
+        path: "2",
+        contentFormat: "html" as const,
+        coverImage: null,
+        summary: null,
+        category: "Demos",
+        categories: ["Demos"],
+        tags: ["canvas"],
+        top: 0,
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:00:00.000Z",
+      },
+    ];
+
     const { default: WorksPage } = await import("../page-components/works");
-    const html = renderToStaticMarkup(
+    const unfilteredHtml = renderToStaticMarkup(
+      <WorksPage
+        layoutProps={{ articleWidthMode: "standard", menus: [], siteName: "VanBlog" } as any}
+        authorCardProps={{} as any}
+        total={2}
+        page={1}
+        pageSize={12}
+        items={sampleItems}
+      />,
+    );
+
+    expect(unfilteredHtml).not.toContain("<iframe");
+    expect(unfilteredHtml).not.toContain('data-testid="works-filter-bar"');
+    expect(unfilteredHtml).not.toContain("HTML 作品");
+    expect(unfilteredHtml).not.toContain("Demos");
+    expect(unfilteredHtml).not.toContain("进入交互体验");
+    expect(unfilteredHtml).not.toContain('href="/works?tag=svg"');
+    expect(unfilteredHtml).toContain('src="/static/img/c.png"');
+    expect(unfilteredHtml).toContain("Custom work description");
+    expect(unfilteredHtml).toContain(">作品<");
+    expect(unfilteredHtml).not.toContain("作品实验室");
+    expect(unfilteredHtml).not.toContain("单页交互 HTML 作品，点击查看体验");
+    expect(unfilteredHtml).toContain('href="/post/covered-work"');
+    expect(unfilteredHtml).toContain('href="/post/2"');
+
+    const filteredHtml = renderToStaticMarkup(
       <WorksPage
         layoutProps={{ articleWidthMode: "standard", menus: [], siteName: "VanBlog" } as any}
         authorCardProps={{} as any}
@@ -80,49 +137,13 @@ describe("/works API and gallery page", () => {
         page={1}
         pageSize={12}
         activeTag="canvas"
-        items={[
-          {
-            id: 1,
-            title: "Covered Work",
-            pathname: "covered-work",
-            path: "covered-work",
-            contentFormat: "html",
-            coverImage: "/static/img/c.png",
-            summary: "Custom work description",
-            category: "Demos",
-            categories: ["Demos"],
-            tags: ["canvas", "svg"],
-            top: 2,
-            createdAt: "2026-12-10T00:00:00.000Z",
-            updatedAt: "2026-12-10T00:00:00.000Z",
-          },
-          {
-            id: 2,
-            title: "Gradient Fallback Work",
-            path: "2",
-            contentFormat: "html",
-            coverImage: null,
-            summary: null,
-            category: "Demos",
-            categories: ["Demos"],
-            tags: ["canvas"],
-            top: 0,
-            createdAt: "2026-12-11T00:00:00.000Z",
-            updatedAt: "2026-12-11T00:00:00.000Z",
-          },
-        ]}
+        items={sampleItems}
       />,
     );
 
-    expect(html).not.toContain("<iframe");
-    expect(html).toContain('src="/static/img/c.png"');
-    expect(html).toContain("Custom work description");
-    expect(html).toContain(">作品<");
-    expect(html).not.toContain("作品实验室");
-    expect(html).not.toContain("单页交互 HTML 作品，点击查看体验");
-    expect(html).toContain('href="/post/covered-work"');
-    expect(html).toContain('href="/post/2"');
-    expect(html).toContain('href="/works?tag=svg"');
-    expect(html).toContain('href="/works?page=2&amp;tag=canvas"');
+    expect(filteredHtml).toContain('data-testid="works-filter-bar"');
+    expect(filteredHtml).toContain('href="/works"');
+    expect(filteredHtml).toContain('href="/works?page=2&amp;tag=canvas"');
+    expect(filteredHtml).not.toContain('href="/works?tag=svg"');
   });
 });

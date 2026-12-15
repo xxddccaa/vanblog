@@ -675,7 +675,7 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
     const count = Math.max(1, Number(input.publishedCount || 1));
 
     layers.push({
-      markup: `<span foreground="#34d399" size="18pt" weight="bold">${escapePango(`专栏合集  ·  ${count} 篇章节`)}</span>`,
+      markup: `<span foreground="#34d399" size="18pt" weight="bold">${escapePango(`专栏  ·  ${count} 篇章节`)}</span>`,
       left: 102,
       top: 100,
       width: 760,

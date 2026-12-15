@@ -47,7 +47,7 @@ import {
   PublicMaskValidationError,
   validatePublicMaskSetting,
 } from 'src/utils/publicMask';
-export const BUILTIN_MENU_VERSION = 2;
+export const BUILTIN_MENU_VERSION = 3;
 
 const cloneMenuItems = (items: MenuItem[]): MenuItem[] =>
   (Array.isArray(items) ? items : []).map((item) => ({
@@ -474,75 +474,91 @@ export class SettingProvider {
     }
 
     const storedValue = (r.value || {}) as Partial<MenuSetting>;
-    if (Number(storedValue.builtinMenuVersion || 0) >= BUILTIN_MENU_VERSION) {
+    const storedVersion = Number(storedValue.builtinMenuVersion || 0);
+    if (storedVersion >= BUILTIN_MENU_VERSION) {
       return;
     }
 
     const merged = cloneMenuItems(Array.isArray(storedValue.data) ? storedValue.data : []);
-    for (const item of merged) {
-      if (item.value === '/moment' && item.name === '个人动态') {
-        item.name = '动态';
-      }
-    }
-
-    const { values: existingValues, ids: usedIds, maxId } = collectMenuValuesAndIds(merged);
-    let maxAllocatedId = maxId;
-    const allocateMenuId = (preferredId: number) => {
-      if (!usedIds.has(preferredId)) {
-        usedIds.add(preferredId);
-        if (preferredId > maxAllocatedId) {
-          maxAllocatedId = preferredId;
+    if (storedVersion < 2) {
+      for (const item of merged) {
+        if (item.value === '/moment' && item.name === '个人动态') {
+          item.name = '动态';
         }
-        return preferredId;
       }
-      maxAllocatedId += 1;
-      while (usedIds.has(maxAllocatedId)) {
+
+      const { values: existingValues, ids: usedIds, maxId } = collectMenuValuesAndIds(merged);
+      let maxAllocatedId = maxId;
+      const allocateMenuId = (preferredId: number) => {
+        if (!usedIds.has(preferredId)) {
+          usedIds.add(preferredId);
+          if (preferredId > maxAllocatedId) {
+            maxAllocatedId = preferredId;
+          }
+          return preferredId;
+        }
         maxAllocatedId += 1;
-      }
-      usedIds.add(maxAllocatedId);
-      return maxAllocatedId;
-    };
-
-    const seriesDefault = defaultMenu.find((item) => item.value === '/series');
-    if (seriesDefault && !existingValues.has('/series')) {
-      existingValues.add('/series');
-      merged.unshift({
-        ...seriesDefault,
-        id: allocateMenuId(seriesDefault.id),
-      });
-    }
-
-    const worksDefault = defaultMenu.find((item) => item.value === '/works');
-    if (worksDefault && !existingValues.has('/works')) {
-      existingValues.add('/works');
-      const homeIdx = merged.findIndex((item) => item.value === '/');
-      const seriesIdx = merged.findIndex((item) => item.value === '/series');
-      const insertIdx =
-        homeIdx !== -1 ? homeIdx + 1 : seriesIdx !== -1 ? seriesIdx + 1 : 0;
-      merged.splice(insertIdx, 0, {
-        ...worksDefault,
-        id: allocateMenuId(worksDefault.id),
-      });
-    }
-
-    for (const defItem of defaultMenu) {
-      if (defItem.value === '/series' || defItem.value === '/works') {
-        continue;
-      }
-      if (existingValues.has(defItem.value)) {
-        continue;
-      }
-      existingValues.add(defItem.value);
-      const entry: MenuItem = {
-        ...defItem,
-        id: allocateMenuId(defItem.id),
+        while (usedIds.has(maxAllocatedId)) {
+          maxAllocatedId += 1;
+        }
+        usedIds.add(maxAllocatedId);
+        return maxAllocatedId;
       };
-      const aboutIdx = merged.findIndex((item) => item.value === '/about');
-      if (aboutIdx !== -1) {
-        merged.splice(aboutIdx, 0, entry);
-      } else {
-        merged.push(entry);
+
+      const seriesDefault = defaultMenu.find((item) => item.value === '/series');
+      if (seriesDefault && !existingValues.has('/series')) {
+        existingValues.add('/series');
+        const homeIdx = merged.findIndex((item) => item.value === '/');
+        const insertIdx = homeIdx !== -1 ? homeIdx + 1 : 0;
+        merged.splice(insertIdx, 0, {
+          ...seriesDefault,
+          id: allocateMenuId(seriesDefault.id),
+        });
       }
+
+      const worksDefault = defaultMenu.find((item) => item.value === '/works');
+      if (worksDefault && !existingValues.has('/works')) {
+        existingValues.add('/works');
+        const seriesIdx = merged.findIndex((item) => item.value === '/series');
+        const homeIdx = merged.findIndex((item) => item.value === '/');
+        const insertIdx =
+          seriesIdx !== -1 ? seriesIdx + 1 : homeIdx !== -1 ? homeIdx + 1 : 0;
+        merged.splice(insertIdx, 0, {
+          ...worksDefault,
+          id: allocateMenuId(worksDefault.id),
+        });
+      }
+
+      for (const defItem of defaultMenu) {
+        if (defItem.value === '/series' || defItem.value === '/works') {
+          continue;
+        }
+        if (existingValues.has(defItem.value)) {
+          continue;
+        }
+        existingValues.add(defItem.value);
+        const entry: MenuItem = {
+          ...defItem,
+          id: allocateMenuId(defItem.id),
+        };
+        const aboutIdx = merged.findIndex((item) => item.value === '/about');
+        if (aboutIdx !== -1) {
+          merged.splice(aboutIdx, 0, entry);
+        } else {
+          merged.push(entry);
+        }
+      }
+    }
+
+    if (
+      storedVersion < 3 &&
+      merged.length >= 2 &&
+      merged[0]?.value === '/series' &&
+      merged[1]?.value === '/'
+    ) {
+      const [seriesItem, homeItem] = merged;
+      merged[0] = homeItem;
+      merged[1] = seriesItem;
     }
 
     await this.upsertSettingValue('menu', {
