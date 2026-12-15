@@ -79,17 +79,18 @@
 
 .tags {
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
 }
 
 .tag {
-  gap: 6px;
+  gap: 5px;
   max-width: 100%;
-  min-height: 44px;
-  padding: 9px 14px;
+  min-height: 32px;
+  padding: 5px 11px;
   color: var(--vb-color-ink);
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
   font-weight: 500;
+  line-height: 1.4;
   transition:
     color 0.18s,
     background 0.18s;
@@ -100,9 +101,9 @@
 }
 
 .count {
-  margin-left: 5px;
+  margin-left: 3px;
   color: var(--vb-color-ink-secondary);
-  font-size: var(--vb-type-meta);
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -302,12 +303,12 @@
     font-size: 16px;
   }
   .tags {
-    gap: 8px;
+    gap: 6px;
   }
   .tag {
-    font-size: 14px;
-    padding: 8px 10px;
-    min-height: 40px;
+    font-size: 0.8125rem;
+    padding: 5px 10px;
+    min-height: 30px;
   }
   .meter {
     display: none;
