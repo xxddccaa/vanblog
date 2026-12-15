@@ -74,7 +74,7 @@ export default function (props: {
   const calContent = useMemo(() => {
     if (props.type == "overview") {
       if (props.private) {
-        return "该文章已加密，点击 `阅读全文` 并输入密码后方可查看。";
+        return "该文章已加密，点击标题并输入密码后方可查看。";
       }
       return getOverviewPreview(content);
     } else {
@@ -147,17 +147,6 @@ export default function (props: {
           )}
         </ArticleBody>
 
-        {props.type == "overview" && (
-          <div className="mt-5 border-t border-vb-border/60 pt-3">
-            <Link
-              href={`/post/${props.id}`}
-              target={getTarget(props.openArticleLinksInNewWindow)}
-              className="inline-flex items-center text-sm font-medium text-vb-accent transition-colors hover:text-vb-accent-hover"
-            >
-              阅读全文 →
-            </Link>
-          </div>
-        )}
         {showDonate && props.pay && (
           <Reward
             aliPay={(props?.pay as any)[0]}

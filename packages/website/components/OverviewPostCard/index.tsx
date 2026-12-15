@@ -1,3 +1,5 @@
+'use client';
+
 import React from 'react';
 import dayjs from 'dayjs';
 import Link from '../Link';
@@ -7,6 +9,17 @@ import TopPinIcon from '../TopPinIcon';
 import RenderedMarkdown from '../RenderedMarkdown';
 
 export type OverviewPostCardVariant = 'default' | 'compact' | 'featured';
+
+function handleCardClick(event: React.MouseEvent<HTMLDivElement>) {
+  if (typeof window !== 'undefined' && window.getSelection()?.toString()) {
+    return;
+  }
+  const target = event.target as HTMLElement | null;
+  if (target?.closest('a, button, input, textarea, select, pre, code')) {
+    return;
+  }
+  event.currentTarget.querySelector<HTMLAnchorElement>('.post-card-title a[href]')?.click();
+}
 
 export default function OverviewPostCard(props: {
   id: number | string;
@@ -42,6 +55,7 @@ export default function OverviewPostCard(props: {
           id="post-card"
           style={{ position: 'relative' }}
           className="overflow-hidden post-card vb-surface-card card-shadow transition-colors"
+          onClick={handleCardClick}
         >
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
             <h2 className="post-card-title min-w-0 flex-1 text-left flex items-baseline gap-2">
@@ -77,7 +91,7 @@ export default function OverviewPostCard(props: {
           <div className="mt-2.5 text-sm text-vb-ink-secondary">
             {props.private ? (
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
-                该文章已加密，点击「阅读全文」并输入密码后方可查看。
+                该文章已加密，点击标题并输入密码后方可查看。
               </p>
             ) : summary ? (
               <RenderedMarkdown
@@ -87,16 +101,6 @@ export default function OverviewPostCard(props: {
                 embedded
               />
             ) : null}
-          </div>
-
-          <div className="mt-3 flex justify-end">
-            <Link
-              href={`/post/${props.id}`}
-              target={getTarget(props.openArticleLinksInNewWindow)}
-              className="inline-flex items-center text-xs font-medium text-vb-accent transition-colors hover:text-vb-accent-hover"
-            >
-              阅读全文 →
-            </Link>
           </div>
         </div>
       </article>
@@ -113,6 +117,7 @@ export default function OverviewPostCard(props: {
         data-vb-pinned={!isFeatured && props.top !== 0 ? 'true' : undefined}
         data-vb-featured={isFeatured ? 'true' : undefined}
         className="overflow-hidden post-card vb-surface-card card-shadow h-full flex flex-col justify-between"
+        onClick={handleCardClick}
       >
         {!isFeatured && props.top !== 0 ? <TopPinIcon /> : null}
         <div>
@@ -164,7 +169,7 @@ export default function OverviewPostCard(props: {
           <div className="mt-3 text-sm leading-relaxed text-vb-ink-secondary">
             {props.private ? (
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
-                该文章已加密，点击「阅读全文」并输入密码后方可查看。
+                该文章已加密，点击标题并输入密码后方可查看。
               </p>
             ) : summary ? (
               <RenderedMarkdown
@@ -175,16 +180,6 @@ export default function OverviewPostCard(props: {
               />
             ) : null}
           </div>
-        </div>
-
-        <div className="mt-5 border-t border-vb-border/60 pt-3">
-          <Link
-            href={`/post/${props.id}`}
-            target={getTarget(props.openArticleLinksInNewWindow)}
-            className="inline-flex items-center text-xs font-medium text-vb-accent transition-colors hover:text-vb-accent-hover"
-          >
-            阅读全文 →
-          </Link>
         </div>
       </div>
     </article>

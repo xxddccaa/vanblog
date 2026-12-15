@@ -130,7 +130,9 @@ describe("public cache fragments", () => {
       }),
     );
 
-    expect(html).toContain("阅读全文");
+    expect(html).not.toContain("阅读全文");
+    expect(html).toContain('href="/post/1"');
+    expect(html).toContain("Edge Cache Overview");
     expect(getArticleNavByIdOrPathname).not.toHaveBeenCalled();
     expect(getArticleFragmentsByIdOrPathname).not.toHaveBeenCalled();
     expect(getArticleEngagementByIdOrPathname).not.toHaveBeenCalled();
@@ -359,7 +361,9 @@ describe("public cache fragments", () => {
       }),
     );
 
-    expect(html).toContain("阅读全文");
+    expect(html).not.toContain("阅读全文");
+    expect(html).toContain('href="/post/1"');
+    expect(html).toContain("Edge Cache Overview");
     expect(html).not.toContain("正在加载文章碎片");
     expect(html).not.toContain("相关文章");
     expect(html).not.toContain("当前文章评论数");

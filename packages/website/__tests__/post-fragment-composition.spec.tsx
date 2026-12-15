@@ -121,7 +121,8 @@ describe("post fragment composition", () => {
       }),
     );
 
-    expect(html).toContain("阅读全文");
+    expect(html).not.toContain("阅读全文");
+    expect(html).toContain('href="/post/7"');
     expect(html).not.toContain('data-fragment="engagement"');
     expect(html).not.toContain('data-fragment="nav"');
     expect(html).not.toContain('data-fragment="fragments"');

@@ -165,7 +165,8 @@ describe('style-engine website layout variants and visitor switcher', () => {
     expect(minimalHtml).toContain('data-has-sidebar="false"');
     expect(minimalHtml).toContain('data-vb-home-feed="minimal-list"');
     expect(minimalHtml).not.toContain('data-testid="author-card"');
-    expect(minimalHtml).toContain('阅读全文 →');
+    expect(minimalHtml).not.toContain('阅读全文');
+    expect(minimalHtml).toContain('href="/post/lead-article"');
     expect(minimalHtml).toContain('置顶');
     expect(minimalHtml).not.toContain('rotate-45');
 
