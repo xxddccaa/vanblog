@@ -70,6 +70,7 @@ describe('post card styling', () => {
     const runtime = read('styles/markdown-runtime.css');
     expect(runtime).not.toContain('72ch');
     expect(runtime).toContain('.vanblog-width-mode-standard .vanblog-prose #write');
+    expect(runtime).toContain(':not(:has(.vb-html-article-viewer))');
   });
 
   it('keeps the featured accent on the left after the flat border shorthand', () => {

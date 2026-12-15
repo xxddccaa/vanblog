@@ -13,7 +13,7 @@ import {
 } from "react";
 import BaiduAnalysis from "../BaiduAnalysis";
 import GaAnalysis from "../gaAnalysis";
-import { LayoutProps } from "../../utils/getLayoutProps";
+import type { ArticleWidthMode, LayoutProps } from "../../utils/getLayoutProps";
 // import ImageProvider from "../ImageProvider";
 import { RealThemeType, ThemeContext } from "../../utils/themeContext";
 import { getTheme } from "../../utils/theme";
@@ -64,6 +64,13 @@ const upsertHeadLink = (
   Object.entries(extraAttributes).forEach(([key, value]) => {
     element?.setAttribute(key, value);
   });
+};
+
+const CONTAINER_MAX_WIDTH_MAP: Record<ArticleWidthMode, string> = {
+  standard: 'var(--vb-container-max, 76rem)',
+  wide: 'max(var(--vb-container-max, 76rem), 88rem)',
+  ultraWide: 'max(var(--vb-container-max, 76rem), 100rem)',
+  full: 'none',
 };
 
 export default function (props: {
@@ -262,7 +269,7 @@ export default function (props: {
 
             <div
               className="mx-auto w-full lg:px-6 md:py-4 py-2 px-2 md:px-4 text-vb-ink"
-              style={{ maxWidth: props.contentWidthMode === 'full' ? 'none' : 'var(--vb-container-max, 76rem)' }}
+              style={{ maxWidth: CONTAINER_MAX_WIDTH_MAP[props.contentWidthMode || 'standard'] }}
             >
               <LayoutBody
                 children={props.children}

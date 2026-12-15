@@ -36,6 +36,13 @@ export default function PostPages(props: PostPagesProps) {
   const isHtmlArticle = props.article.contentFormat === 'html';
   const articlePath = getArticlePath(props.article);
   const postLayout = effectiveStyle.layout.post;
+  const configuredWidthMode = props.layoutProps.articleWidthMode || 'standard';
+  // Give single-page HTML works a spacious canvas under the default standard preset
+  // without altering normal Markdown reading width or explicit admin overrides.
+  const effectiveWidthMode =
+    isHtmlArticle && configuredWidthMode === 'standard'
+      ? 'ultraWide'
+      : configuredWidthMode;
 
   return (
     <Layout
@@ -47,7 +54,7 @@ export default function PostPages(props: PostPagesProps) {
           <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />
         ) : null
       }
-      contentWidthMode={props.layoutProps.articleWidthMode}
+      contentWidthMode={effectiveWidthMode}
     >
       <Head>
         <meta name="keywords" content={getArticlesKeyWord([props.article]).join(',')} />

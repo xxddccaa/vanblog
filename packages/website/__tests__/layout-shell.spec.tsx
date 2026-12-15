@@ -64,7 +64,7 @@ vi.mock("../components/RunningTime", () => ({
 }));
 
 describe("layout cache shell", () => {
-  it('leaves the outer content container uncapped for full width reading', async () => {
+  it('scales the outer content container across standard, wide, ultraWide, and full tiers', async () => {
     const { default: Layout } = await import('../components/Layout');
     const render = (contentWidthMode: string) => renderToStaticMarkup(
       React.createElement(Layout, {
@@ -73,8 +73,12 @@ describe("layout cache shell", () => {
         children: 'body',
       } as any),
     );
-    expect(render('standard')).toContain('max-width:var(--vb-container-max');
-    expect(render('full')).not.toContain('max-width:var(--vb-container-max');
+    expect(render('standard')).toContain('max-width:var(--vb-container-max, 76rem)');
+    expect(render('wide')).toContain('max-width:max(var(--vb-container-max, 76rem), 88rem)');
+    expect(render('ultraWide')).toContain('max-width:max(var(--vb-container-max, 76rem), 100rem)');
+    const fullHtml = render('full');
+    expect(fullHtml).toContain('max-width:none');
+    expect(fullHtml).not.toContain('--vb-container-max');
   });
 
   it("keeps footer viewer counters at the default SSR placeholder values", async () => {
