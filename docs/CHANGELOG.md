@@ -1,5 +1,19 @@
 # Changelog
 
+### [2.1.5](https://github.com/xxddccaa/vanblog/compare/v2.1.4...v2.1.5) (2026-12-15)
+
+### 新功能
+
+* **works / sandbox:** 新增隔离 HTML 沙盒运行器（`/sandbox/html-host`、`/sandbox/html-runner`）与严格 CSP 隔离；支持 Markdown `html-preview` 交互式卡片及单页 HTML 作品全栈能力（`/works` 作品画廊、后台 HTML 作品编辑器、封面/摘要元数据、起始模板、错误抽屉与脱敏/搜索隔离）
+* **series:** 新增专栏合集全栈能力（`/series`、`/series/[slug]`、文内章节导航栏、统一公开可见性策略、Sitemap/备份/缓存标签联动与后台管理）
+* **reactions / insights:** 新增文章匿名互动表态（`like` / `fire` / `idea` / `celebrate`，带序列化队列与来源校验）及后台欢迎页互动洞察统计
+* **og / share:** 新增离线动态 OG 图（内置中文字体 `/og/post/[id]`、`/og/series/[slug]`）及分享海报弹窗（内置二维码生成）
+
+### 优化与修复
+
+* **website:** 统一全局字体平滑与排版字阶；目录/时间线列表收拢为单行卡片并支持行内标签渐隐展示；升级十项顶部菜单布局并移除冗余页头、文末提示与标签前缀
+* **server / storage:** 新增 `vanblog_series`、`vanblog_series_items`、`vanblog_article_reactions` 表与 `search_content` 搜索字段自动迁移回填，更新全文三元组索引为 `idx_vanblog_*_search_content_trgm`
+
 ### [2.1.4](https://github.com/xxddccaa/vanblog/compare/v2.1.3...v2.1.4) (2026-12-14)
 
 ### 新功能
