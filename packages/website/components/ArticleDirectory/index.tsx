@@ -39,6 +39,7 @@ export default function ArticleDirectory(
         <ArchiveArticleList
           articles={props.articles}
           openArticleLinksInNewWindow={props.layoutProps.openArticleLinksInNewWindow === 'true'}
+          hideCategory={props.kind === 'category'}
         />
         {!props.articles.length && (
           <p className={styles.notice}>
