@@ -8,7 +8,8 @@ VanBlog 内置了零外部依赖的 stdio MCP Server（包路径：[`packages/mc
 
 - **零额外依赖**：`packages/mcp` 不引入第三方运行时包，不增加生产容器攻击面，也不需要额外常驻进程。
 - **最小权限隔离**：必须配合[分级 API Token](../architecture/security.md#4-分级-api-token-scoped-api-tokens) 使用；默认仅授予文章/草稿/动态/私密文档/传图/评论审核/发前脱敏预检权限（可选按需加选 `meta:write`、`pipeline:read`、`pipeline:draft`、`nav:write`），Server 会在路由守卫拒绝备份清库、账号改密、系统设置或激活流水线等高危请求（HTTP `403`）。
-- **工具面裁剪**：MCP Server 本身不注册任何备份、清库、用户权限、系统设置，也不提供启用/删除/触发流水线的工具，从工具定义与后端鉴权两层同时收口。
+- **工具面裁剪与动态过滤**：MCP Server 本身不注册任何备份、清库、用户权限、系统设置，也不提供启用/删除/触发流水线的工具；同时在 `tools/list` 时默认调用 `verify_token` 按当前 Token 拥有的作用域自动裁剪暴露的工具列表（支持 `--all-tools` 或 `VANBLOG_MCP_ALL_TOOLS=1` 关闭裁剪），从工具定义、上下文可见性与后端鉴权三层收口。
+- **行为注解与危险动作隔离**：所有工具均附带 MCP 标准 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint: false`），并将不可逆的评论物理清库拆分为需显式 `confirm: true` 的独立工具 `purge_comment`。
 - **内置文档资源（Resources）**：通过 MCP `resources/list` 与 `resources/read` 暴露 `vanblog://docs/...` 文档资源（`docs/README.md`、`docs/architecture/`、`docs/knowledge/`、`docs/ai/`），即使纯对话或远程客户端本地没有源码仓库，AI 也能直接读取博客架构与子系统规则。
 
 ---
@@ -22,7 +23,8 @@ VanBlog 内置了零外部依赖的 stdio MCP Server（包路径：[`packages/mc
    - `content:write`：创建、编辑、发布与删除文章/草稿/动态/私密文档，以及发前脱敏预检（`preview_public_mask`）
    - `media:upload`：上传本地图片与查询图床列表
    - `comment:moderate`：查看、统计、审核、批量处理与回复评论
-   - `meta:write`（可选）：管理分类、标签、关于页、友链与顶部导航菜单（其余 `meta:write` 接口如打赏/社交或会重启前台的 `/api/admin/meta/site` 写入默认保留走 HTTP API）
+   - `analytics:read`（可选）：只读查看博客流量统计、热门文章排行与互动洞察（`get_blog_analytics`、`get_welcome_insights`）
+   - `meta:write`（可选）：管理分类、标签、关于页、友链与顶部导航菜单（其余 `meta:write` 接口如打赏/社交或会重启前台的 `/api/admin/meta/site` 写入分别保留走 HTTP API 与 `admin:full`）
    - `pipeline:read`（可选）：只读查看流水线脚本、系统事件定义与运行日志（`runPipeline`）
    - `pipeline:draft`（可选）：创建或更新禁用态（`enabled: false`）流水线草稿，启用必须人工在后台点击
    - `nav:write`（可选）：管理 `/nav` 导航工具箱分类与工具卡片
@@ -63,7 +65,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 
 ---
 
-## 4. 可用工具清单（61 个安全工具）
+## 4. 可用工具清单（64 个安全工具）
 
 | 分组 | 工具名 | 说明 | 所需 Token Scope |
 | --- | --- | --- | --- |
@@ -111,7 +113,8 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 | 元数据与配置 | `manage_menus` | 读取、更新或重置顶部导航菜单配置 | `meta:write` |
 | 评论管理 | `get_comment_stats` | 获取各状态评论统计数与最新评论摘要 | `comment:moderate` |
 | 评论管理 | `list_comments` | 按状态/目标/关键词筛选评论 | `comment:moderate` |
-| 评论管理 | `moderate_comment` | 单条编辑/置顶/审核（`PATCH`）或批量审核/标垃圾/删除/彻底清理（`POST /batch`） | `comment:moderate` |
+| 评论管理 | `moderate_comment` | 单条编辑/置顶/审核（`PATCH`）或批量审核/标垃圾/软删除（`POST /batch`） | `comment:moderate` |
+| 评论管理 | `purge_comment` | 不可逆物理清除已删或垃圾评论及其回复链（需显式传 `confirm: true`） | `comment:moderate` |
 | 评论管理 | `reply_comment` | 以管理员身份官方回复指定评论 | `comment:moderate` |
 | 安全预检 | `preview_public_mask` | 使用已保存的脱敏规则对正文草稿无副作用干跑预检（不暴露规则明细） | `content:write` |
 | 流水线诊断 | `list_pipelines` | 列出全部流水线定义（含未启用草稿） | `pipeline:read` |
@@ -128,6 +131,8 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 | 专栏管理 | `update_series` | 按 ID 更新专栏标题、slug、简介、状态或排序权重 | `content:write` |
 | 专栏管理 | `set_series_items` | 按乐观锁版本号原子替换与重排专栏内章节文章 ID 列表 | `content:write` |
 | 专栏管理 | `delete_series` | 删除专栏编排本身（不删除任何成员文章） | `content:write` |
+| 数据洞察 | `get_blog_analytics` | 只读查看站点概览、访问排行（`viewer`）或分类/标签排行（`article`） | `analytics:read` |
+| 数据洞察 | `get_welcome_insights` | 只读查看近期热门文章、Reaction 互动汇总及专栏/作品概览 | `analytics:read` |
 
 ## 5. 可用文档资源（MCP Resources）
 

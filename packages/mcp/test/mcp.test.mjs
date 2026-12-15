@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { VanBlogClient } from '../src/client.mjs';
 import { createJsonRpcHandler, startMcpStdioServer } from '../src/server.mjs';
-import { TOOL_DEFINITIONS } from '../src/tools.mjs';
+import { TOOL_DEFINITIONS, TOOL_REQUIRED_SCOPES, filterToolsByScopes } from '../src/tools.mjs';
 
 const startMockServer = async (handler) => {
   const requests = [];
@@ -273,7 +273,7 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       jsonrpc: '2.0',
       id: 7,
       method: 'tools/call',
-      params: { name: 'moderate_comment', arguments: { id: 5, action: 'purge' } },
+      params: { name: 'purge_comment', arguments: { id: 5, confirm: true } },
     });
     send({
       jsonrpc: '2.0',
@@ -1423,6 +1423,171 @@ test('MCP series tools manage series CRUD and atomic chapter bindings cleanly', 
     assert.equal(recordedRequests[4].path, '/api/admin/series/12/items');
     assert.deepEqual(recordedRequests[4].body, { expectedVersion: 1, articleIds: [5, 2, 9] });
     assert.equal(recordedRequests[5].method, 'DELETE');
+  } finally {
+    await mock.close();
+  }
+});
+
+test('MCP annotates all tools, isolates purge_comment confirmation, filters tools/list by scope, and exposes analytics and article taxonomy fields', async () => {
+  // 1. Every tool must define valid MCP annotations and an explicit scope mapping.
+  assert.equal(TOOL_DEFINITIONS.length, 64);
+  for (const tool of TOOL_DEFINITIONS) {
+    assert.ok(tool.annotations && typeof tool.annotations === 'object', `${tool.name} missing annotations`);
+    assert.equal(typeof tool.annotations.readOnlyHint, 'boolean', `${tool.name} readOnlyHint`);
+    assert.equal(typeof tool.annotations.destructiveHint, 'boolean', `${tool.name} destructiveHint`);
+    assert.equal(typeof tool.annotations.idempotentHint, 'boolean', `${tool.name} idempotentHint`);
+    assert.equal(tool.annotations.openWorldHint, false, `${tool.name} openWorldHint`);
+    assert.ok(
+      Object.prototype.hasOwnProperty.call(TOOL_REQUIRED_SCOPES, tool.name),
+      `${tool.name} missing scope entry`,
+    );
+  }
+  assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'get_blog_analytics')?.annotations.readOnlyHint, true);
+  assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'purge_comment')?.annotations.destructiveHint, true);
+
+  // 2. Static scope filter helper respects least-privilege and admin:full.
+  const readOnlyNames = filterToolsByScopes(['content:read']).map((t) => t.name);
+  assert.ok(readOnlyNames.includes('verify_token'));
+  assert.ok(readOnlyNames.includes('list_articles'));
+  assert.ok(!readOnlyNames.includes('create_article'));
+  assert.ok(!readOnlyNames.includes('get_blog_analytics'));
+  assert.ok(!readOnlyNames.includes('preview_public_mask'));
+
+  const analyticsNames = filterToolsByScopes(['content:read', 'analytics:read']).map((t) => t.name);
+  assert.ok(analyticsNames.includes('get_blog_analytics'));
+  assert.ok(analyticsNames.includes('get_welcome_insights'));
+  assert.equal(filterToolsByScopes(['admin:full']).length, TOOL_DEFINITIONS.length);
+
+  // 3. Handler tests: protocol negotiation, scoped tools/list caching, analytics tools, article categories/createdAt, purge_comment.
+  let verifyCalls = 0;
+  let verifyMode = 'scoped';
+  const recordedRequests = [];
+  const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
+    recordedRequests.push({
+      method: req.method,
+      path: url.pathname,
+      search: url.search,
+      body,
+    });
+    res.setHeader('Content-Type', 'application/json');
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      verifyCalls += 1;
+      if (verifyMode === 'fail') {
+        res.statusCode = 401;
+        res.end(JSON.stringify({ statusCode: 401, message: 'Unauthorized' }));
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: {
+            valid: true,
+            tokenType: 'api',
+            scopes: ['content:read', 'analytics:read', 'comment:moderate'],
+          },
+        }),
+      );
+      return;
+    }
+
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/comment/8/purge') {
+      res.end(JSON.stringify({ statusCode: 200, data: { purged: 1 } }));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/comment/batch') {
+      res.end(JSON.stringify({ statusCode: 200, data: { updated: body.ids.length, failed: [] } }));
+      return;
+    }
+
+    res.end(JSON.stringify({ statusCode: 200, data: { ok: true, ...(body || {}) } }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'scoped-tok' });
+    const handle = createJsonRpcHandler({ client });
+
+    // Protocol negotiation supports both 2025-03-26 and 2024-11-05 cleanly.
+    const initNew = await handle({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26' },
+    });
+    assert.equal(initNew.result.protocolVersion, '2025-03-26');
+    const initUnknown = await handle({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'initialize',
+      params: { protocolVersion: '2099-01-01' },
+    });
+    assert.equal(initUnknown.result.protocolVersion, '2025-03-26');
+
+    // First tools/list probes verify_token once and caches scoped tools.
+    const list1 = await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
+    const list2 = await handle({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
+    assert.equal(verifyCalls, 1);
+    const listedNames = list1.result.tools.map((t) => t.name);
+    assert.equal(listedNames.length, list2.result.tools.length);
+    assert.ok(listedNames.includes('get_blog_analytics'));
+    assert.ok(listedNames.includes('purge_comment'));
+    assert.ok(!listedNames.includes('manage_category'));
+
+    // Unfiltered mode & transient verify failure both return full TOOL_DEFINITIONS safely.
+    const handleAll = createJsonRpcHandler({ client, filterByTokenScopes: false });
+    const listAll = await handleAll({ jsonrpc: '2.0', id: 5, method: 'tools/list' });
+    assert.equal(listAll.result.tools.length, TOOL_DEFINITIONS.length);
+
+    verifyMode = 'fail';
+    const handleFailFallback = createJsonRpcHandler({ client });
+    const listFallback = await handleFailFallback({ jsonrpc: '2.0', id: 6, method: 'tools/list' });
+    assert.equal(listFallback.result.tools.length, TOOL_DEFINITIONS.length);
+    verifyMode = 'scoped';
+
+    const callRaw = (name, args) =>
+      handle({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } });
+
+    // Analytics tools query expected endpoints.
+    await callRaw('get_blog_analytics', { tab: 'viewer', viewerDataNum: 10 });
+    await callRaw('get_welcome_insights', { days: 14, limit: 8 });
+    const analyticsReq = recordedRequests.find((r) => r.path === '/api/admin/analysis');
+    assert.equal(analyticsReq.search, '?tab=viewer&viewerDataNum=10');
+    const insightsReq = recordedRequests.find((r) => r.path === '/api/admin/welcome/insights');
+    assert.equal(insightsReq.search, '?days=14&limit=8');
+
+    // Article tools forward categories and createdAt cleanly.
+    await callRaw('create_article', {
+      title: 'Backfilled Multi-Category Post',
+      category: 'Backend',
+      categories: ['Backend', 'PostgreSQL'],
+      createdAt: '2025-05-01T10:00:00.000Z',
+    });
+    await callRaw('update_article', {
+      id: 42,
+      categories: ['Backend', 'Architecture'],
+    });
+    const postArt = recordedRequests.find((r) => r.method === 'POST' && r.path === '/api/admin/article');
+    assert.deepEqual(postArt.body.categories, ['Backend', 'PostgreSQL']);
+    assert.equal(postArt.body.createdAt, '2025-05-01T10:00:00.000Z');
+    const putArt = recordedRequests.find((r) => r.method === 'PUT' && r.path === '/api/admin/article/42');
+    assert.deepEqual(putArt.body.categories, ['Backend', 'Architecture']);
+
+    // purge_comment enforces confirm: true and rejects legacy moderate_comment purge action.
+    const rejectedModPurge = await callRaw('moderate_comment', { id: 8, action: 'purge' });
+    assert.equal(rejectedModPurge.result.isError, true);
+    const rejectedMissingConfirm = await callRaw('purge_comment', { id: 8, confirm: false });
+    assert.equal(rejectedMissingConfirm.result.isError, true);
+
+    const singlePurge = await callRaw('purge_comment', { id: 8, confirm: true });
+    assert.notEqual(singlePurge.result.isError, true);
+    assert.deepEqual(JSON.parse(singlePurge.result.content[0].text), { purged: 1 });
+
+    const batchPurge = await callRaw('purge_comment', { ids: [8, 9], confirm: true });
+    assert.notEqual(batchPurge.result.isError, true);
+    const batchReq = recordedRequests.find((r) => r.path === '/api/admin/comment/batch');
+    assert.deepEqual(batchReq.body, { action: 'purge', ids: [8, 9] });
   } finally {
     await mock.close();
   }

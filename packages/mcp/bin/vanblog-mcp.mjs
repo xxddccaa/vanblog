@@ -14,6 +14,8 @@ const parseCliArgs = (argv) => {
       result.token = argv[++i];
     } else if (arg.startsWith('--token=')) {
       result.token = arg.slice('--token='.length);
+    } else if (arg === '--all-tools') {
+      result.allTools = true;
     }
   }
   return result;
@@ -22,17 +24,21 @@ const parseCliArgs = (argv) => {
 const cli = parseCliArgs(process.argv.slice(2));
 const baseUrl = cli.url || process.env.VANBLOG_URL || process.env.VANBLOG_BASE_URL || '';
 const token = cli.token || process.env.VANBLOG_TOKEN || '';
+const allTools =
+  Boolean(cli.allTools) ||
+  process.env.VANBLOG_MCP_ALL_TOOLS === '1' ||
+  process.env.VANBLOG_MCP_ALL_TOOLS === 'true';
 
 if (!baseUrl || !token) {
   process.stderr.write(
-    'Usage: VANBLOG_URL=https://blog.example.com VANBLOG_TOKEN=<api-token> vanblog-mcp [--url URL] [--token TOKEN]\n',
+    'Usage: VANBLOG_URL=https://blog.example.com VANBLOG_TOKEN=<api-token> vanblog-mcp [--url URL] [--token TOKEN] [--all-tools]\n',
   );
   process.exit(1);
 }
 
 try {
   const client = new VanBlogClient({ baseUrl, token });
-  startMcpStdioServer({ client });
+  startMcpStdioServer({ client, filterByTokenScopes: !allTools });
 } catch (error) {
   process.stderr.write(
     `[vanblog-mcp] Startup failed: ${error instanceof Error ? error.message : String(error)}\n`,

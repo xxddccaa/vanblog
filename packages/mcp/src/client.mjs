@@ -13,6 +13,14 @@ const MIME_TYPES_BY_EXT = {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 
+const parsePositiveTimeoutMs = (value) => {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  const num = Number(value);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+};
+
 const requirePathSegment = (value, field) => {
   const str = String(value ?? '').trim();
   if (!str || str === '.' || str === '..' || str.includes('/') || str.includes('\\')) {
@@ -64,7 +72,7 @@ const normalizeBaseUrl = (rawUrl) => {
 };
 
 export class VanBlogClient {
-  constructor({ baseUrl, token, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ baseUrl, token, fetchImpl = globalThis.fetch, timeoutMs } = {}) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.token = String(token || '').trim();
     if (!this.token) {
@@ -74,9 +82,13 @@ export class VanBlogClient {
       throw new Error('Fetch implementation is required');
     }
     this.fetch = fetchImpl;
+    this.timeoutMs =
+      parsePositiveTimeoutMs(timeoutMs) ??
+      parsePositiveTimeoutMs(process.env.VANBLOG_TIMEOUT_MS) ??
+      DEFAULT_REQUEST_TIMEOUT_MS;
   }
 
-  async request(method, apiPath, { query, body, formData } = {}) {
+  async request(method, apiPath, { query, body, formData, timeoutMs } = {}) {
     const url = `${this.baseUrl}${apiPath}${buildQuery(query)}`;
     const headers = {
       token: this.token,
@@ -94,8 +106,9 @@ export class VanBlogClient {
       init.body = JSON.stringify(body);
     }
 
+    const effectiveTimeoutMs = parsePositiveTimeoutMs(timeoutMs) ?? this.timeoutMs;
     if (typeof AbortSignal?.timeout === 'function') {
-      init.signal = AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS);
+      init.signal = AbortSignal.timeout(effectiveTimeoutMs);
     }
 
     const response = await this.fetch(url, init);
@@ -144,8 +157,8 @@ export class VanBlogClient {
     return parsed ?? rawText;
   }
 
-  verifyToken() {
-    return this.request('GET', '/api/admin/token/verify');
+  verifyToken(options = {}) {
+    return this.request('GET', '/api/admin/token/verify', options);
   }
 
   listArticles(params = {}) {
@@ -510,6 +523,10 @@ export class VanBlogClient {
   }
 
   moderateComment(params = {}) {
+    if (params.action === 'purge') {
+      throw new Error('Use purge_comment with confirm: true for irreversible permanent deletion');
+    }
+
     const hasIds = Array.isArray(params.ids) && params.ids.length > 0;
     const hasId = params.id !== undefined && params.id !== null && params.id !== '';
 
@@ -544,12 +561,6 @@ export class VanBlogClient {
       }
       return this.request('DELETE', `/api/admin/comment/${encodedId}`);
     }
-    if (params.action === 'purge') {
-      if (params.status !== undefined || params.pinned !== undefined || params.content !== undefined) {
-        throw new Error('status, pinned, and content cannot be combined with purge action');
-      }
-      return this.request('DELETE', `/api/admin/comment/${encodedId}/purge`);
-    }
 
     const body = {};
     if (params.action !== undefined) {
@@ -578,6 +589,36 @@ export class VanBlogClient {
     return this.request('PATCH', `/api/admin/comment/${encodedId}`, {
       body,
     });
+  }
+
+  purgeComment(params = {}) {
+    if (params.confirm !== true) {
+      throw new Error('confirm: true is required to permanently purge comments');
+    }
+
+    const hasIds = Array.isArray(params.ids) && params.ids.length > 0;
+    const hasId = params.id !== undefined && params.id !== null && params.id !== '';
+
+    if (hasId && hasIds) {
+      throw new Error('Provide either id or ids, not both');
+    }
+
+    if (hasIds) {
+      const normalizedIds = params.ids.map((item, idx) => requirePositiveIntId(item, `ids[${idx}]`));
+      return this.request('POST', '/api/admin/comment/batch', {
+        body: {
+          action: 'purge',
+          ids: normalizedIds,
+        },
+      });
+    }
+
+    if (!hasId) {
+      throw new Error('Either id or non-empty ids array is required');
+    }
+
+    const encodedId = String(requirePositiveIntId(params.id, 'id'));
+    return this.request('DELETE', `/api/admin/comment/${encodedId}/purge`);
   }
 
   replyComment(id, content) {
@@ -743,5 +784,25 @@ export class VanBlogClient {
 
   deleteSeries(id) {
     return this.request('DELETE', `/api/admin/series/${requirePositiveIntId(id, 'id')}`);
+  }
+
+  getBlogAnalytics(params = {}) {
+    return this.request('GET', '/api/admin/analysis', {
+      query: {
+        tab: params.tab ?? 'overview',
+        overviewDataNum: params.overviewDataNum,
+        viewerDataNum: params.viewerDataNum,
+        articleTabDataNum: params.articleTabDataNum,
+      },
+    });
+  }
+
+  getWelcomeInsights(params = {}) {
+    return this.request('GET', '/api/admin/welcome/insights', {
+      query: {
+        days: params.days ?? 7,
+        limit: params.limit ?? 5,
+      },
+    });
   }
 }

@@ -55,7 +55,11 @@ export const API_TOKEN_SCOPE_OPTIONS = [
     value: 'comment:moderate',
   },
   {
-    label: '元数据配置 (meta:write) — 管理分类、标签与站点/导航基础配置',
+    label: '数据分析只读 (analytics:read) — 查看流量统计、热门文章排行与互动洞察',
+    value: 'analytics:read',
+  },
+  {
+    label: '元数据配置 (meta:write) — 管理分类、标签、关于页、友链与顶部导航菜单',
     value: 'meta:write',
   },
   {
@@ -81,6 +85,7 @@ export const SCOPE_META: Record<string, { label: string; color: string }> = {
   'content:write': { label: '内容写入', color: 'cyan' },
   'media:upload': { label: '图片上传', color: 'green' },
   'comment:moderate': { label: '评论管理', color: 'purple' },
+  'analytics:read': { label: '数据洞察', color: 'magenta' },
   'meta:write': { label: '元数据配置', color: 'gold' },
   'pipeline:read': { label: '流水线只读', color: 'geekblue' },
   'pipeline:draft': { label: '流水线草稿', color: 'volcano' },

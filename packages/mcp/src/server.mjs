@@ -1,8 +1,17 @@
 import readline from 'node:readline';
 import { listDocResources, readDocResource } from './resources.mjs';
-import { TOOL_DEFINITIONS, executeTool } from './tools.mjs';
+import { TOOL_DEFINITIONS, executeTool, filterToolsByScopes } from './tools.mjs';
 
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-03-26', '2024-11-05']);
+const DEFAULT_SCOPE_PROBE_TIMEOUT_MS = 5000;
+
+const negotiateProtocolVersion = (requested) => {
+  if (typeof requested !== 'string' || !requested.trim()) {
+    return DEFAULT_PROTOCOL_VERSION;
+  }
+  return SUPPORTED_PROTOCOL_VERSIONS.has(requested) ? requested : '2025-03-26';
+};
 
 const writeJsonRpc = (output, payload) => {
   output.write(`${JSON.stringify(payload)}\n`);
@@ -11,7 +20,33 @@ const writeJsonRpc = (output, payload) => {
 export function createJsonRpcHandler({
   client,
   serverInfo = { name: 'vanblog-mcp', version: '1.0.0' },
+  filterByTokenScopes = true,
+  scopeProbeTimeoutMs = DEFAULT_SCOPE_PROBE_TIMEOUT_MS,
 } = {}) {
+  let resolvedScopes = null;
+
+  const resolveToolsForList = async () => {
+    if (!filterByTokenScopes || !client || typeof client.verifyToken !== 'function') {
+      return TOOL_DEFINITIONS;
+    }
+    if (resolvedScopes === null) {
+      try {
+        const info = await client.verifyToken({ timeoutMs: scopeProbeTimeoutMs });
+        if (Array.isArray(info?.scopes)) {
+          const validScopes = info.scopes.filter(
+            (scope) => typeof scope === 'string' && scope.trim().length > 0,
+          );
+          if (validScopes.length > 0) {
+            resolvedScopes = validScopes;
+          }
+        }
+      } catch {
+        return TOOL_DEFINITIONS;
+      }
+    }
+    return resolvedScopes ? filterToolsByScopes(resolvedScopes) : TOOL_DEFINITIONS;
+  };
+
   return async (message) => {
     if (!message || typeof message !== 'object' || Array.isArray(message)) {
       return {
@@ -38,10 +73,7 @@ export function createJsonRpcHandler({
     }
 
     if (method === 'initialize') {
-      const protocolVersion =
-        typeof params?.protocolVersion === 'string' && params.protocolVersion
-          ? params.protocolVersion
-          : DEFAULT_PROTOCOL_VERSION;
+      const protocolVersion = negotiateProtocolVersion(params?.protocolVersion);
       return {
         jsonrpc: '2.0',
         id: id ?? null,
@@ -102,11 +134,12 @@ export function createJsonRpcHandler({
     }
 
     if (method === 'tools/list') {
+      const tools = await resolveToolsForList();
       return {
         jsonrpc: '2.0',
         id: id ?? null,
         result: {
-          tools: TOOL_DEFINITIONS,
+          tools,
         },
       };
     }
@@ -182,8 +215,14 @@ export function startMcpStdioServer({
   input = process.stdin,
   output = process.stdout,
   errorOutput = process.stderr,
+  filterByTokenScopes = true,
+  scopeProbeTimeoutMs = DEFAULT_SCOPE_PROBE_TIMEOUT_MS,
 } = {}) {
-  const handleMessage = createJsonRpcHandler({ client });
+  const handleMessage = createJsonRpcHandler({
+    client,
+    filterByTokenScopes,
+    scopeProbeTimeoutMs,
+  });
   const rl = readline.createInterface({
     input,
     crlfDelay: Infinity,

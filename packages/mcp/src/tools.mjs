@@ -114,7 +114,42 @@ const requirePositiveInt = (value, field) => {
   return num;
 };
 
-export const TOOL_DEFINITIONS = [
+const READ_ONLY_ANNOTATIONS = Object.freeze({
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+});
+
+const CREATE_ANNOTATIONS = Object.freeze({
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+});
+
+const UPDATE_ANNOTATIONS = Object.freeze({
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: false,
+});
+
+const DESTRUCTIVE_ANNOTATIONS = Object.freeze({
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
+  openWorldHint: false,
+});
+
+const MIXED_DESTRUCTIVE_ANNOTATIONS = Object.freeze({
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+});
+
+const RAW_TOOL_DEFINITIONS = [
   {
     name: 'verify_token',
     description: 'Verify the configured VanBlog API token and inspect granted scopes.',
@@ -163,6 +198,11 @@ export const TOOL_DEFINITIONS = [
       properties: {
         title: { type: 'string' },
         category: { type: 'string' },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional multi-category names array',
+        },
         content: { type: 'string', default: '' },
         contentFormat: {
           type: 'string',
@@ -178,6 +218,10 @@ export const TOOL_DEFINITIONS = [
         summary: {
           type: ['string', 'null'],
           description: 'Optional manual summary (plain text, up to 500 characters)',
+        },
+        createdAt: {
+          type: 'string',
+          description: 'Optional ISO-8601 creation timestamp for backfilling older posts',
         },
         top: { type: 'number', default: 0 },
         hidden: { type: 'boolean', default: false },
@@ -199,6 +243,11 @@ export const TOOL_DEFINITIONS = [
         id: { type: 'integer', minimum: 1 },
         title: { type: 'string' },
         category: { type: 'string' },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional multi-category names array',
+        },
         content: { type: 'string' },
         contentFormat: {
           type: 'string',
@@ -360,6 +409,11 @@ export const TOOL_DEFINITIONS = [
         id: { type: 'integer', minimum: 1 },
         title: { type: 'string' },
         category: { type: 'string' },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional multi-category names array',
+        },
         content: { type: 'string' },
         contentFormat: {
           type: 'string',
@@ -872,7 +926,7 @@ export const TOOL_DEFINITIONS = [
   {
     name: 'moderate_comment',
     description:
-      'Moderate comments either by single id (with status/pinned/content or action) or in batch by ids + action.',
+      'Moderate comments either by single id (with status/pinned/content or action) or in batch by ids + action. Use purge_comment for irreversible permanent deletion.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -881,8 +935,27 @@ export const TOOL_DEFINITIONS = [
         pinned: { type: 'boolean' },
         content: { type: 'string' },
         ids: { type: 'array', items: { type: 'integer', minimum: 1 } },
-        action: { type: 'string', enum: ['approve', 'spam', 'pending', 'delete', 'purge'] },
+        action: { type: 'string', enum: ['approve', 'spam', 'pending', 'delete'] },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'purge_comment',
+    description:
+      'Irreversibly purge deleted or spam comments (and replies) by single id or ids array; requires explicit confirm: true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', minimum: 1 },
+        ids: { type: 'array', items: { type: 'integer', minimum: 1 } },
+        confirm: {
+          type: 'boolean',
+          enum: [true],
+          description: 'Must be true to confirm irreversible permanent deletion',
+        },
+      },
+      required: ['confirm'],
       additionalProperties: false,
     },
   },
@@ -1144,7 +1217,190 @@ export const TOOL_DEFINITIONS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'get_blog_analytics',
+    description:
+      'Read site overview counts, traffic viewer/visited rankings, or article taxonomy analytics (requires analytics:read scope).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tab: {
+          type: 'string',
+          enum: ['overview', 'viewer', 'article'],
+          default: 'overview',
+          description: 'Analytics view tab: overview, viewer, or article',
+        },
+        overviewDataNum: { type: 'integer', minimum: 1, maximum: 100 },
+        viewerDataNum: { type: 'integer', minimum: 1, maximum: 100 },
+        articleTabDataNum: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_welcome_insights',
+    description:
+      'Read recent popular posts, reaction engagement totals, and series/works counts for topic review (requires analytics:read scope).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        days: { type: 'integer', minimum: 1, maximum: 90, default: 7 },
+        limit: { type: 'integer', minimum: 1, maximum: 20, default: 5 },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
+
+export const TOOL_REQUIRED_SCOPES = {
+  verify_token: null,
+  list_articles: 'content:read',
+  get_article: 'content:read',
+  create_article: 'content:write',
+  update_article: 'content:write',
+  delete_article: 'content:write',
+  list_article_revisions: 'content:read',
+  get_article_revision: 'content:read',
+  restore_article_revision: 'content:write',
+  list_drafts: 'content:read',
+  get_draft: 'content:read',
+  create_draft: 'content:write',
+  update_draft: 'content:write',
+  publish_draft: 'content:write',
+  schedule_draft: 'content:write',
+  delete_draft: 'content:write',
+  convert_draft_to_document: 'content:write',
+  list_moments: 'content:read',
+  create_moment: 'content:write',
+  update_moment: 'content:write',
+  delete_moment: 'content:write',
+  list_documents: 'content:read',
+  list_document_libraries: 'content:read',
+  get_document_tree: 'content:read',
+  search_documents: 'content:read',
+  hybrid_search_blog: 'content:read',
+  get_document: 'content:read',
+  create_document: 'content:write',
+  update_document: 'content:write',
+  move_document: 'content:write',
+  delete_document: 'content:write',
+  convert_document_to_draft: 'content:write',
+  list_images: 'media:upload',
+  upload_image: 'media:upload',
+  list_categories_and_tags: 'content:read',
+  get_site_meta: 'content:read',
+  manage_category: 'meta:write',
+  manage_tag: 'meta:write',
+  get_about: 'meta:write',
+  update_about: 'meta:write',
+  manage_links: 'meta:write',
+  manage_menus: 'meta:write',
+  get_comment_stats: 'comment:moderate',
+  list_comments: 'comment:moderate',
+  moderate_comment: 'comment:moderate',
+  purge_comment: 'comment:moderate',
+  reply_comment: 'comment:moderate',
+  preview_public_mask: 'content:write',
+  list_pipelines: 'pipeline:read',
+  get_pipeline_config: 'pipeline:read',
+  get_pipeline: 'pipeline:read',
+  list_pipeline_logs: 'pipeline:read',
+  create_pipeline_draft: 'pipeline:draft',
+  update_pipeline_draft: 'pipeline:draft',
+  manage_nav_categories: 'nav:write',
+  manage_nav_tools: 'nav:write',
+  list_series: 'content:read',
+  get_series: 'content:read',
+  create_series: 'content:write',
+  update_series: 'content:write',
+  set_series_items: 'content:write',
+  delete_series: 'content:write',
+  get_blog_analytics: 'analytics:read',
+  get_welcome_insights: 'analytics:read',
+};
+
+const TOOL_ANNOTATIONS = {
+  verify_token: READ_ONLY_ANNOTATIONS,
+  list_articles: READ_ONLY_ANNOTATIONS,
+  get_article: READ_ONLY_ANNOTATIONS,
+  create_article: CREATE_ANNOTATIONS,
+  update_article: UPDATE_ANNOTATIONS,
+  delete_article: DESTRUCTIVE_ANNOTATIONS,
+  list_article_revisions: READ_ONLY_ANNOTATIONS,
+  get_article_revision: READ_ONLY_ANNOTATIONS,
+  restore_article_revision: UPDATE_ANNOTATIONS,
+  list_drafts: READ_ONLY_ANNOTATIONS,
+  get_draft: READ_ONLY_ANNOTATIONS,
+  create_draft: CREATE_ANNOTATIONS,
+  update_draft: UPDATE_ANNOTATIONS,
+  publish_draft: CREATE_ANNOTATIONS,
+  schedule_draft: UPDATE_ANNOTATIONS,
+  delete_draft: DESTRUCTIVE_ANNOTATIONS,
+  convert_draft_to_document: CREATE_ANNOTATIONS,
+  list_moments: READ_ONLY_ANNOTATIONS,
+  create_moment: CREATE_ANNOTATIONS,
+  update_moment: UPDATE_ANNOTATIONS,
+  delete_moment: DESTRUCTIVE_ANNOTATIONS,
+  list_documents: READ_ONLY_ANNOTATIONS,
+  list_document_libraries: READ_ONLY_ANNOTATIONS,
+  get_document_tree: READ_ONLY_ANNOTATIONS,
+  search_documents: READ_ONLY_ANNOTATIONS,
+  hybrid_search_blog: READ_ONLY_ANNOTATIONS,
+  get_document: READ_ONLY_ANNOTATIONS,
+  create_document: CREATE_ANNOTATIONS,
+  update_document: UPDATE_ANNOTATIONS,
+  move_document: UPDATE_ANNOTATIONS,
+  delete_document: DESTRUCTIVE_ANNOTATIONS,
+  convert_document_to_draft: CREATE_ANNOTATIONS,
+  list_images: READ_ONLY_ANNOTATIONS,
+  upload_image: CREATE_ANNOTATIONS,
+  list_categories_and_tags: READ_ONLY_ANNOTATIONS,
+  get_site_meta: READ_ONLY_ANNOTATIONS,
+  manage_category: MIXED_DESTRUCTIVE_ANNOTATIONS,
+  manage_tag: MIXED_DESTRUCTIVE_ANNOTATIONS,
+  get_about: READ_ONLY_ANNOTATIONS,
+  update_about: UPDATE_ANNOTATIONS,
+  manage_links: MIXED_DESTRUCTIVE_ANNOTATIONS,
+  manage_menus: UPDATE_ANNOTATIONS,
+  get_comment_stats: READ_ONLY_ANNOTATIONS,
+  list_comments: READ_ONLY_ANNOTATIONS,
+  moderate_comment: DESTRUCTIVE_ANNOTATIONS,
+  purge_comment: DESTRUCTIVE_ANNOTATIONS,
+  reply_comment: CREATE_ANNOTATIONS,
+  preview_public_mask: READ_ONLY_ANNOTATIONS,
+  list_pipelines: READ_ONLY_ANNOTATIONS,
+  get_pipeline_config: READ_ONLY_ANNOTATIONS,
+  get_pipeline: READ_ONLY_ANNOTATIONS,
+  list_pipeline_logs: READ_ONLY_ANNOTATIONS,
+  create_pipeline_draft: CREATE_ANNOTATIONS,
+  update_pipeline_draft: UPDATE_ANNOTATIONS,
+  manage_nav_categories: MIXED_DESTRUCTIVE_ANNOTATIONS,
+  manage_nav_tools: MIXED_DESTRUCTIVE_ANNOTATIONS,
+  list_series: READ_ONLY_ANNOTATIONS,
+  get_series: READ_ONLY_ANNOTATIONS,
+  create_series: CREATE_ANNOTATIONS,
+  update_series: UPDATE_ANNOTATIONS,
+  set_series_items: UPDATE_ANNOTATIONS,
+  delete_series: DESTRUCTIVE_ANNOTATIONS,
+  get_blog_analytics: READ_ONLY_ANNOTATIONS,
+  get_welcome_insights: READ_ONLY_ANNOTATIONS,
+};
+
+export const TOOL_DEFINITIONS = RAW_TOOL_DEFINITIONS.map((tool) => ({
+  ...tool,
+  annotations: TOOL_ANNOTATIONS[tool.name],
+}));
+
+export function filterToolsByScopes(scopes) {
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.includes('admin:full')) {
+    return TOOL_DEFINITIONS;
+  }
+  const granted = new Set(scopes);
+  return TOOL_DEFINITIONS.filter((tool) => {
+    const requiredScope = TOOL_REQUIRED_SCOPES[tool.name];
+    return requiredScope === null || granted.has(requiredScope);
+  });
+}
 
 const TOOL_MAP = new Map(TOOL_DEFINITIONS.map((tool) => [tool.name, tool]));
 
@@ -1162,13 +1418,18 @@ export async function executeTool(client, name, args = {}) {
       return client.listArticles(args);
     case 'get_article':
       return client.getArticle(requireSinglePathSegment(args.idOrPathname, 'idOrPathname'));
-    case 'create_article':
-      return client.createArticle({
+    case 'create_article': {
+      const payload = {
         ...args,
         title: requireString(args.title, 'title'),
         category: requireString(args.category, 'category'),
         content: typeof args.content === 'string' ? args.content : '',
-      });
+      };
+      if (args.createdAt !== undefined) {
+        payload.createdAt = requireString(args.createdAt, 'createdAt');
+      }
+      return client.createArticle(payload);
+    }
     case 'update_article': {
       const id = requirePositiveInt(args.id, 'id');
       const { id: _ignored, ...payload } = args;
@@ -1396,6 +1657,8 @@ export async function executeTool(client, name, args = {}) {
       return client.listComments(args);
     case 'moderate_comment':
       return client.moderateComment(args);
+    case 'purge_comment':
+      return client.purgeComment(args);
     case 'reply_comment':
       return client.replyComment(
         requirePositiveInt(args.id, 'id'),
@@ -1577,6 +1840,10 @@ export async function executeTool(client, name, args = {}) {
       });
     case 'delete_series':
       return client.deleteSeries(requirePositiveInt(args.id, 'id'));
+    case 'get_blog_analytics':
+      return client.getBlogAnalytics(args);
+    case 'get_welcome_insights':
+      return client.getWelcomeInsights(args);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

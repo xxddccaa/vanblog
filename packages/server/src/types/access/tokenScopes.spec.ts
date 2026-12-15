@@ -44,7 +44,13 @@ describe('tokenScopes', () => {
       isRouteAllowedForApiTokenScopes('delete-/api/admin/img/:sign', ['media:upload']),
     ).toBe(false);
     expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/meta/site', ['meta:write']),
+    ).toBe(true);
+    expect(
       isRouteAllowedForApiTokenScopes('put-/api/admin/meta/site', ['meta:write']),
+    ).toBe(false);
+    expect(
+      isRouteAllowedForApiTokenScopes('put-/api/admin/meta/site', ['admin:full']),
     ).toBe(true);
     expect(
       isRouteAllowedForApiTokenScopes('get-/api/admin/comment/setting', ['comment:moderate']),
@@ -180,6 +186,18 @@ describe('tokenScopes', () => {
     );
     expect(isRouteAllowedForApiTokenScopes('post-/api/admin/search/reindex', ['admin:full'])).toBe(
       true,
+    );
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/analysis', ['analytics:read'])).toBe(
+      true,
+    );
+    expect(
+      isRouteAllowedForApiTokenScopes('get-/api/admin/welcome/insights', ['analytics:read']),
+    ).toBe(true);
+    expect(isRouteAllowedForApiTokenScopes('get-/api/admin/analysis', ['content:read'])).toBe(
+      false,
+    );
+    expect(isRouteAllowedForApiTokenScopes('post-/api/admin/analysis', ['analytics:read'])).toBe(
+      false,
     );
   });
 });

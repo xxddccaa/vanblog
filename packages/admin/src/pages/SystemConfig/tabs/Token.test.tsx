@@ -148,8 +148,9 @@ describe('SystemConfig TokenTab', () => {
     cleanup();
   });
 
-  it('includes pipeline:read, pipeline:draft, and nav:write scopes with expected metadata', () => {
+  it('includes analytics:read, pipeline:read, pipeline:draft, and nav:write scopes with expected metadata', () => {
     const values = API_TOKEN_SCOPE_OPTIONS.map((item) => item.value);
+    expect(values).toContain('analytics:read');
     expect(values).toContain('pipeline:read');
     expect(values).toContain('pipeline:draft');
     expect(values).toContain('nav:write');
@@ -157,6 +158,7 @@ describe('SystemConfig TokenTab', () => {
     const contentWriteOption = API_TOKEN_SCOPE_OPTIONS.find((item) => item.value === 'content:write');
     expect(contentWriteOption?.label).toContain('发前脱敏预检');
 
+    expect(SCOPE_META['analytics:read']).toEqual({ label: '数据洞察', color: 'magenta' });
     expect(SCOPE_META['pipeline:read']).toEqual({ label: '流水线只读', color: 'geekblue' });
     expect(SCOPE_META['pipeline:draft']).toEqual({ label: '流水线草稿', color: 'volcano' });
     expect(SCOPE_META['nav:write']).toEqual({ label: '导航管理', color: 'lime' });

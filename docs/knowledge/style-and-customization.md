@@ -34,7 +34,7 @@
 | 模块 | 允许的接口 |
 | --- | --- |
 | 分类与标签 | `POST/PUT/DELETE /api/admin/category*`、`POST /api/admin/category/init-sort`、`POST /api/admin/tag/sync`、`PUT/DELETE /api/admin/tag/:name` |
-| 站点基础信息 | `GET/PUT /api/admin/meta/site` |
+| 站点基础信息 | `GET /api/admin/meta/site`（`PUT /api/admin/meta/site` 会修改 `privateSite` 并重启前台，需 `admin:full`） |
 | 导航菜单 | `GET/PUT /api/admin/meta/menu`、`POST /api/admin/meta/menu/reset` |
 | 友链 / 关于 / 社交 / 打赏 | `GET/PUT/POST/DELETE` 分别对应 `/api/admin/meta/link`、`/meta/about`、`/meta/social`、`/meta/reward` |
 

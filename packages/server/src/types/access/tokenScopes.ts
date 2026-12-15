@@ -5,6 +5,7 @@ export const API_TOKEN_SCOPES = [
   'content:write',
   'media:upload',
   'comment:moderate',
+  'analytics:read',
   'meta:write',
   'pipeline:read',
   'pipeline:draft',
@@ -134,6 +135,7 @@ const HIGH_RISK_ROUTE_PREFIXES = [
   'post-/api/admin/img/scan',
   'post-/api/admin/img/export',
   'get-/api/admin/img/export',
+  'put-/api/admin/meta/site',
 ];
 
 const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, ReadonlySet<string>> = {
@@ -206,6 +208,10 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'delete-/api/admin/comment/:id/purge',
     'post-/api/admin/comment/:id/reply',
   ]),
+  'analytics:read': new Set([
+    'get-/api/admin/analysis',
+    'get-/api/admin/welcome/insights',
+  ]),
   'meta:write': new Set([
     'post-/api/admin/category',
     'put-/api/admin/category/:name',
@@ -234,7 +240,6 @@ const SCOPE_ROUTE_ALLOWLIST: Record<Exclude<ApiTokenScope, 'admin:full'>, Readon
     'post-/api/admin/meta/reward',
     'delete-/api/admin/meta/reward/:name',
     'get-/api/admin/meta/site',
-    'put-/api/admin/meta/site',
   ]),
   'pipeline:read': new Set([
     'get-/api/admin/pipeline',

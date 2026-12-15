@@ -69,7 +69,8 @@
 | `content:write` | 新建/修改/删除文章、草稿、动态与私密文档，发布草稿，以及无副作用发前脱敏预检（`POST /api/admin/setting/public-mask/preview`） | ✅ |
 | `media:upload` | 上传图片与查看媒体列表 | ✅ |
 | `comment:moderate` | 查看评论列表与统计、审核/批量处理/置顶/编辑/回复评论 | ✅ |
-| `meta:write` | 管理分类、标签、站点信息、导航菜单、友链、打赏与社交配置 | ❌ |
+| `analytics:read` | 只读查看站点统计分析（`/api/admin/analysis`）与互动洞察（`/api/admin/welcome/insights`） | ❌ |
+| `meta:write` | 管理分类、标签、只读站点元数据、导航菜单、友链、打赏与社交配置（`PUT /api/admin/meta/site` 需 `admin:full`） | ❌ |
 | `pipeline:read` | 读取流水线列表、系统事件定义、脚本源码与 `runPipeline` 执行日志 | ❌ |
 | `pipeline:draft` | 创建或更新禁用态（`enabled: false`）流水线草稿，禁止直接设为 `enabled: true` | ❌ |
 | `nav:write` | 管理 `/nav` 导航工具箱分类与工具条目 | ❌ |
