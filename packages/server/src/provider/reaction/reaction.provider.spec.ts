@@ -440,6 +440,104 @@ describe('ReactionProvider & PublicReactionController', () => {
     );
     expect(httpsMetaProvider.getSiteInfo).toHaveBeenCalledTimes(1);
 
+    // Hostname aliases (trailing dot / alias subdomain) over HTTP must still be rejected when baseUrl is HTTPS.
+    for (const aliasHost of ['example.com.', 'example.com:80', 'alias.example.com']) {
+      await expect(
+        httpsController.setArticleReaction(
+          '12',
+          { reaction: 'like', active: true },
+          {
+            secure: false,
+            protocol: 'http',
+            headers: {
+              host: aliasHost,
+              'sec-fetch-site': 'same-origin',
+              'content-type': 'application/json',
+            },
+          } as any,
+          createMockResponse() as any,
+        ),
+      ).rejects.toMatchObject({ status: 403 });
+    }
+
+    await expect(
+      httpsController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: true,
+          protocol: 'https',
+          headers: {
+            host: 'example.com.',
+            origin: 'https://example.com',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).resolves.toMatchObject({ statusCode: 200 });
+
+    // Expiry refresh, concurrent cold-cache misses, and stale-value fallback on getSiteInfo failure.
+    const timedGetSiteInfo = jest.fn().mockResolvedValue({ baseUrl: 'https://example.com' });
+    const { provider: cacheProviderUnderTest } = buildProvider({
+      metaProvider: { getSiteInfo: timedGetSiteInfo },
+    });
+    const cacheController = new PublicReactionController(cacheProviderUnderTest);
+    const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(10000);
+    await Promise.all([
+      cacheController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: true,
+          protocol: 'https',
+          headers: {
+            host: 'example.com',
+            origin: 'https://example.com',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+      cacheController.setArticleReaction(
+        '12',
+        { reaction: 'fire', active: true },
+        {
+          secure: true,
+          protocol: 'https',
+          headers: {
+            host: 'example.com',
+            origin: 'https://example.com',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ]);
+    expect(timedGetSiteInfo).toHaveBeenCalledTimes(1);
+
+    // Advance past 5s TTL and verify refresh triggers and stale HTTPS value is retained if refresh fails.
+    nowSpy.mockReturnValue(20000);
+    timedGetSiteInfo.mockRejectedValueOnce(new Error('transient db glitch'));
+    await expect(
+      cacheController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: false,
+          protocol: 'http',
+          headers: {
+            host: 'example.com',
+            'sec-fetch-site': 'same-origin',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(timedGetSiteInfo).toHaveBeenCalledTimes(2);
+    nowSpy.mockRestore();
+
     // Cheap validation rejections (cross-site host, non-JSON, invalid body) must not query getSiteInfo.
     const { provider: freshProvider, metaProvider: freshMetaProvider } = buildProvider();
     const freshController = new PublicReactionController(freshProvider);

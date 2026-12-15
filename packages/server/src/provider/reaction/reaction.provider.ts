@@ -136,6 +136,7 @@ export class ReactionProvider {
   private readonly logger = new Logger(ReactionProvider.name);
   private readonly localRateBuckets = new Map<string, LocalRateBucket>();
   private baseUrlCache: { value: string | null; expiresAtMs: number } | null = null;
+  private baseUrlInFlight: Promise<string | null> | null = null;
   private ephemeralFallbackSecret: string | null = null;
 
   constructor(
@@ -229,14 +230,21 @@ export class ReactionProvider {
     if (!this.metaProvider || typeof this.metaProvider.getSiteInfo !== 'function') {
       return null;
     }
-    try {
-      const siteInfo = await this.metaProvider.getSiteInfo();
-      const baseUrl = typeof siteInfo?.baseUrl === 'string' ? siteInfo.baseUrl : null;
-      this.baseUrlCache = { value: baseUrl, expiresAtMs: now + SITE_BASE_URL_TTL_MS };
-      return baseUrl;
-    } catch {
-      return this.baseUrlCache?.value ?? null;
+    if (!this.baseUrlInFlight) {
+      this.baseUrlInFlight = (async () => {
+        try {
+          const siteInfo = await this.metaProvider!.getSiteInfo();
+          const baseUrl = typeof siteInfo?.baseUrl === 'string' ? siteInfo.baseUrl : null;
+          this.baseUrlCache = { value: baseUrl, expiresAtMs: Date.now() + SITE_BASE_URL_TTL_MS };
+          return baseUrl;
+        } catch {
+          return this.baseUrlCache?.value ?? null;
+        } finally {
+          this.baseUrlInFlight = null;
+        }
+      })();
     }
+    return await this.baseUrlInFlight;
   }
 
   async resolveOrIssueVoterHash(req: Request, res?: Response): Promise<Buffer> {

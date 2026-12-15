@@ -1,26 +1,65 @@
 import { HttpException } from '@nestjs/common';
 import type { Request } from 'express';
+import { isPrivateClientIp } from 'src/provider/log/utils';
 
 export function readRequestHeader(req: Pick<Request, 'headers'>, name: string): string {
   const value = req?.headers?.[name];
   return String(Array.isArray(value) ? value[0] : value || '').trim();
 }
 
+export function normalizeAuthority(
+  rawHost: string,
+  defaultPort: '80' | '443' | '' = '',
+): { authority: string; hostname: string; port: string } | null {
+  const trimmed = String(rawHost || '').trim();
+  if (!trimmed || /[\s/?#@\\]/u.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(`http://${trimmed}`);
+    const hostname = parsed.hostname.toLowerCase().replace(/\.+$/u, '');
+    if (!hostname) {
+      return null;
+    }
+    const rawPort = parsed.port || '';
+    const effectivePort = rawPort && rawPort !== defaultPort ? rawPort : '';
+    const formattedHost = hostname.includes(':') ? `[${hostname}]` : hostname;
+    return {
+      authority: effectivePort ? `${formattedHost}:${effectivePort}` : formattedHost,
+      hostname,
+      port: rawPort,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function extractOriginParts(
   value: string,
-): { origin: string; host: string; protocol: 'http:' | 'https:' } | null {
+): { origin: string; host: string; hostname: string; protocol: 'http:' | 'https:' } | null {
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    const host = url.host.toLowerCase();
+    const defaultPort = url.protocol === 'https:' ? '443' : '80';
+    const normalized = normalizeAuthority(url.host, defaultPort);
+    if (!normalized) return null;
     return {
-      origin: `${url.protocol}//${host}`,
-      host,
+      origin: `${url.protocol}//${normalized.authority}`,
+      host: normalized.authority,
+      hostname: normalized.hostname,
       protocol: url.protocol,
     };
   } catch {
     return null;
   }
+}
+
+function isLocalDevHostname(hostname: string): boolean {
+  const clean = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (clean === 'localhost' || clean.endsWith('.localhost')) {
+    return true;
+  }
+  return isPrivateClientIp(clean);
 }
 
 export function resolveTrustedRequestProtocol(
@@ -30,11 +69,14 @@ export function resolveTrustedRequestProtocol(
   if (req?.secure === true || String(req?.protocol || '').toLowerCase() === 'https') {
     return 'https:';
   }
-  const host = readRequestHeader(req, 'host').toLowerCase();
-  if (host && typeof trustedBaseUrl === 'string' && trustedBaseUrl.trim()) {
+  const rawHost = readRequestHeader(req, 'host');
+  const parsedHost = normalizeAuthority(rawHost);
+  if (parsedHost && typeof trustedBaseUrl === 'string' && trustedBaseUrl.trim()) {
     const baseParts = extractOriginParts(trustedBaseUrl.trim());
-    if (baseParts && baseParts.host === host && baseParts.protocol === 'https:') {
-      return 'https:';
+    if (baseParts && baseParts.protocol === 'https:') {
+      if (parsedHost.hostname === baseParts.hostname || !isLocalDevHostname(parsedHost.hostname)) {
+        return 'https:';
+      }
     }
   }
   return null;
@@ -49,16 +91,21 @@ export function assertSameOriginRequest(
   if (fetchSite === 'cross-site' || fetchSite === 'same-site') {
     throw buildError('Cross-site requests are not allowed');
   }
-  const host = readRequestHeader(req, 'host').toLowerCase();
-  if (!host) {
+  const rawHost = readRequestHeader(req, 'host');
+  if (!rawHost) {
     throw buildError('A request host is required');
   }
-  const origin = readRequestHeader(req, 'origin');
-  const referer = readRequestHeader(req, 'referer');
-  const claimed = origin && origin !== 'null' ? origin : referer;
+  const normalizedHost = normalizeAuthority(rawHost);
+  if (!normalizedHost) {
+    throw buildError('Invalid request host header');
+  }
   const expectedProtocol = resolveTrustedRequestProtocol(req, options.trustedBaseUrl);
   const requestIsHttps =
     req?.secure === true || String(req?.protocol || '').toLowerCase() === 'https';
+
+  const origin = readRequestHeader(req, 'origin');
+  const referer = readRequestHeader(req, 'referer');
+  const claimed = origin && origin !== 'null' ? origin : referer;
 
   if (!claimed) {
     if (fetchSite === 'same-origin') {
@@ -70,11 +117,34 @@ export function assertSameOriginRequest(
     throw buildError('The request origin could not be verified');
   }
   const parsed = extractOriginParts(claimed);
-  if (!parsed || parsed.host !== host) {
+  if (!parsed) {
     throw buildError('Cross-site requests are not allowed');
   }
-  if (expectedProtocol && parsed.origin !== `${expectedProtocol}//${host}`) {
-    throw buildError('Cross-scheme requests are not allowed');
+  const expectedHost = normalizeAuthority(
+    rawHost,
+    expectedProtocol === 'https:' ? '443' : expectedProtocol === 'http:' ? '80' : '',
+  );
+  if (!expectedHost) {
+    throw buildError('Cross-site requests are not allowed');
+  }
+  // Compare normalized authority (hostname without trailing dot + non-default port).
+  const candidateHostForParsedScheme = normalizeAuthority(
+    rawHost,
+    parsed.protocol === 'https:' ? '443' : '80',
+  );
+  if (
+    !candidateHostForParsedScheme ||
+    parsed.host !== candidateHostForParsedScheme.authority
+  ) {
+    throw buildError('Cross-site requests are not allowed');
+  }
+  if (expectedProtocol) {
+    if (parsed.protocol !== expectedProtocol) {
+      throw buildError('Cross-scheme requests are not allowed');
+    }
+    if (parsed.origin !== `${expectedProtocol}//${expectedHost.authority}`) {
+      throw buildError('Cross-scheme requests are not allowed');
+    }
   }
 }
 
