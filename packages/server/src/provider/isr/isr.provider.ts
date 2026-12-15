@@ -83,6 +83,19 @@ export class ISRProvider {
     await this.activePath('tag');
     this.logger.log('触发全量渲染完成！');
   }
+  private getFullSitePurgeTags() {
+    return [
+      'html-public',
+      'html-post',
+      'html-listing',
+      'public-api',
+      'og-public',
+      'artifact:feed',
+      'artifact:sitemap',
+      'artifact:search-index',
+    ];
+  }
+
   async activeAll(info?: string, delay?: number, activeConfig?: ActiveConfig) {
     await this.publicDataCacheProvider.clearAllPublicData();
     if (process.env['VANBLOG_DISABLE_WEBSITE'] === 'true') {
@@ -90,15 +103,7 @@ export class ISRProvider {
       this.sitemapProvider.generateSiteMap(info || '', delay);
       this.searchIndexProvider.generateSearchIndex(info || '', delay);
       await this.cloudflareCacheProvider.purgeByTagsAndUrls(
-        [
-          'html-public',
-          'html-post',
-          'html-listing',
-          'public-api',
-          'artifact:feed',
-          'artifact:sitemap',
-          'artifact:search-index',
-        ],
+        this.getFullSitePurgeTags(),
         this.getArtifactUrls(),
         info || 'full-site-refresh',
       );
@@ -121,15 +126,7 @@ export class ISRProvider {
         this.activeAllFn(info, effectiveConfig);
       });
       void this.cloudflareCacheProvider.purgeByTagsAndUrls(
-        [
-          'html-public',
-          'html-post',
-          'html-listing',
-          'public-api',
-          'artifact:feed',
-          'artifact:sitemap',
-          'artifact:search-index',
-        ],
+        this.getFullSitePurgeTags(),
         this.getArtifactUrls(),
         info || 'full-site-refresh',
       );

@@ -265,6 +265,7 @@ export default function RichPostCard(props: {
             siteName={props.siteName || 'VanBlog'}
             baseUrl={props.baseUrl}
             articlePath={props.id}
+            articleId={props.articleId}
             isHtmlWork={isHtmlArticle}
           />
         )}

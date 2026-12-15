@@ -8,6 +8,7 @@ import {
   renderSharePosterBlob,
   type SharePosterTemplateId,
 } from './posterCanvas';
+import { canEncodeQrText } from '../../utils/qrCode';
 import { resolveAbsoluteUrl, resolveSiteOrigin } from '../../utils/seoMetadata';
 
 export interface SharePosterModalProps {
@@ -22,18 +23,35 @@ export interface SharePosterModalProps {
   siteName: string;
   baseUrl?: string;
   articlePath: string | number;
+  articleId?: number;
   isHtmlWork?: boolean;
 }
 
 export function buildCanonicalShareUrl(
   articlePath: string | number,
   configuredBaseUrl?: string,
+  fallbackArticleId?: number,
 ): string {
   const origin =
     resolveSiteOrigin(configuredBaseUrl) ||
     (typeof window !== 'undefined' ? window.location.origin : '');
   const relativePath = `/post/${encodeURIComponent(String(articlePath))}`;
-  return resolveAbsoluteUrl(relativePath, origin) || relativePath;
+  const fullUrl = resolveAbsoluteUrl(relativePath, origin) || relativePath;
+  if (canEncodeQrText(fullUrl)) {
+    return fullUrl;
+  }
+  if (
+    typeof fallbackArticleId === 'number' &&
+    Number.isSafeInteger(fallbackArticleId) &&
+    fallbackArticleId > 0
+  ) {
+    const shortPath = `/post/${fallbackArticleId}`;
+    const shortUrl = resolveAbsoluteUrl(shortPath, origin) || shortPath;
+    if (canEncodeQrText(shortUrl)) {
+      return shortUrl;
+    }
+  }
+  return origin || '/';
 }
 
 export function canCopyPosterImage(): boolean {
@@ -61,8 +79,8 @@ export default function SharePosterModal(props: SharePosterModalProps) {
   }, []);
 
   const shareUrl = useMemo(
-    () => buildCanonicalShareUrl(props.articlePath, props.baseUrl),
-    [props.articlePath, props.baseUrl],
+    () => buildCanonicalShareUrl(props.articlePath, props.baseUrl, props.articleId),
+    [props.articlePath, props.baseUrl, props.articleId],
   );
 
   useEffect(() => {

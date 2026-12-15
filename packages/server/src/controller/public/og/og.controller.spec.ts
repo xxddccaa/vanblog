@@ -342,4 +342,43 @@ describe('PublicOgController', () => {
     const payloadV2 = await controllerV2.getPostOg('91');
     expect((payloadV2.data as any).versionTag).not.toBe((directPayload.data as any).versionTag);
   });
+
+  it('switches immediately from discoverable metadata to fallback when category becomes private', async () => {
+    const categoriesState = [{ name: 'Research', private: false }];
+    const { controller, mocks } = createController({
+      categoryProvider: {
+        getAllCategories: jest.fn(async () => categoriesState),
+      },
+      articleProvider: {
+        getByIdOrPathname: jest.fn().mockResolvedValue({
+          id: 55,
+          pathname: 'category-privacy-post',
+          title: 'Private Switch Test',
+          summary: 'Summary visible only while category is public',
+          contentFormat: 'markdown',
+          category: 'Research',
+          categories: ['Research'],
+          tags: ['notes'],
+          updatedAt: '2026-12-15T04:00:00.000Z',
+          hidden: false,
+          private: false,
+          deleted: false,
+        }),
+      },
+    });
+
+    const before = await controller.getPostOg('category-privacy-post');
+    expect(before.data.discoverable).toBe(true);
+    expect((before.data as any).title).toBe('Private Switch Test');
+
+    categoriesState[0].private = true;
+    const after = await controller.getPostOg('category-privacy-post');
+    expect(after.data).toEqual({
+      discoverable: false,
+      kind: 'fallback',
+      siteName: 'Acme Notes',
+      siteDesc: 'Distributed systems journal',
+    });
+    expect(mocks.categoryProvider.getAllCategories).toHaveBeenCalledTimes(2);
+  });
 });

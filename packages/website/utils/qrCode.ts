@@ -17,7 +17,7 @@ interface VersionSpec {
   alignmentCoords: number[];
 }
 
-// ISO/IEC 18004 Error Correction Level M parameters for Versions 1..12 (up to 290 UTF-8 bytes).
+// ISO/IEC 18004 Error Correction Level M parameters for Versions 1..20 (up to 666 UTF-8 bytes).
 const LEVEL_M_SPECS: VersionSpec[] = [
   { version: 1, totalCodewords: 26, dataCodewords: 16, ecPerBlock: 10, g1Blocks: 1, g1Data: 16, g2Blocks: 0, g2Data: 0, remainderBits: 0, alignmentCoords: [] },
   { version: 2, totalCodewords: 44, dataCodewords: 28, ecPerBlock: 16, g1Blocks: 1, g1Data: 28, g2Blocks: 0, g2Data: 0, remainderBits: 7, alignmentCoords: [6, 18] },
@@ -31,7 +31,17 @@ const LEVEL_M_SPECS: VersionSpec[] = [
   { version: 10, totalCodewords: 346, dataCodewords: 216, ecPerBlock: 26, g1Blocks: 4, g1Data: 43, g2Blocks: 1, g2Data: 44, remainderBits: 0, alignmentCoords: [6, 28, 50] },
   { version: 11, totalCodewords: 404, dataCodewords: 254, ecPerBlock: 30, g1Blocks: 1, g1Data: 50, g2Blocks: 4, g2Data: 51, remainderBits: 0, alignmentCoords: [6, 30, 54] },
   { version: 12, totalCodewords: 466, dataCodewords: 290, ecPerBlock: 22, g1Blocks: 6, g1Data: 36, g2Blocks: 2, g2Data: 37, remainderBits: 0, alignmentCoords: [6, 32, 58] },
+  { version: 13, totalCodewords: 532, dataCodewords: 334, ecPerBlock: 22, g1Blocks: 8, g1Data: 37, g2Blocks: 1, g2Data: 38, remainderBits: 0, alignmentCoords: [6, 34, 62] },
+  { version: 14, totalCodewords: 581, dataCodewords: 365, ecPerBlock: 24, g1Blocks: 4, g1Data: 40, g2Blocks: 5, g2Data: 41, remainderBits: 3, alignmentCoords: [6, 26, 46, 66] },
+  { version: 15, totalCodewords: 655, dataCodewords: 415, ecPerBlock: 24, g1Blocks: 5, g1Data: 41, g2Blocks: 5, g2Data: 42, remainderBits: 3, alignmentCoords: [6, 26, 48, 70] },
+  { version: 16, totalCodewords: 733, dataCodewords: 453, ecPerBlock: 28, g1Blocks: 7, g1Data: 45, g2Blocks: 3, g2Data: 46, remainderBits: 3, alignmentCoords: [6, 26, 50, 74] },
+  { version: 17, totalCodewords: 815, dataCodewords: 507, ecPerBlock: 28, g1Blocks: 10, g1Data: 46, g2Blocks: 1, g2Data: 47, remainderBits: 3, alignmentCoords: [6, 30, 54, 78] },
+  { version: 18, totalCodewords: 901, dataCodewords: 563, ecPerBlock: 26, g1Blocks: 9, g1Data: 43, g2Blocks: 4, g2Data: 44, remainderBits: 3, alignmentCoords: [6, 30, 56, 82] },
+  { version: 19, totalCodewords: 991, dataCodewords: 627, ecPerBlock: 26, g1Blocks: 3, g1Data: 44, g2Blocks: 11, g2Data: 45, remainderBits: 3, alignmentCoords: [6, 30, 58, 86] },
+  { version: 20, totalCodewords: 1085, dataCodewords: 669, ecPerBlock: 26, g1Blocks: 3, g1Data: 41, g2Blocks: 13, g2Data: 42, remainderBits: 3, alignmentCoords: [6, 34, 62, 90] },
 ];
+
+export const MAX_QR_UTF8_BYTES = 666;
 
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
@@ -517,8 +527,13 @@ function buildMatrixWithMask(
   return modules;
 }
 
+export function canEncodeQrText(text: string): boolean {
+  const bytes = encodeUtf8Bytes(String(text || ""));
+  return bytes.length <= MAX_QR_UTF8_BYTES;
+}
+
 /**
- * Generates an ISO/IEC 18004 Model 2 QR matrix (Byte mode, ECC Level M, Versions 1..12)
+ * Generates an ISO/IEC 18004 Model 2 QR matrix (Byte mode, ECC Level M, Versions 1..20)
  * completely offline with zero third-party or network dependencies.
  */
 export function generateQrMatrix(text: string): QrMatrix {

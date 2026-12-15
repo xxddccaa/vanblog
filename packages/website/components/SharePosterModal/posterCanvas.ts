@@ -174,16 +174,16 @@ function renderEditorialLight(ctx: CanvasRenderingContext2D, opts: SharePosterOp
   ctx.font = "600 20px system-ui, -apple-system, sans-serif";
   ctx.fillText(metaParts.join("  ·  "), 94, 540);
 
-  drawQrBlock(ctx, opts.shareUrl, 906, 176, 200, "#ffffff", "#0f172a");
+  drawQrBlock(ctx, opts.shareUrl, 900, 170, 212, "#ffffff", "#0f172a");
   ctx.strokeStyle = "#e2e8f0";
   ctx.lineWidth = 2;
-  drawRoundedRect(ctx, 906, 176, 200, 200, 16);
+  drawRoundedRect(ctx, 900, 170, 212, 212, 16);
   ctx.stroke();
 
   ctx.fillStyle = "#64748b";
   ctx.font = "16px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("微信/相机扫码阅读全文", 1006, 408);
+  ctx.fillText("微信/相机扫码阅读全文", 1006, 412);
   ctx.textAlign = "left";
 }
 
@@ -253,15 +253,15 @@ function renderPosterVertical(ctx: CanvasRenderingContext2D, opts: SharePosterOp
   ctx.fillStyle = "#e2e8f0";
   ctx.fillRect(96, 1020, 708, 2);
 
-  drawQrBlock(ctx, opts.shareUrl, 96, 1054, 200, "#f8fafc", "#0f172a");
+  drawQrBlock(ctx, opts.shareUrl, 96, 1048, 212, "#f8fafc", "#0f172a");
   ctx.fillStyle = "#0f172a";
   ctx.font = "bold 24px system-ui, -apple-system, sans-serif";
-  ctx.fillText("长按识别或扫码阅读全文", 332, 1134);
+  ctx.fillText("长按识别或扫码阅读全文", 338, 1134);
   ctx.fillStyle = "#64748b";
   ctx.font = "19px system-ui, -apple-system, sans-serif";
   ctx.fillText(
     [opts.author || opts.siteName, opts.siteName].filter(Boolean).join(" · "),
-    332,
+    338,
     1178,
   );
 }
@@ -334,11 +334,11 @@ function renderTechDark(ctx: CanvasRenderingContext2D, opts: SharePosterOptions)
   const footer = [opts.siteName, opts.author, opts.dateLabel].filter(Boolean).join("  ·  ");
   ctx.fillText(footer, 96, 610);
 
-  drawQrBlock(ctx, opts.shareUrl, 896, 200, 210, "#ffffff", "#0f172a");
+  drawQrBlock(ctx, opts.shareUrl, 896, 198, 212, "#ffffff", "#0f172a");
   ctx.fillStyle = "#94a3b8";
   ctx.font = "16px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("SCAN TO READ", 1001, 444);
+  ctx.fillText("SCAN TO READ", 1002, 444);
   ctx.textAlign = "left";
 }
 

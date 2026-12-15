@@ -191,4 +191,70 @@ describe("offline sharp OG renderer and route handler", () => {
     expect(privateSiteRes.headers.get("cache-control")).toBe("private, no-store");
     expect(privateSiteRes.headers.get("x-robots-tag")).toBe("noindex");
   });
+
+  it("never rejects or 500s under 40 concurrent cold-cache requests when the render queue saturates", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: any) => {
+        const suffix = String(url).split("/").pop() || "0";
+        return {
+          ok: true,
+          json: async () => ({
+            statusCode: 200,
+            data: {
+              discoverable: true,
+              kind: "post",
+              id: Number(suffix) || 1,
+              pathname: `cold-post-${suffix}`,
+              title: `Concurrent Cold OG Post ${suffix}`,
+              summary: `Testing queue saturation isolation on request ${suffix}`,
+              category: "Concurrency",
+              tags: ["perf"],
+              author: "Tester",
+              updatedAt: "2026-12-15T00:00:00.000Z",
+              siteName: "Acme Notes",
+              siteDesc: "Notes",
+              versionTag: `conc-${suffix}`,
+            },
+          }),
+        };
+      }),
+    );
+
+    const results = await Promise.all(
+      Array.from({ length: 40 }, (_, index) =>
+        handleOgImageRoute(
+          { headers: new Headers() } as any,
+          { kind: "post", rawParam: String(index + 1) },
+        ),
+      ),
+    );
+
+    expect(results).toHaveLength(40);
+    let fallbackCount = 0;
+    let publicCount = 0;
+    for (const res of results) {
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("image/png");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      const cc = res.headers.get("cache-control") || "";
+      if (cc === "private, no-store") {
+        fallbackCount += 1;
+        expect(res.headers.get("x-robots-tag")).toBe("noindex");
+      } else {
+        publicCount += 1;
+        expect(cc).toContain("public");
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      expect(buf.subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+      const meta = await sharp(buf).metadata();
+      expect(meta.format).toBe("png");
+      expect(meta.width).toBe(OG_WIDTH);
+      expect(meta.height).toBe(OG_HEIGHT);
+    }
+    expect(publicCount).toBeGreaterThan(0);
+    expect(fallbackCount).toBeGreaterThan(0);
+  });
 });

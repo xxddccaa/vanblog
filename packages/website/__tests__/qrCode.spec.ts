@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { generateQrMatrix } from "../utils/qrCode";
+import { buildCanonicalShareUrl } from "../components/SharePosterModal";
 
 function assertFinderPattern(modules: boolean[][], top: number, left: number) {
   for (let r = 0; r < 7; r += 1) {
@@ -45,7 +46,23 @@ describe("offline ISO/IEC 18004 QR code generator", () => {
     assertFinderPattern(largeQr.modules, largeQr.size - 7, 0);
   });
 
-  it("rejects inputs exceeding Version 12 Level M capacity", () => {
-    expect(() => generateQrMatrix("a".repeat(400))).toThrow();
+  it("supports long percent-encoded Chinese slugs up to Version 20 and falls back to numeric id when exceeded", () => {
+    const longChineseSlug = "这是一个专门用来测试超长中文路径编码后突破二百八十七字节限制的真实场景地址";
+    const encodedChineseUrl = `https://example.com/post/${encodeURIComponent(longChineseSlug)}`;
+    expect(Buffer.byteLength(encodedChineseUrl, "utf8")).toBeGreaterThan(290);
+    const chineseV13PlusQr = generateQrMatrix(encodedChineseUrl);
+    expect(chineseV13PlusQr.version).toBeGreaterThanOrEqual(13);
+    expect(chineseV13PlusQr.version).toBeLessThanOrEqual(20);
+    assertFinderPattern(chineseV13PlusQr.modules, chineseV13PlusQr.size - 7, 0);
+    expect(chineseV13PlusQr.modules[4 * chineseV13PlusQr.version + 9][8]).toBe(true);
+
+    const oversizedChineseSlug = "长".repeat(90);
+    expect(
+      buildCanonicalShareUrl(oversizedChineseSlug, "https://example.com", 42),
+    ).toBe("https://example.com/post/42");
+  });
+
+  it("rejects inputs exceeding Version 20 Level M capacity", () => {
+    expect(() => generateQrMatrix("a".repeat(700))).toThrow();
   });
 });

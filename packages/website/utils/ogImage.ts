@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import sharp, { type OverlayOptions } from "sharp";
 
 export const OG_WIDTH = 1200;
@@ -11,6 +12,7 @@ const MAX_QUEUE_WAITERS = 24;
 const SEMAPHORE_WAIT_MS = 2500;
 const SHARP_TIMEOUT_SECONDS = 3;
 const MAX_CACHE_ENTRIES = 64;
+const MAX_FALLBACK_CACHE_ENTRIES = 16;
 
 interface FontCmapData {
   family: string;
@@ -180,35 +182,107 @@ function escapePango(text: string): string {
 }
 
 const pngCache = new Map<string, Buffer>();
+const inFlightRenders = new Map<string, Promise<Buffer>>();
+const fallbackCache = new Map<string, Buffer>();
+const fallbackInFlight = new Map<string, Promise<Buffer>>();
+let emergencyPngCache: Buffer | null = null;
 let activeRenders = 0;
 const waitQueue: Array<{ resolve: () => void; timer: ReturnType<typeof setTimeout> }> = [];
 
-function getCachedBuffer(key: string): Buffer | null {
-  const hit = pngCache.get(key);
+function crc32(buf: Buffer): number {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) {
+    crc ^= buf[i];
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function makePngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length, 0);
+  const typeBuf = Buffer.from(type, "ascii");
+  const crcInput = Buffer.concat([typeBuf, data]);
+  const crcBuf = Buffer.alloc(4);
+  crcBuf.writeUInt32BE(crc32(crcInput), 0);
+  return Buffer.concat([len, typeBuf, data, crcBuf]);
+}
+
+/**
+ * Synthesizes a valid 1200x630 dark-slate PNG in pure Node.js without invoking
+ * libvips or touching the semaphore queue, ensuring fallback never throws a 500.
+ */
+function buildEmergencyMinimalPng(): Buffer {
+  if (emergencyPngCache) {
+    return emergencyPngCache;
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(OG_WIDTH, 0);
+  ihdr.writeUInt32BE(OG_HEIGHT, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB color type
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const stride = 1 + OG_WIDTH * 3;
+  const raw = Buffer.alloc(stride * OG_HEIGHT);
+  for (let y = 0; y < OG_HEIGHT; y += 1) {
+    const rowStart = y * stride;
+    raw[rowStart] = 0; // filter None
+    for (let x = 0; x < OG_WIDTH; x += 1) {
+      const px = rowStart + 1 + x * 3;
+      raw[px] = 15;
+      raw[px + 1] = 23;
+      raw[px + 2] = 42;
+    }
+  }
+  const idat = zlib.deflateSync(raw, { level: 6 });
+  emergencyPngCache = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    makePngChunk("IHDR", ihdr),
+    makePngChunk("IDAT", idat),
+    makePngChunk("IEND", Buffer.alloc(0)),
+  ]);
+  return emergencyPngCache;
+}
+
+function getCachedBufferFrom(cache: Map<string, Buffer>, key: string): Buffer | null {
+  const hit = cache.get(key);
   if (!hit) {
     return null;
   }
-  pngCache.delete(key);
-  pngCache.set(key, hit);
+  cache.delete(key);
+  cache.set(key, hit);
   return hit;
 }
 
-function setCachedBuffer(key: string, buf: Buffer): void {
-  if (pngCache.has(key)) {
-    pngCache.delete(key);
+function setCachedBufferIn(
+  cache: Map<string, Buffer>,
+  maxEntries: number,
+  key: string,
+  buf: Buffer,
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
   }
-  pngCache.set(key, buf);
-  while (pngCache.size > MAX_CACHE_ENTRIES) {
-    const oldestKey = pngCache.keys().next().value;
+  cache.set(key, buf);
+  while (cache.size > maxEntries) {
+    const oldestKey = cache.keys().next().value;
     if (oldestKey === undefined) {
       break;
     }
-    pngCache.delete(oldestKey);
+    cache.delete(oldestKey);
   }
 }
 
 export function clearOgCacheForTests(): void {
   pngCache.clear();
+  inFlightRenders.clear();
+  fallbackCache.clear();
+  fallbackInFlight.clear();
 }
 
 async function withRenderSemaphore<T>(task: () => Promise<T>): Promise<T> {
@@ -427,45 +501,121 @@ function buildCacheKey(input: OgTemplateInput, siteName: string, siteDesc: strin
   ].join("\u001f");
 }
 
-async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
-  const { fontPath } = resolveOgFontAssets();
-  const siteName = resolveRenderableText(input.siteName, "VanBlog", 48) || "VanBlog";
-  const siteDesc = resolveRenderableText(input.siteDesc, "Personal Blog", 90);
-  const cacheKey = buildCacheKey(input, siteName, siteDesc);
-  const cached = getCachedBuffer(cacheKey);
-  if (cached) {
-    return cached;
+async function renderLayersToBuffer(
+  fontPath: string,
+  templateKind: "post" | "work" | "series" | "fallback",
+  layers: TextLayerSpec[],
+): Promise<Buffer> {
+  const renderedLayers = await Promise.all(
+    layers.map((spec) => renderTextLayer(fontPath, spec)),
+  );
+  const compositeItems = renderedLayers.filter(
+    (item): item is OverlayOptions => item !== null,
+  );
+  const bgSvg = buildBackdropSvg(templateKind);
+  const base = sharp(bgSvg)
+    .resize(OG_WIDTH, OG_HEIGHT)
+    .timeout({ seconds: SHARP_TIMEOUT_SECONDS });
+
+  if (compositeItems.length > 0) {
+    base.composite(compositeItems);
   }
 
-  const layers: TextLayerSpec[] = [];
-  let templateKind: "post" | "work" | "series" | "fallback" = "fallback";
+  return await base.png({ compressionLevel: 9 }).toBuffer();
+}
 
-  if (!input.discoverable) {
-    templateKind = "fallback";
-    layers.push({
+function buildFallbackLayers(siteName: string, siteDesc: string): TextLayerSpec[] {
+  const layers: TextLayerSpec[] = [
+    {
       markup: `<span foreground="#a5b4fc" size="20pt" weight="bold">VANBLOG SITE</span>`,
       left: 112,
       top: 146,
       width: 960,
       maxHeight: 40,
-    });
-    layers.push({
+    },
+    {
       markup: `<span foreground="#f8fafc" size="50pt" weight="bold">${escapePango(siteName)}</span>`,
       left: 112,
       top: 215,
       width: 960,
       maxHeight: 160,
+    },
+  ];
+  if (siteDesc) {
+    layers.push({
+      markup: `<span foreground="#cbd5e1" size="24pt">${escapePango(siteDesc)}</span>`,
+      left: 112,
+      top: 390,
+      width: 960,
+      maxHeight: 110,
     });
-    if (siteDesc) {
-      layers.push({
-        markup: `<span foreground="#cbd5e1" size="24pt">${escapePango(siteDesc)}</span>`,
-        left: 112,
-        top: 390,
-        width: 960,
-        maxHeight: 110,
-      });
+  }
+  return layers;
+}
+
+async function renderFallbackIndependent(
+  rawSiteName = "VanBlog",
+  rawSiteDesc = "",
+): Promise<Buffer> {
+  try {
+    const { fontPath } = resolveOgFontAssets();
+    const siteName = resolveRenderableText(rawSiteName, "VanBlog", 48) || "VanBlog";
+    const siteDesc = resolveRenderableText(rawSiteDesc, "Personal Blog", 90);
+    const cacheKey = `fallback\u001f${siteName}\u001f${siteDesc}`;
+    const cached = getCachedBufferFrom(fallbackCache, cacheKey);
+    if (cached) {
+      return cached;
     }
-  } else if (input.kind === "work") {
+    const existingFlight = fallbackInFlight.get(cacheKey);
+    if (existingFlight) {
+      return await existingFlight;
+    }
+
+    const promise = (async () => {
+      try {
+        const buf = await renderLayersToBuffer(
+          fontPath,
+          "fallback",
+          buildFallbackLayers(siteName, siteDesc),
+        );
+        setCachedBufferIn(fallbackCache, MAX_FALLBACK_CACHE_ENTRIES, cacheKey, buf);
+        return buf;
+      } catch {
+        return buildEmergencyMinimalPng();
+      } finally {
+        fallbackInFlight.delete(cacheKey);
+      }
+    })();
+
+    fallbackInFlight.set(cacheKey, promise);
+    return await promise;
+  } catch {
+    return buildEmergencyMinimalPng();
+  }
+}
+
+async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
+  if (!input.discoverable) {
+    return await renderFallbackIndependent(input.siteName, input.siteDesc);
+  }
+
+  const { fontPath } = resolveOgFontAssets();
+  const siteName = resolveRenderableText(input.siteName, "VanBlog", 48) || "VanBlog";
+  const siteDesc = resolveRenderableText(input.siteDesc, "Personal Blog", 90);
+  const cacheKey = buildCacheKey(input, siteName, siteDesc);
+  const cached = getCachedBufferFrom(pngCache, cacheKey);
+  if (cached) {
+    return cached;
+  }
+  const existingFlight = inFlightRenders.get(cacheKey);
+  if (existingFlight) {
+    return await existingFlight;
+  }
+
+  const layers: TextLayerSpec[] = [];
+  let templateKind: "post" | "work" | "series" | "fallback" = "fallback";
+
+  if (input.kind === "work") {
     templateKind = "work";
     const title = resolveRenderableText(input.title, siteName, 84) || siteName;
     const summary = resolveRenderableText(input.summary, "", 135);
@@ -610,27 +760,20 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
     });
   }
 
-  const buffer = await withRenderSemaphore(async () => {
-    const renderedLayers = await Promise.all(
-      layers.map((spec) => renderTextLayer(fontPath, spec)),
-    );
-    const compositeItems = renderedLayers.filter(
-      (item): item is OverlayOptions => item !== null,
-    );
-    const bgSvg = buildBackdropSvg(templateKind);
-    const base = sharp(bgSvg)
-      .resize(OG_WIDTH, OG_HEIGHT)
-      .timeout({ seconds: SHARP_TIMEOUT_SECONDS });
-
-    if (compositeItems.length > 0) {
-      base.composite(compositeItems);
+  const renderPromise = (async () => {
+    try {
+      const buffer = await withRenderSemaphore(() =>
+        renderLayersToBuffer(fontPath, templateKind, layers),
+      );
+      setCachedBufferIn(pngCache, MAX_CACHE_ENTRIES, cacheKey, buffer);
+      return buffer;
+    } finally {
+      inFlightRenders.delete(cacheKey);
     }
+  })();
 
-    return await base.png({ compressionLevel: 9 }).toBuffer();
-  });
-
-  setCachedBuffer(cacheKey, buffer);
-  return buffer;
+  inFlightRenders.set(cacheKey, renderPromise);
+  return await renderPromise;
 }
 
 export async function renderOgPng(input: OgTemplateInput): Promise<Buffer> {
@@ -641,10 +784,5 @@ export async function renderFallbackOgPng(
   siteName = "VanBlog",
   siteDesc = "",
 ): Promise<Buffer> {
-  return await composeOgPng({
-    discoverable: false,
-    kind: "fallback",
-    siteName,
-    siteDesc,
-  });
+  return await renderFallbackIndependent(siteName, siteDesc);
 }
