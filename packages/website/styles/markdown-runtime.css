@@ -108,12 +108,6 @@ html.dark .markdown-body .hljs *,
   max-width: none !important;
 }
 
-@media (min-width: 768px) {
-  .vanblog-width-mode-standard .post-card:has(> .vanblog-prose):not(:has(.vb-html-article-viewer)) {
-    padding-inline: max(var(--vb-space-card-x, 1.5rem), (100% - 50rem) / 2);
-  }
-}
-
 .vanblog-main.vanblog-width-mode-wide #write,
 .vanblog-main.vanblog-width-mode-wide .markdown-body {
   width: 100%;

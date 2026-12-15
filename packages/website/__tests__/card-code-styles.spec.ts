@@ -67,11 +67,12 @@ describe('post card styling', () => {
     expect(globals).toContain('font-size: var(--vb-type-article)');
   });
 
-  it('uses the paper width for standard prose instead of a font-dependent cap', () => {
+  it('aligns standard article and comment card horizontal padding without a narrow 50rem clamp', () => {
     const runtime = read('styles/markdown-runtime.css');
     expect(runtime).not.toContain('72ch');
+    expect(runtime).not.toContain('(100% - 50rem) / 2');
     expect(runtime).toContain('.vanblog-width-mode-standard .vanblog-prose #write');
-    expect(runtime).toContain(':not(:has(.vb-html-article-viewer))');
+    expect(globals).toMatch(/\.post-card,\s*\.vb-comments\s*\{/);
   });
 
   it('keeps the featured accent on the left after the flat border shorthand', () => {

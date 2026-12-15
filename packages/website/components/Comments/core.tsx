@@ -371,7 +371,7 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
       ref={sectionRef}
       id="comments"
       aria-labelledby={headingId}
-      className="vb-comments mt-4 vb-surface-card card-shadow dark:card-shadow-dark px-3 py-4 text-gray-700 dark:text-dark sm:px-5 md:px-6 md:py-6"
+      className="vb-comments mt-4 vb-surface-card card-shadow dark:card-shadow-dark text-gray-700 dark:text-dark"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 id={headingId} className="text-[15px] font-medium text-gray-800 dark:text-dark">

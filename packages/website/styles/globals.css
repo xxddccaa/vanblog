@@ -459,7 +459,8 @@ html[data-vb-elevation="flat"] .vb-surface-card-subtle {
 
 /* Unlayered rules outrank Tailwind utilities, so the card owns its own padding
    instead of letting per-page px/py utilities fight the density tokens. */
-.post-card {
+.post-card,
+.vb-comments {
   padding: calc(var(--vb-space-card-y, 1.25rem) * 0.8) 1rem;
 }
 
@@ -468,7 +469,8 @@ html[data-vb-elevation="flat"] .vb-surface-card-subtle {
 }
 
 @media (min-width: 768px) {
-  .post-card {
+  .post-card,
+  .vb-comments {
     padding: var(--vb-space-card-y, 1.25rem) var(--vb-space-card-x, 1.5rem);
   }
 

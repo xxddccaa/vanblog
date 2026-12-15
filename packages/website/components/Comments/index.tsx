@@ -6,7 +6,7 @@ import { isCommentTargetKey, type CommentTargetKey } from '../../api/comments';
 
 function CommentPlaceholder() {
   return (
-    <div className="mt-4 vb-surface-card card-shadow dark:card-shadow-dark px-3 py-6 text-center text-sm text-gray-400 dark:text-dark-400 sm:px-5 md:px-6">
+    <div className="vb-comments mt-4 vb-surface-card card-shadow dark:card-shadow-dark text-center text-sm text-gray-400 dark:text-dark-400">
       评论加载中…
     </div>
   );
