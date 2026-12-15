@@ -269,6 +269,30 @@ export class ArticleProvider {
     }
   }
 
+  private async resolvePrivateCategoryNames(): Promise<{ ok: boolean; names: string[] }> {
+    if (typeof this.categoryModal?.find !== 'function') {
+      return { ok: false, names: [] };
+    }
+    try {
+      const categoryDocs: any[] =
+        (await this.categoryModal
+          .find({ private: true })
+          .lean()
+          .exec()) || [];
+      const names: string[] = Array.from<string>(
+        new Set(
+          categoryDocs
+            .filter((category: any) => Boolean(category?.private))
+            .map((category: any) => String(category?.name || '').trim())
+            .filter(Boolean),
+        ),
+      );
+      return { ok: true, names };
+    } catch {
+      return { ok: false, names: [] };
+    }
+  }
+
   public normalizeCategoryList(article: { category?: string; categories?: string[] } = {}) {
     const rawCategories = Array.isArray(article.categories) ? article.categories : [];
     const source = rawCategories.length ? rawCategories : article.category ? [article.category] : [];
@@ -1625,9 +1649,32 @@ export class ArticleProvider {
       $and.push({
         $and: [
           { $or: [{ private: false }, { private: { $exists: false } }] },
-          { $or: [{ password: { $exists: false } }, { password: null }, { password: '' }] },
+          {
+            $or: [
+              { password: { $exists: false } },
+              { password: null },
+              { password: '' },
+              { password: { $regex: '^\\s*$' } },
+            ],
+          },
         ],
       });
+      const privateCategories = await this.resolvePrivateCategoryNames();
+      if (!privateCategories.ok) {
+        $and.push({
+          $and: [
+            { $or: [{ category: { $exists: false } }, { category: null }, { category: '' }] },
+            { $or: [{ categories: { $exists: false } }, { 'categories.0': { $exists: false } }] },
+          ],
+        });
+      } else if (privateCategories.names.length > 0) {
+        $and.push({
+          $and: [
+            { category: { $nin: privateCategories.names } },
+            { categories: { $nin: privateCategories.names } },
+          ],
+        });
+      }
     }
 
     if (option.sortTop) {

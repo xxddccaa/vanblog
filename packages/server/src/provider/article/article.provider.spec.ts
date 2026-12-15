@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import { ArticleProvider } from './article.provider';
 import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
+import { applyProjection, applySort, matchesQuery } from 'src/storage/query-engine';
 
 describe('ArticleProvider', () => {
   it('returns the structured timeline summary payload without loading article bodies', async () => {
@@ -412,6 +413,126 @@ describe('ArticleProvider', () => {
       expect.objectContaining({ excludePrivate: true, sortViewer: 'desc', toListView: true }),
       true,
     );
+  });
+
+  it('excludes private categories before pagination and counting in fallback excludePrivate queries', async () => {
+    const createInMemoryModel = (docs: any[]) => {
+      const makeChain = (query: any, projection?: any) => {
+        let sortSpec: Record<string, 1 | -1> | undefined;
+        let skipCount = 0;
+        let limitCount: number | undefined;
+        return {
+          sort(s: Record<string, 1 | -1>) {
+            sortSpec = s;
+            return this;
+          },
+          skip(n: number) {
+            skipCount = n;
+            return this;
+          },
+          limit(n: number) {
+            limitCount = n;
+            return this;
+          },
+          lean() {
+            return this;
+          },
+          async exec() {
+            let matched = docs.filter((doc) => matchesQuery(doc, query));
+            if (sortSpec) {
+              matched = applySort(matched, sortSpec);
+            }
+            if (skipCount > 0) {
+              matched = matched.slice(skipCount);
+            }
+            if (limitCount !== undefined) {
+              matched = matched.slice(0, limitCount);
+            }
+            return matched.map((doc) => applyProjection(doc, projection));
+          },
+        };
+      };
+      return {
+        find: (query: any = {}, projection?: any) => makeChain(query, projection),
+        countDocuments: (query: any = {}) => ({
+          exec: async () => docs.filter((doc) => matchesQuery(doc, query)).length,
+        }),
+      };
+    };
+
+    const articleDocs = [
+      {
+        id: 101,
+        title: 'Newest Private Category Primary',
+        category: 'VIP',
+        categories: ['VIP'],
+        private: false,
+        hidden: false,
+        deleted: false,
+        password: '',
+        viewer: 900,
+        top: 0,
+        createdAt: new Date('2026-12-14T12:00:00.000Z'),
+      },
+      {
+        id: 102,
+        title: 'Second Private Category Secondary',
+        category: 'Open',
+        categories: ['Open', 'VIP'],
+        private: false,
+        hidden: false,
+        deleted: false,
+        password: '',
+        viewer: 800,
+        top: 0,
+        createdAt: new Date('2026-12-14T11:00:00.000Z'),
+      },
+      {
+        id: 103,
+        title: 'Public Candidate Beyond Naive Limit',
+        category: 'Open',
+        categories: ['Open'],
+        private: false,
+        hidden: false,
+        deleted: false,
+        viewer: 100,
+        top: 0,
+        createdAt: new Date('2026-12-14T10:00:00.000Z'),
+      },
+    ];
+    const categoryDocs = [
+      { name: 'VIP', private: true },
+      { name: 'Open', private: false },
+    ];
+
+    const provider = new ArticleProvider(
+      createInMemoryModel(articleDocs) as any,
+      createInMemoryModel(categoryDocs) as any,
+      {} as any,
+      {} as any,
+      {
+        isInitialized: jest.fn().mockReturnValue(false),
+        queryArticles: jest.fn().mockResolvedValue({ articles: [], total: 0 }),
+      } as any,
+    );
+
+    const latest = await provider.getLatestPublicArticles(2);
+    const hot = await provider.getHotPublicArticles(2);
+    const filteredPage = await provider.getByOption(
+      { page: 1, pageSize: 2, regMatch: false, excludePrivate: true },
+      true,
+    );
+    const regularPublicPage = await provider.getByOption(
+      { page: 1, pageSize: 2, regMatch: false },
+      true,
+    );
+
+    expect(latest.map((item: any) => item.id)).toEqual([103]);
+    expect(hot.map((item: any) => item.id)).toEqual([103]);
+    expect(filteredPage.articles.map((item: any) => item.id)).toEqual([103]);
+    expect(filteredPage.total).toBe(1);
+    expect(regularPublicPage.articles.map((item: any) => item.id)).toEqual([101, 102]);
+    expect(regularPublicPage.total).toBe(3);
   });
 
   it('requests summary articles only for list views', async () => {
