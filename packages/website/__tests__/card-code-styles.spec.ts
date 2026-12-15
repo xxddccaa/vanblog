@@ -53,10 +53,11 @@ describe('post card styling', () => {
     const directory = read('styles/directory.module.css');
     const title = directory.match(/\.post h2\s*\{([^}]+)\}/)?.[1];
     expect(title).toContain('font-size: var(--vb-type-item)');
-    expect(globals).toContain('--vb-type-item: 1rem;');
-    expect(globals).toContain('--vb-type-item: 0.9375rem;');
+    expect(globals).toContain('--vb-type-item: 0.875rem;');
     expect(read('components/SectionHeading/index.module.css')).toContain('var(--vb-type-page)');
-    expect(read('components/TimelinePage/timeline.module.css')).toContain('var(--vb-type-section)');
+    const timeline = read('components/TimelinePage/timeline.module.css');
+    expect(timeline).toContain('var(--vb-type-section)');
+    expect(timeline).toMatch(/\.panel ul\s*\{[^}]*list-style:\s*none;/);
     expect(overview).not.toContain('var(--vb-type-item)');
   });
 

@@ -1,5 +1,5 @@
 .page {
-  padding: clamp(1rem, 3vw, 2rem);
+  padding: var(--vb-space-card-y, 24px) var(--vb-space-card-x, 28px) var(--vb-space-section, 24px);
   border-radius: var(--vb-radius-md);
   background: var(--vb-color-surface);
   color: var(--vb-color-ink);
@@ -24,7 +24,7 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0.75rem;
-  padding: 1rem;
+  padding: 0.75rem 0.875rem;
   border-radius: var(--vb-radius-md);
   background: var(--vb-color-surface-muted);
   color: var(--vb-color-ink);
@@ -59,13 +59,13 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 3rem;
-  height: 3rem;
+  width: 2.375rem;
+  height: 2.375rem;
   overflow: hidden;
   border-radius: var(--vb-radius-pill);
   background: var(--vb-color-accent-soft);
   color: var(--vb-color-accent);
-  font-size: 1.25rem;
+  font-size: 1rem;
   font-weight: 600;
   text-transform: uppercase;
 }
@@ -209,4 +209,10 @@
 .page :is(a, button, textarea):focus-visible {
   outline: 2px solid var(--vb-color-accent);
   outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 18px 16px;
+  }
 }

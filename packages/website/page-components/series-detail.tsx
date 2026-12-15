@@ -65,7 +65,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 className="group flex items-center justify-between gap-3 py-3.5 transition-colors hover:bg-vb-surface-muted/40"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="truncate text-base font-medium text-vb-ink transition-colors group-hover:text-vb-accent">
+                  <span className="truncate text-sm font-medium text-vb-ink transition-colors group-hover:text-vb-accent">
                     {item.title}
                   </span>
                   {item.contentFormat === "html" && (

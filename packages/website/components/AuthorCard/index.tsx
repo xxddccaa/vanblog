@@ -121,10 +121,10 @@ export default function (props: {
             lazyLoad={false}
           />
 
-          <div className="mb-1 mt-4 text-lg font-semibold font-vb-heading text-vb-ink">
+          <div className="mb-1 mt-4 text-base font-semibold font-vb-heading text-vb-ink">
             {props.option.author}
           </div>
-          <div className="text-sm leading-relaxed text-vb-ink-muted">
+          <div className="text-[13px] leading-relaxed text-vb-ink-muted">
             {props.option.desc}
           </div>
           <div className="mt-5 grid w-full grid-cols-3 gap-1 whitespace-nowrap">

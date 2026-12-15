@@ -98,7 +98,7 @@ export default function LinkPage(props: LinkPageProps) {
           </p>
         )}
         <div className={styles.requirements}>
-          <RenderedMarkdown html={requirementHtml} content="" />
+          <RenderedMarkdown html={requirementHtml} content="" embedded />
         </div>
       </div>
       <Comments enable={props.layoutProps.enableComment} target="page:link" />

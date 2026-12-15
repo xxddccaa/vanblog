@@ -137,11 +137,11 @@ export default function WorksPage(props: WorksPageProps) {
                   </div>
 
                   <div className="flex-1 p-4">
-                    <h2 className="text-base font-semibold text-vb-ink transition-colors group-hover:text-vb-accent line-clamp-2">
+                    <h2 className="text-[15px] font-semibold text-vb-ink transition-colors group-hover:text-vb-accent line-clamp-2">
                       {work.title}
                     </h2>
                     {work.summary && (
-                      <p className="mt-2 text-sm leading-relaxed text-vb-ink-secondary line-clamp-3">
+                      <p className="mt-2 text-[13px] leading-relaxed text-vb-ink-secondary line-clamp-3">
                         {work.summary}
                       </p>
                     )}

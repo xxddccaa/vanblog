@@ -54,7 +54,7 @@ export default function OverviewPostCard(props: {
                 href={`/post/${props.id}`}
                 target={getTarget(props.openArticleLinksInNewWindow)}
                 title={props.title}
-                className="font-vb-heading text-lg font-semibold leading-snug text-vb-ink transition-colors hover:text-vb-accent break-words"
+                className="font-vb-heading text-base font-semibold leading-snug text-vb-ink transition-colors hover:text-vb-accent break-words"
               >
                 {props.title}
               </Link>

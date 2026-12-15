@@ -82,6 +82,12 @@
   margin-left: calc(2 * var(--rail));
 }
 
+.panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .article {
   display: grid;
   grid-template-columns: 4rem minmax(0, 1fr);
