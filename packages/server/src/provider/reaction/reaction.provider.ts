@@ -414,12 +414,14 @@ export class ReactionProvider {
     ]);
   }
 
-  assertWriteOriginAndJson(req: Request): void {
+  assertWriteOriginAndJson(req: Request, trustedBaseUrl?: string | null): void {
     assertJsonRequest(req, (msg) =>
       reactionError(HttpStatus.UNSUPPORTED_MEDIA_TYPE, 'REACTION_UNSUPPORTED_MEDIA', msg),
     );
-    assertSameOriginRequest(req, (msg) =>
-      reactionError(HttpStatus.FORBIDDEN, 'REACTION_CROSS_SITE', msg),
+    assertSameOriginRequest(
+      req,
+      (msg) => reactionError(HttpStatus.FORBIDDEN, 'REACTION_CROSS_SITE', msg),
+      { trustedBaseUrl },
     );
   }
 
@@ -440,7 +442,8 @@ export class ReactionProvider {
     req: Request,
     res?: Response,
   ): Promise<ArticleReactionSummary> {
-    this.assertWriteOriginAndJson(req);
+    const trustedBaseUrl = await this.resolveTrustedSiteBaseUrl();
+    this.assertWriteOriginAndJson(req, trustedBaseUrl);
     await this.assertSiteAccess(req);
     const dto = parseSetReactionPayload(body);
     const articleId = await this.resolvePublicArticleId(idOrPathname);

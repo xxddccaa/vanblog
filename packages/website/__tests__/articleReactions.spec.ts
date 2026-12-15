@@ -90,15 +90,22 @@ describe('ArticleReactions target-state scheduler', () => {
     });
   });
 
-  it('preserves an in-flight reaction optimistic highlight while toggling another reaction', async () => {
+  it('serializes cross-reaction clicks so stale counts never overwrite newer choices', async () => {
     const likeDeferred = createDeferred<ArticleReactionSummary>();
     const fireDeferred = createDeferred<ArticleReactionSummary>();
+    const sent: Array<{ reaction: string; active: boolean }> = [];
     const views: ArticleReactionSummary[] = [];
 
     const sendFn = vi
       .fn()
-      .mockImplementationOnce(() => likeDeferred.promise)
-      .mockImplementationOnce(() => fireDeferred.promise);
+      .mockImplementationOnce((_id, reaction, active) => {
+        sent.push({ reaction, active });
+        return likeDeferred.promise;
+      })
+      .mockImplementationOnce((_id, reaction, active) => {
+        sent.push({ reaction, active });
+        return fireDeferred.promise;
+      });
 
     const scheduler = new ReactionMutationScheduler(
       42,
@@ -113,6 +120,8 @@ describe('ArticleReactions target-state scheduler', () => {
     const pLike = scheduler.toggle('like', true);
     const pFire = scheduler.toggle('fire', true);
 
+    expect(sendFn).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([{ reaction: 'like', active: true }]);
     const combinedView = views[views.length - 1];
     expect(combinedView.mine).toEqual(['like', 'fire']);
     expect(combinedView.counts.like).toBe(1);
@@ -123,6 +132,12 @@ describe('ArticleReactions target-state scheduler', () => {
       mine: ['like'],
     });
     await new Promise((r) => setTimeout(r, 0));
+
+    expect(sendFn).toHaveBeenCalledTimes(2);
+    expect(sent).toEqual([
+      { reaction: 'like', active: true },
+      { reaction: 'fire', active: true },
+    ]);
     expect(views[views.length - 1].mine).toEqual(['like', 'fire']);
 
     fireDeferred.resolve({

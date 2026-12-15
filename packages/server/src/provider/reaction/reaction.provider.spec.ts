@@ -355,6 +355,44 @@ describe('ReactionProvider & PublicReactionController', () => {
         '12',
         { reaction: 'like', active: true },
         {
+          secure: true,
+          protocol: 'https',
+          headers: {
+            host: 'example.com',
+            origin: 'http://example.com',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    const { provider: httpsConfiguredProvider } = buildProvider({
+      metaProvider: {
+        getSiteInfo: jest.fn().mockResolvedValue({ baseUrl: 'https://example.com' }),
+      },
+    });
+    const httpsController = new PublicReactionController(httpsConfiguredProvider);
+    await expect(
+      httpsController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          headers: {
+            host: 'example.com',
+            origin: 'http://example.com',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    await expect(
+      controller.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
           headers: {
             host: 'example.com',
             origin: 'https://example.com',

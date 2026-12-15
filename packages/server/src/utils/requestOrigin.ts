@@ -6,19 +6,44 @@ export function readRequestHeader(req: Pick<Request, 'headers'>, name: string): 
   return String(Array.isArray(value) ? value[0] : value || '').trim();
 }
 
-export function extractOriginHost(value: string): string | null {
+export function extractOriginParts(
+  value: string,
+): { origin: string; host: string; protocol: 'http:' | 'https:' } | null {
   try {
     const url = new URL(value);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-    return url.host.toLowerCase();
+    const host = url.host.toLowerCase();
+    return {
+      origin: `${url.protocol}//${host}`,
+      host,
+      protocol: url.protocol,
+    };
   } catch {
     return null;
   }
 }
 
+export function resolveTrustedRequestProtocol(
+  req: Pick<Request, 'headers'> & { secure?: boolean; protocol?: string },
+  trustedBaseUrl?: string | null,
+): 'http:' | 'https:' | null {
+  if (req?.secure === true || String(req?.protocol || '').toLowerCase() === 'https') {
+    return 'https:';
+  }
+  const host = readRequestHeader(req, 'host').toLowerCase();
+  if (host && typeof trustedBaseUrl === 'string' && trustedBaseUrl.trim()) {
+    const baseParts = extractOriginParts(trustedBaseUrl.trim());
+    if (baseParts && baseParts.host === host && baseParts.protocol === 'https:') {
+      return 'https:';
+    }
+  }
+  return null;
+}
+
 export function assertSameOriginRequest(
-  req: Pick<Request, 'headers'>,
+  req: Pick<Request, 'headers'> & { secure?: boolean; protocol?: string },
   buildError: (message: string) => HttpException,
+  options: { trustedBaseUrl?: string | null } = {},
 ): void {
   const fetchSite = readRequestHeader(req, 'sec-fetch-site').toLowerCase();
   if (fetchSite === 'cross-site' || fetchSite === 'same-site') {
@@ -35,8 +60,13 @@ export function assertSameOriginRequest(
     if (fetchSite === 'same-origin') return;
     throw buildError('The request origin could not be verified');
   }
-  if (extractOriginHost(claimed) !== host) {
+  const parsed = extractOriginParts(claimed);
+  if (!parsed || parsed.host !== host) {
     throw buildError('Cross-site requests are not allowed');
+  }
+  const expectedProtocol = resolveTrustedRequestProtocol(req, options.trustedBaseUrl);
+  if (expectedProtocol && parsed.origin !== `${expectedProtocol}//${host}`) {
+    throw buildError('Cross-scheme requests are not allowed');
   }
 }
 
