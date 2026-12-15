@@ -117,7 +117,15 @@ test('seed-dev-data paginates beyond page 1 when articles, drafts, and moments e
       return json(200, { content: 'Existing about page' });
     }
     if (req.method === 'GET' && url.pathname === '/api/admin/category/all') {
-      return json(200, ['Architecture', 'Frontend', 'Backend', 'Notes', ...zhFixture.categories]);
+      const publicCategories = ['Architecture', 'Frontend', 'Backend', 'Notes', ...zhFixture.categories];
+      const privateCategories = zhFixture.privateCategories || [];
+      if (url.searchParams.get('detail') === 'true') {
+        return json(200, [
+          ...publicCategories.map((name) => ({ name, private: false })),
+          ...privateCategories.map((c) => ({ name: c.name, private: true })),
+        ]);
+      }
+      return json(200, [...publicCategories, ...privateCategories.map((c) => c.name)]);
     }
     if (req.method === 'GET' && url.pathname === '/api/admin/article') {
       const page = Number(url.searchParams.get('page') || 1);
@@ -166,9 +174,14 @@ test('seed-dev-data paginates beyond page 1 when articles, drafts, and moments e
     }
     if (
       (req.method === 'POST' &&
-        ['/api/admin/article', '/api/admin/draft', '/api/admin/moment', '/api/admin/series'].includes(
-          url.pathname,
-        )) ||
+        [
+          '/api/admin/category',
+          '/api/admin/article',
+          '/api/admin/draft',
+          '/api/admin/moment',
+          '/api/admin/series',
+        ].includes(url.pathname)) ||
+      (req.method === 'PUT' && /^\/api\/admin\/category\/.+$/.test(url.pathname)) ||
       (req.method === 'POST' && /^\/api\/public\/article\/\d+\/reactions$/.test(url.pathname))
     ) {
       unexpectedCreates.push(url.pathname);
