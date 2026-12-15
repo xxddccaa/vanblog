@@ -49,7 +49,7 @@ export function Title(props: {
   return (
     <div className="post-card-title flex items-start justify-between gap-3">
       {props.type === "about" ? (
-        <SectionHeading kind="about" title={props.title} meta={props.aboutMeta} />
+        <SectionHeading kind="about" title={props.title} meta={props.aboutMeta} visuallyHidden />
       ) : props.type === "article" ? (
         // Article detail page: non-link selectable title
         <h1 className="vb-article-title mb-2 mt-1 block select-text font-vb-heading font-semibold text-vb-ink">

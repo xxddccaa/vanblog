@@ -111,7 +111,7 @@ export default function CategoryPage(props: CategoryPageProps) {
   const maxCount = props.summaries.reduce((max, item) => Math.max(max, item.articleCount), 1);
   return (
     <div className={`vb-surface-card card-shadow ${styles.directory}`}>
-      <SectionHeading kind="category" title="分类" meta={`共 ${props.summaries.length} 个分类`} />
+      <SectionHeading kind="category" title="分类" meta={`共 ${props.summaries.length} 个分类`} visuallyHidden />
       {props.summaries.map((summary, index) => (
         <CategoryEntry
           key={summary.name}

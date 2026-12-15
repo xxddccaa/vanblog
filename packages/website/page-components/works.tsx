@@ -67,6 +67,7 @@ export default function WorksPage(props: WorksPageProps) {
           kind="works"
           title="作品"
           meta={`共 ${props.total} 件作品`}
+          visuallyHidden
         />
 
         {(props.activeTag || props.activeCategory) && (

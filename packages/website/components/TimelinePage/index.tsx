@@ -134,6 +134,7 @@ export default function TimelinePage(props: TimelinePageProps) {
         kind="timeline"
         title={props.pageTitle || '时间线'}
         meta={`${props.summaries.length} 个年份 · ${articleCount} 篇文章`}
+        visuallyHidden
       />
       {props.summaries.map((summary, index) => (
         <TimelineYear

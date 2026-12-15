@@ -172,7 +172,7 @@ export default function MomentPage({
       sideBar={<AuthorCard option={authorCardProps} />}
     >
       <div className={styles.page}>
-        <SectionHeading kind="moment" title="动态" meta={`${total} 条动态`} />
+        <SectionHeading kind="moment" title="动态" meta={`${total} 条动态`} visuallyHidden />
 
         {isAdmin && (
           <div className={styles.composer}>

@@ -47,6 +47,8 @@ describe("Series list and detail pages", () => {
     );
 
     expect(html).toContain('data-title="专栏"');
+    expect(html).toContain('data-section="series"');
+    expect(html).toContain('data-visually-hidden="true"');
     expect(html).toContain(">专栏<");
     expect(html).not.toContain("专栏合集");
     expect(html).not.toContain("进入阅读");
@@ -94,6 +96,8 @@ describe("Series list and detail pages", () => {
       />,
     );
 
+    expect(html).toContain('data-section="series"');
+    expect(html).not.toContain('data-visually-hidden="true"');
     expect(html).toContain('list-none');
     expect(html).toContain('list-style:none');
     expect(html).not.toContain("p-4 sm:p-6");

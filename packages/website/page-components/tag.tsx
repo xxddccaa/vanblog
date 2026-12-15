@@ -77,6 +77,7 @@ export default function TagPage(props: TagPageProps) {
           kind="tag"
           title="标签"
           meta={`共 ${source?.total ?? props.initialPage.total} 个标签`}
+          visuallyHidden
         />
         <div className={styles.tools}>
           <form

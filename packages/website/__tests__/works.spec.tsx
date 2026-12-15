@@ -124,6 +124,8 @@ describe("/works API and gallery page", () => {
     expect(unfilteredHtml).not.toContain('href="/works?tag=svg"');
     expect(unfilteredHtml).toContain('src="/static/img/c.png"');
     expect(unfilteredHtml).toContain("Custom work description");
+    expect(unfilteredHtml).toContain('data-section="works"');
+    expect(unfilteredHtml).toContain('data-visually-hidden="true"');
     expect(unfilteredHtml).toContain(">作品<");
     expect(unfilteredHtml).not.toContain("作品实验室");
     expect(unfilteredHtml).not.toContain("单页交互 HTML 作品，点击查看体验");

@@ -172,6 +172,7 @@ export default function RichPostCard(props: {
         <ArticleBody
           tags={props.type === 'article' ? props.tags : undefined}
           openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
+          compactTop={props.type === 'about'}
         >
           {props.type === 'article' && (
             <AlertCard

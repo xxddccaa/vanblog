@@ -106,6 +106,8 @@ describe('tag page cache shell', () => {
       }),
     );
 
+    expect(html).toContain('data-section="tag"');
+    expect(html).toContain('data-visually-hidden="true"');
     expect(html).toContain('Cloudflare');
     expect(html).toContain('Cache');
     expect(html).toContain('/tag/Cache%20%26%20CDN');

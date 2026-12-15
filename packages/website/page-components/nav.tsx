@@ -184,6 +184,7 @@ export default function NavPage({ initialNavData, authorCardProps, layoutProps }
             kind="nav"
             title="导航"
             meta={loading ? undefined : `${tools.length} 个工具 · ${categories.length - 1} 个分类`}
+            visuallyHidden
           />
           <label className={styles.search}>
             <svg

@@ -29,6 +29,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
           kind="series"
           title="专栏"
           meta={`共 ${props.items.length} 个已发布专栏`}
+          visuallyHidden
         />
 
         {props.items.length === 0 ? (
