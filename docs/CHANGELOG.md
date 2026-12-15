@@ -1,5 +1,16 @@
 # Changelog
 
+### [2.1.6](https://github.com/xxddccaa/vanblog/compare/v2.1.5...v2.1.6) (2026-12-15)
+
+### 新功能
+
+* **style-engine / admin:** 新增语义化 Markdown 正文排版令牌（`markdown-tokens.css`）与 `obsidian-prism` 风格预设；收紧正文对比度校验、保留传统引用与表格样式并对齐后台风格工作台预设卡片高度
+
+### 优化与修复
+
+* **server:** 修复回退分页与计数前未过滤私有分类的问题，以及相关文章推荐中的私有片段泄露
+* **website:** 移除时间线节点圆点并使时间线列表行与目录页对齐；无目录标题的 Markdown 文章保留右侧 TOC 栏位；统一正文与评论卡片水平内边距及相关文章片段布局；分享触发按钮改为纯图标并对齐上下篇 Emoji 标题
+
 ### [2.1.5](https://github.com/xxddccaa/vanblog/compare/v2.1.4...v2.1.5) (2026-12-15)
 
 ### 新功能
