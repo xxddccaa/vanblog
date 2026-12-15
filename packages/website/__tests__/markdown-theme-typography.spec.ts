@@ -99,8 +99,8 @@ describe('markdown theme typography', () => {
     expect(embeddedChildSize).toBe('inherit');
   });
 
-  it('compiles all 30 built-in style-engine palettes cleanly with passing contrast audits', () => {
-    expect(BUILT_IN_PALETTES).toHaveLength(30);
+  it('compiles all 31 built-in style-engine palettes cleanly with passing contrast audits', () => {
+    expect(BUILT_IN_PALETTES).toHaveLength(31);
     for (const palette of BUILT_IN_PALETTES) {
       const compiled = compileStyleConfig({
         ...DEFAULT_STYLE_CONFIG,
@@ -112,5 +112,42 @@ describe('markdown theme typography', () => {
       expect(compiled.contrastAudit.light.pass).toBe(true);
       expect(compiled.contrastAudit.dark.pass).toBe(true);
     }
+  });
+
+  it('wires prose semantic color variables without affecting embedded excerpts or heading strong inheritance', () => {
+    const cssText = read('../styles/markdown-tokens.css');
+    const tokensCss = postcss.parse(cssText);
+    const rules = new Map<string, Record<string, string>>();
+
+    tokensCss.walkRules((rule) => {
+      const declarations: Record<string, string> = {};
+      rule.walkDecls((decl) => {
+        declarations[decl.prop] = decl.value;
+      });
+      for (const selector of rule.selectors) {
+        rules.set(selector, { ...(rules.get(selector) ?? {}), ...declarations });
+      }
+    });
+
+    for (let level = 1; level <= 6; level += 1) {
+      expect(rules.get(`.markdown-body h${level}`)?.color).toBe(
+        `var(--vb-color-md-heading-${level}, var(--vb-color-ink))`,
+      );
+    }
+    expect(rules.get('.markdown-body :is(strong, b)')?.color).toBe(
+      'var(--vb-color-md-strong, inherit)',
+    );
+    expect(rules.get('.markdown-body em')?.color).toBe('var(--vb-color-md-emphasis, inherit)');
+    expect(rules.get('.markdown-body li::marker')?.color).toBe(
+      'var(--vb-color-md-list-marker, currentColor)',
+    );
+    expect(rules.get('.markdown-body :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b)')?.color).toBe(
+      'inherit',
+    );
+    expect(rules.get('#write.vb-embedded-markdown :is(strong, b)')?.color).toBe('inherit');
+    expect(rules.get('#write.vb-embedded-markdown li::marker')?.color).toBe('currentColor');
+    expect(rules.get('.markdown-body table th')?.color).toBe(
+      'var(--vb-color-md-heading-2, var(--vb-color-ink))',
+    );
   });
 });

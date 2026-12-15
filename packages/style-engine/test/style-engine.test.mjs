@@ -31,14 +31,14 @@ const {
 } = esmEngine;
 
 test('exports identical built-in catalogs across ESM and CJS entrypoints', () => {
-  assert.equal(BUILT_IN_PALETTES.length, 30);
+  assert.equal(BUILT_IN_PALETTES.length, 31);
   assert.equal(LIGHT_PALETTES.length, 15);
-  assert.equal(DARK_PALETTES.length, 15);
+  assert.equal(DARK_PALETTES.length, 16);
   assert.equal(SURFACE_PRESETS.length, 4);
-  assert.equal(STYLE_PRESETS.length, 18);
+  assert.equal(STYLE_PRESETS.length, 19);
 
-  assert.equal(cjsEngine.BUILT_IN_PALETTES.length, 30);
-  assert.equal(cjsEngine.STYLE_PRESETS.length, 18);
+  assert.equal(cjsEngine.BUILT_IN_PALETTES.length, 31);
+  assert.equal(cjsEngine.STYLE_PRESETS.length, 19);
   assert.deepEqual(cjsEngine.DEFAULT_STYLE_CONFIG, DEFAULT_STYLE_CONFIG);
 
   const compiledFromCjs = cjsEngine.compileStyleConfig(DEFAULT_STYLE_CONFIG);
@@ -46,7 +46,7 @@ test('exports identical built-in catalogs across ESM and CJS entrypoints', () =>
   assert.equal(compiledFromCjs.cssText, compiledFromEsm.cssText);
 });
 
-test('all 30 built-in palettes have unique ids, valid hex tokens, and pass 11-pair WCAG AA contrast audit', () => {
+test('all 31 built-in palettes have unique ids, valid hex tokens, and pass 20-pair WCAG AA contrast audit', () => {
   const seenIds = new Set();
 
   for (const palette of BUILT_IN_PALETTES) {
@@ -70,7 +70,7 @@ test('all 30 built-in palettes have unique ids, valid hex tokens, and pass 11-pa
   }
 });
 
-test('all 18 style presets validate strictly, pass contrast audit, and cover every surface and layout mode', () => {
+test('all 19 style presets validate strictly, pass contrast audit, and cover every surface and layout mode', () => {
   const seenSurfaces = new Set();
   const seenHomeLayouts = new Set();
   const seenPostLayouts = new Set();
@@ -240,6 +240,88 @@ test('compileStyleConfig and getScopedPreviewStyleVars emit complete CSS vars, d
   const varsFromPalette = getPaletteCssVars(compiled.darkTokens);
   assert.equal(varsFromPalette['--vb-color-bg-rgb'], '6 8 7');
   assert.equal(normalizeHexColor('#ABC'), '#aabbcc');
+});
+
+test('compiles prose semantic tokens cleanly for obsidian-prism, ink propagation, and custom overrides', () => {
+  const { getStylePresetById } = esmEngine;
+  const prismPreset = getStylePresetById('obsidian-prism');
+  assert.ok(prismPreset, 'Expected built-in obsidian-prism preset');
+  assert.equal(validateStyleConfigStrict(prismPreset.config).valid, true);
+
+  const compiledPrism = compileStyleConfig(prismPreset.config);
+  assert.equal(compiledPrism.contrastAudit.light.pass, true);
+  assert.equal(compiledPrism.contrastAudit.dark.pass, true);
+  assert.equal(compiledPrism.darkTokens.bg, '#0d0f0e');
+  assert.equal(compiledPrism.darkTokens.surface, '#151816');
+  assert.equal(compiledPrism.darkTokens.mdHeading1, '#8bb3ff');
+  assert.equal(compiledPrism.darkTokens.mdHeading2, '#8bb3ff');
+  assert.equal(compiledPrism.darkTokens.mdHeading3, '#d2a8ff');
+  assert.equal(compiledPrism.darkTokens.mdHeading4, '#ffa657');
+  assert.equal(compiledPrism.darkTokens.mdHeading5, '#7ee787');
+  assert.equal(compiledPrism.darkTokens.mdHeading6, '#ff7b72');
+  assert.equal(compiledPrism.darkTokens.mdStrong, '#f2cc60');
+  assert.equal(compiledPrism.darkTokens.mdEmphasis, '#d2a8ff');
+  assert.equal(compiledPrism.darkTokens.mdListMarker, '#8bb3ff');
+  assert.equal(compiledPrism.darkTokens.inlineCodeBg, '#1b1f1c');
+  assert.equal(compiledPrism.darkTokens.inlineCodeInk, '#a5d6ff');
+  assert.equal(compiledPrism.darkVars['--vb-color-md-heading-1'], '#8bb3ff');
+  assert.equal(compiledPrism.darkVars['--vb-color-md-heading-3'], '#d2a8ff');
+  assert.equal(compiledPrism.darkVars['--vb-color-md-strong'], '#f2cc60');
+  assert.equal(compiledPrism.darkVars['--vb-color-md-list-marker'], '#8bb3ff');
+
+  // Ensure both :root (light) and html.dark emit all prose variables so modes stay isolated.
+  assert.match(compiledPrism.cssText, /:root \{[\s\S]*--vb-color-md-strong: #0f172a;/);
+  assert.match(compiledPrism.cssText, /html\.dark \{[\s\S]*--vb-color-md-strong: #f2cc60;/);
+
+  // Overriding ink on a standard palette propagates to unspecified prose tokens.
+  const compiledInkOverride = compileStyleConfig({
+    ...DEFAULT_STYLE_CONFIG,
+    presetId: 'custom',
+    customTokens: {
+      light: { ink: '#121212' },
+      dark: { ink: '#fafafa' },
+    },
+  });
+  assert.equal(compiledInkOverride.lightTokens.mdHeading1, '#121212');
+  assert.equal(compiledInkOverride.lightTokens.mdStrong, '#121212');
+  assert.equal(compiledInkOverride.darkTokens.mdHeading3, '#fafafa');
+  assert.equal(compiledInkOverride.darkTokens.mdListMarker, '#fafafa');
+
+  // Explicit prose token overrides pass strict validation, emit CSS vars, and undergo WCAG audit.
+  const customProseConfig = {
+    ...DEFAULT_STYLE_CONFIG,
+    presetId: 'custom',
+    customTokens: {
+      dark: {
+        mdHeading3: '#d2a8ff',
+        mdStrong: '#f2cc60',
+        mdListMarker: '#8bb3ff',
+      },
+    },
+  };
+  assert.equal(validateStyleConfigStrict(customProseConfig).valid, true);
+  const compiledCustomProse = compileStyleConfig(customProseConfig);
+  assert.equal(compiledCustomProse.darkTokens.mdHeading3, '#d2a8ff');
+  assert.equal(compiledCustomProse.darkTokens.mdStrong, '#f2cc60');
+  assert.equal(compiledCustomProse.darkTokens.mdListMarker, '#8bb3ff');
+  assert.equal(compiledCustomProse.darkTokens.mdHeading1, compiledCustomProse.darkTokens.ink);
+
+  const lowContrastProse = compileStyleConfig({
+    ...DEFAULT_STYLE_CONFIG,
+    presetId: 'custom',
+    customTokens: {
+      dark: {
+        surface: '#151816',
+        mdStrong: '#202422',
+      },
+    },
+  });
+  assert.equal(lowContrastProse.contrastAudit.dark.pass, false);
+  assert.equal(
+    lowContrastProse.contrastAudit.dark.checks.find((item) => item.id === 'md-strong-on-surface')
+      ?.pass,
+    false,
+  );
 });
 
 test('auditPaletteContrast enforces exact WCAG AA thresholds without rounding borderline failures into passes', () => {

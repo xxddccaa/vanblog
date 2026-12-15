@@ -57,6 +57,36 @@
   color: var(--vb-color-ink);
 }
 
+.markdown-body h1,
+#write h1 {
+  color: var(--vb-color-md-heading-1, var(--vb-color-ink));
+}
+
+.markdown-body h2,
+#write h2 {
+  color: var(--vb-color-md-heading-2, var(--vb-color-ink));
+}
+
+.markdown-body h3,
+#write h3 {
+  color: var(--vb-color-md-heading-3, var(--vb-color-ink));
+}
+
+.markdown-body h4,
+#write h4 {
+  color: var(--vb-color-md-heading-4, var(--vb-color-ink));
+}
+
+.markdown-body h5,
+#write h5 {
+  color: var(--vb-color-md-heading-5, var(--vb-color-ink));
+}
+
+.markdown-body h6,
+#write h6 {
+  color: var(--vb-color-md-heading-6, var(--vb-color-ink));
+}
+
 .markdown-body h1 {
   font-size: 1.75em;
 }
@@ -133,6 +163,38 @@
 .markdown-body a:hover,
 #write a:hover {
   color: var(--vb-color-accent-hover);
+}
+
+.markdown-body :is(strong, b),
+#write :is(strong, b) {
+  color: var(--vb-color-md-strong, inherit);
+  font-weight: 600;
+}
+
+.markdown-body :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b),
+#write :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b),
+#write.vb-embedded-markdown :is(strong, b) {
+  color: inherit;
+}
+
+.markdown-body em,
+#write em {
+  color: var(--vb-color-md-emphasis, inherit);
+}
+
+.markdown-body :is(h1, h2, h3, h4, h5, h6, a) em,
+#write :is(h1, h2, h3, h4, h5, h6, a) em,
+#write.vb-embedded-markdown em {
+  color: inherit;
+}
+
+.markdown-body li::marker,
+#write li::marker {
+  color: var(--vb-color-md-list-marker, currentColor);
+}
+
+#write.vb-embedded-markdown li::marker {
+  color: currentColor;
 }
 
 /* Inline code stays distinct from fenced pre/code blocks and editor wrappers. */
@@ -251,6 +313,11 @@ html:not(.dark) .hljs-selector-pseudo {
   margin-right: auto;
   margin-left: auto;
   overflow-x: auto;
+}
+
+.markdown-body table th {
+  background-color: var(--vb-color-surface-muted);
+  color: var(--vb-color-md-heading-2, var(--vb-color-ink));
 }
 
 .markdown-body table th,

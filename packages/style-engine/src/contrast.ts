@@ -160,10 +160,73 @@ const CONTRAST_AUDIT_PAIRS: ReadonlyArray<{
     bgKey: 'quoteBg',
     minRatio: 4.5,
   },
+  {
+    id: 'md-heading-1-on-surface',
+    label: 'Markdown H1 heading on card surface',
+    fgKey: 'mdHeading1',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-heading-2-on-surface',
+    label: 'Markdown H2 heading on card surface',
+    fgKey: 'mdHeading2',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-heading-3-on-surface',
+    label: 'Markdown H3 heading on card surface',
+    fgKey: 'mdHeading3',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-heading-4-on-surface',
+    label: 'Markdown H4 heading on card surface',
+    fgKey: 'mdHeading4',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-heading-5-on-surface',
+    label: 'Markdown H5 heading on card surface',
+    fgKey: 'mdHeading5',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-heading-6-on-surface',
+    label: 'Markdown H6 heading on card surface',
+    fgKey: 'mdHeading6',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-strong-on-surface',
+    label: 'Markdown bold text on card surface',
+    fgKey: 'mdStrong',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-emphasis-on-surface',
+    label: 'Markdown italic text on card surface',
+    fgKey: 'mdEmphasis',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
+  {
+    id: 'md-list-marker-on-surface',
+    label: 'Markdown list marker on card surface',
+    fgKey: 'mdListMarker',
+    bgKey: 'surface',
+    minRatio: 4.5,
+  },
 ];
 
 /**
- * Runs a 11-pair WCAG AA readability audit against a complete palette token map.
+ * Runs a 20-pair WCAG AA readability audit against a complete palette token map.
  */
 export function auditPaletteContrast(tokens: PaletteTokens, mode: StyleMode): ContrastAuditResult {
   const checks: ContrastCheckItem[] = CONTRAST_AUDIT_PAIRS.map((pair) => {

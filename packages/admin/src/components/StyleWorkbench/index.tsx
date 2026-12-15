@@ -52,6 +52,14 @@ const OVERRIDE_FIELDS: ReadonlyArray<{
   { key: 'accentSoft', label: '主色浅底 (accentSoft)' },
   { key: 'codeBg', label: '代码块底色 (codeBg)' },
   { key: 'quoteBorder', label: '引用描边 (quoteBorder)' },
+  { key: 'inlineCodeBg', label: '行内代码底色 (inlineCodeBg)' },
+  { key: 'inlineCodeInk', label: '行内代码字色 (inlineCodeInk)' },
+  { key: 'mdHeading1', label: '一级标题色 (mdHeading1)' },
+  { key: 'mdHeading2', label: '二级标题色 (mdHeading2)' },
+  { key: 'mdHeading3', label: '三级标题色 (mdHeading3)' },
+  { key: 'mdStrong', label: '加粗强调色 (mdStrong)' },
+  { key: 'mdEmphasis', label: '斜体强调色 (mdEmphasis)' },
+  { key: 'mdListMarker', label: '列表序号/圆点 (mdListMarker)' },
 ];
 
 function SelectionTile(props: {

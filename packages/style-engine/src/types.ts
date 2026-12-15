@@ -1,6 +1,6 @@
 export type StyleMode = 'light' | 'dark';
 
-export type PaletteTokenKey =
+export type CorePaletteTokenKey =
   | 'bg'
   | 'surface'
   | 'surfaceMuted'
@@ -31,6 +31,23 @@ export type PaletteTokenKey =
   | 'danger'
   | 'info';
 
+export type ProsePaletteTokenKey =
+  | 'mdHeading1'
+  | 'mdHeading2'
+  | 'mdHeading3'
+  | 'mdHeading4'
+  | 'mdHeading5'
+  | 'mdHeading6'
+  | 'mdStrong'
+  | 'mdEmphasis'
+  | 'mdListMarker';
+
+export type PaletteTokenKey = CorePaletteTokenKey | ProsePaletteTokenKey;
+
+export type CorePaletteTokens = Record<CorePaletteTokenKey, string>;
+
+export type ProsePaletteTokens = Record<ProsePaletteTokenKey, string>;
+
 export type PaletteTokens = Record<PaletteTokenKey, string>;
 
 export type PaletteTokenOverrides = Partial<Record<PaletteTokenKey, string>>;
@@ -43,6 +60,7 @@ export interface PaletteDefinition {
   description: string;
   swatches: [string, string, string, string];
   tokens: PaletteTokens;
+  proseTokens?: Partial<ProsePaletteTokens>;
 }
 
 export type SurfaceId = 'crisp' | 'card-soft' | 'paper-editorial' | 'glass-modern';

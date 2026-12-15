@@ -375,6 +375,26 @@ export const STYLE_PRESETS: readonly StylePresetDefinition[] = [
       },
     },
   },
+  {
+    id: 'obsidian-prism',
+    label: '暗黑棱镜',
+    description: '纯黑画布与炭灰卡片搭配分色 Markdown 语义高亮（蓝紫分级标题、暖黄加粗、亮蓝标号与天蓝行内代码）',
+    config: {
+      version: 1,
+      presetId: 'obsidian-prism',
+      defaultMode: 'dark',
+      visitorSwitch: 'light-dark',
+      lightPaletteId: 'observatory-light',
+      darkPaletteId: 'obsidian-prism',
+      surfaceId: 'crisp',
+      surface: cloneSurface('crisp'),
+      layout: {
+        home: 'classic-sidebar',
+        post: 'with-toc',
+        navbar: 'solid',
+      },
+    },
+  },
 ];
 
 const PRESET_INDEX = new Map(STYLE_PRESETS.map((preset) => [preset.id, preset]));

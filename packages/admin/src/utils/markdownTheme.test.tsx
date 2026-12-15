@@ -364,4 +364,23 @@ describe('admin markdownTheme style-engine bridge', () => {
     );
     expect(getContrastRatio(adaptiveTagColor, '#f6f8fa')).toBeGreaterThanOrEqual(4.5);
   });
+
+  it('emits per-level heading and prose semantic color rules in match-site mode for obsidian-prism', () => {
+    const prismPreset = STYLE_PRESETS.find((item) => item.id === 'obsidian-prism')!;
+    const compiledPrism = compileStyleConfig(prismPreset.config);
+    const css = buildAdminMarkdownTokenCss(compiledPrism, undefined, 'match-site');
+
+    for (let level = 1; level <= 6; level += 1) {
+      expect(css).toContain(`--vb-color-md-heading-${level}`);
+    }
+    expect(css).toContain('--vb-color-md-heading-1: #8bb3ff');
+    expect(css).toContain('--vb-color-md-heading-3: #d2a8ff');
+    expect(css).toContain('--vb-color-md-strong: #f2cc60');
+    expect(css).toContain('--vb-color-md-emphasis: #d2a8ff');
+    expect(css).toContain('--vb-color-md-list-marker: #8bb3ff');
+    expect(css).toContain('color: var(--vb-color-md-strong, inherit);');
+    expect(css).toContain('color: var(--vb-color-md-emphasis, inherit);');
+    expect(css).toContain('color: var(--vb-color-md-list-marker, currentColor);');
+    expect(css).toContain('color: var(--vb-color-md-heading-2, var(--vb-color-ink));');
+  });
 });

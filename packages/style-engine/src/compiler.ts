@@ -1,9 +1,15 @@
 import { auditPaletteContrast, hexToRgbTriplet, normalizeHexColor } from './contrast.js';
-import { getPaletteById, PALETTE_TOKEN_KEYS } from './palettes.js';
+import {
+  CORE_PALETTE_TOKEN_KEYS,
+  getPaletteById,
+  PALETTE_TOKEN_KEYS,
+  PROSE_PALETTE_TOKEN_KEYS,
+} from './palettes.js';
 import { normalizeStyleConfig, type LegacyStyleHints } from './schema.js';
 import { getSurfaceCssVars } from './surfaces.js';
 import type {
   CompiledStyleBundle,
+  PaletteDefinition,
   PaletteTokenKey,
   PaletteTokenOverrides,
   PaletteTokens,
@@ -11,7 +17,10 @@ import type {
 } from './types.js';
 
 export function tokenKeyToCssVar(key: PaletteTokenKey): string {
-  const kebab = key.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+  const kebab = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+    .replace(/([a-z])([0-9])/g, '$1-$2')
+    .toLowerCase();
   return `--vb-color-${kebab}`;
 }
 
@@ -30,20 +39,29 @@ export function getPaletteCssVars(tokens: PaletteTokens): Record<string, string>
 }
 
 function mergePaletteTokens(
-  base: PaletteTokens,
+  palette: PaletteDefinition,
   overrides?: PaletteTokenOverrides,
 ): PaletteTokens {
-  const merged: PaletteTokens = { ...base };
-  if (!overrides) {
-    return merged;
-  }
-  for (const key of PALETTE_TOKEN_KEYS) {
-    const candidate = overrides[key];
+  const merged: PaletteTokens = { ...palette.tokens };
+  for (const key of CORE_PALETTE_TOKEN_KEYS) {
+    const candidate = overrides?.[key];
     if (candidate) {
       const cleanHex = normalizeHexColor(candidate);
       if (cleanHex) {
         merged[key] = cleanHex;
       }
+    }
+  }
+  for (const key of PROSE_PALETTE_TOKEN_KEYS) {
+    const candidate = overrides?.[key];
+    const cleanOverride = candidate ? normalizeHexColor(candidate) : null;
+    if (cleanOverride) {
+      merged[key] = cleanOverride;
+    } else if (palette.proseTokens?.[key]) {
+      merged[key] = normalizeHexColor(palette.proseTokens[key]) ?? palette.tokens[key];
+    } else {
+      // Standard palettes inherit unspecified Markdown prose colors from the resolved ink token.
+      merged[key] = merged.ink;
     }
   }
   return merged;
@@ -70,8 +88,8 @@ export function compileStyleConfig(
   const lightPalette = getPaletteById(config.lightPaletteId, 'light')!;
   const darkPalette = getPaletteById(config.darkPaletteId, 'dark')!;
 
-  const lightTokens = mergePaletteTokens(lightPalette.tokens, config.customTokens?.light);
-  const darkTokens = mergePaletteTokens(darkPalette.tokens, config.customTokens?.dark);
+  const lightTokens = mergePaletteTokens(lightPalette, config.customTokens?.light);
+  const darkTokens = mergePaletteTokens(darkPalette, config.customTokens?.dark);
 
   const surfaceVars = getSurfaceCssVars(config.surface);
   const lightVars = getPaletteCssVars(lightTokens);

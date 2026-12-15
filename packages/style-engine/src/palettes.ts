@@ -1,6 +1,15 @@
-import type { PaletteDefinition, PaletteTokenKey, StyleMode } from './types.js';
+import type {
+  CorePaletteTokenKey,
+  CorePaletteTokens,
+  PaletteDefinition,
+  PaletteTokenKey,
+  PaletteTokens,
+  ProsePaletteTokenKey,
+  ProsePaletteTokens,
+  StyleMode,
+} from './types.js';
 
-export const PALETTE_TOKEN_KEYS: readonly PaletteTokenKey[] = [
+export const CORE_PALETTE_TOKEN_KEYS: readonly CorePaletteTokenKey[] = [
   'bg',
   'surface',
   'surfaceMuted',
@@ -32,7 +41,48 @@ export const PALETTE_TOKEN_KEYS: readonly PaletteTokenKey[] = [
   'info',
 ] as const;
 
-export const BUILT_IN_PALETTES: readonly PaletteDefinition[] = [
+export const PROSE_PALETTE_TOKEN_KEYS: readonly ProsePaletteTokenKey[] = [
+  'mdHeading1',
+  'mdHeading2',
+  'mdHeading3',
+  'mdHeading4',
+  'mdHeading5',
+  'mdHeading6',
+  'mdStrong',
+  'mdEmphasis',
+  'mdListMarker',
+] as const;
+
+export const PALETTE_TOKEN_KEYS: readonly PaletteTokenKey[] = [
+  ...CORE_PALETTE_TOKEN_KEYS,
+  ...PROSE_PALETTE_TOKEN_KEYS,
+] as const;
+
+type RawPaletteDefinition = Omit<PaletteDefinition, 'tokens'> & {
+  tokens: CorePaletteTokens;
+  proseTokens?: Partial<ProsePaletteTokens>;
+};
+
+function definePalette(palette: RawPaletteDefinition): PaletteDefinition {
+  const tokens: PaletteTokens = {
+    ...palette.tokens,
+    mdHeading1: palette.proseTokens?.mdHeading1 ?? palette.tokens.ink,
+    mdHeading2: palette.proseTokens?.mdHeading2 ?? palette.tokens.ink,
+    mdHeading3: palette.proseTokens?.mdHeading3 ?? palette.tokens.ink,
+    mdHeading4: palette.proseTokens?.mdHeading4 ?? palette.tokens.ink,
+    mdHeading5: palette.proseTokens?.mdHeading5 ?? palette.tokens.ink,
+    mdHeading6: palette.proseTokens?.mdHeading6 ?? palette.tokens.ink,
+    mdStrong: palette.proseTokens?.mdStrong ?? palette.tokens.ink,
+    mdEmphasis: palette.proseTokens?.mdEmphasis ?? palette.tokens.ink,
+    mdListMarker: palette.proseTokens?.mdListMarker ?? palette.tokens.ink,
+  };
+  return {
+    ...palette,
+    tokens,
+  };
+}
+
+const RAW_BUILT_IN_PALETTES: readonly RawPaletteDefinition[] = [
   {
     id: 'observatory-light',
     mode: 'light',
@@ -1203,7 +1253,60 @@ export const BUILT_IN_PALETTES: readonly PaletteDefinition[] = [
       info: '#7dd3fc',
     },
   },
+  {
+    id: 'obsidian-prism',
+    mode: 'dark',
+    label: '暗黑棱镜',
+    englishLabel: 'Obsidian Prism',
+    description: '纯黑画布与炭灰卡片配多色语义 Markdown 层次（蓝紫分级标题、暖黄加粗与天蓝行内代码）',
+    swatches: ['#0d0f0e', '#151816', '#d2a8ff', '#f2cc60'],
+    tokens: {
+      bg: '#0d0f0e',
+      surface: '#151816',
+      surfaceMuted: '#1b1f1c',
+      surfaceElevated: '#222723',
+      ink: '#f1f3ef',
+      inkSecondary: '#c9d1d9',
+      inkMuted: '#98a19a',
+      border: '#2a302c',
+      borderStrong: '#3a433d',
+      accent: '#8bb3ff',
+      accentHover: '#a5c4ff',
+      accentInk: '#0d0f0e',
+      accentSoft: '#182334',
+      selectionBg: '#243b61',
+      selectionInk: '#f1f3ef',
+      headerBg: '#111412',
+      headerBorder: '#2a302c',
+      codeBg: '#0d0f0e',
+      codeInk: '#f1f3ef',
+      codeBorder: '#2a302c',
+      inlineCodeBg: '#1b1f1c',
+      inlineCodeInk: '#a5d6ff',
+      quoteBg: '#152118',
+      quoteBorder: '#3fb950',
+      quoteInk: '#c9d1d9',
+      success: '#6fcf97',
+      warning: '#e7b75f',
+      danger: '#f07872',
+      info: '#6e9ff8',
+    },
+    proseTokens: {
+      mdHeading1: '#8bb3ff',
+      mdHeading2: '#8bb3ff',
+      mdHeading3: '#d2a8ff',
+      mdHeading4: '#ffa657',
+      mdHeading5: '#7ee787',
+      mdHeading6: '#ff7b72',
+      mdStrong: '#f2cc60',
+      mdEmphasis: '#d2a8ff',
+      mdListMarker: '#8bb3ff',
+    },
+  },
 ];
+
+export const BUILT_IN_PALETTES: readonly PaletteDefinition[] =
+  RAW_BUILT_IN_PALETTES.map(definePalette);
 
 export const LIGHT_PALETTES: readonly PaletteDefinition[] = BUILT_IN_PALETTES.filter(
   (palette) => palette.mode === 'light',

@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('StyleWorkbench', () => {
-  it('renders all 18 presets and emits the chosen preset config on click', () => {
+  it('renders all 19 presets and emits the chosen preset config on click', () => {
     const onChange = vi.fn();
     render(
       <StyleWorkbench
@@ -233,5 +233,38 @@ describe('StyleWorkbench', () => {
     for (const preset of STYLE_PRESETS) {
       expect(screen.getByTestId(`preset-card-${preset.id}`)).toBeTruthy();
     }
+  });
+
+  it('selects obsidian-prism preset and edits prose color overrides', () => {
+    const onChangeSpy = vi.fn();
+
+    function ControlledHarness() {
+      const [config, setConfig] = useState<StyleConfigV1>(DEFAULT_STYLE_CONFIG);
+      return (
+        <StyleWorkbench
+          value={config}
+          onChange={(next) => {
+            onChangeSpy(next);
+            setConfig(next);
+          }}
+        />
+      );
+    }
+
+    render(<ControlledHarness />);
+    fireEvent.click(screen.getByTestId('preset-card-obsidian-prism'));
+    expect(onChangeSpy).toHaveBeenCalledTimes(1);
+    expect(onChangeSpy.mock.calls[0][0].presetId).toBe('obsidian-prism');
+    expect(onChangeSpy.mock.calls[0][0].darkPaletteId).toBe('obsidian-prism');
+    expect(onChangeSpy.mock.calls[0][0].defaultMode).toBe('dark');
+
+    fireEvent.click(screen.getByRole('tab', { name: '配色与微调' }));
+    const strongInput = screen.getByLabelText('加粗强调色 (mdStrong) hex') as HTMLInputElement;
+    expect(strongInput.value).toBe('#f2cc60');
+
+    fireEvent.change(strongInput, { target: { value: '#fde047' } });
+    expect(onChangeSpy).toHaveBeenCalledTimes(2);
+    expect(onChangeSpy.mock.calls[1][0].presetId).toBe('custom');
+    expect(onChangeSpy.mock.calls[1][0].customTokens?.dark?.mdStrong).toBe('#fde047');
   });
 });

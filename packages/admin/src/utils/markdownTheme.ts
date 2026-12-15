@@ -376,9 +376,39 @@ export function buildAdminMarkdownTokenCss(
   color: var(--vb-color-ink);
   border-bottom-color: var(--vb-color-border);
 }`,
+      ...[1, 2, 3, 4, 5, 6].map(
+        (level) =>
+          `.document-viewer .markdown-body h${level},\n.bytemd-preview .markdown-body h${level} {\n  color: var(--vb-color-md-heading-${level}, var(--vb-color-ink));\n}`,
+      ),
       `.document-viewer .markdown-body a,
 .bytemd-preview .markdown-body a {
   color: var(--vb-color-accent) !important;
+}`,
+      `.document-viewer .markdown-body :is(strong, b),
+.bytemd-preview .markdown-body :is(strong, b) {
+  color: var(--vb-color-md-strong, inherit);
+  font-weight: 600;
+}
+.document-viewer .markdown-body :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b),
+.bytemd-preview .markdown-body :is(h1, h2, h3, h4, h5, h6, a) :is(strong, b) {
+  color: inherit;
+}`,
+      `.document-viewer .markdown-body em,
+.bytemd-preview .markdown-body em {
+  color: var(--vb-color-md-emphasis, inherit);
+}
+.document-viewer .markdown-body :is(h1, h2, h3, h4, h5, h6, a) em,
+.bytemd-preview .markdown-body :is(h1, h2, h3, h4, h5, h6, a) em {
+  color: inherit;
+}`,
+      `.document-viewer .markdown-body li::marker,
+.bytemd-preview .markdown-body li::marker {
+  color: var(--vb-color-md-list-marker, currentColor);
+}`,
+      `.document-viewer .markdown-body table th,
+.bytemd-preview .markdown-body table th {
+  background-color: var(--vb-color-surface-muted);
+  color: var(--vb-color-md-heading-2, var(--vb-color-ink));
 }`,
       `.document-viewer .markdown-body blockquote,
 .bytemd-preview .markdown-body blockquote {
@@ -392,6 +422,7 @@ export function buildAdminMarkdownTokenCss(
 .bytemd-preview .markdown-body :not(pre) > :is(code, tt) {
   background-color: var(--vb-color-inline-code-bg);
   color: var(--vb-color-inline-code-ink);
+  border: 1px solid var(--vb-color-border);
   font-family: var(--vb-font-mono);
 }`,
       `.document-viewer .markdown-body pre code,
