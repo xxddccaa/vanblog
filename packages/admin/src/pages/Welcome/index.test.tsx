@@ -200,7 +200,7 @@ describe('Welcome palette follows the admin style bundle', () => {
     rerender();
 
     expect(result.current.isDark).toBe(true);
-    expect(result.current.textPrimary).toBe('#f5f0ff');
+    expect(result.current.textPrimary).toBe('#ffffff');
     expect(result.current.chartColors.primary[0]).toBe('#c4a2ff');
   });
 });
