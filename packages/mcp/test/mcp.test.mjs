@@ -1577,9 +1577,21 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
       id: 42,
       categories: ['Backend', 'Architecture'],
     });
-    const postArt = recordedRequests.find((r) => r.method === 'POST' && r.path === '/api/admin/article');
-    assert.deepEqual(postArt.body.categories, ['Backend', 'PostgreSQL']);
-    assert.equal(postArt.body.createdAt, '2025-05-01T10:00:00.000Z');
+    await callRaw('create_article', {
+      title: 'Year 0001 Boundary Post',
+      category: 'Backend',
+      createdAt: '0001-01-01T00:00:00Z',
+    });
+    await callRaw('create_article', {
+      title: 'Year 0099 Boundary Post',
+      category: 'Backend',
+      createdAt: '0099-12-31T23:59:59Z',
+    });
+    const postArticles = recordedRequests.filter((r) => r.method === 'POST' && r.path === '/api/admin/article');
+    assert.deepEqual(postArticles[0].body.categories, ['Backend', 'PostgreSQL']);
+    assert.equal(postArticles[0].body.createdAt, '2025-05-01T10:00:00.000Z');
+    assert.equal(postArticles[1].body.createdAt, '0001-01-01T00:00:00.000Z');
+    assert.equal(postArticles[2].body.createdAt, '0099-12-31T23:59:59.000Z');
     const putArt = recordedRequests.find((r) => r.method === 'PUT' && r.path === '/api/admin/article/42');
     assert.deepEqual(putArt.body.categories, ['Backend', 'Architecture']);
 

@@ -137,7 +137,10 @@ const requireIsoDateTime = (value, field) => {
   if (tzHour > 23 || tzMinute > 59) {
     throw new Error(`${field} has an invalid timezone offset`);
   }
-  const utcCheck = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  // Use setUTCFullYear instead of Date.UTC so years 0000-0099 are not shifted to 1900-1999.
+  const utcCheck = new Date(0);
+  utcCheck.setUTCFullYear(year, month - 1, day);
+  utcCheck.setUTCHours(hour, minute, second, 0);
   if (
     utcCheck.getUTCFullYear() !== year ||
     utcCheck.getUTCMonth() + 1 !== month ||
