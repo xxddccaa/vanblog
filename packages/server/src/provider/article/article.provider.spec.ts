@@ -336,6 +336,84 @@ describe('ArticleProvider', () => {
     expect(second.map((item: any) => item.id)).toEqual([32]);
   });
 
+  it('does not pad unrelated high-viewer articles in the fallback related-article path', async () => {
+    const provider = new ArticleProvider(
+      { find: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { isInitialized: jest.fn().mockReturnValue(false) } as any,
+    );
+    jest.spyOn(provider, 'getPublicArticleByIdOrPathname').mockResolvedValue({
+      id: 141,
+      title: 'Current ML Post',
+      category: 'ML',
+      categories: ['ML'],
+      tags: [],
+      hidden: false,
+      private: false,
+    } as any);
+    jest.spyOn(provider, 'getByOption').mockResolvedValue({
+      articles: [
+        {
+          id: 210,
+          title: 'Same Category Related',
+          categories: ['ML'],
+          tags: [],
+          viewer: 1,
+          createdAt: '2026-12-14T10:00:00.000Z',
+        },
+        {
+          id: 90,
+          title: 'Unrelated High Viewer Post',
+          categories: ['Other'],
+          tags: ['docker'],
+          viewer: 999,
+          createdAt: '2026-12-14T12:00:00.000Z',
+        },
+      ],
+      total: 2,
+    } as any);
+
+    const related = await provider.getRelatedPublicArticles(141, 4);
+    expect(related.map((item: any) => item.id)).toEqual([210]);
+  });
+
+  it('excludes private and hidden articles from getLatestPublicArticles and getHotPublicArticles', async () => {
+    const provider = new ArticleProvider(
+      { find: jest.fn() } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { isInitialized: jest.fn().mockReturnValue(true) } as any,
+    );
+    const getByOptionSpy = jest.spyOn(provider, 'getByOption').mockResolvedValue({
+      articles: [
+        { id: 1, title: 'Current Article', private: false, hidden: false },
+        { id: 2, title: 'Private Article', private: true, hidden: false },
+        { id: 3, title: 'Hidden Article', private: false, hidden: true },
+        { id: 4, title: 'Public Article', private: false, hidden: false },
+      ],
+      total: 4,
+    } as any);
+
+    const latest = await provider.getLatestPublicArticles(4, 1);
+    const hot = await provider.getHotPublicArticles(4, 1);
+
+    expect(latest.map((item: any) => item.id)).toEqual([4]);
+    expect(hot.map((item: any) => item.id)).toEqual([4]);
+    expect(getByOptionSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ excludePrivate: true, toListView: true }),
+      true,
+    );
+    expect(getByOptionSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ excludePrivate: true, sortViewer: 'desc', toListView: true }),
+      true,
+    );
+  });
+
   it('requests summary articles only for list views', async () => {
     const structuredDataService = {
       listArticles: jest.fn().mockResolvedValue([]),

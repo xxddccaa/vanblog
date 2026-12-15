@@ -26,6 +26,7 @@ export default (props: {
             key={article.id}
             title={article.title}
             target={getTarget(props.openArticleLinksInNewWindow)}
+            className="block"
           >
             <div className="group flex flex-nowrap items-center justify-between gap-3 border-b border-dashed border-gray-200 pb-1.5 cursor-pointer hover:border-gray-400 dark:border-dark-2 dark:hover:border-nav-dark-light">
               <div
@@ -80,6 +81,7 @@ export default (props: {
           href={`/post/${getArticlePath(article)}`}
           key={article.id}
           target={getTarget(props.openArticleLinksInNewWindow)}
+          className="block"
         >
           <div className="dark:border-dark-2 dark:hover:border-nav-dark-light flex items-center border-b pb-1 border-dashed cursor-pointer group border-gray-200 hover:border-gray-400 ">
             <div className="text-gray-400 flex-grow-0 flex-shrink-0 text-sm  group-hover:text-gray-600 dark:text-dark-400 dark:group-hover:text-dark-light">

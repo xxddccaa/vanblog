@@ -59,5 +59,6 @@ export class SearchArticleOption {
   toListView?: boolean;
   withPreviewContent?: boolean;
   withWordCount?: boolean;
+  excludePrivate?: boolean;
   author?: string;
 }

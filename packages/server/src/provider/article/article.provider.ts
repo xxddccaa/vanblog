@@ -939,30 +939,48 @@ export class ArticleProvider {
   }
 
   async getLatestPublicArticles(limit: number = 5, excludeId?: number) {
+    const safeLimit = Math.max(0, Math.trunc(limit || 0));
+    if (safeLimit === 0) {
+      return [];
+    }
     const { articles } = await this.getByOption(
       {
         page: 1,
-        pageSize: Math.max(limit + (excludeId ? 1 : 0), limit),
+        pageSize: Math.max(safeLimit + (excludeId ? 1 : 0), safeLimit),
         regMatch: false,
         toListView: true,
+        excludePrivate: true,
       },
       true,
     );
-    return this.trimArticleList(articles, limit, excludeId);
+    return this.trimArticleList(
+      (articles || []).filter((article: any) => !article?.private && !article?.hidden),
+      safeLimit,
+      excludeId,
+    );
   }
 
   async getHotPublicArticles(limit: number = 5, excludeId?: number) {
+    const safeLimit = Math.max(0, Math.trunc(limit || 0));
+    if (safeLimit === 0) {
+      return [];
+    }
     const { articles } = await this.getByOption(
       {
         page: 1,
-        pageSize: Math.max(limit + (excludeId ? 1 : 0), limit),
+        pageSize: Math.max(safeLimit + (excludeId ? 1 : 0), safeLimit),
         regMatch: false,
         toListView: true,
         sortViewer: 'desc',
+        excludePrivate: true,
       },
       true,
     );
-    return this.trimArticleList(articles, limit, excludeId);
+    return this.trimArticleList(
+      (articles || []).filter((article: any) => !article?.private && !article?.hidden),
+      safeLimit,
+      excludeId,
+    );
   }
 
   private async resolveSemanticSearchConfig(): Promise<{ enabled: boolean; profile: string | null }> {
@@ -1199,34 +1217,31 @@ export class ArticleProvider {
           ? 3
           : 0;
         const tagScore = overlapCount * 2;
+        const taxonomyScore = categoryScore + tagScore;
         const viewerScore = Math.min(Number(article.viewer || 0), 500) / 500;
-        const totalScore = categoryScore + tagScore + viewerScore;
 
         return {
           article,
-          totalScore,
+          taxonomyScore,
+          totalScore: taxonomyScore + viewerScore,
         };
       })
-      .filter((item) => item.totalScore > 0)
+      .filter((item) => item.taxonomyScore > 0)
       .sort((left, right) => {
         if (right.totalScore !== left.totalScore) {
           return right.totalScore - left.totalScore;
         }
-        return new Date(right.article.createdAt).getTime() - new Date(left.article.createdAt).getTime();
+        const timeDiff =
+          new Date(right.article.createdAt).getTime() - new Date(left.article.createdAt).getTime();
+        if (timeDiff !== 0) {
+          return timeDiff;
+        }
+        return Number(right.article.id || 0) - Number(left.article.id || 0);
       })
       .map((item) => item.article)
       .slice(0, safeLimit);
 
-    if (scored.length >= safeLimit) {
-      return scored;
-    }
-
-    return [
-      ...scored,
-      ...this.trimArticleList(publicCandidates, safeLimit, current.id).filter(
-        (item) => !scored.includes(item),
-      ),
-    ].slice(0, safeLimit);
+    return scored;
   }
 
   async getTimeLineInfo() {
@@ -1518,6 +1533,9 @@ export class ArticleProvider {
     // 过滤私有文章
     if (isPublic) {
       articles = await this.applyPublicPrivacyToArticles(articles);
+      if (option.excludePrivate) {
+        articles = articles.filter((article: any) => !article?.private);
+      }
     }
     const resData: any = {};
     if (option.withWordCount) {
@@ -1600,6 +1618,14 @@ export class ArticleProvider {
           {
             hidden: { $exists: false },
           },
+        ],
+      });
+    }
+    if (option.excludePrivate) {
+      $and.push({
+        $and: [
+          { $or: [{ private: false }, { private: { $exists: false } }] },
+          { $or: [{ password: { $exists: false } }, { password: null }, { password: '' }] },
         ],
       });
     }
@@ -1718,6 +1744,9 @@ export class ArticleProvider {
     articles = articles.map((article) => this.withNormalizedCategoryFields(article));
     if (isPublic) {
       articles = await this.applyPublicPrivacyToArticles(articles);
+      if (option.excludePrivate) {
+        articles = articles.filter((article: any) => !article?.private);
+      }
     }
     const total = await this.articleModel.countDocuments(query).exec();
     const resData: any = {};

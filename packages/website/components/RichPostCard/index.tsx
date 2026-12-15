@@ -287,6 +287,7 @@ export default function RichPostCard(props: {
           <PostFragments
             id={props.id}
             openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
+            enableComment={props.private ? 'false' : props.enableComment}
           />
         )}
         <div

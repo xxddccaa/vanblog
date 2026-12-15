@@ -606,10 +606,12 @@ describe('StructuredDataService', () => {
     expect(sql).toContain('a.hidden,\n            a.private_flag,\n            a.deleted');
     expect(sql).toContain('THEN 3');
     expect(sql).toContain(') * 2');
-    expect(sql).toContain('LEAST(COALESCE(candidate_base.viewer, 0), 500)');
-    expect(sql).toContain('score > 0');
-    expect(sql).toContain('bucket ASC');
-    expect(sql).toContain('top_value > 0');
+    expect(sql).toContain('AS viewer_score');
+    expect(sql).toContain('taxonomy_score > 0');
+    expect(sql).toContain('FROM scored');
+    expect(sql).not.toContain('UNION ALL');
+    expect(sql).not.toContain('bucket');
+    expect(sql).not.toContain('top_value > 0');
     expect(sql).toContain('LIMIT $2');
     expect(params).toEqual([1, 5]);
   });
@@ -885,7 +887,7 @@ describe('StructuredDataService', () => {
     const [sql] = store.query.mock.calls[0];
     expect(sql).toContain('AND a.private_flag = FALSE');
     expect(sql).toContain('WHERE category.private_flag = TRUE');
-    expect(sql).toMatch(/SELECT[\s\S]*\bcontent_format\b[\s\S]*FROM ranked/);
+    expect(sql).toMatch(/SELECT[\s\S]*\bcontent_format\b[\s\S]*FROM scored/);
 
     store.query.mockClear();
     await service.getTimelineArticlesGrouped(false);

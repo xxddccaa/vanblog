@@ -282,6 +282,7 @@ export function getMindMapSearchVectorSql(alias = '') {
 export function buildArticleWhere(filters: {
   includeHidden?: boolean;
   includeDelete?: boolean;
+  excludePrivate?: boolean;
   category?: string;
   tags?: string;
   title?: string;
@@ -301,6 +302,25 @@ export function buildArticleWhere(filters: {
   }
   if (!filters.includeHidden) {
     clauses.push('a.hidden = FALSE');
+  }
+  if (filters.excludePrivate) {
+    clauses.push(`
+        a.private_flag = FALSE
+        AND NULLIF(BTRIM(COALESCE(a.password, '')), '') IS NULL
+        AND NOT EXISTS (
+          SELECT 1
+          FROM vanblog_categories category
+          WHERE category.private_flag = TRUE
+            AND category.name = ANY(
+              CASE
+                WHEN cardinality(a.categories) > 0 THEN a.categories
+                WHEN a.category IS NOT NULL AND a.category <> ''
+                  THEN ARRAY[a.category]::text[]
+                ELSE ARRAY[]::text[]
+              END
+            )
+        )
+      `);
   }
   if (filters.category) {
     if (regMatch) {

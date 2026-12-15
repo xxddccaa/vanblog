@@ -3,8 +3,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/link", () => ({
-  default: ({ children, href }: { children: React.ReactNode; href: string }) =>
-    React.createElement("a", { href }, children),
+  default: ({
+    children,
+    href,
+    className,
+    title,
+    target,
+  }: {
+    children: React.ReactNode;
+    href: string;
+    className?: string;
+    title?: string;
+    target?: string;
+  }) => React.createElement("a", { href, className, title, target }, children),
 }));
 
 // react-tiny-popover 在关闭态下只渲染子元素（气泡内容走 portal，仅打开时挂载）。
@@ -48,6 +59,7 @@ describe("ArticleList truncateTitle", () => {
         truncateTitle: true,
       }),
     );
+    expect(html).toContain('class="block"');
     expect(html).toContain("truncate");
     expect(html).toContain("min-w-0");
     expect(html).toContain(LONG_TITLE);
@@ -61,6 +73,7 @@ describe("ArticleList truncateTitle", () => {
         openArticleLinksInNewWindow: false,
       }),
     );
+    expect(html).toContain('class="block"');
     expect(html).not.toContain("truncate");
     expect(html).not.toContain("min-w-0");
     expect(html).toContain(LONG_TITLE);

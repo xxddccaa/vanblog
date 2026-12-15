@@ -5,6 +5,7 @@ import ArticleList from "../ArticleList";
 export default function PostFragments(props: {
   id: number | string;
   openArticleLinksInNewWindow: boolean;
+  enableComment?: string | boolean;
 }) {
   const [data, setData] = useState<ArticleFragments | null>(null);
 
@@ -22,47 +23,32 @@ export default function PostFragments(props: {
     };
   }, [props.id]);
 
-  const sections = [
-    { key: "related", title: "相关文章", articles: data?.related || [] },
-    { key: "latest", title: "最新文章", articles: data?.latest || [] },
-    { key: "hot", title: "热门文章", articles: data?.hot || [] },
-  ].filter((section) => section.articles.length > 0);
-
-  if (!data && sections.length === 0) {
-    return (
-      <div className="mt-6 border-t border-vb-border pt-4 text-sm text-vb-ink-muted">
-        正在加载文章碎片...
-      </div>
-    );
-  }
-
-  if (!sections.length) {
+  const relatedArticles = data?.related || [];
+  if (!data || relatedArticles.length === 0) {
     return null;
   }
 
+  const showCommentCount =
+    props.enableComment === "true" || props.enableComment === true;
+
   return (
     <div className="mt-6 border-t border-vb-border pt-4">
-      <div className="mb-3 text-sm text-vb-ink-muted">
-        当前文章评论数：{data?.commentCount ?? 0}
-      </div>
-      <div className="space-y-4">
-        {sections.map((section) => (
-          <div
-            key={section.key}
-            className="border-l-2 border-vb-border-strong pl-3"
-          >
-            <div className="mb-2 text-sm font-semibold text-vb-ink">
-              {section.title}
-            </div>
-            <ArticleList
-              articles={section.articles}
-              showYear={false}
-              openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
-              showTags={true}
-              truncateTitle
-            />
-          </div>
-        ))}
+      {showCommentCount && (
+        <div className="mb-3 text-sm text-vb-ink-muted">
+          当前文章评论数：{data.commentCount ?? 0}
+        </div>
+      )}
+      <div className="border-l-2 border-vb-border-strong pl-3">
+        <div className="mb-2 text-sm font-semibold text-vb-ink">
+          相关文章
+        </div>
+        <ArticleList
+          articles={relatedArticles}
+          showYear={false}
+          openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
+          showTags={true}
+          truncateTitle
+        />
       </div>
     </div>
   );

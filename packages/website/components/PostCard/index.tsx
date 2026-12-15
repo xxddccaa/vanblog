@@ -178,6 +178,7 @@ export default function (props: {
           <PostFragments
             id={props.id}
             openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
+            enableComment={props.private ? "false" : props.enableComment}
           />
         )}
         <div

@@ -96,7 +96,16 @@ describe('structured-data helpers', () => {
     });
     expect(where.whereSql).toContain('a.deleted = FALSE');
     expect(where.whereSql).toContain('a.hidden = FALSE');
+    expect(where.whereSql).not.toContain('a.private_flag = FALSE');
     expect(where.params).toEqual(['%Tech%', '%ts%']);
+
+    const nonPrivateWhere = buildArticleWhere({
+      includeHidden: false,
+      excludePrivate: true,
+    });
+    expect(nonPrivateWhere.whereSql).toContain('a.private_flag = FALSE');
+    expect(nonPrivateWhere.whereSql).toContain("NULLIF(BTRIM(COALESCE(a.password, '')), '') IS NULL");
+    expect(nonPrivateWhere.whereSql).toContain('category.private_flag = TRUE');
 
     const publicOrder = buildArticleOrderSql({ sortViewer: 'desc' } as any, true);
     expect(publicOrder).toContain('CASE WHEN a.top_value > 0 THEN 0 ELSE 1 END ASC');

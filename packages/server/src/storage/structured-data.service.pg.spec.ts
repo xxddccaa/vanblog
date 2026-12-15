@@ -103,7 +103,6 @@ describeIfDatabase('StructuredDataService PostgreSQL integration', () => {
 
     await expect(service.getRelatedPublicArticles(1, 2)).resolves.toEqual([
       expect.objectContaining({ id: 2, title: 'Related' }),
-      expect.objectContaining({ id: 3, title: 'Unrelated' }),
     ]);
   });
 });

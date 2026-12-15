@@ -719,18 +719,9 @@ export class StructuredDataArticlesRepository {
                 FROM unnest(candidate_base.tags) AS tag(name)
                 WHERE tag.name = ANY(candidate_base.current_tags)
               ) * 2
-              + LEAST(COALESCE(candidate_base.viewer, 0), 500)::numeric / 500
-            ) AS score
+            ) AS taxonomy_score,
+            (LEAST(COALESCE(candidate_base.viewer, 0), 500)::numeric / 500) AS viewer_score
           FROM candidate_base
-        ),
-        ranked AS (
-          SELECT scored.*, 0 AS bucket
-          FROM scored
-          WHERE scored.score > 0
-          UNION ALL
-          SELECT scored.*, 1 AS bucket
-          FROM scored
-          WHERE scored.score <= 0
         )
         SELECT
           id,
@@ -756,14 +747,12 @@ export class StructuredDataArticlesRepository {
           updated_at,
           source_record_id,
           tags
-        FROM ranked
+        FROM scored
+        WHERE taxonomy_score > 0
         ORDER BY
-          bucket ASC,
-          CASE WHEN bucket = 0 THEN score END DESC NULLS LAST,
-          CASE WHEN bucket = 0 THEN created_at END DESC NULLS LAST,
-          CASE WHEN bucket = 1 AND top_value > 0 THEN 0 ELSE 1 END ASC,
-          CASE WHEN bucket = 1 AND top_value > 0 THEN top_value END DESC NULLS LAST,
-          CASE WHEN bucket = 1 THEN created_at END DESC NULLS LAST
+          (taxonomy_score + viewer_score) DESC,
+          created_at DESC,
+          id DESC
         LIMIT $2
       `,
       [id, safeLimit],
@@ -1256,6 +1245,7 @@ export class StructuredDataArticlesRepository {
     const { params, whereSql } = buildArticleWhere({
       includeHidden: !isPublic,
       includeDelete: false,
+      excludePrivate: normalizedOption.excludePrivate,
       category: normalizedOption.category,
       tags: normalizedOption.tags,
       title: normalizedOption.title,
