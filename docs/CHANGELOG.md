@@ -1,5 +1,11 @@
 # Changelog
 
+### [2.1.8](https://github.com/xxddccaa/vanblog/compare/v2.1.7...v2.1.8) (2026-12-15)
+
+### 优化与修复
+
+* **theme / style-engine / website / admin:** 统一暗黑模式纯白正文文字色值与层叠优先级，修复后台侧栏文字对比度并统一编辑器字重与正文排版样式
+
 ### [2.1.7](https://github.com/xxddccaa/vanblog/compare/v2.1.6...v2.1.7) (2026-12-15)
 
 ### 新功能
