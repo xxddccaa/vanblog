@@ -71,12 +71,16 @@ export default function PostPages(props: PostPagesProps) {
         categories={props.article.categories}
         initialContent={content}
         contentFormat={props.article.contentFormat}
+        summary={props.article.summary}
         initialRenderedHtml={props.initialRenderedHtml}
         type="article"
         pay={props.pay}
         payDark={props.payDark}
         private={props.article.private}
+        privateSite={props.layoutProps.privateSite === 'true'}
         publicDiscoverable={props.article.publicDiscoverable}
+        siteName={props.layoutProps.siteName}
+        baseUrl={props.layoutProps.baseUrl}
         author={props.author}
         tags={props.article.tags}
         enableComment={props.layoutProps.enableComment}

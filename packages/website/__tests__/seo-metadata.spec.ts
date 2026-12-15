@@ -430,7 +430,79 @@ describe("nested archive route generateMetadata", () => {
       summary: "Safe blurb only",
     });
     const unsafeMeta = buildPostMetadata(publicMeta, unsafeCoverWork);
-    expect(unsafeMeta.openGraph?.images).toEqual([{ url: "https://blog.example.com/logo.svg" }]);
+    expect(unsafeMeta.openGraph?.images).toEqual([
+      {
+        url: expect.stringMatching(
+          /^https:\/\/blog\.example\.com\/og\/post\/ssr-metadata-guide\?v=[0-9a-f]{8}$/,
+        ),
+      },
+    ]);
     expect(unsafeMeta.description).toBe("Safe blurb only");
+  });
+
+  it("falls back to dynamic /og/ routes for discoverable image-less posts and series, never for protected content", async () => {
+    const publicMeta = createPublicMeta();
+    const imageLessPost = createArticle({
+      id: 99,
+      pathname: "og-default-post",
+      content: "Pure text markdown article without inline images.",
+      updatedAt: "2026-12-15T01:00:00.000Z",
+    });
+    const postMeta = buildPostMetadata(publicMeta, imageLessPost);
+    expect(postMeta.openGraph?.images).toEqual([
+      {
+        url: expect.stringMatching(
+          /^https:\/\/blog\.example\.com\/og\/post\/og-default-post\?v=[0-9a-f]{8}$/,
+        ),
+      },
+    ]);
+
+    const updatedPostMeta = buildPostMetadata(
+      publicMeta,
+      createArticle({ ...imageLessPost, title: "Updated Title" }),
+    );
+    expect((updatedPostMeta.openGraph?.images?.[0] as any)?.url).not.toBe(
+      (postMeta.openGraph?.images?.[0] as any)?.url,
+    );
+
+    const postJsonLd = buildArticleJsonLd(publicMeta, imageLessPost);
+    expect((postJsonLd?.image as string[])?.[0]).toMatch(
+      /^https:\/\/blog\.example\.com\/og\/post\/og-default-post\?v=[0-9a-f]{8}$/,
+    );
+
+    vi.resetModules();
+    vi.doMock("../api/getAllData", () => ({
+      getPublicMeta: vi.fn(async () => publicMeta),
+    }));
+    vi.doMock("../utils/getPageProps", () => ({
+      getSeriesDetailPageProps: vi.fn(async (slug: string) => ({
+        series: {
+          id: 5,
+          slug,
+          title: "Distributed Systems",
+          description: "Consensus and replication.",
+          coverImage: null,
+          publishedCount: 4,
+          updatedAt: "2026-12-15T02:00:00.000Z",
+        },
+        items: [],
+      })),
+    }));
+    const seriesPage = await import("../app/series/[slug]/page");
+    const seriesMeta = await seriesPage.generateMetadata({
+      params: Promise.resolve({ slug: "distributed" }),
+      searchParams: Promise.resolve({}),
+    });
+    expect(seriesMeta.openGraph?.images).toEqual([
+      {
+        url: expect.stringMatching(
+          /^https:\/\/blog\.example\.com\/og\/series\/distributed\?v=[0-9a-f]{8}$/,
+        ),
+      },
+    ]);
+    expect(seriesMeta.description).toBe("Consensus and replication.");
+
+    vi.doUnmock("../utils/getPageProps");
+    vi.doUnmock("../api/getAllData");
   });
 });

@@ -5,8 +5,10 @@ import { getPublicMeta } from '../../../api/getAllData';
 import { getSeriesDetailPageProps } from '../../../utils/getPageProps';
 import {
   buildNamedPageMetadata,
+  buildOgVersionQuery,
   buildSiteMetadata,
   safeDecodeRouteParam,
+  sanitizeExplicitCoverImageUrl,
 } from '../../../utils/seoMetadata';
 import { getDirectoryPage } from '../../route-helpers';
 
@@ -37,10 +39,26 @@ export async function generateMetadata({
     return buildSiteMetadata(publicMeta, { noIndex: true });
   }
   const suffix = page > 1 ? `（第 ${page} 页）` : '';
+  const explicitCover = sanitizeExplicitCoverImageUrl(detail.series.coverImage);
+  const ogVersion = buildOgVersionQuery(
+    [
+      detail.series.slug,
+      detail.series.title,
+      detail.series.description || '',
+      detail.series.publishedCount,
+      detail.series.updatedAt || '',
+    ].join('|'),
+  );
+  const seriesImage =
+    explicitCover || `/og/series/${encodeURIComponent(detail.series.slug)}?v=${ogVersion}`;
   return buildNamedPageMetadata(
     publicMeta,
     `${detail.series.title}${suffix} - 专栏`,
     `/series/${encodeURIComponent(detail.series.slug)}`,
+    {
+      description: detail.series.description?.trim() || undefined,
+      image: seriesImage,
+    },
   );
 }
 

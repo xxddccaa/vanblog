@@ -720,15 +720,17 @@ describe('ISRProvider', () => {
       expect.arrayContaining([
         'public-api',
         'html-series',
+        'og-public',
         'series-list',
         'series-detail',
         'series-items',
         'article-series',
         'artifact:sitemap',
         'series:guide-a',
+        'og-series:guide-a',
         'post:post-1',
       ]),
-      ['/series', '/sitemap.xml', '/series/guide-a', '/post/post-1'],
+      ['/series', '/sitemap.xml', '/series/guide-a', '/post/post-1', '/og/series/guide-a'],
       'series-update',
     );
   });
@@ -788,9 +790,27 @@ describe('ISRProvider', () => {
     expect(sitemapProvider.generateSiteMapFn).toHaveBeenCalled();
     expect(callOrder).toEqual(['sitemap', 'purge']);
     expect(cloudflareCacheProvider.purgeByTagsAndUrls).toHaveBeenCalledWith(
-      expect.arrayContaining(['html-works', 'works-list', 'artifact:sitemap']),
-      expect.arrayContaining(['/works', '/post/88', '/post/canvas-lab', '/sitemap.xml']),
+      expect.arrayContaining([
+        'html-works',
+        'works-list',
+        'artifact:sitemap',
+        'og-public',
+        'og-post:88',
+        'og-post:canvas-lab',
+      ]),
+      expect.arrayContaining([
+        '/works',
+        '/post/88',
+        '/post/canvas-lab',
+        '/og/post/88',
+        '/og/post/canvas-lab',
+        '/sitemap.xml',
+      ]),
       'article-create-88',
+    );
+    expect(activeUrls).not.toHaveBeenCalledWith(
+      expect.arrayContaining(['/og/post/88']),
+      expect.anything(),
     );
   });
 });

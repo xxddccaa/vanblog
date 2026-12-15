@@ -123,7 +123,7 @@ const isSafePublicImageUrl = (candidate?: string): string | undefined => {
   return undefined;
 };
 
-const sanitizeExplicitCoverImageUrl = (rawUrl: unknown): string | undefined => {
+export const sanitizeExplicitCoverImageUrl = (rawUrl: unknown): string | undefined => {
   if (typeof rawUrl !== "string") {
     return undefined;
   }
@@ -146,6 +146,52 @@ const sanitizeExplicitCoverImageUrl = (rawUrl: unknown): string | undefined => {
   } catch {
     return undefined;
   }
+};
+
+export const buildOgVersionQuery = (seed: string): string => {
+  // Deterministic 32-bit FNV-1a hex suffix to bust cached OG images after content updates.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+};
+
+const resolveDiscoverablePostSeo = (
+  article: Article,
+  fallbackDesc: string,
+): { excerpt: string; coverImage: string } => {
+  const isHtmlArticle = article.contentFormat === "html";
+  const explicitSummary =
+    typeof article.summary === "string"
+      ? article.summary.trim().replace(/\s+/g, " ").slice(0, 160)
+      : "";
+  const htmlExcerpt = article.title
+    ? `${article.title} - 单页交互 HTML 作品`
+    : fallbackDesc;
+  const excerpt =
+    explicitSummary ||
+    (isHtmlArticle
+      ? htmlExcerpt
+      : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc);
+  const explicitCover = sanitizeExplicitCoverImageUrl(article.coverImage);
+  const ogVersion = buildOgVersionQuery(
+    [
+      article.id,
+      article.updatedAt || article.createdAt || "",
+      article.title || "",
+      explicitSummary,
+      article.contentFormat || "markdown",
+      Array.isArray(article.tags) ? article.tags.join(",") : "",
+    ].join("|"),
+  );
+  const dynamicOgImage = `/og/post/${encodeURIComponent(getArticlePath(article))}?v=${ogVersion}`;
+  const coverImage =
+    explicitCover ||
+    (isHtmlArticle ? undefined : extractFirstPublicImage(article.content || "")) ||
+    dynamicOgImage;
+  return { excerpt, coverImage };
 };
 
 export const extractFirstPublicImage = (markdown: string): string | undefined => {
@@ -275,6 +321,7 @@ export const buildNamedPageMetadata = (
   publicMeta: PublicMetaProp,
   pageTitle: string,
   pathname: string,
+  extra: Pick<SeoMetadataOverrides, "description" | "image"> = {},
 ): Metadata => {
   const siteName =
     String(publicMeta?.meta?.siteInfo?.siteName || "VanBlog").trim() ||
@@ -283,6 +330,8 @@ export const buildNamedPageMetadata = (
   return buildSiteMetadata(publicMeta, {
     title: normalizedTitle ? `${normalizedTitle} - ${siteName}` : siteName,
     pathname,
+    description: extra.description,
+    image: extra.image,
   });
 };
 
@@ -325,24 +374,7 @@ export const buildPostMetadata = (
     });
   }
 
-  const isHtmlArticle = article.contentFormat === "html";
-  const explicitSummary =
-    typeof article.summary === "string"
-      ? article.summary.trim().replace(/\s+/g, " ").slice(0, 160)
-      : "";
-  const htmlExcerpt = article.title
-    ? `${article.title} - 单页交互 HTML 作品`
-    : fallbackDesc;
-  const excerpt =
-    explicitSummary ||
-    (isHtmlArticle
-      ? htmlExcerpt
-      : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc);
-  const explicitCover = sanitizeExplicitCoverImageUrl(article.coverImage);
-  const coverImage =
-    explicitCover ||
-    (isHtmlArticle ? undefined : extractFirstPublicImage(article.content || "")) ||
-    fallbackLogo;
+  const { excerpt, coverImage } = resolveDiscoverablePostSeo(article, fallbackDesc);
   const authorName = String(article.author || siteInfo?.author || "").trim();
 
   return buildSiteMetadata(publicMeta, {
@@ -409,24 +441,7 @@ export const buildArticleJsonLd = (
   const url = resolveAbsoluteUrl(pathname, origin) || pathname;
   const fallbackDesc =
     String(siteInfo?.siteDesc || siteName).trim() || siteName;
-  const isHtmlArticle = article.contentFormat === "html";
-  const explicitSummary =
-    typeof article.summary === "string"
-      ? article.summary.trim().replace(/\s+/g, " ").slice(0, 160)
-      : "";
-  const excerpt =
-    explicitSummary ||
-    (isHtmlArticle
-      ? article.title
-        ? `${article.title} - 单页交互 HTML 作品`
-        : fallbackDesc
-      : stripMarkdownToPlainText(article.content || "", 160) || fallbackDesc);
-  const explicitCover = sanitizeExplicitCoverImageUrl(article.coverImage);
-  const coverImage =
-    explicitCover ||
-    (isHtmlArticle ? undefined : extractFirstPublicImage(article.content || "")) ||
-    String(siteInfo?.siteLogo || siteInfo?.authorLogo || "").trim() ||
-    "/logo.svg";
+  const { excerpt, coverImage } = resolveDiscoverablePostSeo(article, fallbackDesc);
   const resolvedImage = resolveAbsoluteUrl(coverImage, origin) || coverImage;
   const authorName = String(article.author || siteInfo?.author || "").trim();
 

@@ -96,6 +96,7 @@ module.exports = withBundleAnalyzer({
   reactStrictMode: true,
   generateEtags: true,
   output: "standalone",
+  serverExternalPackages: ["sharp"],
   // Append ?dpl= to dev static assets so browsers bypass any previously cached immutable Turbopack chunk URLs.
   deploymentId: isDev && !process.env.NEXT_DEPLOYMENT_ID ? DEV_ASSET_DEPLOYMENT_ID : undefined,
   allowedDevOrigins: isDev ? getAllowedDevOrigins() : undefined,

@@ -973,4 +973,16 @@ describe('PublicCacheMiddleware', () => {
     expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBe('no-store');
     expect(res.headers.get('Vary')).toBe('Cookie');
   });
+
+  it.each(['/api/public/og/post/42', '/API/PUBLIC/og/series/rust-notes'])(
+    'forces private, no-store on %s',
+    (ogPath) => {
+      const middleware = new PublicCacheMiddleware();
+      const res = createRes();
+      middleware.use({ method: 'GET', path: ogPath, headers: {} } as any, res as any, jest.fn());
+      expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+      expect(res.headers.get('CDN-Cache-Control')).toBe('no-store');
+      expect(res.headers.get('Cloudflare-CDN-Cache-Control')).toBe('no-store');
+    },
+  );
 });

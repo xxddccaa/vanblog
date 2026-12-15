@@ -429,7 +429,10 @@ export class PublicCacheMiddleware implements NestMiddleware {
       .toLowerCase()
       .replace(/\/+$/, '');
 
-    if (/^\/api\/public\/article\/[^/]+\/reactions$/.test(normalizedPath)) {
+    if (
+      /^\/api\/public\/article\/[^/]+\/reactions$/.test(normalizedPath) ||
+      /^\/api\/public\/og\/(post|series)\/[^/]+$/.test(normalizedPath)
+    ) {
       setPrivateNoStoreHeaders(res);
       return next();
     }

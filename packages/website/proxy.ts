@@ -97,6 +97,15 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
+  if (
+    request.nextUrl.pathname === "/og" ||
+    request.nextUrl.pathname.startsWith("/og/")
+  ) {
+    const response = NextResponse.next();
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    return response;
+  }
+
   const nonce = btoa(crypto.randomUUID());
   const contentSecurityPolicy = buildContentSecurityPolicy(nonce);
   const securedRequestHeaders = new Headers(request.headers);

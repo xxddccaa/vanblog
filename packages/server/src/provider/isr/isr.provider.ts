@@ -412,11 +412,14 @@ export class ISRProvider {
       'article-listing',
       'archive-summary',
       'site-stats',
+      'og-public',
       'artifact:feed',
       'artifact:sitemap',
       'artifact:search-index',
       toCacheTag('post', article.id),
       toCacheTag('post', article.pathname),
+      toCacheTag('og-post', article.id),
+      toCacheTag('og-post', article.pathname),
       toCacheTag('archive-year', this.getArchiveYear(article)),
       toCacheTag('archive-month', this.getArchiveMonthKey(article)),
       toCacheTag('timeline', new Date(article.createdAt).getFullYear()),
@@ -434,6 +437,7 @@ export class ISRProvider {
     }
     if (beforeObj?.pathname) {
       cacheTags.add(toCacheTag('post', beforeObj.pathname));
+      cacheTags.add(toCacheTag('og-post', beforeObj.pathname));
     }
     for (const category of this.getArticleCategories(beforeObj)) {
       cacheTags.add(toCacheTag('category', category));
@@ -480,15 +484,20 @@ export class ISRProvider {
 
     const tags = [...cacheTags];
 
+    const purgeUrls = [...htmlUrls, `/og/post/${encodeURIComponent(String(article.id))}`];
+    if (article.pathname) {
+      purgeUrls.push(`/og/post/${encodeURIComponent(String(article.pathname))}`);
+    }
     if (beforeObj?.pathname && beforeObj.pathname !== article.pathname) {
-      htmlUrls.push(`/post/${beforeObj.pathname}`);
+      purgeUrls.push(`/post/${beforeObj.pathname}`);
+      purgeUrls.push(`/og/post/${encodeURIComponent(String(beforeObj.pathname))}`);
     }
 
-    htmlUrls.push(...this.getArtifactUrls());
+    purgeUrls.push(...this.getArtifactUrls());
 
     await this.cloudflareCacheProvider.purgeByTagsAndUrls(
       tags,
-      [...new Set(htmlUrls.filter(Boolean))],
+      [...new Set(purgeUrls.filter(Boolean))],
       `article-${event}-${article.id}`,
     );
   }
@@ -516,15 +525,21 @@ export class ISRProvider {
     const tags = [
       'public-api',
       'html-series',
+      'og-public',
       'series-list',
       'series-detail',
       'series-items',
       'article-series',
       'artifact:sitemap',
       ...cleanSlugs.map((slug) => toCacheTag('series', slug)),
+      ...cleanSlugs.map((slug) => toCacheTag('og-series', slug)),
       ...cleanPostPaths.map((pathSegment) => toCacheTag('post', pathSegment)),
     ];
-    await this.cloudflareCacheProvider.purgeByTagsAndUrls(tags, urls, reason);
+    const purgeUrls = [
+      ...urls,
+      ...cleanSlugs.map((slug) => `/og/series/${encodeURIComponent(slug)}`),
+    ];
+    await this.cloudflareCacheProvider.purgeByTagsAndUrls(tags, purgeUrls, reason);
   }
   async activePath(type: 'archive' | 'category' | 'tag' | 'post', postId?: number) {
     switch (type) {

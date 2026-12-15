@@ -36,6 +36,7 @@ const INTERACTIVE_GET_PATTERNS = [
   /^\/api\/public\/icon\/[^/]+$/,
   /^\/api\/public\/article\/viewer\/[^/]+$/,
   /^\/api\/public\/article\/[^/]+\/(engagement|fragments|nav|series|reactions)$/,
+  /^\/api\/public\/og\/(post|series)\/[^/]+$/,
   /^\/api\/public\/series\/[^/]+\/items$/,
   /^\/api\/public\/timeline\/[^/]+\/articles$/,
   /^\/api\/public\/category\/[^/]+\/articles$/,

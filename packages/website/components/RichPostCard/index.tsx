@@ -19,12 +19,17 @@ import RenderedMarkdown from '../RenderedMarkdown';
 import SeriesNavBar from '../SeriesNavBar';
 import ArticleReactions from '../ArticleReactions';
 import { buildPostCommentTarget } from '../../api/comments';
+import { stripMarkdownToPlainText } from '../../utils/seoMetadata';
 
 const MarkdownClient = dynamic(() => import('../Markdown'), {
   ssr: false,
 });
 
 const HtmlArticleViewer = dynamic(() => import('../HtmlArticleViewer'), {
+  ssr: false,
+});
+
+const SharePosterModal = dynamic(() => import('../SharePosterModal'), {
   ssr: false,
 });
 
@@ -55,6 +60,10 @@ export default function RichPostCard(props: {
   hideCopyRight?: boolean;
   openArticleLinksInNewWindow: boolean;
   publicDiscoverable?: boolean;
+  privateSite?: boolean;
+  summary?: string;
+  siteName?: string;
+  baseUrl?: string;
   copyrightAggreement: string;
   customCopyRight: string | null;
   showExpirationReminder: boolean;
@@ -67,15 +76,33 @@ export default function RichPostCard(props: {
     props.contentFormat === 'html' ? 'html' : 'markdown',
   );
   const [usedClientFallback, setUsedClientFallback] = useState(false);
+  const [sharePosterOpen, setSharePosterOpen] = useState(false);
 
   useEffect(() => {
     setContent(props.initialContent || '');
     setActiveFormat(props.contentFormat === 'html' ? 'html' : 'markdown');
     setLock(props.private);
     setUsedClientFallback(false);
+    setSharePosterOpen(false);
   }, [props.contentFormat, props.initialContent, props.private]);
 
   const isHtmlArticle = activeFormat === 'html';
+  const showSharePoster =
+    props.type === 'article' &&
+    !lock &&
+    !props.previewNav &&
+    props.publicDiscoverable !== false &&
+    !props.privateSite;
+  const shareSummary = useMemo(() => {
+    const explicit = String(props.summary || '')
+      .trim()
+      .replace(/\s+/g, ' ')
+      .slice(0, 140);
+    if (explicit) {
+      return explicit;
+    }
+    return isHtmlArticle ? '' : stripMarkdownToPlainText(content, 140);
+  }, [content, isHtmlArticle, props.summary]);
 
   const resolvedContent = useMemo(
     () => (isHtmlArticle ? content : content.replace('<!-- more -->', '')),
@@ -213,6 +240,34 @@ export default function RichPostCard(props: {
           tags={props.tags}
           openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
         />
+        {showSharePoster && (
+          <div className="mt-4 flex justify-end">
+            <button
+              type="button"
+              data-testid="open-share-poster-btn"
+              onClick={() => setSharePosterOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-dark-border dark:bg-dark-1 dark:text-dark dark:hover:border-indigo-500/60"
+            >
+              <span>生成分享卡片</span>
+            </button>
+          </div>
+        )}
+        {showSharePoster && sharePosterOpen && (
+          <SharePosterModal
+            open={sharePosterOpen}
+            onClose={() => setSharePosterOpen(false)}
+            title={props.title}
+            summary={shareSummary}
+            category={props.catelog}
+            tags={props.tags}
+            author={props.author}
+            dateLabel={dayjs(props.createdAt).format('YYYY-MM-DD')}
+            siteName={props.siteName || 'VanBlog'}
+            baseUrl={props.baseUrl}
+            articlePath={props.id}
+            isHtmlWork={isHtmlArticle}
+          />
+        )}
         {props.type === 'article' &&
           !lock &&
           !props.previewNav &&

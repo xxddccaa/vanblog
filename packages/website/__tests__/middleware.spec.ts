@@ -357,5 +357,28 @@ describe("website proxy private site gate", () => {
     expect(result.headers.get("referrer-policy")).toBe("no-referrer");
     expect(result.headers.get("cache-control")).toBe("no-store");
   });
+
+  it("passes /og/* image routes directly through without login redirect or tracking query redirects", async () => {
+    stubPrivateSiteAccess({ privateSite: true, allowed: false });
+    const postOgRes = await proxy({
+      method: "GET",
+      url: "https://example.com/og/post/42?utm_source=x&v=abc12345",
+      nextUrl: new URL("https://example.com/og/post/42?utm_source=x&v=abc12345"),
+      headers: new Headers(),
+    } as any);
+    expect(postOgRes.status).toBe(200);
+    expect(postOgRes.headers.get("x-middleware-next")).toBe("1");
+    expect(postOgRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const seriesOgRes = await proxy({
+      method: "GET",
+      url: "https://example.com/og/series/rust-notes",
+      nextUrl: new URL("https://example.com/og/series/rust-notes"),
+      headers: new Headers(),
+    } as any);
+    expect(seriesOgRes.status).toBe(200);
+    expect(seriesOgRes.headers.get("x-middleware-next")).toBe("1");
+    expect(seriesOgRes.headers.get("x-content-type-options")).toBe("nosniff");
+  });
 });
 

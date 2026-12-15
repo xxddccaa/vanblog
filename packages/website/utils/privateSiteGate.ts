@@ -24,6 +24,8 @@ export const isPrivateSitePagePath = (pathname: string) => {
   }
   if (
     pathname.startsWith("/admin") ||
+    pathname === "/og" ||
+    pathname.startsWith("/og/") ||
     pathname === HTML_SANDBOX_RUNNER_PATH ||
     pathname === HTML_SANDBOX_HOST_PATH
   ) {

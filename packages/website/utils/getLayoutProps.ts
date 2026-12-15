@@ -30,6 +30,7 @@ export interface LayoutProps {
   favicon: string;
   siteName: string;
   siteDesc: string;
+  baseUrl?: string;
   baiduAnalysisID: string;
   gaAnalysisID: string;
   logoDark: string;
@@ -198,6 +199,7 @@ export function getLayoutProps(data: PublicMetaProp): LayoutProps {
     favicon: resolvePublicFavicon(siteInfo),
     siteName: siteInfo.siteName,
     siteDesc: siteInfo.siteDesc,
+    baseUrl: siteInfo?.baseUrl || "",
     baiduAnalysisID: siteInfo?.baiduAnalysisId || "",
     gaAnalysisID: siteInfo?.gaAnalysisId || "",
     logoDark: siteInfo?.siteLogoDark || "",
