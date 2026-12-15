@@ -176,9 +176,9 @@ export default function MomentPage({
 
         {isAdmin && (
           <div className={styles.composer}>
-            <label htmlFor="moment-content">发布动态</label>
             <textarea
               id="moment-content"
+              aria-label="发布动态"
               value={newMoment}
               onChange={(event) => setNewMoment(event.target.value)}
               placeholder="分享一下你的想法..."
@@ -191,7 +191,7 @@ export default function MomentPage({
                 disabled={submitting || !newMoment.trim()}
                 className={styles.publish}
               >
-                {submitting ? '发布中...' : '发布动态'}
+                {submitting ? '发布中...' : '发布'}
               </button>
             </div>
           </div>
