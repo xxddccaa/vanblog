@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getArticleNavByIdOrPathname } from "../../api/getArticles";
 import { getTarget } from "../Link/tools";
 import { getArticlePath } from "../../utils/getArticlePath";
+import { splitLeadingEmoji } from "../../utils/splitLeadingEmoji";
 
 interface ArticleNavItem {
   id: number;
@@ -51,6 +52,9 @@ export function PostBottom(props: {
     };
   }, [props.id, props.staticNav, show]);
 
+  const prevTitle = splitLeadingEmoji(nav.pre?.title);
+  const nextTitle = splitLeadingEmoji(nav.next?.title);
+
   return show ? (
     <div className="mt-6">
       <div className="mt-2 grid grid-cols-1 gap-4 border-t border-vb-border pt-4 text-sm sm:grid-cols-2">
@@ -62,8 +66,13 @@ export function PostBottom(props: {
               className="group block"
             >
               <div className="text-xs text-vb-ink-muted">上一篇</div>
-              <div className="mt-1 line-clamp-2 break-words text-vb-ink-secondary transition-colors group-hover:text-vb-accent">
-                {nav.pre?.title}
+              <div className="mt-1 flex min-h-6 items-center gap-1.5 leading-6 text-vb-ink-secondary transition-colors group-hover:text-vb-accent">
+                {prevTitle.emoji && (
+                  <span className="shrink-0 leading-none" aria-hidden="true">
+                    {prevTitle.emoji}
+                  </span>
+                )}
+                <span className="line-clamp-2 break-words">{prevTitle.text}</span>
               </div>
             </Link>
           )}
@@ -76,8 +85,13 @@ export function PostBottom(props: {
               className="group block"
             >
               <div className="text-xs text-vb-ink-muted">下一篇</div>
-              <div className="mt-1 line-clamp-2 break-words text-vb-ink-secondary transition-colors group-hover:text-vb-accent">
-                {nav.next?.title}
+              <div className="mt-1 flex min-h-6 items-center gap-1.5 leading-6 text-vb-ink-secondary transition-colors group-hover:text-vb-accent sm:justify-end">
+                {nextTitle.emoji && (
+                  <span className="shrink-0 leading-none" aria-hidden="true">
+                    {nextTitle.emoji}
+                  </span>
+                )}
+                <span className="line-clamp-2 break-words">{nextTitle.text}</span>
               </div>
             </Link>
           )}

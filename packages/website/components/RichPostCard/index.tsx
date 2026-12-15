@@ -129,6 +129,35 @@ export default function RichPostCard(props: {
   const shouldUseClientMarkdown =
     usedClientFallback || !props.initialRenderedHtml || content !== props.initialContent;
 
+  const shareTrigger = showSharePoster ? (
+    <button
+      type="button"
+      data-testid="open-share-poster-btn"
+      aria-label="分享"
+      title="分享"
+      onClick={() => setSharePosterOpen(true)}
+      className="inline-flex h-8 w-8 items-center justify-center rounded-full text-vb-ink-muted transition-colors hover:bg-vb-surface-muted hover:text-vb-accent"
+    >
+      <svg
+        width="17"
+        height="17"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="18" cy="5" r="3" />
+        <circle cx="6" cy="12" r="3" />
+        <circle cx="18" cy="19" r="3" />
+        <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+        <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+      </svg>
+    </button>
+  ) : null;
+
   return (
     <div className="post-card-wrapper">
       <div
@@ -142,6 +171,7 @@ export default function RichPostCard(props: {
           type={props.type}
           id={props.id}
           title={props.title}
+          actions={shareTrigger}
           aboutMeta={
             props.type === 'about'
               ? [
@@ -241,18 +271,6 @@ export default function RichPostCard(props: {
           tags={props.tags}
           openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
         />
-        {showSharePoster && (
-          <div className="mt-4 flex justify-end">
-            <button
-              type="button"
-              data-testid="open-share-poster-btn"
-              onClick={() => setSharePosterOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-dark-border dark:bg-dark-1 dark:text-dark dark:hover:border-indigo-500/60"
-            >
-              <span>生成分享卡片</span>
-            </button>
-          </div>
-        )}
         {showSharePoster && sharePosterOpen && (
           <SharePosterModal
             open={sharePosterOpen}

@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import Link from "../Link";
 import { getTarget } from "../Link/tools";
 import { getArticlePath } from "../../utils/getArticlePath";
+import { splitLeadingEmoji } from "../../utils/splitLeadingEmoji";
 import {
   type ArticleSeriesNavEntry,
   type PublicSeriesChapterItem,
@@ -91,6 +92,8 @@ export default function SeriesNavBar(props: {
 
   const totalPages = Math.max(1, Math.ceil(drawerTotal / TOC_PAGE_SIZE));
   const linkTarget = getTarget(props.openArticleLinksInNewWindow);
+  const prevChapter = splitLeadingEmoji(activeEntry.previous?.title);
+  const nextChapter = splitLeadingEmoji(activeEntry.next?.title);
 
   const handleOpenToc = () => {
     setDrawerOpen(true);
@@ -173,8 +176,13 @@ export default function SeriesNavBar(props: {
                 className="group block"
               >
                 <div className="text-xs text-vb-ink-muted">上一章</div>
-                <div className="mt-0.5 line-clamp-1 break-words text-vb-ink-secondary transition-colors group-hover:text-vb-accent">
-                  {activeEntry.previous.title}
+                <div className="mt-0.5 flex min-h-6 items-center gap-1.5 leading-6 text-vb-ink-secondary transition-colors group-hover:text-vb-accent">
+                  {prevChapter.emoji && (
+                    <span className="shrink-0 leading-none" aria-hidden="true">
+                      {prevChapter.emoji}
+                    </span>
+                  )}
+                  <span className="line-clamp-1 break-words">{prevChapter.text}</span>
                 </div>
               </Link>
             )}
@@ -188,8 +196,13 @@ export default function SeriesNavBar(props: {
                 className="group block"
               >
                 <div className="text-xs text-vb-ink-muted">下一章</div>
-                <div className="mt-0.5 line-clamp-1 break-words text-vb-ink-secondary transition-colors group-hover:text-vb-accent">
-                  {activeEntry.next.title}
+                <div className="mt-0.5 flex min-h-6 items-center gap-1.5 leading-6 text-vb-ink-secondary transition-colors group-hover:text-vb-accent sm:justify-end">
+                  {nextChapter.emoji && (
+                    <span className="shrink-0 leading-none" aria-hidden="true">
+                      {nextChapter.emoji}
+                    </span>
+                  )}
+                  <span className="line-clamp-1 break-words">{nextChapter.text}</span>
                 </div>
               </Link>
             )}

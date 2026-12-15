@@ -16,6 +16,7 @@ export function Title(props: {
   openArticleLinksInNewWindow: boolean;
   showEditButton: boolean;
   aboutMeta?: React.ReactNode;
+  actions?: React.ReactNode;
 }) {
   // Defer client token check until after hydration so SSR and initial client HTML match.
   const [isLoggedIn, setIsLoggedIn] = useState(false);
@@ -73,20 +74,25 @@ export function Title(props: {
           </span>
         </Link>
       )}
-      {showEditButton && (
-        <a
-          className="mt-2 flex shrink-0 items-center"
-          href={
-            props.type === "about"
-              ? "/admin/editor?type=about"
-              : `/admin/editor?type=article&id=${props.id}`
-          }
-          target="_blank"
-        >
-          <div className="text-sm text-vb-accent hover:text-vb-accent-hover">
-            <div>编辑</div>
-          </div>
-        </a>
+      {(props.actions || showEditButton) && (
+        <div className="mt-1.5 flex shrink-0 items-center gap-2">
+          {props.actions}
+          {showEditButton && (
+            <a
+              className="flex shrink-0 items-center"
+              href={
+                props.type === "about"
+                  ? "/admin/editor?type=about"
+                  : `/admin/editor?type=article&id=${props.id}`
+              }
+              target="_blank"
+            >
+              <div className="text-sm text-vb-accent hover:text-vb-accent-hover">
+                <div>编辑</div>
+              </div>
+            </a>
+          )}
+        </div>
       )}
     </div>
   );
