@@ -1442,8 +1442,17 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
       `${tool.name} missing scope entry`,
     );
   }
-  assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'get_blog_analytics')?.annotations.readOnlyHint, true);
-  assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'purge_comment')?.annotations.destructiveHint, true);
+    // Tool annotations strictly classify reads, pure creates, overwrites/source-deletes, and non-idempotent mutations.
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'get_blog_analytics')?.annotations.readOnlyHint, true);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'create_article')?.annotations.destructiveHint, false);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'update_about')?.annotations.destructiveHint, true);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'manage_menus')?.annotations.destructiveHint, true);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'publish_draft')?.annotations.destructiveHint, true);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'convert_draft_to_document')?.annotations.destructiveHint, true);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'convert_document_to_draft')?.annotations.destructiveHint, true);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'update_series')?.annotations.idempotentHint, false);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'set_series_items')?.annotations.idempotentHint, false);
+    assert.equal(TOOL_DEFINITIONS.find((t) => t.name === 'purge_comment')?.annotations.destructiveHint, true);
 
   // 2. Static scope filter helper respects least-privilege and admin:full.
   const readOnlyNames = filterToolsByScopes(['content:read']).map((t) => t.name);
@@ -1557,12 +1566,12 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
     const insightsReq = recordedRequests.find((r) => r.path === '/api/admin/welcome/insights');
     assert.equal(insightsReq.search, '?days=14&limit=8');
 
-    // Article tools forward categories and createdAt cleanly.
+    // Article tools normalize valid createdAt timestamps, forward categories, and reject invalid dates or draft categories.
     await callRaw('create_article', {
       title: 'Backfilled Multi-Category Post',
       category: 'Backend',
       categories: ['Backend', 'PostgreSQL'],
-      createdAt: '2025-05-01T10:00:00.000Z',
+      createdAt: '2025-05-01T18:00:00+08:00',
     });
     await callRaw('update_article', {
       id: 42,
@@ -1574,11 +1583,38 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
     const putArt = recordedRequests.find((r) => r.method === 'PUT' && r.path === '/api/admin/article/42');
     assert.deepEqual(putArt.body.categories, ['Backend', 'Architecture']);
 
-    // purge_comment enforces confirm: true and rejects legacy moderate_comment purge action.
+    const reqCountBeforeRejections = recordedRequests.length;
+    const badDateNonIso = await callRaw('create_article', {
+      title: 'Invalid Date',
+      category: 'Backend',
+      createdAt: 'not-a-date',
+    });
+    assert.equal(badDateNonIso.result.isError, true);
+    const badDateOverflow = await callRaw('create_article', {
+      title: 'Calendar Overflow',
+      category: 'Backend',
+      createdAt: '2025-02-30T10:00:00.000Z',
+    });
+    assert.equal(badDateOverflow.result.isError, true);
+    const rejectedDraftCategories = await callRaw('update_draft', {
+      id: 77,
+      categories: ['Backend', 'Architecture'],
+    });
+    assert.equal(rejectedDraftCategories.result.isError, true);
+    assert.match(rejectedDraftCategories.result.content[0].text, /Unknown property "categories"/);
+
+    // purge_comment and moderate_comment enforce confirm: true and strict id/ids mutual exclusion before sending requests.
     const rejectedModPurge = await callRaw('moderate_comment', { id: 8, action: 'purge' });
     assert.equal(rejectedModPurge.result.isError, true);
+    const rejectedModMixedIds = await callRaw('moderate_comment', { id: 8, ids: [], action: 'delete' });
+    assert.equal(rejectedModMixedIds.result.isError, true);
     const rejectedMissingConfirm = await callRaw('purge_comment', { id: 8, confirm: false });
     assert.equal(rejectedMissingConfirm.result.isError, true);
+    const rejectedPurgeMixedEmptyIds = await callRaw('purge_comment', { id: 8, ids: [], confirm: true });
+    assert.equal(rejectedPurgeMixedEmptyIds.result.isError, true);
+    const rejectedPurgeEmptyIds = await callRaw('purge_comment', { ids: [], confirm: true });
+    assert.equal(rejectedPurgeEmptyIds.result.isError, true);
+    assert.equal(recordedRequests.length, reqCountBeforeRejections);
 
     const singlePurge = await callRaw('purge_comment', { id: 8, confirm: true });
     assert.notEqual(singlePurge.result.isError, true);

@@ -114,6 +114,47 @@ const requirePositiveInt = (value, field) => {
   return num;
 };
 
+const ISO_DATETIME_RE =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|([+-])(\d{2}):(\d{2}))$/i;
+
+const requireIsoDateTime = (value, field) => {
+  const str = requireString(value, field);
+  const match = ISO_DATETIME_RE.exec(str);
+  if (!match) {
+    throw new Error(
+      `${field} must be a valid ISO-8601 datetime with timezone (e.g. 2025-05-01T10:00:00.000Z)`,
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+  const tzHour = match[9] ? Number(match[10]) : 0;
+  const tzMinute = match[9] ? Number(match[11]) : 0;
+
+  if (tzHour > 23 || tzMinute > 59) {
+    throw new Error(`${field} has an invalid timezone offset`);
+  }
+  const utcCheck = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (
+    utcCheck.getUTCFullYear() !== year ||
+    utcCheck.getUTCMonth() + 1 !== month ||
+    utcCheck.getUTCDate() !== day ||
+    utcCheck.getUTCHours() !== hour ||
+    utcCheck.getUTCMinutes() !== minute ||
+    utcCheck.getUTCSeconds() !== second
+  ) {
+    throw new Error(`${field} must be a valid calendar date and time`);
+  }
+  const parsedMs = Date.parse(str);
+  if (!Number.isFinite(parsedMs)) {
+    throw new Error(`${field} could not be parsed as a valid timestamp`);
+  }
+  return new Date(parsedMs).toISOString();
+};
+
 const READ_ONLY_ANNOTATIONS = Object.freeze({
   readOnlyHint: true,
   destructiveHint: false,
@@ -121,28 +162,21 @@ const READ_ONLY_ANNOTATIONS = Object.freeze({
   openWorldHint: false,
 });
 
-const CREATE_ANNOTATIONS = Object.freeze({
+const ADDITIVE_CREATE_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
   destructiveHint: false,
   idempotentHint: false,
   openWorldHint: false,
 });
 
-const UPDATE_ANNOTATIONS = Object.freeze({
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-});
-
-const DESTRUCTIVE_ANNOTATIONS = Object.freeze({
+const DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
   destructiveHint: true,
   idempotentHint: true,
   openWorldHint: false,
 });
 
-const MIXED_DESTRUCTIVE_ANNOTATIONS = Object.freeze({
+const DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
   destructiveHint: true,
   idempotentHint: false,
@@ -409,11 +443,6 @@ const RAW_TOOL_DEFINITIONS = [
         id: { type: 'integer', minimum: 1 },
         title: { type: 'string' },
         category: { type: 'string' },
-        categories: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Optional multi-category names array',
-        },
         content: { type: 'string' },
         contentFormat: {
           type: 'string',
@@ -1323,65 +1352,65 @@ const TOOL_ANNOTATIONS = {
   verify_token: READ_ONLY_ANNOTATIONS,
   list_articles: READ_ONLY_ANNOTATIONS,
   get_article: READ_ONLY_ANNOTATIONS,
-  create_article: CREATE_ANNOTATIONS,
-  update_article: UPDATE_ANNOTATIONS,
-  delete_article: DESTRUCTIVE_ANNOTATIONS,
+  create_article: ADDITIVE_CREATE_ANNOTATIONS,
+  update_article: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  delete_article: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
   list_article_revisions: READ_ONLY_ANNOTATIONS,
   get_article_revision: READ_ONLY_ANNOTATIONS,
-  restore_article_revision: UPDATE_ANNOTATIONS,
+  restore_article_revision: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
   list_drafts: READ_ONLY_ANNOTATIONS,
   get_draft: READ_ONLY_ANNOTATIONS,
-  create_draft: CREATE_ANNOTATIONS,
-  update_draft: UPDATE_ANNOTATIONS,
-  publish_draft: CREATE_ANNOTATIONS,
-  schedule_draft: UPDATE_ANNOTATIONS,
-  delete_draft: DESTRUCTIVE_ANNOTATIONS,
-  convert_draft_to_document: CREATE_ANNOTATIONS,
+  create_draft: ADDITIVE_CREATE_ANNOTATIONS,
+  update_draft: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  publish_draft: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
+  schedule_draft: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  delete_draft: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  convert_draft_to_document: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
   list_moments: READ_ONLY_ANNOTATIONS,
-  create_moment: CREATE_ANNOTATIONS,
-  update_moment: UPDATE_ANNOTATIONS,
-  delete_moment: DESTRUCTIVE_ANNOTATIONS,
+  create_moment: ADDITIVE_CREATE_ANNOTATIONS,
+  update_moment: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  delete_moment: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
   list_documents: READ_ONLY_ANNOTATIONS,
   list_document_libraries: READ_ONLY_ANNOTATIONS,
   get_document_tree: READ_ONLY_ANNOTATIONS,
   search_documents: READ_ONLY_ANNOTATIONS,
   hybrid_search_blog: READ_ONLY_ANNOTATIONS,
   get_document: READ_ONLY_ANNOTATIONS,
-  create_document: CREATE_ANNOTATIONS,
-  update_document: UPDATE_ANNOTATIONS,
-  move_document: UPDATE_ANNOTATIONS,
-  delete_document: DESTRUCTIVE_ANNOTATIONS,
-  convert_document_to_draft: CREATE_ANNOTATIONS,
+  create_document: ADDITIVE_CREATE_ANNOTATIONS,
+  update_document: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  move_document: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  delete_document: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  convert_document_to_draft: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
   list_images: READ_ONLY_ANNOTATIONS,
-  upload_image: CREATE_ANNOTATIONS,
+  upload_image: ADDITIVE_CREATE_ANNOTATIONS,
   list_categories_and_tags: READ_ONLY_ANNOTATIONS,
   get_site_meta: READ_ONLY_ANNOTATIONS,
-  manage_category: MIXED_DESTRUCTIVE_ANNOTATIONS,
-  manage_tag: MIXED_DESTRUCTIVE_ANNOTATIONS,
+  manage_category: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
+  manage_tag: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
   get_about: READ_ONLY_ANNOTATIONS,
-  update_about: UPDATE_ANNOTATIONS,
-  manage_links: MIXED_DESTRUCTIVE_ANNOTATIONS,
-  manage_menus: UPDATE_ANNOTATIONS,
+  update_about: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  manage_links: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
+  manage_menus: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
   get_comment_stats: READ_ONLY_ANNOTATIONS,
   list_comments: READ_ONLY_ANNOTATIONS,
-  moderate_comment: DESTRUCTIVE_ANNOTATIONS,
-  purge_comment: DESTRUCTIVE_ANNOTATIONS,
-  reply_comment: CREATE_ANNOTATIONS,
+  moderate_comment: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  purge_comment: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  reply_comment: ADDITIVE_CREATE_ANNOTATIONS,
   preview_public_mask: READ_ONLY_ANNOTATIONS,
   list_pipelines: READ_ONLY_ANNOTATIONS,
   get_pipeline_config: READ_ONLY_ANNOTATIONS,
   get_pipeline: READ_ONLY_ANNOTATIONS,
   list_pipeline_logs: READ_ONLY_ANNOTATIONS,
-  create_pipeline_draft: CREATE_ANNOTATIONS,
-  update_pipeline_draft: UPDATE_ANNOTATIONS,
-  manage_nav_categories: MIXED_DESTRUCTIVE_ANNOTATIONS,
-  manage_nav_tools: MIXED_DESTRUCTIVE_ANNOTATIONS,
+  create_pipeline_draft: ADDITIVE_CREATE_ANNOTATIONS,
+  update_pipeline_draft: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
+  manage_nav_categories: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
+  manage_nav_tools: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
   list_series: READ_ONLY_ANNOTATIONS,
   get_series: READ_ONLY_ANNOTATIONS,
-  create_series: CREATE_ANNOTATIONS,
-  update_series: UPDATE_ANNOTATIONS,
-  set_series_items: UPDATE_ANNOTATIONS,
-  delete_series: DESTRUCTIVE_ANNOTATIONS,
+  create_series: ADDITIVE_CREATE_ANNOTATIONS,
+  update_series: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
+  set_series_items: DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
+  delete_series: DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
   get_blog_analytics: READ_ONLY_ANNOTATIONS,
   get_welcome_insights: READ_ONLY_ANNOTATIONS,
 };
@@ -1426,7 +1455,7 @@ export async function executeTool(client, name, args = {}) {
         content: typeof args.content === 'string' ? args.content : '',
       };
       if (args.createdAt !== undefined) {
-        payload.createdAt = requireString(args.createdAt, 'createdAt');
+        payload.createdAt = requireIsoDateTime(args.createdAt, 'createdAt');
       }
       return client.createArticle(payload);
     }

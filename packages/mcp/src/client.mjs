@@ -37,6 +37,34 @@ const requirePositiveIntId = (value, field = 'id') => {
   return num;
 };
 
+const normalizeCommentTarget = (params = {}) => {
+  const hasId = params.id !== undefined && params.id !== null && params.id !== '';
+  const hasIdsField = params.ids !== undefined && params.ids !== null;
+
+  if (hasId && hasIdsField) {
+    throw new Error('Provide either id or ids, not both');
+  }
+
+  if (hasIdsField) {
+    if (!Array.isArray(params.ids) || params.ids.length === 0) {
+      throw new Error('ids must be a non-empty array');
+    }
+    return {
+      kind: 'batch',
+      ids: params.ids.map((item, idx) => requirePositiveIntId(item, `ids[${idx}]`)),
+    };
+  }
+
+  if (!hasId) {
+    throw new Error('Either id or non-empty ids array is required');
+  }
+
+  return {
+    kind: 'single',
+    encodedId: String(requirePositiveIntId(params.id, 'id')),
+  };
+};
+
 export class VanBlogApiError extends Error {
   constructor(message, { status = 500, statusCode = status, details = null } = {}) {
     super(message);
@@ -527,15 +555,8 @@ export class VanBlogClient {
       throw new Error('Use purge_comment with confirm: true for irreversible permanent deletion');
     }
 
-    const hasIds = Array.isArray(params.ids) && params.ids.length > 0;
-    const hasId = params.id !== undefined && params.id !== null && params.id !== '';
-
-    if (hasId && hasIds) {
-      throw new Error('Provide either id or ids, not both');
-    }
-
-    if (hasIds) {
-      const normalizedIds = params.ids.map((item, idx) => requirePositiveIntId(item, `ids[${idx}]`));
+    const target = normalizeCommentTarget(params);
+    if (target.kind === 'batch') {
       if (!params.action) {
         throw new Error('action is required when moderating comments in batch');
       }
@@ -545,16 +566,12 @@ export class VanBlogClient {
       return this.request('POST', '/api/admin/comment/batch', {
         body: {
           action: params.action,
-          ids: normalizedIds,
+          ids: target.ids,
         },
       });
     }
 
-    if (!hasId) {
-      throw new Error('Either id or ids is required');
-    }
-
-    const encodedId = String(requirePositiveIntId(params.id, 'id'));
+    const { encodedId } = target;
     if (params.action === 'delete') {
       if (params.status !== undefined || params.pinned !== undefined || params.content !== undefined) {
         throw new Error('status, pinned, and content cannot be combined with delete action');
@@ -596,29 +613,17 @@ export class VanBlogClient {
       throw new Error('confirm: true is required to permanently purge comments');
     }
 
-    const hasIds = Array.isArray(params.ids) && params.ids.length > 0;
-    const hasId = params.id !== undefined && params.id !== null && params.id !== '';
-
-    if (hasId && hasIds) {
-      throw new Error('Provide either id or ids, not both');
-    }
-
-    if (hasIds) {
-      const normalizedIds = params.ids.map((item, idx) => requirePositiveIntId(item, `ids[${idx}]`));
+    const target = normalizeCommentTarget(params);
+    if (target.kind === 'batch') {
       return this.request('POST', '/api/admin/comment/batch', {
         body: {
           action: 'purge',
-          ids: normalizedIds,
+          ids: target.ids,
         },
       });
     }
 
-    if (!hasId) {
-      throw new Error('Either id or non-empty ids array is required');
-    }
-
-    const encodedId = String(requirePositiveIntId(params.id, 'id'));
-    return this.request('DELETE', `/api/admin/comment/${encodedId}/purge`);
+    return this.request('DELETE', `/api/admin/comment/${target.encodedId}/purge`);
   }
 
   replyComment(id, content) {
