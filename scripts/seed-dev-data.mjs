@@ -166,6 +166,7 @@ const loadLocalizedFixture = () => {
     }));
   return {
     categories: parsed.categories || [],
+    privateCategories: parsed.privateCategories || [],
     articles: normalizeBody(parsed.articles),
     drafts: normalizeBody(parsed.drafts),
     moments: parsed.moments || [],
@@ -187,6 +188,7 @@ const sampleCategories = [
   'Notes',
   ...(zhFixture.categories || []),
 ];
+const samplePrivateCategories = zhFixture.privateCategories || [];
 
 const sampleArticles = [
   {
@@ -593,12 +595,27 @@ const main = async () => {
 
   // 3. Categories.
   const existingCategories =
-    ensureOk('list categories', await requestJson('/api/admin/category/all', { headers: { token } })) || [];
-  const categoryNames = new Set(
-    existingCategories.map((item) => (typeof item === 'string' ? item : item?.name)).filter(Boolean),
+    ensureOk(
+      'list categories',
+      await requestJson('/api/admin/category/all?detail=true', { headers: { token } }),
+    ) || [];
+  const categoryMap = new Map(
+    existingCategories
+      .map((item) =>
+        typeof item === 'string'
+          ? [item, { name: item, private: false }]
+          : [item?.name, item],
+      )
+      .filter(([name]) => Boolean(name)),
   );
-  for (const name of sampleCategories) {
-    if (!categoryNames.has(name)) {
+  const allCategoryNames = Array.from(
+    new Set([
+      ...sampleCategories,
+      ...samplePrivateCategories.map((item) => item?.name).filter(Boolean),
+    ]),
+  );
+  for (const name of allCategoryNames) {
+    if (!categoryMap.has(name)) {
       ensureOk(
         `create category ${name}`,
         await requestJson('/api/admin/category', {
@@ -607,8 +624,26 @@ const main = async () => {
           body: JSON.stringify({ name }),
         }),
       );
+      categoryMap.set(name, { name, private: false });
       console.log(`[seed-dev] created category: ${name}`);
     }
+  }
+  for (const category of samplePrivateCategories) {
+    if (!category?.name || categoryMap.get(category.name)?.private) {
+      continue;
+    }
+    ensureOk(
+      `mark category private ${category.name}`,
+      await requestJson(`/api/admin/category/${encodeURIComponent(category.name)}`, {
+        method: 'PUT',
+        headers: authHeaders,
+        body: JSON.stringify({
+          private: true,
+          ...(category.password ? { password: category.password } : {}),
+        }),
+      }),
+    );
+    console.log(`[seed-dev] marked category private: ${category.name}`);
   }
 
   // 4. Articles (idempotent by pathname or title).

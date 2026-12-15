@@ -1,5 +1,11 @@
 {
-  "categories": ["工程架构", "前端开发", "后端实践", "技术随笔", "交互作品"],
+  "categories": ["工程架构", "前端开发", "后端实践", "技术随笔", "交互作品", "机器学习", "项目学习_图像多标签分类", "独立专题测试"],
+  "privateCategories": [
+    {
+      "name": "内部研究草稿",
+      "password": "123456"
+    }
+  ],
   "articles": [
     {
       "title": "🚀 Observatory 中文排版与全元素渲染指南",
@@ -306,6 +312,141 @@
       "createdAt": "2026-12-14T08:30:00.000Z",
       "summary": "纯本地 SVG 折线与柱状分布图微看板原型，支持时间范围切换、样本数据随机刷新与峰值高亮。",
       "content": "<!doctype html><html><head><meta charset=\"utf-8\"><style>*{box-sizing:border-box}body{margin:0;padding:18px;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}.kpi{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:12px}.kpi .n{font-size:22px;font-weight:700;margin-top:4px;color:#38bdf8}.panel{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:14px}button{padding:6px 12px;border-radius:8px;border:1px solid #475569;background:#0f172a;color:#f8fafc;cursor:pointer}button.on{background:#4f46e5;border-color:#6366f1}</style></head><body><div class=\"top\"><div style=\"display:flex;gap:8px\"><button id=\"lineBtn\" class=\"on\">折线趋势</button><button id=\"barBtn\">柱状分布</button></div><button id=\"refresh\">随机刷新数据</button></div><div class=\"kpis\"><div class=\"kpi\"><div>24h 请求量</div><div class=\"n\" id=\"k1\">0</div></div><div class=\"kpi\"><div>P95 延迟</div><div class=\"n\" id=\"k2\" style=\"color:#34d399\">0ms</div></div><div class=\"kpi\"><div>缓存命中率</div><div class=\"n\" id=\"k3\" style=\"color:#a78bfa\">0%</div></div></div><div class=\"panel\"><svg id=\"chart\" viewBox=\"0 0 600 200\" style=\"width:100%;height:220px\"></svg></div><script>const chart=document.getElementById('chart');let mode='line',vals=[];function gen(){vals=Array.from({length:12},()=>30+Math.floor(Math.random()*140));document.getElementById('k1').textContent=(vals.reduce((a,b)=>a+b,0)*120).toLocaleString();document.getElementById('k2').textContent=(18+Math.floor(Math.random()*22))+'ms';document.getElementById('k3').textContent=(92+Math.random()*6).toFixed(1)+'%';render();}function render(){const max=Math.max(...vals,1);if(mode==='line'){const pts=vals.map((v,i)=>[25+i*50,180-(v/max)*145]);const d='M '+pts.map(p=>p.join(' ')).join(' L ');chart.innerHTML=`<path d=\"${d}\" fill=\"none\" stroke=\"#38bdf8\" stroke-width=\"3\"/>`+pts.map(p=>`<circle cx=\"${p[0]}\" cy=\"${p[1]}\" r=\"4.5\" fill=\"#f8fafc\" stroke=\"#38bdf8\" stroke-width=\"2\"/>`).join('');}else{chart.innerHTML=vals.map((v,i)=>{const h=(v/max)*145,y=180-h,x=12+i*48;return `<rect x=\"${x}\" y=\"${y}\" width=\"30\" height=\"${h}\" rx=\"6\" fill=\"#6366f1\"/>`;}).join('');}}document.getElementById('lineBtn').onclick=()=>{mode='line';lineBtn.classList.add('on');barBtn.classList.remove('on');render();};document.getElementById('barBtn').onclick=()=>{mode='bar';barBtn.classList.add('on');lineBtn.classList.remove('on');render();};document.getElementById('refresh').onclick=gen;gen();</script></body></html>"
+    },
+    {
+      "title": "多分类相册：SmartGallery 图像多标签分类器方案",
+      "pathname": "smartgallery-multilabel-overview",
+      "category": "项目学习_图像多标签分类",
+      "categories": ["项目学习_图像多标签分类"],
+      "tags": [],
+      "createdAt": "2026-12-09T09:00:00.000Z",
+      "content": [
+        "# SmartGallery：面向手机相册管理的多标签分类器",
+        "",
+        "开发适合移动端推理的图片多标签分类模型，使本地相册检索能够同时命中人物、截图、文档与户外等多个语义标签。",
+        "",
+        "<!-- more -->",
+        "",
+        "## 模型结构与推理目标",
+        "",
+        "主干网络冻结轻量 ViT 提取特征后接入多标签分类头，并与多分类评测指标及损失函数改造实验联动验证。",
+        "",
+        "## 参考资料",
+        "",
+        "- Asymmetric Loss For Multi-Label Classification",
+        "- ML-Decoder: Scalable and Versatile Classification Head"
+      ]
+    },
+    {
+      "title": "多分类问题的指标：mAP、macro-F1、micro-F1",
+      "pathname": "multilabel-metrics-map-f1",
+      "category": "机器学习",
+      "categories": ["机器学习", "项目学习_图像多标签分类"],
+      "tags": [],
+      "createdAt": "2026-12-14T11:46:32.000Z",
+      "content": [
+        "# 多标签分类评测指标对比",
+        "",
+        "梳理长尾多标签任务中 mAP、macro-F1 与 micro-F1 的计算口径、类间权重差异与阈值敏感性。",
+        "",
+        "<!-- more -->",
+        "",
+        "## 核心指标",
+        "",
+        "- `mAP`：逐类计算 AP 后取宏平均，对稀有标签更敏感；",
+        "- `macro-F1` 与 `micro-F1`：分别衡量每类均衡表现与全样本加权精度。"
+      ]
+    },
+    {
+      "title": "（2）损失函数换成 ASL：Dense+BCE → Dense+ASL",
+      "pathname": "multilabel-loss-asl-experiment",
+      "category": "项目学习_图像多标签分类",
+      "categories": ["项目学习_图像多标签分类"],
+      "tags": [],
+      "createdAt": "2026-12-14T11:29:35.000Z",
+      "content": [
+        "# 使用 Asymmetric Loss 缓解正负样本不平衡",
+        "",
+        "将全连接分类头默认 BCE 损失替换为 ASL，压低简单负样本梯度权重并设置动态概率裁剪。",
+        "",
+        "<!-- more -->",
+        "",
+        "## 实验结论",
+        "",
+        "替换 ASL 后尾部标签召回显著提升，验证集 mAP 提升约 3.4 个百分点。"
+      ]
+    },
+    {
+      "title": "（1）跑通 baseline：冻结 ViT + Dense + BCE",
+      "pathname": "multilabel-baseline-vit-bce",
+      "category": "项目学习_图像多标签分类",
+      "categories": ["项目学习_图像多标签分类"],
+      "tags": [],
+      "createdAt": "2026-12-14T07:47:37.000Z",
+      "content": [
+        "# 冻结骨干网络的最小多标签基线",
+        "",
+        "先固定预训练 ViT 视觉编码器，仅训练单层 Dense + BCE 分类头跑通全链路评测与导出。",
+        "",
+        "<!-- more -->",
+        "",
+        "## 训练基线记录",
+        "",
+        "作为后续损失函数与解码头消融实验的对照基准。"
+      ]
+    },
+    {
+      "title": "数据准备与图像预处理（加密测试）",
+      "pathname": "multilabel-dataset-preprocess-private",
+      "category": "项目学习_图像多标签分类",
+      "categories": ["项目学习_图像多标签分类"],
+      "tags": [],
+      "private": true,
+      "password": "123456",
+      "createdAt": "2026-12-14T12:10:00.000Z",
+      "content": [
+        "# 私有数据清洗记录（加密）",
+        "",
+        "密码为 `123456`，用于验证同分类加密文章不会出现在相关文章及碎片推荐接口中。",
+        "",
+        "<!-- more -->",
+        "",
+        "仅解锁后可见正文内容。"
+      ]
+    },
+    {
+      "title": "独立专题单篇：无相关文章时不渲染文末推荐区",
+      "pathname": "solo-no-related-article",
+      "category": "独立专题测试",
+      "categories": ["独立专题测试"],
+      "tags": [],
+      "createdAt": "2026-12-14T12:05:00.000Z",
+      "content": [
+        "# 独立文章验证示例",
+        "",
+        "当前分类下仅有本篇文章且无标签重叠，用于确认相关推荐不足时不会硬塞无关文章，文末不渲染推荐区块。",
+        "",
+        "<!-- more -->",
+        "",
+        "滚动至页面底部可确认「相关文章」区块保持隐藏。"
+      ]
+    },
+    {
+      "title": "私有分类内部实验记录（不应出现在碎片接口）",
+      "pathname": "private-category-research-note",
+      "category": "内部研究草稿",
+      "categories": ["内部研究草稿"],
+      "tags": [],
+      "createdAt": "2026-12-14T12:20:00.000Z",
+      "content": [
+        "# 私有分类文章验证",
+        "",
+        "归属于私有分类 `内部研究草稿`，用于验证最新/热门/相关碎片接口严格过滤私有分类文章。",
+        "",
+        "<!-- more -->",
+        "",
+        "公开访问需输入分类密码。"
+      ]
     }
   ],
   "drafts": [
