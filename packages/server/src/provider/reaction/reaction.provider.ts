@@ -51,6 +51,7 @@ const RATE_LIMIT_NETWORK = 120;
 const DEFAULT_RATE_LIMIT_GLOBAL = 1200;
 const MAX_LOCAL_RATE_ENTRIES = 10000;
 const INSIGHTS_CACHE_TTL_SECONDS = 30;
+const SITE_BASE_URL_TTL_MS = 5000;
 
 const REACTION_SET = new Set<string>(REACTION_TYPES);
 
@@ -134,6 +135,7 @@ interface LocalRateBucket {
 export class ReactionProvider {
   private readonly logger = new Logger(ReactionProvider.name);
   private readonly localRateBuckets = new Map<string, LocalRateBucket>();
+  private baseUrlCache: { value: string | null; expiresAtMs: number } | null = null;
   private ephemeralFallbackSecret: string | null = null;
 
   constructor(
@@ -220,14 +222,20 @@ export class ReactionProvider {
   }
 
   private async resolveTrustedSiteBaseUrl(): Promise<string | null> {
+    const now = Date.now();
+    if (this.baseUrlCache && this.baseUrlCache.expiresAtMs > now) {
+      return this.baseUrlCache.value;
+    }
     if (!this.metaProvider || typeof this.metaProvider.getSiteInfo !== 'function') {
       return null;
     }
     try {
       const siteInfo = await this.metaProvider.getSiteInfo();
-      return typeof siteInfo?.baseUrl === 'string' ? siteInfo.baseUrl : null;
+      const baseUrl = typeof siteInfo?.baseUrl === 'string' ? siteInfo.baseUrl : null;
+      this.baseUrlCache = { value: baseUrl, expiresAtMs: now + SITE_BASE_URL_TTL_MS };
+      return baseUrl;
     } catch {
-      return null;
+      return this.baseUrlCache?.value ?? null;
     }
   }
 
@@ -442,10 +450,14 @@ export class ReactionProvider {
     req: Request,
     res?: Response,
   ): Promise<ArticleReactionSummary> {
-    const trustedBaseUrl = await this.resolveTrustedSiteBaseUrl();
-    this.assertWriteOriginAndJson(req, trustedBaseUrl);
-    await this.assertSiteAccess(req);
+    // Validate cheap headers, host origin, and body shape before touching DB or caches.
+    this.assertWriteOriginAndJson(req);
     const dto = parseSetReactionPayload(body);
+    const trustedBaseUrl = await this.resolveTrustedSiteBaseUrl();
+    if (trustedBaseUrl) {
+      this.assertWriteOriginAndJson(req, trustedBaseUrl);
+    }
+    await this.assertSiteAccess(req);
     const articleId = await this.resolvePublicArticleId(idOrPathname);
     const voterHash = await this.resolveOrIssueVoterHash(req, res);
     await this.consumeWriteRateLimits(req, articleId, voterHash);

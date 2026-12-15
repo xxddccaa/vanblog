@@ -367,7 +367,7 @@ describe('ReactionProvider & PublicReactionController', () => {
       ),
     ).rejects.toMatchObject({ status: 403 });
 
-    const { provider: httpsConfiguredProvider } = buildProvider({
+    const { provider: httpsConfiguredProvider, metaProvider: httpsMetaProvider } = buildProvider({
       metaProvider: {
         getSiteInfo: jest.fn().mockResolvedValue({ baseUrl: 'https://example.com' }),
       },
@@ -387,6 +387,105 @@ describe('ReactionProvider & PublicReactionController', () => {
         createMockResponse() as any,
       ),
     ).rejects.toMatchObject({ status: 403 });
+
+    // Missing Origin/Referer with Sec-Fetch-Site: same-origin must still enforce HTTPS when baseUrl is HTTPS.
+    await expect(
+      httpsController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: false,
+          protocol: 'http',
+          headers: {
+            host: 'example.com',
+            'sec-fetch-site': 'same-origin',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+
+    await expect(
+      httpsController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          secure: true,
+          protocol: 'https',
+          headers: {
+            host: 'example.com',
+            'sec-fetch-site': 'same-origin',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).resolves.toMatchObject({ statusCode: 200 });
+
+    // Repeat write within TTL reuses cached baseUrl instead of querying getSiteInfo again.
+    await httpsController.setArticleReaction(
+      '12',
+      { reaction: 'like', active: true },
+      {
+        secure: true,
+        protocol: 'https',
+        headers: {
+          host: 'example.com',
+          'sec-fetch-site': 'same-origin',
+          'content-type': 'application/json',
+        },
+      } as any,
+      createMockResponse() as any,
+    );
+    expect(httpsMetaProvider.getSiteInfo).toHaveBeenCalledTimes(1);
+
+    // Cheap validation rejections (cross-site host, non-JSON, invalid body) must not query getSiteInfo.
+    const { provider: freshProvider, metaProvider: freshMetaProvider } = buildProvider();
+    const freshController = new PublicReactionController(freshProvider);
+    await expect(
+      freshController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          headers: {
+            host: 'example.com',
+            origin: 'https://evil.example',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      freshController.setArticleReaction(
+        '12',
+        { reaction: 'like', active: true },
+        {
+          headers: {
+            host: 'example.com',
+            origin: 'https://example.com',
+            'content-type': 'text/plain',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 415 });
+    await expect(
+      freshController.setArticleReaction(
+        '12',
+        { reaction: 'invalid-kind', active: true },
+        {
+          headers: {
+            host: 'example.com',
+            origin: 'https://example.com',
+            'content-type': 'application/json',
+          },
+        } as any,
+        createMockResponse() as any,
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(freshMetaProvider.getSiteInfo).not.toHaveBeenCalled();
 
     await expect(
       controller.setArticleReaction(

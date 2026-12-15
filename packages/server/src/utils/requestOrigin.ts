@@ -56,15 +56,23 @@ export function assertSameOriginRequest(
   const origin = readRequestHeader(req, 'origin');
   const referer = readRequestHeader(req, 'referer');
   const claimed = origin && origin !== 'null' ? origin : referer;
+  const expectedProtocol = resolveTrustedRequestProtocol(req, options.trustedBaseUrl);
+  const requestIsHttps =
+    req?.secure === true || String(req?.protocol || '').toLowerCase() === 'https';
+
   if (!claimed) {
-    if (fetchSite === 'same-origin') return;
+    if (fetchSite === 'same-origin') {
+      if (expectedProtocol === 'https:' && !requestIsHttps) {
+        throw buildError('Cross-scheme requests are not allowed');
+      }
+      return;
+    }
     throw buildError('The request origin could not be verified');
   }
   const parsed = extractOriginParts(claimed);
   if (!parsed || parsed.host !== host) {
     throw buildError('Cross-site requests are not allowed');
   }
-  const expectedProtocol = resolveTrustedRequestProtocol(req, options.trustedBaseUrl);
   if (expectedProtocol && parsed.origin !== `${expectedProtocol}//${host}`) {
     throw buildError('Cross-scheme requests are not allowed');
   }
