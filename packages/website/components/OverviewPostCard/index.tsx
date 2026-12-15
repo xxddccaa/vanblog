@@ -54,7 +54,7 @@ export default function OverviewPostCard(props: {
                 href={`/post/${props.id}`}
                 target={getTarget(props.openArticleLinksInNewWindow)}
                 title={props.title}
-                className="font-vb-heading text-base font-semibold leading-snug text-vb-ink transition-colors hover:text-vb-accent break-words"
+                className="font-vb-heading text-[17px] font-semibold leading-snug text-vb-ink transition-colors hover:text-vb-accent break-words"
               >
                 {props.title}
               </Link>
@@ -131,8 +131,8 @@ export default function OverviewPostCard(props: {
               title={props.title}
               className={`ua ua-link block break-words font-vb-heading font-semibold tracking-tight text-vb-ink transition-colors hover:text-vb-accent ${
                 isFeatured
-                  ? 'text-base leading-snug md:text-[17px]'
-                  : 'text-base leading-snug'
+                  ? 'text-[17px] leading-snug md:text-[18px]'
+                  : 'text-[17px] leading-snug'
               }`}
             >
               {props.title}

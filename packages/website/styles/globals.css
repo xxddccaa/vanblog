@@ -8,7 +8,7 @@
   --vb-type-section: 1rem;
   --vb-type-item: 0.875rem;
   --vb-type-meta: 0.75rem;
-  --vb-type-article: 1.375rem;
+  --vb-type-article: 1.5rem;
 }
 
 @media (max-width: 767px) {
@@ -17,7 +17,7 @@
     --vb-type-subheading: 1.0625rem;
     --vb-type-section: 0.9375rem;
     --vb-type-item: 0.875rem;
-    --vb-type-article: 1.25rem;
+    --vb-type-article: 1.3125rem;
   }
 }
 
