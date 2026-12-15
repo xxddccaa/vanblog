@@ -218,13 +218,13 @@
 }
 
 .row {
-  gap: 14px;
-  min-height: 76px;
+  gap: 10px;
+  min-height: 50px;
 }
 
 .index {
   color: var(--vb-color-accent);
-  font-size: 14px;
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
@@ -232,17 +232,17 @@
 .row > a {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: var(--vb-type-item);
+  font-size: 0.875rem;
   font-weight: 500;
 }
 
 .row > button {
   flex: 1 0 auto;
   justify-content: flex-end;
-  gap: 18px;
-  min-height: 56px;
+  gap: 12px;
+  min-height: 40px;
   color: var(--vb-color-ink-secondary);
-  font-size: var(--vb-type-meta);
+  font-size: 0.75rem;
 }
 
 .meter {
@@ -264,7 +264,7 @@
 }
 
 .articles {
-  padding: 0 0 18px 32px;
+  padding: 0 0 12px 26px;
 }
 
 .articles a {
@@ -272,16 +272,16 @@
   grid-template-columns: 6rem minmax(0, 1fr) auto;
   align-items: baseline;
   gap: 10px;
-  padding-block: 9px;
-  font-size: var(--vb-type-item);
-  line-height: 1.6;
+  padding-block: 6px;
+  font-size: 0.875rem;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 
 .articles time,
 .articles small {
   color: var(--vb-color-ink-muted);
-  font-size: var(--vb-type-meta);
+  font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -318,7 +318,7 @@
     gap: 10px;
   }
   .row {
-    min-height: 62px;
+    min-height: 46px;
   }
   .articles {
     padding-left: 0;
