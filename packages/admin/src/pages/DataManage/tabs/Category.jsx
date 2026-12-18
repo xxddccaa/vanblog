@@ -2,72 +2,189 @@ import {
   createCategory,
   deleteCategory,
   getAllCategories,
-  updateCategory,
-  updateCategoriesSort,
   initializeCategoriesSort,
+  updateCategoriesSort,
+  updateCategory,
 } from '@/services/van-blog/api';
 import { encodeQuerystring } from '@/services/van-blog/encode';
-import { PlusOutlined, ArrowUpOutlined, ArrowDownOutlined } from '@ant-design/icons';
-import { ModalForm, ProFormSelect, ProFormText, ProTable } from '@ant-design/pro-components';
-import { Button, message, Modal } from 'antd';
-import { useRef, useState } from 'react';
+import {
+  ArrowDownOutlined,
+  ArrowUpOutlined,
+  PlusOutlined,
+  QuestionCircleOutlined,
+} from '@ant-design/icons';
+import {
+  Badge,
+  Button,
+  Card,
+  Form,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Table,
+  Tooltip,
+  message,
+} from 'antd';
+import { useCallback, useEffect, useState } from 'react';
 
-export default function () {
+const getGlobalIndex = (tableIndex, currentPage, pageSize) =>
+  (currentPage - 1) * pageSize + tableIndex;
+
+export default function CategoryTab() {
   const [dataSource, setDataSource] = useState([]);
+  const [loading, setLoading] = useState(false);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20 });
-  const actionRef = useRef();
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [submittingCreate, setSubmittingCreate] = useState(false);
+  const [editingCategory, setEditingCategory] = useState(null);
+  const [createForm] = Form.useForm();
+  const [editForm] = Form.useForm();
 
-  const fetchData = async () => {
-    const { data: res } = await getAllCategories(true);
-    const sortedData = res.sort((a, b) => (a.sort || 0) - (b.sort || 0));
-    const mappedData = sortedData.map((item, index) => ({
-      key: item.name,
-      ...item,
-      sort: item.sort !== undefined ? item.sort : index,
-    }));
-    setDataSource(mappedData);
-    return mappedData;
-  };
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data: res } = await getAllCategories(true);
+      const sortedData = [...(res || [])].sort((a, b) => (a.sort || 0) - (b.sort || 0));
+      const mappedData = sortedData.map((item, index) => ({
+        key: item.name,
+        ...item,
+        sort: item.sort !== undefined ? item.sort : index,
+      }));
+      setDataSource(mappedData);
+      return mappedData;
+    } catch {
+      message.error('获取分类列表失败');
+      return [];
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  // 修复分页bug：计算全局索引
-  const getGlobalIndex = (tableIndex, currentPage, pageSize) => {
-    return (currentPage - 1) * pageSize + tableIndex;
-  };
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
 
   const moveCategory = async (tableIndex, direction, currentPage = 1, pageSize = 20) => {
     const globalIndex = getGlobalIndex(tableIndex, currentPage, pageSize);
     const newDataSource = [...dataSource];
     const targetIndex = direction === 'up' ? globalIndex - 1 : globalIndex + 1;
-    
+
     if (targetIndex < 0 || targetIndex >= newDataSource.length) {
       return;
     }
 
-    // 交换位置
-    [newDataSource[globalIndex], newDataSource[targetIndex]] = [newDataSource[targetIndex], newDataSource[globalIndex]];
-    
-    // 更新排序字段
+    [newDataSource[globalIndex], newDataSource[targetIndex]] = [
+      newDataSource[targetIndex],
+      newDataSource[globalIndex],
+    ];
+
     const updatedCategories = newDataSource.map((item, idx) => ({
       name: item.name,
       sort: idx,
     }));
 
     try {
-      // 更新本地状态
       const updatedDataSource = newDataSource.map((item, idx) => ({
         ...item,
         sort: idx,
       }));
       setDataSource(updatedDataSource);
 
-      // 调用API更新排序
       await updateCategoriesSort(updatedCategories);
       message.success('分类排序更新成功！');
-    } catch (error) {
+    } catch {
       message.error('排序更新失败，请重试');
-      // 恢复原始排序
-      actionRef?.current?.reload();
+      fetchData();
     }
+  };
+
+  const openEditModal = (record) => {
+    setEditingCategory(record);
+    editForm.setFieldsValue({
+      name: undefined,
+      private: record.private,
+      password: record.password,
+    });
+  };
+
+  const closeEditModal = () => {
+    setEditingCategory(null);
+    editForm.resetFields();
+  };
+
+  const handleCreateSubmit = async () => {
+    let values;
+    try {
+      values = await createForm.validateFields();
+    } catch {
+      return;
+    }
+
+    setSubmittingCreate(true);
+    try {
+      await createCategory(values);
+      message.success('新建分类成功！');
+      setCreateModalOpen(false);
+      createForm.resetFields();
+      await fetchData();
+    } catch {
+      message.error('新建分类失败，请重试');
+    } finally {
+      setSubmittingCreate(false);
+    }
+  };
+
+  const handleEditSubmit = async () => {
+    if (!editingCategory) {
+      return;
+    }
+
+    let values;
+    try {
+      values = await editForm.validateFields();
+    } catch {
+      return;
+    }
+
+    const payload = Object.fromEntries(
+      Object.entries(values).filter(([, value]) => value !== undefined),
+    );
+    if (Object.keys(payload).length === 0) {
+      message.error('无有效信息！请至少填写一个选项！');
+      return;
+    }
+    if (payload.private && !payload.password) {
+      message.error('如若加密，请填写密码！');
+      return;
+    }
+
+    const targetName = editingCategory.name;
+    Modal.confirm({
+      content: `确定修改分类 "${targetName}" 吗？改动将立即生效!`,
+      onOk: async () => {
+        await updateCategory(targetName, payload);
+        message.success('提交成功');
+        closeEditModal();
+        await fetchData();
+      },
+    });
+  };
+
+  const handleInitializeSort = () => {
+    Modal.confirm({
+      title: '确定要初始化分类排序吗？',
+      content: '这将为所有分类设置默认排序，按创建时间顺序排列。',
+      onOk: async () => {
+        try {
+          await initializeCategoriesSort();
+          message.success('初始化成功！');
+          await fetchData();
+        } catch {
+          message.error('初始化失败，请重试');
+        }
+      },
+    });
   };
 
   const columns = [
@@ -75,7 +192,6 @@ export default function () {
       dataIndex: 'sort',
       title: '排序',
       width: 120,
-      search: false,
       render: (_, record, index) => {
         const globalIndex = getGlobalIndex(index, pagination.current, pagination.pageSize);
         return (
@@ -104,228 +220,183 @@ export default function () {
     {
       dataIndex: 'name',
       title: '题目',
-      search: false,
     },
     {
-      title: '加密',
-      tooltip:
-        '分类加密后，此分类下的所有文章都会被加密。密码以分类的密码为准。加密后，访客仍可正常访问分类并获取文章列表。',
+      title: (
+        <Space size={4}>
+          <span>加密</span>
+          <Tooltip title="分类加密后，此分类下的所有文章都会被加密。密码以分类的密码为准。加密后，访客仍可正常访问分类并获取文章列表。">
+            <QuestionCircleOutlined style={{ color: 'rgba(0, 0, 0, 0.45)', cursor: 'help' }} />
+          </Tooltip>
+        </Space>
+      ),
       dataIndex: 'private',
-      search: false,
-      valueType: 'select',
-      valueEnum: {
-        [true]: {
-          text: '加密',
-          status: 'Error',
-        },
-        [false]: {
-          text: '未加密',
-          status: 'Success',
-        },
-      },
+      render: (isPrivate) =>
+        isPrivate ? (
+          <Badge status="error" text="加密" />
+        ) : (
+          <Badge status="success" text="未加密" />
+        ),
     },
     {
       title: '操作',
-      valueType: 'option',
+      key: 'option',
       width: 200,
-      render: (text, record, _, action) => [
-        <a
-          key="viewCategory"
-          onClick={() => {
-            window.open(`/category/${encodeQuerystring(record.name)}`, '_blank');
-          }}
-        >
-          查看
-        </a>,
-        <ModalForm
-          key={`editCateoryC%{${record.name}}`}
-          title={`修改分类 "${record.name}"`}
-          trigger={<a key={'editC' + record.name}>修改</a>}
-          autoFocusFirstInput
-          initialValues={{
-            password: record.password,
-            private: record.private,
-          }}
-          submitTimeout={3000}
-          onFinish={async (values) => {
-            if (Object.keys(values).length == 0) {
-              message.error('无有效信息！请至少填写一个选项！');
-              return false;
-            }
-            if (values.private && !values.password) {
-              message.error('如若加密，请填写密码！');
-              return false;
-            }
-
-            Modal.confirm({
-              content: `确定修改分类 "${record.name}" 吗？改动将立即生效!`,
-              onOk: async () => {
-                await updateCategory(record.name, values);
-                message.success('提交成功');
-                action?.reload();
-                return true;
-              },
-            });
-
-            return true;
-          }}
-        >
-          <ProFormText
-            width="md"
-            name="name"
-            label="分类名"
-            placeholder="请输入新的分类名称"
-            rules={[
-              { 
-                validator: (_, value) => {
-                  if (value !== undefined && value !== null && value.trim().length === 0) {
-                    return Promise.reject(new Error('分类名称不能为空或只包含空格'));
-                  }
-                  return Promise.resolve();
-                }
-              }
-            ]}
-          />
-          <ProFormSelect
-            width="md"
-            name="private"
-            label="是否加密"
-            placeholder="是否加密"
-            request={async () => {
-              return [
-                { label: '未加密', value: false },
-                { label: '加密', value: true },
-              ];
+      render: (_, record) => (
+        <Space size="middle">
+          <a
+            onClick={() => {
+              window.open(`/category/${encodeQuerystring(record.name)}`, '_blank');
             }}
-          />
-          <ProFormText.Password
-            width="md"
-            name="password"
-            label="密码"
-            placeholder="请输入加密密码"
-          />
-        </ModalForm>,
-
-        <a
-          key={'deleteCategoryC' + record.name}
-          onClick={() => {
-            Modal.confirm({
-              title: `确定删除分类 "${record.name}"吗？`,
-              onOk: async () => {
-                try {
-                  await deleteCategory(record.name);
-                  message.success('删除成功!');
-                } catch {}
-                action?.reload();
-              },
-            });
-            // action?.startEditable?.(record.id);
-          }}
-        >
-          删除
-        </a>,
-      ],
+          >
+            查看
+          </a>
+          <a onClick={() => openEditModal(record)}>修改</a>
+          <a
+            onClick={() => {
+              Modal.confirm({
+                title: `确定删除分类 "${record.name}"吗？`,
+                onOk: async () => {
+                  try {
+                    await deleteCategory(record.name);
+                    message.success('删除成功!');
+                  } catch {}
+                  await fetchData();
+                },
+              });
+            }}
+          >
+            删除
+          </a>
+        </Space>
+      ),
     },
   ];
 
   return (
     <>
-      <ProTable
-        rowKey="name"
-        columns={columns}
-        search={false}
-        dateFormatter="string"
-        actionRef={actionRef}
-        options={false}
-        dataSource={dataSource}
-        pagination={{
-          defaultPageSize: 20,
-          showSizeChanger: true,
-          showQuickJumper: true,
-          showTotal: (total, range) => `第 ${range[0]}-${range[1]} 条/总共 ${total} 条`,
-          current: pagination.current,
-          pageSize: pagination.pageSize,
-          onChange: (current, pageSize) => {
-            setPagination({ current, pageSize });
-          },
-        }}
-        toolBarRender={() => [
-          <Button
-            key="initSort"
-            onClick={async () => {
-              Modal.confirm({
-                title: '确定要初始化分类排序吗？',
-                content: '这将为所有分类设置默认排序，按创建时间顺序排列。',
-                onOk: async () => {
-                  try {
-                    await initializeCategoriesSort();
-                    message.success('初始化成功！');
-                    actionRef?.current?.reload();
-                  } catch (error) {
-                    message.error('初始化失败，请重试');
-                  }
-                },
-              });
-            }}
-          >
-            初始化排序
-          </Button>,
-          <ModalForm
-            title="新建分类"
-            key="newCategoryN"
-            trigger={
-              <Button key="buttonCN" icon={<PlusOutlined />} type="primary">
-                新建分类
-              </Button>
-            }
-            width={450}
-            autoFocusFirstInput
-            submitTimeout={3000}
-            onFinish={async (values) => {
-              await createCategory(values);
-              actionRef?.current?.reload();
-              message.success('新建分类成功！');
-              return true;
-            }}
-            layout="horizontal"
-            labelCol={{ span: 6 }}
-          >
-            <ProFormText
-              width="md"
-              required
-              id="nameC"
-              name="name"
-              label="分类名称"
-              key="nameCCCC"
-              placeholder="请输入分类名称"
-              rules={[
-                { required: true, message: '这是必填项' },
-                { 
-                  validator: (_, value) => {
-                    if (!value || value.trim().length === 0) {
-                      return Promise.reject(new Error('分类名称不能为空或只包含空格'));
-                    }
-                    return Promise.resolve();
-                  }
-                }
-              ]}
-            />
-          </ModalForm>,
-        ]}
-        request={async () => {
-          const data = await fetchData();
-          return {
-            data,
-            success: true,
-            total: data.length,
-          };
-        }}
-        headerTitle={
+      <Card>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
           <div style={{ color: '#666', fontSize: '14px' }}>
             提示：使用上下箭头按钮可调整分类显示顺序，支持跨页面排序
           </div>
-        }
-      />
+          <Space>
+            <Button onClick={handleInitializeSort}>初始化排序</Button>
+            <Button
+              icon={<PlusOutlined />}
+              type="primary"
+              onClick={() => {
+                createForm.resetFields();
+                setCreateModalOpen(true);
+              }}
+            >
+              新建分类
+            </Button>
+          </Space>
+        </div>
+        <Table
+          rowKey="name"
+          columns={columns}
+          dataSource={dataSource}
+          loading={loading}
+          pagination={{
+            defaultPageSize: 20,
+            showSizeChanger: true,
+            showQuickJumper: true,
+            showTotal: (total, range) => `第 ${range[0]}-${range[1]} 条/总共 ${total} 条`,
+            current: pagination.current,
+            pageSize: pagination.pageSize,
+            onChange: (current, pageSize) => {
+              setPagination({ current, pageSize });
+            },
+          }}
+        />
+      </Card>
+
+      <Modal
+        title="新建分类"
+        width={450}
+        open={createModalOpen}
+        confirmLoading={submittingCreate}
+        destroyOnClose
+        okText="确认"
+        cancelText="取消"
+        onOk={handleCreateSubmit}
+        onCancel={() => {
+          setCreateModalOpen(false);
+          createForm.resetFields();
+        }}
+      >
+        <Form form={createForm} layout="horizontal" labelCol={{ span: 6 }} autoComplete="off">
+          <Form.Item
+            name="name"
+            label="分类名称"
+            rules={[
+              { required: true, message: '这是必填项' },
+              {
+                validator: (_, value) => {
+                  if (value !== undefined && value !== null && value.length > 0 && value.trim().length === 0) {
+                    return Promise.reject(new Error('分类名称不能为空或只包含空格'));
+                  }
+                  return Promise.resolve();
+                },
+              },
+            ]}
+          >
+            <Input autoFocus placeholder="请输入分类名称" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={editingCategory ? `修改分类 "${editingCategory.name}"` : '修改分类'}
+        open={Boolean(editingCategory)}
+        destroyOnClose
+        okText="确认"
+        cancelText="取消"
+        onOk={handleEditSubmit}
+        onCancel={closeEditModal}
+      >
+        <Form form={editForm} layout="vertical" autoComplete="off">
+          <Form.Item
+            name="name"
+            label="分类名"
+            rules={[
+              {
+                validator: (_, value) => {
+                  if (value !== undefined && value !== null && value.trim().length === 0) {
+                    return Promise.reject(new Error('分类名称不能为空或只包含空格'));
+                  }
+                  return Promise.resolve();
+                },
+              },
+            ]}
+          >
+            <Input autoFocus placeholder="请输入新的分类名称" />
+          </Form.Item>
+          <Form.Item name="private" label="是否加密">
+            <Select
+              placeholder="是否加密"
+              options={[
+                { label: '未加密', value: false },
+                { label: '加密', value: true },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="password" label="密码">
+            <Input.Password placeholder="请输入加密密码" />
+          </Form.Item>
+        </Form>
+      </Modal>
     </>
   );
 }

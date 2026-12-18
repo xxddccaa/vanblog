@@ -27,6 +27,7 @@ import {
   updateArticleTags,
   triggerISR,
 } from '@/services/van-blog/ai-tagging';
+import { getArticleById } from '@/services/van-blog/api';
 
 const { TextArea } = Input;
 const { Text } = Typography;
@@ -88,6 +89,19 @@ const assertSuccessResponse = (response, fallbackMessage, dataType) => {
   }
 
   return response.data;
+};
+
+const resolveArticleContent = async (article) => {
+  if (typeof article?.content === 'string') {
+    return article.content;
+  }
+
+  const response = await getArticleById(article.id);
+  const data = assertSuccessResponse(response, '获取文章详情失败', 'object');
+  if (!data) {
+    throw new Error('获取文章详情失败');
+  }
+  return data.content || '';
 };
 
 export default function AITagging() {
@@ -177,11 +191,12 @@ export default function AITagging() {
     try {
       setGeneratingTags(true);
       setSelectedArticle(article);
-      
+
+      const articleContent = await resolveArticleContent(article);
       // 构造请求内容
       const conversations = config.conversations.map(conv => ({
         ...conv,
-        content: conv.content.replace('{content}', `标题：${article.title}\n内容：${article.content || ''}`)
+        content: conv.content.replace('{content}', `标题：${article.title}\n内容：${articleContent}`)
       }));
 
       const response = await generateAITags({
@@ -334,10 +349,11 @@ export default function AITagging() {
           const article = articlesWithoutTags[i];
           setBatchProgress({ current: i + 1, total: articlesWithoutTags.length });
           try {
+            const articleContent = await resolveArticleContent(article);
             // 构造请求内容
             const conversations = config.conversations.map(conv => ({
               ...conv,
-              content: conv.content.replace('{content}', `标题：${article.title}\n内容：${article.content || ''}`)
+              content: conv.content.replace('{content}', `标题：${article.title}\n内容：${articleContent}`)
             }));
 
             const response = await generateAITags({
