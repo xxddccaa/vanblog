@@ -2,38 +2,74 @@ import ResponsivePageTabs, { toPageContainerTabList } from '@/components/Respons
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
 import { PageContainer } from '@ant-design/pro-layout';
+import { Button, Spin } from 'antd';
+import { Component, lazy, Suspense, useMemo, useState } from 'react';
 import thinstyle from '../Welcome/index.less';
 import styles from './index.less';
-import NavTool from './tabs/NavTool';
-import NavCategory from './tabs/NavCategory';
-import NavIcon from './tabs/NavIcon';
 
-export default function () {
+const defaultTabLoaders = {
+  tools: () => import('./tabs/NavTool'),
+  categories: () => import('./tabs/NavCategory'),
+  icons: () => import('./tabs/NavIcon'),
+};
+
+const tabKeys = Object.keys(defaultTabLoaders);
+
+const tabs = [
+  {
+    label: '工具管理',
+    shortLabel: '工具',
+    key: 'tools',
+  },
+  {
+    label: '分类管理',
+    shortLabel: '分类',
+    key: 'categories',
+  },
+  {
+    label: '图标管理',
+    shortLabel: '图标',
+    key: 'icons',
+  },
+];
+
+export class NavManageTabErrorBoundary extends Component {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div role="alert" data-testid="nav-manage-tab-error">
+          <p>导航标签加载失败</p>
+          <Button type="primary" onClick={this.props.onRetry}>
+            重试
+          </Button>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+export default function NavManage({ tabLoaders = defaultTabLoaders } = {}) {
   const { mobile } = useAdminResponsive();
-  const tabMap = {
-    tools: <NavTool />,
-    categories: <NavCategory />,
-    icons: <NavIcon />,
-  };
-  const tabKeys = Object.keys(tabMap);
   const [tab, setTab] = useTab('tools', 'tab', tabKeys);
-  const tabs = [
-    {
-      label: '工具管理',
-      shortLabel: '工具',
-      key: 'tools',
-    },
-    {
-      label: '分类管理',
-      shortLabel: '分类',
-      key: 'categories',
-    },
-    {
-      label: '图标管理',
-      shortLabel: '图标',
-      key: 'icons',
-    },
-  ];
+  const [attempt, setAttempt] = useState(0);
+
+  const tabComponentMap = useMemo(
+    () =>
+      Object.fromEntries(
+        tabKeys.map((key) => [key, lazy(tabLoaders[key] || defaultTabLoaders[key])]),
+      ),
+    [attempt, tabLoaders],
+  );
+
+  const ActiveTab = tabComponentMap[tab] || tabComponentMap.tools;
 
   return (
     <PageContainer
@@ -46,7 +82,22 @@ export default function () {
       onTabChange={setTab}
     >
       {mobile ? <ResponsivePageTabs items={tabs} activeKey={tab} onChange={setTab} /> : null}
-      <div className={styles.panel}>{tabMap[tab]}</div>
+      <div className={styles.panel}>
+        <NavManageTabErrorBoundary
+          key={`${tab}-${attempt}`}
+          onRetry={() => setAttempt((current) => current + 1)}
+        >
+          <Suspense
+            fallback={
+              <div style={{ padding: '48px 0', textAlign: 'center' }}>
+                <Spin />
+              </div>
+            }
+          >
+            <ActiveTab />
+          </Suspense>
+        </NavManageTabErrorBoundary>
+      </div>
     </PageContainer>
   );
 }
