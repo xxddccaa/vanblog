@@ -17,16 +17,13 @@
 .card {
   width: min(700px, calc(100vw - 32px));
   margin-top: 160px;
-  max-height: 470px;
+  align-self: flex-start;
+  background: var(--admin-auth-panel-bg);
+  border-color: var(--admin-auth-panel-border);
+  box-shadow: var(--admin-auth-panel-shadow);
+  backdrop-filter: blur(18px);
 
-  :global(.ant-pro-card) {
-    background: var(--admin-auth-panel-bg);
-    border-color: var(--admin-auth-panel-border);
-    box-shadow: var(--admin-auth-panel-shadow);
-    backdrop-filter: blur(18px);
-  }
-
-  :global(.ant-pro-card-title),
+  :global(.ant-card-head-title),
   :global(.ant-form-item-label > label),
   :global(.ant-alert-description),
   :global(.ant-alert-message),
