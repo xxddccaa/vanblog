@@ -8,7 +8,7 @@ import {
   searchArtclesByLink,
 } from '@/services/van-blog/api';
 import { useNum } from '@/services/van-blog/useNum';
-import { PageContainer } from '@ant-design/pro-components';
+import { PageContainer } from '@ant-design/pro-layout';
 import { Button, Empty, Image, message, Modal, Pagination, Space, Spin, Table, Typography } from 'antd';
 import RcResizeObserver from 'rc-resize-observer';
 import { useCallback, useEffect, useMemo, useState } from 'react';

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo } from 'react';
 import { PageContainer } from '@ant-design/pro-layout';
 import { Button, Drawer, Space, Spin, message } from 'antd';
 import {
@@ -8,13 +8,14 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { history } from '@umijs/max';
-import DocumentViewer from '@/components/DocumentViewer';
 import DocumentTree from '@/components/DocumentTree';
 import NewDocumentModal from '@/components/NewDocumentModal';
 import ContentSearchModal from '@/components/ContentSearchModal';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { getDocumentById, getLibraries, getSiteInfo } from '@/services/van-blog/api';
 import './index.less';
+
+const DocumentViewer = lazy(() => import('@/components/DocumentViewer'));
 
 export default function Document() {
   const { mobile } = useAdminResponsive();
@@ -288,11 +289,19 @@ export default function Document() {
 
     return (
       <div className={['document-stage-viewer', mobileMode ? 'document-stage-viewer-mobile' : ''].filter(Boolean).join(' ')}>
-        <DocumentViewer
-          value={documentContent}
-          codeMaxLines={siteInfo?.codeMaxLines || 15}
-          themeConfig={siteInfo}
-        />
+        <Suspense
+          fallback={
+            <div style={{ padding: '48px 0', textAlign: 'center' }}>
+              <Spin />
+            </div>
+          }
+        >
+          <DocumentViewer
+            value={documentContent}
+            codeMaxLines={siteInfo?.codeMaxLines || 15}
+            themeConfig={siteInfo}
+          />
+        </Suspense>
       </div>
     );
   };
