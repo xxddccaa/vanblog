@@ -1,6 +1,6 @@
 import { createDocument } from '@/services/van-blog/api';
 import { Button, Form, Input, Modal, Select } from 'antd';
-import { cloneElement, isValidElement, useState } from 'react';
+import { cloneElement, isValidElement, useRef, useState } from 'react';
 
 export default function NewDocumentModal(props) {
   const {
@@ -17,6 +17,7 @@ export default function NewDocumentModal(props) {
   const isLibrary = type === 'library';
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [form] = Form.useForm();
 
   const openModal = () => {
@@ -27,19 +28,24 @@ export default function NewDocumentModal(props) {
     setOpen(true);
   };
 
-  const closeModal = () => {
+  const resetAndClose = () => {
     setOpen(false);
     form.resetFields();
   };
 
-  const handleOk = async () => {
-    let values;
-    try {
-      values = await form.validateFields();
-    } catch {
+  const handleCancel = () => {
+    if (submittingRef.current) {
+      return;
+    }
+    resetAndClose();
+  };
+
+  const handleFinish = async (values) => {
+    if (submittingRef.current) {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const createData = {
@@ -54,10 +60,11 @@ export default function NewDocumentModal(props) {
       if (onFinish) {
         await onFinish(data);
       }
-      closeModal();
+      resetAndClose();
     } catch (error) {
       console.error('Create document failed:', error);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -95,13 +102,23 @@ export default function NewDocumentModal(props) {
         width={450}
         open={open}
         confirmLoading={submitting}
+        closable={!submitting}
+        maskClosable={!submitting}
+        keyboard={!submitting}
+        cancelButtonProps={{ disabled: submitting }}
         destroyOnClose
         okText="确认"
         cancelText="取消"
-        onOk={handleOk}
-        onCancel={closeModal}
+        onOk={() => form.submit()}
+        onCancel={handleCancel}
       >
-        <Form form={form} layout="horizontal" labelCol={{ span: 6 }} autoComplete="off">
+        <Form
+          form={form}
+          layout="horizontal"
+          labelCol={{ span: 6 }}
+          autoComplete="off"
+          onFinish={handleFinish}
+        >
           <Form.Item
             name="title"
             label={isLibrary ? '文档库名称' : '文档标题'}
@@ -132,6 +149,7 @@ export default function NewDocumentModal(props) {
               placeholder={isLibrary ? '请输入文档库描述' : '请输入文档初始内容'}
             />
           </Form.Item>
+          <button type="submit" style={{ display: 'none' }} aria-hidden="true" tabIndex={-1} />
         </Form>
       </Modal>
     </>

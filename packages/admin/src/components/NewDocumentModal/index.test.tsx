@@ -108,4 +108,84 @@ describe('NewDocumentModal', () => {
       });
     });
   });
+
+  it('submits the form when triggered directly via form submit (Enter key flow)', async () => {
+    const onFinish = vi.fn();
+    render(<NewDocumentModal type="library" onFinish={onFinish} buttonText="新建文档库" />);
+
+    fireEvent.click(screen.getByRole('button', { name: '新建文档库' }));
+    const titleInput = await screen.findByPlaceholderText('请输入文档库名称');
+    fireEvent.change(titleInput, { target: { value: 'Keyboard Docs' } });
+
+    const form = titleInput.closest('form') as HTMLFormElement;
+    expect(form).toBeTruthy();
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(createDocumentMock).toHaveBeenCalledWith({
+        title: 'Keyboard Docs',
+        content: '',
+        type: 'library',
+        parent_id: null,
+        library_id: null,
+      });
+    });
+    await waitFor(() => {
+      expect(onFinish).toHaveBeenCalledWith({ id: 101, type: 'library', title: 'Handbook' });
+    });
+  });
+
+  it('prevents closing the modal while createDocument is in flight and closes once resolved', async () => {
+    let resolveCreate!: (value: any) => void;
+    createDocumentMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+
+    const onFinish = vi.fn();
+    render(<NewDocumentModal type="library" onFinish={onFinish} buttonText="新建文档库" />);
+
+    fireEvent.click(screen.getByRole('button', { name: '新建文档库' }));
+    const titleInput = await screen.findByPlaceholderText('请输入文档库名称');
+    fireEvent.change(titleInput, { target: { value: 'In Flight Library' } });
+    fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
+
+    await waitFor(() => {
+      expect(createDocumentMock).toHaveBeenCalledTimes(1);
+    });
+
+    const cancelButton = screen.getByRole('button', { name: /取\s*消/ }) as HTMLButtonElement;
+    expect(cancelButton.disabled).toBe(true);
+    expect(document.querySelector('.ant-modal-close')).toBeNull();
+
+    // Pressing Escape while submitting must keep the modal open.
+    fireEvent.keyDown(document.querySelector('.ant-modal') as HTMLElement, {
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+    });
+    expect(screen.getByPlaceholderText('请输入文档库名称')).toBeTruthy();
+
+    resolveCreate({ data: { id: 303, type: 'library', title: 'In Flight Library' } });
+
+    await waitFor(() => {
+      expect(onFinish).toHaveBeenCalledWith({
+        id: 303,
+        type: 'library',
+        title: 'In Flight Library',
+      });
+    });
+    await waitFor(() => {
+      const modal = document.querySelector('.ant-modal');
+      const modalWrap = document.querySelector('.ant-modal-wrap') as HTMLElement | null;
+      const isClosed =
+        !modal ||
+        modal.className.includes('ant-zoom-leave') ||
+        modalWrap?.style.display === 'none';
+      expect(isClosed).toBe(true);
+      expect((screen.getByPlaceholderText('请输入文档库名称') as HTMLInputElement).value).toBe('');
+    });
+  });
 });

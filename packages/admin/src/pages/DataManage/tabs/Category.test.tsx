@@ -74,6 +74,15 @@ describe('CategoryTab', () => {
     await waitFor(() => {
       expect(apiMocks.getAllCategories).toHaveBeenCalledTimes(2);
     });
+    await waitFor(() => {
+      const modal = document.querySelector('.ant-modal');
+      const modalWrap = document.querySelector('.ant-modal-wrap') as HTMLElement | null;
+      const isClosed =
+        !modal ||
+        modal.className.includes('ant-zoom-leave') ||
+        modalWrap?.style.display === 'none';
+      expect(isClosed).toBe(true);
+    });
   });
 
   it('reorders categories via sort buttons and persists the updated order', async () => {
@@ -89,6 +98,83 @@ describe('CategoryTab', () => {
         { name: 'Notes', sort: 0 },
         { name: 'Engineering', sort: 1 },
       ]);
+    });
+  });
+
+  it('submits the create-category form directly (Enter key flow)', async () => {
+    render(<CategoryTab />);
+    await screen.findByText('Engineering');
+
+    fireEvent.click(screen.getByRole('button', { name: /新建分类/ }));
+    const nameInput = await screen.findByPlaceholderText('请输入分类名称');
+    fireEvent.change(nameInput, { target: { value: 'Keyboard Category' } });
+
+    const form = nameInput.closest('form') as HTMLFormElement;
+    expect(form).toBeTruthy();
+    fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(apiMocks.createCategory).toHaveBeenCalledWith({ name: 'Keyboard Category' });
+    });
+    await waitFor(() => {
+      expect(apiMocks.getAllCategories).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      const modal = document.querySelector('.ant-modal');
+      const modalWrap = document.querySelector('.ant-modal-wrap') as HTMLElement | null;
+      const isClosed =
+        !modal ||
+        modal.className.includes('ant-zoom-leave') ||
+        modalWrap?.style.display === 'none';
+      expect(isClosed).toBe(true);
+    });
+  });
+
+  it('disables closing the create-category modal while submission is in flight', async () => {
+    let resolveCreate!: (value: any) => void;
+    apiMocks.createCategory.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+
+    render(<CategoryTab />);
+    await screen.findByText('Engineering');
+
+    fireEvent.click(screen.getByRole('button', { name: /新建分类/ }));
+    const nameInput = await screen.findByPlaceholderText('请输入分类名称');
+    fireEvent.change(nameInput, { target: { value: 'Pending Category' } });
+    fireEvent.click(screen.getByRole('button', { name: /确\s*认/ }));
+
+    await waitFor(() => {
+      expect(apiMocks.createCategory).toHaveBeenCalledTimes(1);
+    });
+
+    const cancelButton = screen.getByRole('button', { name: /取\s*消/ }) as HTMLButtonElement;
+    expect(cancelButton.disabled).toBe(true);
+    expect(document.querySelector('.ant-modal-close')).toBeNull();
+
+    fireEvent.keyDown(document.querySelector('.ant-modal') as HTMLElement, {
+      key: 'Escape',
+      code: 'Escape',
+      keyCode: 27,
+    });
+    expect(screen.getByPlaceholderText('请输入分类名称')).toBeTruthy();
+
+    resolveCreate({ statusCode: 200 });
+
+    await waitFor(() => {
+      expect(apiMocks.getAllCategories).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      const modal = document.querySelector('.ant-modal');
+      const modalWrap = document.querySelector('.ant-modal-wrap') as HTMLElement | null;
+      const isClosed =
+        !modal ||
+        modal.className.includes('ant-zoom-leave') ||
+        modalWrap?.style.display === 'none';
+      expect(isClosed).toBe(true);
     });
   });
 });

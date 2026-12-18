@@ -26,7 +26,7 @@ import {
   Tooltip,
   message,
 } from 'antd';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 const getGlobalIndex = (tableIndex, currentPage, pageSize) =>
   (currentPage - 1) * pageSize + tableIndex;
@@ -38,6 +38,7 @@ export default function CategoryTab() {
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [submittingCreate, setSubmittingCreate] = useState(false);
   const [editingCategory, setEditingCategory] = useState(null);
+  const creatingRef = useRef(false);
   const [createForm] = Form.useForm();
   const [editForm] = Form.useForm();
 
@@ -113,37 +114,33 @@ export default function CategoryTab() {
     editForm.resetFields();
   };
 
-  const handleCreateSubmit = async () => {
-    let values;
-    try {
-      values = await createForm.validateFields();
-    } catch {
+  const closeCreateModal = () => {
+    setCreateModalOpen(false);
+    createForm.resetFields();
+  };
+
+  const handleCreateFinish = async (values) => {
+    if (creatingRef.current) {
       return;
     }
 
+    creatingRef.current = true;
     setSubmittingCreate(true);
     try {
       await createCategory(values);
       message.success('新建分类成功！');
-      setCreateModalOpen(false);
-      createForm.resetFields();
+      closeCreateModal();
       await fetchData();
     } catch {
       message.error('新建分类失败，请重试');
     } finally {
+      creatingRef.current = false;
       setSubmittingCreate(false);
     }
   };
 
-  const handleEditSubmit = async () => {
+  const handleEditFinish = (values) => {
     if (!editingCategory) {
-      return;
-    }
-
-    let values;
-    try {
-      values = await editForm.validateFields();
-    } catch {
       return;
     }
 
@@ -327,16 +324,27 @@ export default function CategoryTab() {
         width={450}
         open={createModalOpen}
         confirmLoading={submittingCreate}
+        closable={!submittingCreate}
+        maskClosable={!submittingCreate}
+        keyboard={!submittingCreate}
+        cancelButtonProps={{ disabled: submittingCreate }}
         destroyOnClose
         okText="确认"
         cancelText="取消"
-        onOk={handleCreateSubmit}
+        onOk={() => createForm.submit()}
         onCancel={() => {
-          setCreateModalOpen(false);
-          createForm.resetFields();
+          if (!creatingRef.current) {
+            closeCreateModal();
+          }
         }}
       >
-        <Form form={createForm} layout="horizontal" labelCol={{ span: 6 }} autoComplete="off">
+        <Form
+          form={createForm}
+          layout="horizontal"
+          labelCol={{ span: 6 }}
+          autoComplete="off"
+          onFinish={handleCreateFinish}
+        >
           <Form.Item
             name="name"
             label="分类名称"
@@ -354,6 +362,7 @@ export default function CategoryTab() {
           >
             <Input autoFocus placeholder="请输入分类名称" />
           </Form.Item>
+          <button type="submit" style={{ display: 'none' }} aria-hidden="true" tabIndex={-1} />
         </Form>
       </Modal>
 
@@ -363,10 +372,10 @@ export default function CategoryTab() {
         destroyOnClose
         okText="确认"
         cancelText="取消"
-        onOk={handleEditSubmit}
+        onOk={() => editForm.submit()}
         onCancel={closeEditModal}
       >
-        <Form form={editForm} layout="vertical" autoComplete="off">
+        <Form form={editForm} layout="vertical" autoComplete="off" onFinish={handleEditFinish}>
           <Form.Item
             name="name"
             label="分类名"
@@ -395,6 +404,7 @@ export default function CategoryTab() {
           <Form.Item name="password" label="密码">
             <Input.Password placeholder="请输入加密密码" />
           </Form.Item>
+          <button type="submit" style={{ display: 'none' }} aria-hidden="true" tabIndex={-1} />
         </Form>
       </Modal>
     </>
