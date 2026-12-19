@@ -8,6 +8,7 @@ import { getArticlesByOption } from '../../../../api/getArticles';
 import { parseNavStructure } from '../../../../components/MarkdownTocBar/tools';
 import { getArticlePath } from '../../../../utils/getArticlePath';
 import { getPostPagesProps } from '../../../../utils/getPageProps';
+import { hasToc } from '../../../../utils/hasToc';
 import { renderMarkdownToHtml } from '../../../../utils/renderMarkdown';
 import {
   buildArticleJsonLd,
@@ -60,23 +61,29 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
   const nonce = requestHeaders.get('x-nonce') || '';
   const isPublicMarkdownArticle =
     !props.article.private && props.article.contentFormat !== 'html';
+  const rawContent = props.article.content || '';
   const markdownSource = isPublicMarkdownArticle
-    ? (props.article.content || '').replace('<!-- more -->', '')
+    ? rawContent.replace('<!-- more -->', '')
     : '';
   const initialRenderedHtml = isPublicMarkdownArticle
     ? renderMarkdownToHtml(markdownSource, props.layoutProps.codeMaxLines)
     : '';
+  // Match baseline TOC visibility (hasToc) while still parsing ByteMD headings for TOC entries.
+  const initialHasToc = isPublicMarkdownArticle ? hasToc(rawContent) : undefined;
   const initialTocItems = isPublicMarkdownArticle
-    ? parseNavStructure(markdownSource)
+    ? initialHasToc
+      ? parseNavStructure(markdownSource)
+      : []
     : undefined;
   const initialWordStats = isPublicMarkdownArticle
     ? countWords(markdownSource)
     : undefined;
+  // Compute summary from raw content so `<!-- more -->` still separates adjacent words as in RichPostCard.
   const initialShareSummary = isPublicMarkdownArticle
     ? String(props.article.summary || '')
         .trim()
         .replace(/\s+/g, ' ')
-        .slice(0, 140) || stripMarkdownToPlainText(markdownSource, 140)
+        .slice(0, 140) || stripMarkdownToPlainText(rawContent, 140)
     : undefined;
   // Drop raw Markdown once SSR HTML and derived client metadata are built to shrink RSC flight payload.
   const clientArticle =
@@ -97,6 +104,7 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
         {...props}
         article={clientArticle}
         initialRenderedHtml={initialRenderedHtml}
+        initialHasToc={initialHasToc}
         initialTocItems={initialTocItems}
         initialWordStats={initialWordStats}
         initialShareSummary={initialShareSummary}

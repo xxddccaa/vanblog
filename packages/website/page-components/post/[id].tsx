@@ -26,6 +26,7 @@ export interface PostPagesProps {
   author: string;
   showSubMenu: 'true' | 'false';
   initialRenderedHtml: string;
+  initialHasToc?: boolean;
   initialTocItems?: NavItem[];
   initialWordStats?: WordCountResult;
   initialShareSummary?: string;
@@ -41,9 +42,11 @@ export default function PostPages(props: PostPagesProps) {
   const isHtmlArticle = props.article.contentFormat === 'html';
   const articlePath = getArticlePath(props.article);
   const shouldShowToc =
-    props.initialTocItems !== undefined
-      ? props.initialTocItems.length > 0
-      : hasToc(content);
+    props.initialHasToc !== undefined
+      ? props.initialHasToc
+      : props.initialTocItems !== undefined
+        ? props.initialTocItems.length > 0
+        : hasToc(content);
   const postLayout = effectiveStyle.layout.post;
   const configuredWidthMode = props.layoutProps.articleWidthMode || 'standard';
   // Give single-page HTML works a spacious canvas under the default standard preset
@@ -98,6 +101,7 @@ export default function PostPages(props: PostPagesProps) {
         contentFormat={props.article.contentFormat}
         summary={props.article.summary}
         initialRenderedHtml={props.initialRenderedHtml}
+        initialHasToc={props.initialHasToc}
         initialTocItems={props.initialTocItems}
         initialWordStats={props.initialWordStats}
         initialShareSummary={props.initialShareSummary}

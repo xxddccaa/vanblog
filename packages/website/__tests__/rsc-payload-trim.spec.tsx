@@ -30,6 +30,11 @@ describe('RSC payload trimming and client TOC decoupling', () => {
     vi.doUnmock('../components/RenderedMarkdown');
     vi.doUnmock('../components/UnLockCard');
     vi.doUnmock('../components/SharePosterModal');
+    vi.doUnmock('../components/Layout');
+    vi.doUnmock('../components/ReadingProgressBar');
+    vi.doUnmock('../components/Toc');
+    vi.doUnmock('../utils/styleContext');
+    vi.doUnmock('next/head');
   });
 
   it('drops raw Markdown content in renderHomeArticles while OverviewPostCard renders from summaryHtml', async () => {
@@ -210,11 +215,42 @@ describe('RSC payload trimming and client TOC decoupling', () => {
     expect(mdHtml).toContain('Body sentence for word count and summary.');
     expect(mdPassed.article.content).toBe('');
     expect(mdPassed.initialRenderedHtml).toContain('Body sentence for word count and summary.');
+    expect(mdPassed.initialHasToc).toBe(true);
     expect(mdPassed.initialTocItems).toEqual([
       { index: 0, level: 1, listNo: '1', text: 'Section A' },
     ]);
     expect(mdPassed.initialWordStats.total).toBeGreaterThan(0);
     expect(mdPassed.initialShareSummary).toContain('Body sentence');
+
+    // Setext-only Markdown & adjacent <!-- more --> divider keep baseline hasToc=false and separated shareSummary.
+    getPostPagesProps.mockResolvedValueOnce({
+      layoutProps: baseLayoutProps,
+      article: {
+        id: 104,
+        title: 'Setext And Divider',
+        pathname: 'setext-and-divider',
+        content: 'alpha<!-- more -->beta\n\nSection Heading\n=======\n\nParagraph.',
+        contentFormat: 'markdown',
+        private: false,
+        category: 'Tech',
+        categories: ['Tech'],
+        tags: [],
+        top: 0,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-02T00:00:00.000Z',
+      },
+      pay: [],
+      payDark: [],
+      author: 'Author',
+      showSubMenu: 'false',
+    });
+
+    renderToStaticMarkup(await PostRoute({ params: Promise.resolve({ id: 'setext-and-divider' }) }));
+    const setextPassed = capturedProps[1];
+    expect(setextPassed.initialHasToc).toBe(false);
+    expect(setextPassed.initialTocItems).toEqual([]);
+    expect(setextPassed.initialShareSummary).toContain('alpha beta');
+    expect(setextPassed.initialShareSummary).not.toContain('alphabeta');
 
     // 2. Public HTML work preserves raw HTML content
     getPostPagesProps.mockResolvedValueOnce({
@@ -240,9 +276,10 @@ describe('RSC payload trimming and client TOC decoupling', () => {
     });
 
     renderToStaticMarkup(await PostRoute({ params: Promise.resolve({ id: 'html-work' }) }));
-    const htmlPassed = capturedProps[1];
+    const htmlPassed = capturedProps[2];
     expect(htmlPassed.article.content).toBe('<!doctype html><div>Interactive Canvas</div>');
     expect(htmlPassed.initialRenderedHtml).toBe('');
+    expect(htmlPassed.initialHasToc).toBeUndefined();
     expect(htmlPassed.initialTocItems).toBeUndefined();
     expect(htmlPassed.initialWordStats).toBeUndefined();
     expect(htmlPassed.initialShareSummary).toBeUndefined();
@@ -271,9 +308,10 @@ describe('RSC payload trimming and client TOC decoupling', () => {
     });
 
     renderToStaticMarkup(await PostRoute({ params: Promise.resolve({ id: 'secret-post' }) }));
-    const privatePassed = capturedProps[2];
+    const privatePassed = capturedProps[3];
     expect(privatePassed.article.private).toBe(true);
     expect(privatePassed.initialRenderedHtml).toBe('');
+    expect(privatePassed.initialHasToc).toBeUndefined();
     expect(privatePassed.initialTocItems).toBeUndefined();
     expect(privatePassed.initialWordStats).toBeUndefined();
     expect(privatePassed.initialShareSummary).toBeUndefined();
@@ -336,6 +374,7 @@ describe('RSC payload trimming and client TOC decoupling', () => {
         initialContent=""
         contentFormat="markdown"
         initialRenderedHtml="<h1 data-id='Precomputed Title'>Precomputed Title</h1><p>Body</p>"
+        initialHasToc={true}
         initialTocItems={[{ index: 0, level: 1, listNo: '1', text: 'Precomputed Title' }]}
         initialWordStats={{ cjk: 500, words: 0, total: 500, minutes: 2 }}
         initialShareSummary="Precomputed share summary"
@@ -362,6 +401,41 @@ describe('RSC payload trimming and client TOC decoupling', () => {
     expect(ssrHtml).toContain('约 2 分钟');
     expect(ssrHtml).toContain('Precomputed Title');
     expect(ssrHtml).toContain('toc-mobile');
+
+    // Explicit initialHasToc=false keeps mobile TOC hidden even when initialTocItems is non-empty.
+    const hiddenTocHtml = renderToStaticMarkup(
+      <RichPostCard
+        id="setext-post"
+        articleId={88}
+        title="Setext Only Post"
+        updatedAt={new Date('2026-12-01T00:00:00.000Z')}
+        createdAt={new Date('2026-12-01T00:00:00.000Z')}
+        catelog="Tech"
+        categories={['Tech']}
+        initialContent=""
+        contentFormat="markdown"
+        initialRenderedHtml="<h1>Setext</h1><p>Body</p>"
+        initialHasToc={false}
+        initialTocItems={[{ index: 0, level: 1, listNo: '1', text: 'Setext' }]}
+        initialWordStats={{ cjk: 100, words: 0, total: 100, minutes: 1 }}
+        initialShareSummary="Setext summary"
+        type="article"
+        tags={[]}
+        enableComment="false"
+        top={0}
+        private={false}
+        privateSite={false}
+        publicDiscoverable={true}
+        openArticleLinksInNewWindow={false}
+        copyrightAggreement="CC BY"
+        customCopyRight={null}
+        showExpirationReminder={false}
+        showEditButton={false}
+        hideDonate={true}
+        hideCopyRight={true}
+      />,
+    );
+    expect(hiddenTocHtml).not.toContain('toc-mobile');
 
     // Verify private article unlock recomputes from freshly unlocked content rather than stale initial props.
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
@@ -474,5 +548,89 @@ describe('RSC payload trimming and client TOC decoupling', () => {
       await vi.dynamicImportSettled();
     });
     expect(container.textContent).toContain('Lazy Fallback Entry');
+  });
+
+  it('respects initialHasToc in desktop PostPages sidebar even when initialTocItems is non-empty', async () => {
+    vi.resetModules();
+    vi.doMock('next/head', () => ({
+      default: ({ children }: { children: React.ReactNode }) =>
+        React.createElement(React.Fragment, null, children),
+    }));
+    vi.doMock('next/link', () => ({
+      default: ({ children, href, ...rest }: any) => React.createElement('a', { href, ...rest }, children),
+    }));
+    vi.doMock('next/dynamic', () => ({
+      default: () => () => null,
+    }));
+    vi.doMock('../components/Layout', () => ({
+      default: ({ children, sideBar }: { children: React.ReactNode; sideBar: React.ReactNode }) =>
+        React.createElement('div', null, sideBar, children),
+    }));
+    vi.doMock('../components/ReadingProgressBar', () => ({
+      default: () => null,
+    }));
+    vi.doMock('../components/Toc', () => ({
+      default: () => React.createElement('aside', { 'data-testid': 'desktop-toc' }, 'toc'),
+    }));
+    vi.doMock('../components/Comments', () => ({
+      default: () => null,
+    }));
+    vi.doMock('../components/PostViewerStats', () => ({
+      default: () => null,
+    }));
+    vi.doMock('../components/RenderedMarkdown', () => ({
+      default: ({ html }: { html: string }) =>
+        React.createElement('div', { dangerouslySetInnerHTML: { __html: html } }),
+    }));
+    vi.doMock('../utils/styleContext', async () => {
+      const actual = await vi.importActual<typeof import('../utils/styleContext')>('../utils/styleContext');
+      return {
+        ...actual,
+        useEffectiveStyleConfig: () => ({ layout: { post: 'with-toc' } }),
+      };
+    });
+
+    const { default: PostPages } = await import('../page-components/post/[id]');
+
+    const desktopHiddenHtml = renderToStaticMarkup(
+      <PostPages
+        layoutProps={{
+          siteName: 'VanBlog',
+          showSubMenu: 'false',
+          showEditButton: 'false',
+          showExpirationReminder: 'false',
+          copyrightAggreement: 'CC BY',
+          openArticleLinksInNewWindow: 'false',
+          enableComment: 'false',
+          showDonateButton: 'false',
+          showCopyRight: 'false',
+          articleWidthMode: 'standard',
+        } as any}
+        article={{
+          id: 105,
+          title: 'Desktop Setext Only',
+          pathname: 'desktop-setext',
+          updatedAt: '2026-12-01T00:00:00.000Z',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          category: 'Tech',
+          categories: ['Tech'],
+          content: '',
+          contentFormat: 'markdown',
+          private: false,
+          tags: [],
+          top: 0,
+        } as any}
+        pay={[]}
+        payDark={[]}
+        author="Author"
+        showSubMenu="false"
+        initialRenderedHtml="<h1>Setext</h1>"
+        initialHasToc={false}
+        initialTocItems={[{ index: 0, level: 1, listNo: '1', text: 'Setext' }]}
+      />,
+    );
+
+    expect(desktopHiddenHtml).toContain('toc-sidebar-placeholder');
+    expect(desktopHiddenHtml).not.toContain('data-testid="desktop-toc"');
   });
 });

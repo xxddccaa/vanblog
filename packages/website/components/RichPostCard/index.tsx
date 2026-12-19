@@ -49,6 +49,7 @@ export default function RichPostCard(props: {
   initialContent: string;
   contentFormat?: 'markdown' | 'html';
   initialRenderedHtml: string;
+  initialHasToc?: boolean;
   initialTocItems?: NavItem[];
   initialWordStats?: WordCountResult;
   initialShareSummary?: string;
@@ -133,11 +134,23 @@ export default function RichPostCard(props: {
     if (props.type !== 'article' || lock || isHtmlArticle) {
       return false;
     }
+    if (!usedClientFallback && props.initialHasToc !== undefined) {
+      return props.initialHasToc;
+    }
     if (usePrecomputedToc) {
       return (props.initialTocItems?.length ?? 0) > 0;
     }
     return hasToc(content);
-  }, [content, isHtmlArticle, lock, props.initialTocItems, props.type, usePrecomputedToc]);
+  }, [
+    content,
+    isHtmlArticle,
+    lock,
+    props.initialHasToc,
+    props.initialTocItems,
+    props.type,
+    usePrecomputedToc,
+    usedClientFallback,
+  ]);
 
   const shouldUseClientMarkdown =
     usedClientFallback || !props.initialRenderedHtml || content !== props.initialContent;
