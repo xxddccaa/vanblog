@@ -15,8 +15,19 @@ import { htmlPreviewPlugin } from '../components/Markdown/htmlPreview';
 import { configureMarkdownSanitizeSchema } from '../components/Markdown/sanitize';
 import { stripFencedCodeBlocks } from '../utils/htmlPreviewMeta';
 
-const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) =>
-  getProcessor({
+const MAX_CACHED_PROCESSORS = 32;
+const serverMarkdownProcessorCache = new Map<string, ReturnType<typeof getProcessor>>();
+
+const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) => {
+  const normalizedMaxLines =
+    typeof codeMaxLines === 'number' && Number.isFinite(codeMaxLines) ? codeMaxLines : 15;
+  const cacheKey = `${normalizedMaxLines}:${summary ? '1' : '0'}`;
+  const cached = serverMarkdownProcessorCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const processor = getProcessor({
     plugins: [
       rawHTML(),
       gfm(),
@@ -31,7 +42,7 @@ const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) =>
       extendedSyntaxPlugin(),
       customContainer(),
       htmlPreviewPlugin({ summary }),
-      customCodeBlock(codeMaxLines),
+      customCodeBlock(normalizedMaxLines),
       LinkTarget(),
       Heading(summary),
       Img(),
@@ -39,6 +50,17 @@ const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) =>
     remarkRehype: { allowDangerousHtml: true },
     sanitize: configureMarkdownSanitizeSchema,
   });
+
+  if (serverMarkdownProcessorCache.size >= MAX_CACHED_PROCESSORS) {
+    const oldestKey = serverMarkdownProcessorCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      serverMarkdownProcessorCache.delete(oldestKey);
+    }
+  }
+  serverMarkdownProcessorCache.set(cacheKey, processor);
+
+  return processor;
+};
 
 export function renderMarkdownToHtml(content: string, codeMaxLines = 15) {
   return String(getServerMarkdownProcessor(codeMaxLines).processSync(content || ''));
