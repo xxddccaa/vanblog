@@ -13,7 +13,6 @@ import { extendedSyntaxPlugin } from '../components/Markdown/extendedSyntax';
 import rawHTML from '../components/Markdown/rawHTML';
 import { htmlPreviewPlugin } from '../components/Markdown/htmlPreview';
 import { configureMarkdownSanitizeSchema } from '../components/Markdown/sanitize';
-import { stripFencedCodeBlocks } from '../utils/htmlPreviewMeta';
 
 const MAX_CACHED_PROCESSORS = 32;
 const serverMarkdownProcessorCache = new Map<string, ReturnType<typeof getProcessor>>();
@@ -89,12 +88,10 @@ export function renderHomeArticles(articles: Article[], codeMaxLines?: number) {
       };
     }
     const content = article.private ? '' : (article.content || '').trim();
-    const safeContent = content
-      ? stripFencedCodeBlocks(content, { onlyHtmlPreview: true })
-      : '';
     return {
       ...article,
-      content: safeContent,
+      // Omit duplicate raw Markdown once summaryHtml is rendered to shrink the homepage RSC payload.
+      content: '',
       summaryHtml: content ? String(processor.processSync(content)) : '',
     };
   });

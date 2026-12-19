@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import PostPage from '../../../../page-components/post/[id]';
 import { getPublicMeta } from '../../../../api/getAllData';
 import { getArticlesByOption } from '../../../../api/getArticles';
+import { parseNavStructure } from '../../../../components/MarkdownTocBar/tools';
 import { getArticlePath } from '../../../../utils/getArticlePath';
 import { getPostPagesProps } from '../../../../utils/getPageProps';
 import { renderMarkdownToHtml } from '../../../../utils/renderMarkdown';
@@ -12,7 +13,9 @@ import {
   buildArticleJsonLd,
   buildPostMetadata,
   serializeJsonLd,
+  stripMarkdownToPlainText,
 } from '../../../../utils/seoMetadata';
+import { countWords } from '../../../../utils/wordCount';
 
 export const dynamicParams = true;
 
@@ -55,6 +58,31 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
   }
   const jsonLd = buildArticleJsonLd(publicMeta, props.article);
   const nonce = requestHeaders.get('x-nonce') || '';
+  const isPublicMarkdownArticle =
+    !props.article.private && props.article.contentFormat !== 'html';
+  const markdownSource = isPublicMarkdownArticle
+    ? (props.article.content || '').replace('<!-- more -->', '')
+    : '';
+  const initialRenderedHtml = isPublicMarkdownArticle
+    ? renderMarkdownToHtml(markdownSource, props.layoutProps.codeMaxLines)
+    : '';
+  const initialTocItems = isPublicMarkdownArticle
+    ? parseNavStructure(markdownSource)
+    : undefined;
+  const initialWordStats = isPublicMarkdownArticle
+    ? countWords(markdownSource)
+    : undefined;
+  const initialShareSummary = isPublicMarkdownArticle
+    ? String(props.article.summary || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .slice(0, 140) || stripMarkdownToPlainText(markdownSource, 140)
+    : undefined;
+  // Drop raw Markdown once SSR HTML and derived client metadata are built to shrink RSC flight payload.
+  const clientArticle =
+    isPublicMarkdownArticle && initialRenderedHtml
+      ? { ...props.article, content: '' }
+      : props.article;
   return (
     <>
       {jsonLd ? (
@@ -67,14 +95,11 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
       ) : null}
       <PostPage
         {...props}
-        initialRenderedHtml={
-          props.article.contentFormat === 'html'
-            ? ''
-            : renderMarkdownToHtml(
-                props.article.content.replace('<!-- more -->', ''),
-                props.layoutProps.codeMaxLines,
-              )
-        }
+        article={clientArticle}
+        initialRenderedHtml={initialRenderedHtml}
+        initialTocItems={initialTocItems}
+        initialWordStats={initialWordStats}
+        initialShareSummary={initialShareSummary}
       />
     </>
   );

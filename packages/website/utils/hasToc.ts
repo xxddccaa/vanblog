@@ -1,4 +1,4 @@
-import { washMarkdownContent } from "../components/MarkdownTocBar/tools";
+import { washMarkdownContent } from "../components/MarkdownTocBar/dom";
 
 const HASH_REG = /#+\s+/;
 

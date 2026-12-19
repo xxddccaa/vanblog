@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import Headroom from 'headroom.js';
 import MarkdownTocBar from '../MarkdownTocBar';
-export default function (props: { content: string; showSubMenu: 'true' | 'false' }) {
+import type { NavItem } from '../MarkdownTocBar/dom';
+export default function (props: { content?: string; items?: NavItem[]; showSubMenu: 'true' | 'false' }) {
   const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = cardRef.current;
@@ -26,7 +27,7 @@ export default function (props: { content: string; showSubMenu: 'true' | 'false'
         className="vb-surface-card w-full card-shadow overflow-y-auto pb-2"
         style={{ maxHeight: 'calc(100vh - 200px)' }}
       >
-        <MarkdownTocBar content={props.content} headingOffset={56} />
+        <MarkdownTocBar content={props.content} items={props.items} headingOffset={56} />
       </div>
     </div>
   );
