@@ -1,6 +1,7 @@
 import type { BytemdPlugin } from 'bytemd';
+import { normalizeMermaidThemeMode, type MermaidThemeMode } from './themeMode';
 
-export type MermaidThemeMode = 'light' | 'dark';
+export { normalizeMermaidThemeMode, type MermaidThemeMode };
 
 const MERMAID_FONT_FAMILY = 'Trebuchet MS, Verdana, Arial, sans-serif';
 const MERMAID_CODE_SELECTOR = 'pre > code.language-mermaid';
@@ -28,10 +29,6 @@ type MermaidRenderer = {
     svg: string;
   }>;
 };
-
-export function normalizeMermaidThemeMode(themeMode?: string): MermaidThemeMode {
-  return themeMode === 'dark' ? 'dark' : 'light';
-}
 
 // Follow Mermaid's official light/dark themes instead of forcing one custom
 // base palette across both site themes.
