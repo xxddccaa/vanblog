@@ -141,4 +141,3 @@ const trimArrZero = (arr: any) => {
   }
   return arr.slice(start, end + 1);
 };
-
