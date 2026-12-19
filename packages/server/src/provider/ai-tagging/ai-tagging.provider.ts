@@ -31,13 +31,12 @@ export class AITaggingProvider {
   }
 
   async getArticlesForTagging() {
-    const articles = await this.articleProvider.getAll('admin', true);
+    const articles = await this.articleProvider.getAll('list', true);
     return articles
-      .filter(article => !article.deleted && !article.hidden)
-      .map(article => ({
+      .filter((article) => !article.deleted && !article.hidden)
+      .map((article) => ({
         id: article.id,
         title: article.title,
-        content: article.content,
         tags: article.tags || [],
       }));
   }

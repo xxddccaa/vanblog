@@ -1,5 +1,5 @@
 import { checkDemo } from './check';
-import { parseObjToMarkdown } from './parseMarkdownFile';
+import { parseObjToMarkdown } from './markdownExport';
 import { getArticleById, deleteArticle, deleteDraft, getDraftById, deleteMoment } from './api';
 import { Modal } from 'antd';
 

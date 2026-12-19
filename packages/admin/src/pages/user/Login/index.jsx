@@ -8,8 +8,7 @@ import {
 } from '@/services/van-blog/api';
 import { encryptPwd } from '@/services/van-blog/encryptPwd';
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import { LoginForm, ProFormCheckbox, ProFormText } from '@ant-design/pro-form';
-import { Alert, message } from 'antd';
+import { Alert, Button, Checkbox, Form, Input, message } from 'antd';
 import { history, useModel } from '@umijs/max';
 import { useState, useEffect } from 'react';
 import { getAdminAssetPath } from '@/utils/getAssetPath';
@@ -26,8 +25,10 @@ import styles from './index.less';
 const Login = () => {
   const type = 'account';
   const { setInitialState } = useModel('@@initialState');
+  const [form] = Form.useForm();
   const [siteInfo, setSiteInfo] = useState(null);
   const [authExpiredReason, setAuthExpiredReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const redirectToAdmin = (redirect) => {
     if (!redirect) {
@@ -234,22 +235,19 @@ const Login = () => {
     >
       <AuthThemeSync siteInfo={siteInfo} />
       <div className={styles.content}>
-        <LoginForm
-          className={styles.loginForm}
-          logo={<img alt="logo" src={loginLogo} />}
-          title="VanBlog"
-          subTitle={'VanBlog 博客管理后台'}
-          initialValues={{
-            autoLogin: true,
-          }}
-          onFinish={async (values) => {
-            const { username, password } = values;
-            await handleSubmit({
-              username,
-              password: encryptPwd(username, password),
-            });
-          }}
-        >
+        <div className={`ant-pro-form-login-container ${styles.loginForm}`}>
+          <div className={styles.loginHeader}>
+            <div className={styles.loginHeaderTop}>
+              <span className={styles.loginLogo}>
+                <img alt="logo" src={loginLogo} />
+              </span>
+              <span className={`ant-pro-form-login-title ${styles.loginTitle}`}>VanBlog</span>
+            </div>
+            <div className={`ant-pro-form-login-desc ${styles.loginDesc}`}>
+              VanBlog 博客管理后台
+            </div>
+          </div>
+
           {authExpiredReason ? (
             <Alert
               showIcon
@@ -258,59 +256,83 @@ const Login = () => {
               style={{ marginBottom: 24 }}
             />
           ) : null}
-          {type === 'account' && (
-            <>
-              <ProFormText
-                name="username"
-                autoComplete="off"
-                fieldProps={{
-                  size: 'large',
-                  prefix: <UserOutlined className={styles.prefixIcon} />,
-                }}
-                placeholder={'用户名'}
-                rules={[
-                  {
-                    required: true,
-                    message: '用户名是必填项！',
-                  },
-                ]}
-              />
-              <ProFormText.Password
-                name="password"
-                autoComplete="off"
-                fieldProps={{
-                  size: 'large',
-                  prefix: <LockOutlined className={styles.prefixIcon} />,
-                }}
-                placeholder={'密码'}
-                rules={[
-                  {
-                    required: true,
-                    message: '密码是必填项！',
-                  },
-                ]}
-              />
-            </>
-          )}
-          <div
-            style={{
-              marginBottom: 24,
-              display: 'flex',
-              justifyContent: 'space-between',
+
+          <Form
+            form={form}
+            initialValues={{
+              autoLogin: true,
+            }}
+            onFinish={async (values) => {
+              const { username, password } = values;
+              setSubmitting(true);
+              try {
+                await handleSubmit({
+                  username,
+                  password: encryptPwd(username, password),
+                });
+              } finally {
+                setSubmitting(false);
+              }
             }}
           >
-            <ProFormCheckbox noStyle name="autoLogin">
-              自动登录
-            </ProFormCheckbox>
-            <a
-              onClick={() => {
-                history.push('/user/restore');
+            <Form.Item
+              name="username"
+              rules={[
+                {
+                  required: true,
+                  message: '用户名是必填项！',
+                },
+              ]}
+            >
+              <Input
+                size="large"
+                autoComplete="off"
+                prefix={<UserOutlined className={styles.prefixIcon} />}
+                placeholder="用户名"
+              />
+            </Form.Item>
+            <Form.Item
+              name="password"
+              rules={[
+                {
+                  required: true,
+                  message: '密码是必填项！',
+                },
+              ]}
+            >
+              <Input.Password
+                size="large"
+                autoComplete="off"
+                prefix={<LockOutlined className={styles.prefixIcon} />}
+                placeholder="密码"
+              />
+            </Form.Item>
+            <div
+              style={{
+                marginBottom: 24,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
               }}
             >
-              忘记密码
-            </a>
-          </div>
-        </LoginForm>
+              <Form.Item name="autoLogin" valuePropName="checked" noStyle>
+                <Checkbox>自动登录</Checkbox>
+              </Form.Item>
+              <a
+                onClick={() => {
+                  history.push('/user/restore');
+                }}
+              >
+                忘记密码
+              </a>
+            </div>
+            <Form.Item style={{ marginBottom: 0 }}>
+              <Button type="primary" htmlType="submit" size="large" block loading={submitting}>
+                登录
+              </Button>
+            </Form.Item>
+          </Form>
+        </div>
 
         {renderBeianFooter()}
       </div>

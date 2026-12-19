@@ -11,14 +11,33 @@ describe('AITaggingProvider', () => {
     mockedAxios.post.mockReset();
   });
 
-  const createProvider = () =>
+  const createProvider = (articleProvider: any = {}) =>
     new AITaggingProvider(
       {
         findOne: jest.fn(),
         updateOne: jest.fn(),
       } as any,
-      {} as any,
+      articleProvider,
     );
+
+  it('fetches list-view articles without content for tagging and excludes hidden or deleted items', async () => {
+    const getAll = jest.fn().mockResolvedValue([
+      { id: 1, title: 'Visible Post', content: 'Huge markdown body', tags: ['ts'], hidden: false, deleted: false },
+      { id: 2, title: 'Hidden Post', content: 'Secret', tags: ['draft'], hidden: true, deleted: false },
+      { id: 3, title: 'Deleted Post', content: 'Trash', tags: [], hidden: false, deleted: true },
+      { id: 4, title: 'Untagged Post', content: 'Body', hidden: false, deleted: false },
+    ]);
+    const provider = createProvider({ getAll });
+
+    const result = await provider.getArticlesForTagging();
+
+    expect(getAll).toHaveBeenCalledWith('list', true);
+    expect(result).toEqual([
+      { id: 1, title: 'Visible Post', tags: ['ts'] },
+      { id: 4, title: 'Untagged Post', tags: [] },
+    ]);
+    expect(result[0]).not.toHaveProperty('content');
+  });
 
   it('posts tag generation requests to normalized public AI endpoints', async () => {
     mockedAxios.post.mockResolvedValue({

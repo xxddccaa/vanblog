@@ -10,14 +10,13 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { history } from '@umijs/max';
-import moment from 'moment';
+import dayjs from 'dayjs';
 import {
   getMindMaps,
   createMindMap,
   deleteMindMap,
   searchMindMap,
 } from '@/services/van-blog/api';
-import { createDefaultMindElixirData, serializeMindMapContent } from './mindElixirData';
 import './index.less';
 
 export default function MindMap() {
@@ -62,6 +61,9 @@ export default function MindMap() {
     }
 
     try {
+      const { createDefaultMindElixirData, serializeMindMapContent } = await import(
+        './mindElixirData'
+      );
       const initialContent = serializeMindMapContent(createDefaultMindElixirData(trimmedTitle));
       const { data } = await createMindMap({
         title: trimmedTitle,
@@ -153,7 +155,7 @@ export default function MindMap() {
       dataIndex: 'updatedAt',
       key: 'updatedAt',
       width: '15%',
-      render: (date) => moment(date).format('YYYY-MM-DD HH:mm'),
+      render: (date) => dayjs(date).format('YYYY-MM-DD HH:mm'),
     },
     {
       title: '操作',
@@ -280,7 +282,7 @@ export default function MindMap() {
                 </div>
                 <div className="admin-mobile-record-meta">
                   <span>{record.author || '未知作者'}</span>
-                  <span>{moment(record.updatedAt).format('YYYY-MM-DD HH:mm')}</span>
+                  <span>{dayjs(record.updatedAt).format('YYYY-MM-DD HH:mm')}</span>
                 </div>
                 <div className="admin-mobile-record-copy admin-mobile-record-copy-clamp mindmap-mobile-record-copy">
                   {record.description || '未填写描述'}
