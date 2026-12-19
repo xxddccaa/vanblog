@@ -14,12 +14,14 @@ import { PostBottom, type ArticleNavigation } from '../PostCard/bottom';
 import PostFragments from '../PostCard/fragments';
 import { SubTitle, Title } from '../PostCard/title';
 import TocMobile from '../TocMobile';
+import type { NavItem } from '../MarkdownTocBar/dom';
 import { hasToc } from '../../utils/hasToc';
 import RenderedMarkdown from '../RenderedMarkdown';
 import SeriesNavBar from '../SeriesNavBar';
 import ArticleReactions from '../ArticleReactions';
 import { buildPostCommentTarget } from '../../api/comments';
 import { stripMarkdownToPlainText } from '../../utils/seoMetadata';
+import type { WordCountResult } from '../../utils/wordCount';
 
 const MarkdownClient = dynamic(() => import('../Markdown'), {
   ssr: false,
@@ -47,6 +49,10 @@ export default function RichPostCard(props: {
   initialContent: string;
   contentFormat?: 'markdown' | 'html';
   initialRenderedHtml: string;
+  initialHasToc?: boolean;
+  initialTocItems?: NavItem[];
+  initialWordStats?: WordCountResult;
+  initialShareSummary?: string;
   type: 'article' | 'about';
   pay?: string[];
   payDark?: string[];
@@ -84,7 +90,7 @@ export default function RichPostCard(props: {
     setLock(props.private);
     setUsedClientFallback(false);
     setSharePosterOpen(false);
-  }, [props.contentFormat, props.initialContent, props.private]);
+  }, [props.contentFormat, props.initialContent, props.initialRenderedHtml, props.private]);
 
   const isHtmlArticle = activeFormat === 'html';
   const showSharePoster =
@@ -94,6 +100,9 @@ export default function RichPostCard(props: {
     props.publicDiscoverable !== false &&
     !props.privateSite;
   const shareSummary = useMemo(() => {
+    if (!usedClientFallback && props.initialShareSummary !== undefined) {
+      return props.initialShareSummary;
+    }
     const explicit = String(props.summary || '')
       .trim()
       .replace(/\s+/g, ' ')
@@ -102,7 +111,7 @@ export default function RichPostCard(props: {
       return explicit;
     }
     return isHtmlArticle ? '' : stripMarkdownToPlainText(content, 140);
-  }, [content, isHtmlArticle, props.summary]);
+  }, [content, isHtmlArticle, props.initialShareSummary, props.summary, usedClientFallback]);
 
   const resolvedContent = useMemo(
     () => (isHtmlArticle ? content : content.replace('<!-- more -->', '')),
@@ -119,12 +128,29 @@ export default function RichPostCard(props: {
     return props.type === 'about' && props.showDonateInAbout;
   }, [lock, props.hideDonate, props.pay, props.showDonateInAbout, props.type]);
 
+  const usePrecomputedToc = !usedClientFallback && props.initialTocItems !== undefined;
+
   const showToc = useMemo(() => {
     if (props.type !== 'article' || lock || isHtmlArticle) {
       return false;
     }
+    if (!usedClientFallback && props.initialHasToc !== undefined) {
+      return props.initialHasToc;
+    }
+    if (usePrecomputedToc) {
+      return (props.initialTocItems?.length ?? 0) > 0;
+    }
     return hasToc(content);
-  }, [content, isHtmlArticle, lock, props.type]);
+  }, [
+    content,
+    isHtmlArticle,
+    lock,
+    props.initialHasToc,
+    props.initialTocItems,
+    props.type,
+    usePrecomputedToc,
+    usedClientFallback,
+  ]);
 
   const shouldUseClientMarkdown =
     usedClientFallback || !props.initialRenderedHtml || content !== props.initialContent;
@@ -196,6 +222,9 @@ export default function RichPostCard(props: {
           categories={props.categories}
           enableComment={props.enableComment}
           wordCountContent={lock || isHtmlArticle ? undefined : resolvedContent}
+          initialWordStats={
+            !usedClientFallback && !lock && !isHtmlArticle ? props.initialWordStats : undefined
+          }
           showDynamicFragments={!props.previewNav}
         />}
 
@@ -229,7 +258,12 @@ export default function RichPostCard(props: {
             <HtmlArticleViewer html={content} title={props.title} />
           ) : (
             <>
-              {showToc && <TocMobile content={resolvedContent} />}
+              {showToc && (
+                <TocMobile
+                  content={resolvedContent}
+                  items={usePrecomputedToc ? props.initialTocItems : undefined}
+                />
+              )}
               {shouldUseClientMarkdown ? (
                 <MarkdownClient content={resolvedContent} codeMaxLines={props.codeMaxLines} />
               ) : (

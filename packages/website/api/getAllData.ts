@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { DEFAULT_STYLE_CONFIG, type StyleConfigV1 } from "@vanblog/style-engine";
 import { HeadTag } from "../utils/getLayoutProps";
 import { config, getServerFetchOptions } from "../utils/loadConfig";
@@ -303,7 +304,7 @@ const defaultMeta: MetaProps = {
   },
 };
 
-export async function getPublicMeta(): Promise<PublicMetaProp> {
+async function fetchPublicMeta(): Promise<PublicMetaProp> {
   try {
     const url = `${config.baseUrl}api/public/meta`;
     const res = await fetch(url, getServerFetchOptions());
@@ -336,6 +337,10 @@ export async function getPublicMeta(): Promise<PublicMetaProp> {
     }
   }
 }
+
+// Coalesce repeated metadata fetches within a single RSC request while preserving per-request freshness.
+export const getPublicMeta: () => Promise<PublicMetaProp> =
+  typeof cache === "function" ? cache(fetchPublicMeta) : fetchPublicMeta;
 export async function getAllCustomPages(): Promise<CustomPageList[]> {
   try {
     const url = `${config.baseUrl}api/public/customPage/all`;

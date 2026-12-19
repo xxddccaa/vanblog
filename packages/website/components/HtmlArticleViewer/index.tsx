@@ -2,7 +2,7 @@
 
 import '../../styles/html-preview.css';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { normalizeMermaidThemeMode } from '../Markdown/mermaidTheme';
+import { normalizeMermaidThemeMode } from '../Markdown/themeMode';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
   HTML_SANDBOX_HOST_PATH,

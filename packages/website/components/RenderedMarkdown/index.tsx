@@ -2,8 +2,13 @@
 
 import '../../styles/markdown-content.css';
 import React, { useMemo, useRef } from 'react';
-import { normalizeMermaidThemeMode } from '../Markdown/mermaidTheme';
+import { ALL_DIAGRAM_LANGUAGES } from '../Markdown/diagrams/types';
+import { normalizeMermaidThemeMode } from '../Markdown/themeMode';
 import { ThemeContext } from '../../utils/themeContext';
+
+const DIAGRAM_BLOCK_SELECTOR = `${ALL_DIAGRAM_LANGUAGES.map(
+  (lang) => `pre > code.language-${lang}`,
+).join(', ')}, .vb-diagram-container[data-diagram-source]`;
 
 function RenderedMarkdownEnhancer({
   containerRef,
@@ -74,33 +79,49 @@ function RenderedMarkdownEnhancer({
       return;
     }
 
+    const hasCodeBlocks = Boolean(markdownBody.querySelector('.code-block-wrapper'));
+    const hasHeadings = Boolean(markdownBody.querySelector('.markdown-heading'));
+    const hasImages = Boolean(markdownBody.querySelector('.img-zoom'));
+    const hasMermaid = Boolean(
+      markdownBody.querySelector('pre > code.language-mermaid') ||
+        markdownBody.querySelector('.bytemd-mermaid, .mermaid'),
+    );
+    const hasDiagrams = Boolean(markdownBody.querySelector(DIAGRAM_BLOCK_SELECTOR));
+
+    if (!hasCodeBlocks && !hasHeadings && !hasImages && !hasMermaid && !hasDiagrams) {
+      return;
+    }
+
     let disposed = false;
     const cleanups: Array<() => void> = [];
 
     const applyEnhancements = async () => {
-      const [{ enhanceCodeBlocks }, { bindHeadingAnchors }] = await Promise.all([
-        import('../Markdown/codeBlock'),
-        import('../Markdown/heading'),
-      ]);
+      if (hasCodeBlocks || hasHeadings) {
+        const [codeBlockMod, headingMod] = await Promise.all([
+          hasCodeBlocks ? import('../Markdown/codeBlock') : Promise.resolve(null),
+          hasHeadings ? import('../Markdown/heading') : Promise.resolve(null),
+        ]);
 
-      if (disposed || !containerRef.current) {
-        return;
+        if (disposed || !containerRef.current) {
+          return;
+        }
+
+        if (codeBlockMod) {
+          cleanups.push(codeBlockMod.enhanceCodeBlocks(markdownBody, codeMaxLines));
+        }
+        if (headingMod) {
+          headingMod.bindHeadingAnchors(markdownBody);
+        }
       }
 
-      cleanups.push(enhanceCodeBlocks(markdownBody, codeMaxLines));
-      bindHeadingAnchors(markdownBody);
-
-      if (markdownBody.querySelector('.img-zoom')) {
+      if (hasImages) {
         const { enhanceImages } = await import('../Markdown/img');
         if (!disposed && containerRef.current) {
           cleanups.push(enhanceImages(markdownBody));
         }
       }
 
-      if (
-        markdownBody.querySelector('pre > code.language-mermaid') ||
-        markdownBody.querySelector('.bytemd-mermaid, .mermaid')
-      ) {
+      if (hasMermaid) {
         const mermaidThemeMode = normalizeMermaidThemeMode(theme);
         const [{ renderMermaidBlocks }, { enhanceMermaidExportControls }] = await Promise.all([
           import('../Markdown/mermaidTheme'),
@@ -118,10 +139,12 @@ function RenderedMarkdownEnhancer({
       }
 
       // Render non-Mermaid diagrams (WaveDrom)
-      const { renderDiagramBlocks } = await import('../Markdown/diagrams/renderDiagramBlocks');
-      if (!disposed && containerRef.current) {
-        const diagramThemeMode = normalizeMermaidThemeMode(theme);
-        await renderDiagramBlocks(markdownBody, diagramThemeMode, () => !disposed);
+      if (hasDiagrams) {
+        const { renderDiagramBlocks } = await import('../Markdown/diagrams/renderDiagramBlocks');
+        if (!disposed && containerRef.current) {
+          const diagramThemeMode = normalizeMermaidThemeMode(theme);
+          await renderDiagramBlocks(markdownBody, diagramThemeMode, () => !disposed);
+        }
       }
     };
 
@@ -140,7 +163,7 @@ function RenderedMarkdownEnhancer({
 
 export default function RenderedMarkdown(props: {
   html: string;
-  content: string;
+  content?: string;
   codeMaxLines?: number;
   embedded?: boolean;
 }) {

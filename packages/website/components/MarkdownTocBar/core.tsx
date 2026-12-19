@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import throttle from "lodash/throttle";
-import { getEl, NavItem } from "./tools";
+import { getEl, type NavItem } from "./dom";
 import { scrollTo } from "../../utils/scroll";
 
 interface TooltipState {

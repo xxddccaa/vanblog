@@ -6,7 +6,7 @@ import { encodeQuerystring } from "../../utils/encode";
 import PostViewerStats from "../PostViewerStats";
 import { getTarget } from "../Link/tools";
 import { checkLogin } from "../../utils/auth";
-import { countWords, formatWordCount } from "../../utils/wordCount";
+import { countWords, formatWordCount, type WordCountResult } from "../../utils/wordCount";
 import SectionHeading from '../SectionHeading';
 
 export function Title(props: {
@@ -108,6 +108,7 @@ export function SubTitle(props: {
   id: number | string;
   openArticleLinksInNewWindow: boolean;
   wordCountContent?: string;
+  initialWordStats?: WordCountResult;
   showDynamicFragments?: boolean;
 }) {
   const iconSize = "16";
@@ -115,13 +116,15 @@ export function SubTitle(props: {
     "mr-1 fill-current text-vb-ink-muted group-hover:text-vb-ink";
   const showDynamicFragments =
     props.type === "article" && props.showDynamicFragments !== false;
-  const wordStats = useMemo(
-    () =>
-      props.type === "article" && props.wordCountContent
-        ? countWords(props.wordCountContent)
-        : null,
-    [props.type, props.wordCountContent],
-  );
+  const wordStats = useMemo(() => {
+    if (props.type !== "article") {
+      return null;
+    }
+    if (!props.wordCountContent && props.initialWordStats) {
+      return props.initialWordStats;
+    }
+    return props.wordCountContent ? countWords(props.wordCountContent) : null;
+  }, [props.type, props.initialWordStats, props.wordCountContent]);
   const categories =
     Array.isArray(props.categories) && props.categories.length
       ? props.categories

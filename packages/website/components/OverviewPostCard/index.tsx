@@ -28,7 +28,7 @@ export default function OverviewPostCard(props: {
   createdAt: Date;
   catelog: string;
   categories?: string[];
-  content: string;
+  content?: string;
   summaryHtml: string;
   private: boolean;
   top: number;
@@ -40,7 +40,7 @@ export default function OverviewPostCard(props: {
   variant?: OverviewPostCardVariant;
 }) {
   const variant: OverviewPostCardVariant = props.variant || 'default';
-  const summary = props.private ? '' : (props.content || '').trim();
+  const hasSummary = !props.private && Boolean((props.summaryHtml || '').trim());
   const categories =
     Array.isArray(props.categories) && props.categories.length
       ? props.categories
@@ -93,10 +93,10 @@ export default function OverviewPostCard(props: {
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
                 该文章已加密，点击标题并输入密码后方可查看。
               </p>
-            ) : summary ? (
+            ) : hasSummary ? (
               <RenderedMarkdown
                 html={props.summaryHtml}
-                content={summary}
+                content={props.content || ''}
                 codeMaxLines={props.codeMaxLines}
                 embedded
               />
@@ -171,10 +171,10 @@ export default function OverviewPostCard(props: {
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
                 该文章已加密，点击标题并输入密码后方可查看。
               </p>
-            ) : summary ? (
+            ) : hasSummary ? (
               <RenderedMarkdown
                 html={props.summaryHtml}
-                content={summary}
+                content={props.content || ''}
                 codeMaxLines={props.codeMaxLines}
                 embedded
               />

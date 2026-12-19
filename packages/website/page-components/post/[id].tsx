@@ -6,6 +6,7 @@ import Layout from '../../components/Layout';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
 import RichPostCard from '../../components/RichPostCard';
 import type { ArticleNavigation } from '../../components/PostCard/bottom';
+import type { NavItem } from '../../components/MarkdownTocBar/dom';
 import Toc from '../../components/Toc';
 import { Article } from '../../types/article';
 import { getArticlePath } from '../../utils/getArticlePath';
@@ -13,6 +14,7 @@ import { LayoutProps } from '../../utils/getLayoutProps';
 import { hasToc } from '../../utils/hasToc';
 import { getArticlesKeyWord } from '../../utils/keywords';
 import { useEffectiveStyleConfig } from '../../utils/styleContext';
+import type { WordCountResult } from '../../utils/wordCount';
 import Custom404 from '../../page-modules/404';
 
 export interface PostPagesProps {
@@ -24,6 +26,10 @@ export interface PostPagesProps {
   author: string;
   showSubMenu: 'true' | 'false';
   initialRenderedHtml: string;
+  initialHasToc?: boolean;
+  initialTocItems?: NavItem[];
+  initialWordStats?: WordCountResult;
+  initialShareSummary?: string;
 }
 
 export default function PostPages(props: PostPagesProps) {
@@ -35,6 +41,12 @@ export default function PostPages(props: PostPagesProps) {
   const content = props.article.content || '';
   const isHtmlArticle = props.article.contentFormat === 'html';
   const articlePath = getArticlePath(props.article);
+  const shouldShowToc =
+    props.initialHasToc !== undefined
+      ? props.initialHasToc
+      : props.initialTocItems !== undefined
+        ? props.initialTocItems.length > 0
+        : hasToc(content);
   const postLayout = effectiveStyle.layout.post;
   const configuredWidthMode = props.layoutProps.articleWidthMode || 'standard';
   // Give single-page HTML works a spacious canvas under the default standard preset
@@ -51,8 +63,13 @@ export default function PostPages(props: PostPagesProps) {
       title={props.article.title}
       sideBar={
         postLayout !== 'focus' && !isHtmlArticle ? (
-          hasToc(content) ? (
-            <Toc key={articlePath} content={content} showSubMenu={props.showSubMenu} />
+          shouldShowToc ? (
+            <Toc
+              key={articlePath}
+              content={content}
+              items={props.initialTocItems}
+              showSubMenu={props.showSubMenu}
+            />
           ) : (
             <div aria-hidden="true" data-testid="toc-sidebar-placeholder" className="w-full" />
           )
@@ -84,6 +101,10 @@ export default function PostPages(props: PostPagesProps) {
         contentFormat={props.article.contentFormat}
         summary={props.article.summary}
         initialRenderedHtml={props.initialRenderedHtml}
+        initialHasToc={props.initialHasToc}
+        initialTocItems={props.initialTocItems}
+        initialWordStats={props.initialWordStats}
+        initialShareSummary={props.initialShareSummary}
         type="article"
         pay={props.pay}
         payDark={props.payDark}
