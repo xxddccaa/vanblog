@@ -1,5 +1,12 @@
 # Changelog
 
+### [2.1.9](https://github.com/xxddccaa/vanblog/compare/v2.1.8...v2.1.9) (2026-12-19)
+
+### 性能优化与修复
+
+* **website:** 去重 SSR `getPublicMeta` 请求并缓存 Markdown 处理器；拆分 Mermaid 主题工具并按需门控 `RenderedMarkdown` 导入；裁剪重复 RSC 正文载荷、解耦客户端 TOC 解析器并保留 `hasToc` 可见性与原生分隔符分享摘要
+* **admin / server:** 按需懒加载 `DataManage`、`LogManage`、`NavManage` 标签页并解耦 Markdown 导出模块；移除图床、思维导图与文档页多余重型依赖；登录与找回密码页改用核心 Antd 组件替换 `ProForm`；精简 AI 标签响应载荷并修复新建文档弹窗回车提交与创建期间防误关
+
 ### [2.1.8](https://github.com/xxddccaa/vanblog/compare/v2.1.7...v2.1.8) (2026-12-15)
 
 ### 优化与修复

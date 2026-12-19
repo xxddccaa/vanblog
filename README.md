@@ -1,6 +1,6 @@
 # VanBlog
 
-VanBlog 是一个独立维护的现代个人博客系统（当前基线版本 `v2.1.8`），基于 `Node.js 22.22.2` + `pnpm 10.33.0` 的 Monorepo 架构构建：后端采用 NestJS + PostgreSQL + Redis（内置原生评论），前台采用 Next.js App Router（支持服务端渲染与 ISR 增量更新），后台采用 Umi + Ant Design Pro（固定服务于 `/admin/` 子路径），默认通过 Caddy 对外统一反向代理。
+VanBlog 是一个独立维护的现代个人博客系统（当前基线版本 `v2.1.9`），基于 `Node.js 22.22.2` + `pnpm 10.33.0` 的 Monorepo 架构构建：后端采用 NestJS + PostgreSQL + Redis（内置原生评论），前台采用 Next.js App Router（支持服务端渲染与 ISR 增量更新），后台采用 Umi + Ant Design Pro（固定服务于 `/admin/` 子路径），默认通过 Caddy 对外统一反向代理。
 
 - 独立维护仓库：<https://github.com/xxddccaa/vanblog>
 - 线上实例参考：<https://www.dong-blog.fun/>
