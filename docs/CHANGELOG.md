@@ -1,5 +1,13 @@
 # Changelog
 
+### [2.1.10](https://github.com/xxddccaa/vanblog/compare/v2.1.9...v2.1.10) (2026-12-23)
+
+### 新功能与改进
+
+* **sandbox / works:** 为 HTML 交互预览卡片与单页 HTML 作品新增暗黑模式背景自动注入与主题切换开关，补充前后台预览与主题令牌测试
+* **share / og:** 分享海报（`SharePosterModal`）与动态 OG 图（`/og/post/[id]`、`/og/series/[slug]`）同步跟随当前站点激活主题配色，重构海报画布渲染与主题令牌提取
+* **docs:** 新增 HTML 作品编写与本地验证标准化工作流文档（`docs/ai/skills/`）
+
 ### [2.1.9](https://github.com/xxddccaa/vanblog/compare/v2.1.8...v2.1.9) (2026-12-19)
 
 ### 性能优化与修复
