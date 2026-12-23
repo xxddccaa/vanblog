@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import SeriesDetailPage from '../../../page-components/series-detail';
 import { getPublicMeta } from '../../../api/getAllData';
 import { getSeriesDetailPageProps } from '../../../utils/getPageProps';
+import { getStyleThemeDigest } from '../../../utils/shareTheme';
 import {
   buildNamedPageMetadata,
   buildOgVersionQuery,
@@ -40,6 +41,10 @@ export async function generateMetadata({
   }
   const suffix = page > 1 ? `（第 ${page} 页）` : '';
   const explicitCover = sanitizeExplicitCoverImageUrl(detail.series.coverImage);
+  const styleDigest = getStyleThemeDigest(
+    publicMeta?.meta?.siteInfo?.styleConfig,
+    publicMeta?.meta?.siteInfo?.defaultTheme,
+  );
   const ogVersion = buildOgVersionQuery(
     [
       detail.series.slug,
@@ -47,6 +52,7 @@ export async function generateMetadata({
       detail.series.description || '',
       detail.series.publishedCount,
       detail.series.updatedAt || '',
+      styleDigest,
     ].join('|'),
   );
   const seriesImage =

@@ -1,5 +1,6 @@
 import { Controller, Get, Optional, Param, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { normalizeStyleConfig, type StyleConfigV1 } from '@vanblog/style-engine';
 import { createHash } from 'node:crypto';
 import type { Response } from 'express';
 import { ArticleProvider } from 'src/provider/article/article.provider';
@@ -19,6 +20,7 @@ export interface PublicOgFallbackPayload {
   kind: 'fallback';
   siteName: string;
   siteDesc: string;
+  styleConfig: StyleConfigV1;
 }
 
 export interface PublicOgPostPayload {
@@ -34,6 +36,7 @@ export interface PublicOgPostPayload {
   updatedAt: string;
   siteName: string;
   siteDesc: string;
+  styleConfig: StyleConfigV1;
   versionTag: string;
 }
 
@@ -47,6 +50,7 @@ export interface PublicOgSeriesPayload {
   updatedAt: string;
   siteName: string;
   siteDesc: string;
+  styleConfig: StyleConfigV1;
   versionTag: string;
 }
 
@@ -55,7 +59,34 @@ export type PublicOgPayload =
   | PublicOgPostPayload
   | PublicOgSeriesPayload;
 
-const OG_SCHEMA_VERSION = 'og-v1';
+const OG_SCHEMA_VERSION = 'og-v2';
+
+function buildStyleDigest(config: StyleConfigV1): string {
+  const sortTokenMap = (map?: Record<string, string>) => {
+    if (!map) {
+      return [];
+    }
+    return Object.keys(map)
+      .sort()
+      .map((key) => [key, map[key]]);
+  };
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        v: config.version,
+        p: config.presetId,
+        m: config.defaultMode,
+        s: config.surfaceId,
+        sf: config.surface,
+        lp: config.lightPaletteId,
+        dp: config.darkPaletteId,
+        cl: sortTokenMap(config.customTokens?.light),
+        cd: sortTokenMap(config.customTokens?.dark),
+      }),
+    )
+    .digest('hex')
+    .slice(0, 12);
+}
 
 function normalizeOgText(value: unknown, maxLength: number): string {
   const cleaned = String(value ?? '')
@@ -100,29 +131,48 @@ export class PublicOgController {
     siteName: string;
     siteDesc: string;
     author: string;
+    styleConfig: StyleConfigV1;
+    styleDigest: string;
   }> {
     try {
       const siteInfo: any = await this.metaProvider.getSiteInfo();
+      const legacyDefaultTheme =
+        siteInfo?.defaultTheme === 'light' || siteInfo?.defaultTheme === 'dark'
+          ? siteInfo.defaultTheme
+          : undefined;
+      const styleConfig = normalizeStyleConfig(siteInfo?.styleConfig, {
+        defaultTheme: legacyDefaultTheme,
+      });
       return {
         siteName: normalizeOgText(siteInfo?.siteName || 'VanBlog', 64) || 'VanBlog',
         siteDesc: normalizeOgText(siteInfo?.siteDesc || '', 120),
         author: normalizeOgText(siteInfo?.author || '', 48),
+        styleConfig,
+        styleDigest: buildStyleDigest(styleConfig),
       };
     } catch {
+      const styleConfig = normalizeStyleConfig(undefined);
       return {
         siteName: 'VanBlog',
         siteDesc: '',
         author: '',
+        styleConfig,
+        styleDigest: buildStyleDigest(styleConfig),
       };
     }
   }
 
-  private buildFallback(siteName: string, siteDesc: string): PublicOgFallbackPayload {
+  private buildFallback(
+    siteName: string,
+    siteDesc: string,
+    styleConfig: StyleConfigV1,
+  ): PublicOgFallbackPayload {
     return {
       discoverable: false,
       kind: 'fallback',
       siteName,
       siteDesc,
+      styleConfig,
     };
   }
 
@@ -133,15 +183,16 @@ export class PublicOgController {
   private async checkPrivacyAndMaskGate(
     siteName: string,
     siteDesc: string,
+    styleConfig: StyleConfigV1,
   ): Promise<{ blocked: PublicOgFallbackPayload | null; maskVersion: string }> {
     let privateSite = false;
     try {
       privateSite = Boolean(await this.privateSiteProvider.isPrivateSite());
     } catch {
-      return { blocked: this.buildFallback(siteName, siteDesc), maskVersion: 'none' };
+      return { blocked: this.buildFallback(siteName, siteDesc, styleConfig), maskVersion: 'none' };
     }
     if (privateSite) {
-      return { blocked: this.buildFallback(siteName, siteDesc), maskVersion: 'none' };
+      return { blocked: this.buildFallback(siteName, siteDesc, styleConfig), maskVersion: 'none' };
     }
 
     let maskVersion = 'none';
@@ -150,7 +201,7 @@ export class PublicOgController {
         const masker = await this.publicMaskProvider.getMasker();
         maskVersion = String(masker?.version || 'none');
       } catch {
-        return { blocked: this.buildFallback(siteName, siteDesc), maskVersion: 'none' };
+        return { blocked: this.buildFallback(siteName, siteDesc, styleConfig), maskVersion: 'none' };
       }
     }
 
@@ -164,7 +215,11 @@ export class PublicOgController {
   ): Promise<{ statusCode: 200; data: PublicOgPayload }> {
     applyPrivateNoStoreHeaders(res);
     const branding = await this.resolveSiteBranding();
-    const gate = await this.checkPrivacyAndMaskGate(branding.siteName, branding.siteDesc);
+    const gate = await this.checkPrivacyAndMaskGate(
+      branding.siteName,
+      branding.siteDesc,
+      branding.styleConfig,
+    );
     if (gate.blocked) {
       return { statusCode: 200, data: gate.blocked };
     }
@@ -173,7 +228,7 @@ export class PublicOgController {
     if (!trimmed) {
       return {
         statusCode: 200,
-        data: this.buildFallback(branding.siteName, branding.siteDesc),
+        data: this.buildFallback(branding.siteName, branding.siteDesc, branding.styleConfig),
       };
     }
 
@@ -183,13 +238,13 @@ export class PublicOgController {
     } catch {
       return {
         statusCode: 200,
-        data: this.buildFallback(branding.siteName, branding.siteDesc),
+        data: this.buildFallback(branding.siteName, branding.siteDesc, branding.styleConfig),
       };
     }
     if (!Array.isArray(rawCategories)) {
       return {
         statusCode: 200,
-        data: this.buildFallback(branding.siteName, branding.siteDesc),
+        data: this.buildFallback(branding.siteName, branding.siteDesc, branding.styleConfig),
       };
     }
     const privateCategoryNames = new Set<string>(
@@ -209,7 +264,7 @@ export class PublicOgController {
     if (!article || !isArticlePublicDiscoverable(article, privateCategoryNames)) {
       return {
         statusCode: 200,
-        data: this.buildFallback(branding.siteName, branding.siteDesc),
+        data: this.buildFallback(branding.siteName, branding.siteDesc, branding.styleConfig),
       };
     }
 
@@ -217,7 +272,7 @@ export class PublicOgController {
     if (!Number.isSafeInteger(numericId) || numericId <= 0) {
       return {
         statusCode: 200,
-        data: this.buildFallback(branding.siteName, branding.siteDesc),
+        data: this.buildFallback(branding.siteName, branding.siteDesc, branding.styleConfig),
       };
     }
 
@@ -242,6 +297,7 @@ export class PublicOgController {
 
     const versionTag = buildVersionTag([
       OG_SCHEMA_VERSION,
+      branding.styleDigest,
       gate.maskVersion,
       numericId,
       kind,
@@ -270,6 +326,7 @@ export class PublicOgController {
         updatedAt,
         siteName: branding.siteName,
         siteDesc: branding.siteDesc,
+        styleConfig: branding.styleConfig,
         versionTag,
       },
     };
@@ -282,7 +339,11 @@ export class PublicOgController {
   ): Promise<{ statusCode: 200; data: PublicOgPayload }> {
     applyPrivateNoStoreHeaders(res);
     const branding = await this.resolveSiteBranding();
-    const gate = await this.checkPrivacyAndMaskGate(branding.siteName, branding.siteDesc);
+    const gate = await this.checkPrivacyAndMaskGate(
+      branding.siteName,
+      branding.siteDesc,
+      branding.styleConfig,
+    );
     if (gate.blocked) {
       return { statusCode: 200, data: gate.blocked };
     }
@@ -291,7 +352,7 @@ export class PublicOgController {
     if (!trimmedSlug) {
       return {
         statusCode: 200,
-        data: this.buildFallback(branding.siteName, branding.siteDesc),
+        data: this.buildFallback(branding.siteName, branding.siteDesc, branding.styleConfig),
       };
     }
 
@@ -306,7 +367,7 @@ export class PublicOgController {
     if (!series || publishedCount <= 0) {
       return {
         statusCode: 200,
-        data: this.buildFallback(branding.siteName, branding.siteDesc),
+        data: this.buildFallback(branding.siteName, branding.siteDesc, branding.styleConfig),
       };
     }
 
@@ -317,6 +378,7 @@ export class PublicOgController {
 
     const versionTag = buildVersionTag([
       OG_SCHEMA_VERSION,
+      branding.styleDigest,
       gate.maskVersion,
       normalizedSlug,
       updatedAt,
@@ -339,6 +401,7 @@ export class PublicOgController {
         updatedAt,
         siteName: branding.siteName,
         siteDesc: branding.siteDesc,
+        styleConfig: branding.styleConfig,
         versionTag,
       },
     };

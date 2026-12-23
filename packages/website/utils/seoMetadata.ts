@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { PublicMetaProp } from "../api/getAllData";
 import type { Article } from "../types/article";
+import { getStyleThemeDigest } from "./shareTheme";
 import { getArticlePath } from "./getArticlePath";
 import { stripFencedCodeBlocks } from "./htmlPreviewMeta";
 
@@ -161,6 +162,7 @@ export const buildOgVersionQuery = (seed: string): string => {
 const resolveDiscoverablePostSeo = (
   article: Article,
   fallbackDesc: string,
+  styleDigest: string,
 ): { excerpt: string; coverImage: string } => {
   const isHtmlArticle = article.contentFormat === "html";
   const explicitSummary =
@@ -184,6 +186,7 @@ const resolveDiscoverablePostSeo = (
       explicitSummary,
       article.contentFormat || "markdown",
       Array.isArray(article.tags) ? article.tags.join(",") : "",
+      styleDigest,
     ].join("|"),
   );
   const dynamicOgImage = `/og/post/${encodeURIComponent(getArticlePath(article))}?v=${ogVersion}`;
@@ -374,7 +377,8 @@ export const buildPostMetadata = (
     });
   }
 
-  const { excerpt, coverImage } = resolveDiscoverablePostSeo(article, fallbackDesc);
+  const styleDigest = getStyleThemeDigest(siteInfo?.styleConfig, siteInfo?.defaultTheme);
+  const { excerpt, coverImage } = resolveDiscoverablePostSeo(article, fallbackDesc, styleDigest);
   const authorName = String(article.author || siteInfo?.author || "").trim();
 
   return buildSiteMetadata(publicMeta, {
@@ -441,7 +445,8 @@ export const buildArticleJsonLd = (
   const url = resolveAbsoluteUrl(pathname, origin) || pathname;
   const fallbackDesc =
     String(siteInfo?.siteDesc || siteName).trim() || siteName;
-  const { excerpt, coverImage } = resolveDiscoverablePostSeo(article, fallbackDesc);
+  const styleDigest = getStyleThemeDigest(siteInfo?.styleConfig, siteInfo?.defaultTheme);
+  const { excerpt, coverImage } = resolveDiscoverablePostSeo(article, fallbackDesc, styleDigest);
   const resolvedImage = resolveAbsoluteUrl(coverImage, origin) || coverImage;
   const authorName = String(article.author || siteInfo?.author || "").trim();
 

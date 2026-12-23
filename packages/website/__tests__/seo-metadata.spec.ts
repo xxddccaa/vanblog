@@ -465,6 +465,14 @@ describe("nested archive route generateMetadata", () => {
       (postMeta.openGraph?.images?.[0] as any)?.url,
     );
 
+    const { getStylePresetById } = await import("@vanblog/style-engine");
+    const themedMeta = createPublicMeta();
+    (themedMeta.meta.siteInfo as any).styleConfig = getStylePresetById("tokyo-night")!.config;
+    const themedPostMeta = buildPostMetadata(themedMeta, imageLessPost);
+    expect((themedPostMeta.openGraph?.images?.[0] as any)?.url).not.toBe(
+      (postMeta.openGraph?.images?.[0] as any)?.url,
+    );
+
     const postJsonLd = buildArticleJsonLd(publicMeta, imageLessPost);
     expect((postJsonLd?.image as string[])?.[0]).toMatch(
       /^https:\/\/blog\.example\.com\/og\/post\/og-default-post\?v=[0-9a-f]{8}$/,

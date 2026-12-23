@@ -1,3 +1,4 @@
+import type { StyleConfigV1 } from "@vanblog/style-engine";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerBaseUrl } from "./loadConfig";
 import { renderFallbackOgPng, renderOgPng, type OgTemplateInput } from "./ogImage";
@@ -9,6 +10,7 @@ interface ServerOgFallback {
   kind: "fallback";
   siteName?: string;
   siteDesc?: string;
+  styleConfig?: StyleConfigV1;
 }
 
 interface ServerOgPost {
@@ -24,6 +26,7 @@ interface ServerOgPost {
   updatedAt: string;
   siteName: string;
   siteDesc: string;
+  styleConfig?: StyleConfigV1;
   versionTag: string;
 }
 
@@ -37,6 +40,7 @@ interface ServerOgSeries {
   updatedAt: string;
   siteName: string;
   siteDesc: string;
+  styleConfig?: StyleConfigV1;
   versionTag: string;
 }
 
@@ -133,6 +137,7 @@ export async function handleOgImageRoute(
     const fallbackBuf = await renderFallbackOgPng(
       serverPayload?.siteName || "VanBlog",
       serverPayload?.siteDesc || "",
+      serverPayload?.styleConfig,
     );
     return new NextResponse(new Uint8Array(fallbackBuf), {
       status: 200,
@@ -172,6 +177,7 @@ export async function handleOgImageRoute(
     const fallbackBuf = await renderFallbackOgPng(
       serverPayload.siteName || "VanBlog",
       serverPayload.siteDesc || "",
+      serverPayload.styleConfig,
     );
     return new NextResponse(new Uint8Array(fallbackBuf), {
       status: 200,

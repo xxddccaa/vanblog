@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import toast from 'react-hot-toast';
 import {
@@ -8,8 +8,12 @@ import {
   renderSharePosterBlob,
   type SharePosterTemplateId,
 } from './posterCanvas';
+import { observePosterThemeChanges, readLivePosterTheme } from './posterTheme';
 import { canEncodeQrText } from '../../utils/qrCode';
 import { resolveAbsoluteUrl, resolveSiteOrigin } from '../../utils/seoMetadata';
+import type { PosterModeOverride } from '../../utils/shareTheme';
+import { useEffectiveStyleConfig } from '../../utils/styleContext';
+import { ThemeContext } from '../../utils/themeContext';
 
 export interface SharePosterModalProps {
   open: boolean;
@@ -26,6 +30,12 @@ export interface SharePosterModalProps {
   articleId?: number;
   isHtmlWork?: boolean;
 }
+
+const MODE_OPTIONS: ReadonlyArray<{ id: PosterModeOverride; label: string }> = [
+  { id: 'auto', label: '跟随' },
+  { id: 'light', label: '浅色' },
+  { id: 'dark', label: '深色' },
+];
 
 export function buildCanonicalShareUrl(
   articlePath: string | number,
@@ -67,7 +77,11 @@ export function canCopyPosterImage(): boolean {
 }
 
 export default function SharePosterModal(props: SharePosterModalProps) {
+  const { theme } = useContext(ThemeContext);
+  const effectiveStyleConfig = useEffectiveStyleConfig();
   const [templateId, setTemplateId] = useState<SharePosterTemplateId>('editorial-light');
+  const [modeOverride, setModeOverride] = useState<PosterModeOverride>('auto');
+  const [themeRevision, setThemeRevision] = useState<number>(0);
   const [posterBlob, setPosterBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [rendering, setRendering] = useState<boolean>(false);
@@ -77,6 +91,24 @@ export default function SharePosterModal(props: SharePosterModalProps) {
   useEffect(() => {
     setCopySupported(canCopyPosterImage());
   }, []);
+
+  useEffect(() => {
+    if (!props.open) {
+      return;
+    }
+    return observePosterThemeChanges(() => {
+      setThemeRevision((prev) => prev + 1);
+    });
+  }, [props.open]);
+
+  const activeMode = theme === 'light' ? 'light' : 'dark';
+
+  const resolvedTheme = useMemo(
+    () => readLivePosterTheme(effectiveStyleConfig, activeMode, modeOverride),
+    // themeRevision triggers re-reading live CSS vars when document styles mutate in place.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [effectiveStyleConfig, activeMode, modeOverride, themeRevision],
+  );
 
   const shareUrl = useMemo(
     () => buildCanonicalShareUrl(props.articlePath, props.baseUrl, props.articleId),
@@ -118,6 +150,7 @@ export default function SharePosterModal(props: SharePosterModalProps) {
       siteName: props.siteName || 'VanBlog',
       shareUrl,
       isHtmlWork: props.isHtmlWork,
+      theme: resolvedTheme,
     })
       .then((blob) => {
         if (cancelled) {
@@ -132,7 +165,7 @@ export default function SharePosterModal(props: SharePosterModalProps) {
         if (cancelled) {
           return;
         }
-        setErrorMsg('海报生成失败，请重试');
+        setErrorMsg('生成失败，请重试');
         setRendering(false);
       });
 
@@ -154,6 +187,7 @@ export default function SharePosterModal(props: SharePosterModalProps) {
     props.siteName,
     props.isHtmlWork,
     shareUrl,
+    resolvedTheme,
   ]);
 
   if (!props.open || typeof document === 'undefined') {
@@ -167,7 +201,8 @@ export default function SharePosterModal(props: SharePosterModalProps) {
     const link = document.createElement('a');
     link.href = previewUrl;
     const safeSlug = String(props.articlePath).replace(/[^a-zA-Z0-9_-]+/g, '-');
-    link.download = `vanblog-share-${safeSlug}-${templateId}.png`;
+    const modeSuffix = modeOverride === 'auto' ? resolvedTheme.mode : modeOverride;
+    link.download = `vanblog-share-${safeSlug}-${templateId}-${modeSuffix}.png`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -193,7 +228,7 @@ export default function SharePosterModal(props: SharePosterModalProps) {
       data-testid="share-poster-modal"
       role="dialog"
       aria-modal="true"
-      aria-label="生成分享卡片"
+      aria-label="分享卡片"
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
@@ -201,83 +236,179 @@ export default function SharePosterModal(props: SharePosterModalProps) {
         }
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-dark-border dark:bg-dark">
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-dark-border">
-          <h3 className="text-base font-semibold text-slate-900 dark:text-dark">
-            生成分享卡片
+      <div
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden"
+        style={{
+          backgroundColor: 'var(--vb-color-surface, #ffffff)',
+          border: '1px solid var(--vb-color-border, #e2e8f0)',
+          borderRadius: 'var(--vb-radius-lg, 14px)',
+          boxShadow: 'var(--vb-shadow-md, 0 20px 50px rgba(0, 0, 0, 0.25))',
+        }}
+      >
+        <div
+          className="flex items-center justify-between px-5 py-3.5"
+          style={{ borderBottom: '1px solid var(--vb-color-border, #e2e8f0)' }}
+        >
+          <h3
+            className="text-base font-semibold"
+            style={{
+              color: 'var(--vb-color-ink, #0f172a)',
+              fontFamily: 'var(--vb-font-heading, inherit)',
+            }}
+          >
+            分享卡片
           </h3>
           <button
             type="button"
             onClick={props.onClose}
             aria-label="关闭分享卡片弹窗"
-            className="rounded-md px-2.5 py-1 text-sm text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-dark-light dark:hover:bg-dark-hover"
+            className="px-2.5 py-1 text-sm transition-opacity hover:opacity-75"
+            style={{
+              color: 'var(--vb-color-ink-muted, #64748b)',
+              borderRadius: 'var(--vb-radius-sm, 6px)',
+            }}
           >
             关闭
           </button>
         </div>
 
-        <div className="flex flex-wrap gap-2 border-b border-slate-100 bg-slate-50/70 px-5 py-3 dark:border-dark-border dark:bg-dark-1">
-          {POSTER_TEMPLATES.map((tpl) => {
-            const active = tpl.id === templateId;
-            return (
-              <button
-                key={tpl.id}
-                type="button"
-                data-testid={`share-template-${tpl.id}`}
-                aria-pressed={active}
-                onClick={() => setTemplateId(tpl.id)}
-                className={`rounded-full px-3.5 py-1 text-xs font-medium transition ${
-                  active
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-dark dark:text-dark dark:ring-dark-border'
-                }`}
-              >
-                {tpl.label}（{tpl.width}×{tpl.height}）
-              </button>
-            );
-          })}
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 px-5 py-3"
+          style={{
+            backgroundColor: 'var(--vb-color-surface-muted, #f8fafc)',
+            borderBottom: '1px solid var(--vb-color-border, #e2e8f0)',
+          }}
+        >
+          <div className="flex flex-wrap gap-2">
+            {POSTER_TEMPLATES.map((tpl) => {
+              const active = tpl.id === templateId;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  data-testid={`share-template-${tpl.id}`}
+                  aria-pressed={active}
+                  onClick={() => setTemplateId(tpl.id)}
+                  className="px-3.5 py-1 text-xs font-medium transition-opacity hover:opacity-90"
+                  style={{
+                    borderRadius: 'var(--vb-radius-pill, 9999px)',
+                    backgroundColor: active
+                      ? 'var(--vb-color-accent, #4f46e5)'
+                      : 'var(--vb-color-surface, #ffffff)',
+                    color: active
+                      ? 'var(--vb-color-accent-ink, #ffffff)'
+                      : 'var(--vb-color-ink-secondary, #334155)',
+                    border: active
+                      ? '1px solid var(--vb-color-accent, #4f46e5)'
+                      : '1px solid var(--vb-color-border, #e2e8f0)',
+                  }}
+                >
+                  {tpl.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className="inline-flex p-0.5"
+            role="group"
+            aria-label="明暗模式"
+            style={{
+              backgroundColor: 'var(--vb-color-surface, #ffffff)',
+              border: '1px solid var(--vb-color-border, #e2e8f0)',
+              borderRadius: 'var(--vb-radius-pill, 9999px)',
+            }}
+          >
+            {MODE_OPTIONS.map((opt) => {
+              const active = modeOverride === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`share-mode-${opt.id}`}
+                  aria-pressed={active}
+                  onClick={() => setModeOverride(opt.id)}
+                  className="px-2.5 py-1 text-xs font-medium transition-colors"
+                  style={{
+                    borderRadius: 'var(--vb-radius-pill, 9999px)',
+                    backgroundColor: active
+                      ? 'var(--vb-color-accent-soft, #eef2ff)'
+                      : 'transparent',
+                    color: active
+                      ? 'var(--vb-color-accent, #4f46e5)'
+                      : 'var(--vb-color-ink-muted, #64748b)',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex min-h-[260px] flex-1 items-center justify-center overflow-auto bg-slate-100/80 p-5 dark:bg-dark-2">
+        <div
+          className="flex min-h-[260px] flex-1 items-center justify-center overflow-auto p-5"
+          style={{ backgroundColor: 'var(--vb-color-bg, #f1f5f9)' }}
+        >
           {errorMsg ? (
             <div className="text-sm text-red-500">{errorMsg}</div>
           ) : previewUrl ? (
             <img
               data-testid="share-poster-preview"
               src={previewUrl}
-              alt={`${props.title} 分享海报预览`}
-              className="max-h-[54vh] max-w-full rounded-lg border border-slate-200/80 shadow-md dark:border-dark-border"
+              alt={`${props.title} 分享卡片`}
+              className={`max-h-[54vh] max-w-full transition-opacity ${rendering ? 'opacity-60' : 'opacity-100'}`}
+              style={{
+                borderRadius: 'var(--vb-radius-md, 10px)',
+                border: '1px solid var(--vb-color-border, #e2e8f0)',
+                boxShadow: 'var(--vb-shadow-card, 0 8px 24px rgba(0, 0, 0, 0.12))',
+              }}
             />
           ) : (
-            <div className="text-sm text-slate-500 dark:text-dark-light">
-              {rendering ? '正在生成分享海报...' : '准备预览...'}
+            <div
+              className="text-sm"
+              style={{ color: 'var(--vb-color-ink-muted, #64748b)' }}
+            >
+              {rendering ? '生成中...' : ''}
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 px-5 py-3.5 dark:border-dark-border">
-          <div className="flex items-center gap-2.5">
-            {copySupported && (
-              <button
-                type="button"
-                data-testid="share-poster-copy-btn"
-                disabled={!posterBlob || rendering}
-                onClick={handleCopyImage}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-dark-border dark:bg-dark-1 dark:text-dark"
-              >
-                复制图片
-              </button>
-            )}
+        <div
+          className="flex flex-wrap items-center justify-end gap-2.5 px-5 py-3.5"
+          style={{ borderTop: '1px solid var(--vb-color-border, #e2e8f0)' }}
+        >
+          {copySupported && (
             <button
               type="button"
-              data-testid="share-poster-download-btn"
+              data-testid="share-poster-copy-btn"
               disabled={!posterBlob || rendering}
-              onClick={handleDownload}
-              className="rounded-lg bg-indigo-600 px-4 py-1.5 text-sm font-medium text-white shadow-sm hover:bg-indigo-500 disabled:opacity-50"
+              onClick={handleCopyImage}
+              className="px-4 py-1.5 text-sm font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
+              style={{
+                borderRadius: 'var(--vb-radius-sm, 6px)',
+                border: '1px solid var(--vb-color-border-strong, #cbd5e1)',
+                backgroundColor: 'var(--vb-color-surface, #ffffff)',
+                color: 'var(--vb-color-ink, #0f172a)',
+              }}
             >
-              下载 PNG
+              复制图片
             </button>
-          </div>
+          )}
+          <button
+            type="button"
+            data-testid="share-poster-download-btn"
+            disabled={!posterBlob || rendering}
+            onClick={handleDownload}
+            className="px-4 py-1.5 text-sm font-medium transition-opacity hover:opacity-90 disabled:opacity-50"
+            style={{
+              borderRadius: 'var(--vb-radius-sm, 6px)',
+              backgroundColor: 'var(--vb-color-accent, #4f46e5)',
+              color: 'var(--vb-color-accent-ink, #ffffff)',
+            }}
+          >
+            下载 PNG
+          </button>
         </div>
       </div>
     </div>,

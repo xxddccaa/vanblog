@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getStylePresetById } from "@vanblog/style-engine";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -93,6 +94,41 @@ describe("offline sharp OG renderer and route handler", () => {
     clearOgCacheForTests();
     const b = await renderFallbackOgPng("Acme Notes", "Engineering Blog");
     expect(Buffer.compare(a, b)).toBe(0);
+  });
+
+  it("renders distinct theme-matched PNGs when site styleConfig changes", async () => {
+    const editorial = getStylePresetById("editorial-print")!.config;
+    const tokyo = getStylePresetById("tokyo-night")!.config;
+
+    const postLight = await renderOgPng({
+      discoverable: true,
+      kind: "post",
+      title: "Theme Linked OG Image",
+      summary: "Matches active preset palette and surface motif.",
+      category: "Design",
+      tags: ["theme"],
+      author: "Alice",
+      siteName: "Acme Notes",
+      styleConfig: editorial,
+      versionTag: "same-ver",
+    });
+    const postDark = await renderOgPng({
+      discoverable: true,
+      kind: "post",
+      title: "Theme Linked OG Image",
+      summary: "Matches active preset palette and surface motif.",
+      category: "Design",
+      tags: ["theme"],
+      author: "Alice",
+      siteName: "Acme Notes",
+      styleConfig: tokyo,
+      versionTag: "same-ver",
+    });
+    expect(Buffer.compare(postLight, postDark)).not.toBe(0);
+
+    const fbLight = await renderFallbackOgPng("Acme Notes", "Journal", editorial);
+    const fbDark = await renderFallbackOgPng("Acme Notes", "Journal", tokyo);
+    expect(Buffer.compare(fbLight, fbDark)).not.toBe(0);
   });
 
   it("fetches backend OG metadata anonymously without internal secret headers and sets cache/security headers", async () => {

@@ -1,3 +1,4 @@
+import { DEFAULT_STYLE_CONFIG, getStylePresetById } from '@vanblog/style-engine';
 import { Reflector } from '@nestjs/core';
 import type { CallHandler, ExecutionContext } from '@nestjs/common';
 import { lastValueFrom, of } from 'rxjs';
@@ -190,6 +191,7 @@ describe('PublicOgController', () => {
           kind: 'fallback',
           siteName: 'Acme Notes',
           siteDesc: 'Distributed systems journal',
+          styleConfig: DEFAULT_STYLE_CONFIG,
         },
       });
     }
@@ -252,6 +254,7 @@ describe('PublicOgController', () => {
       kind: 'fallback',
       siteName: 'Acme Notes',
       siteDesc: 'Distributed systems journal',
+      styleConfig: DEFAULT_STYLE_CONFIG,
     });
   });
 
@@ -378,7 +381,52 @@ describe('PublicOgController', () => {
       kind: 'fallback',
       siteName: 'Acme Notes',
       siteDesc: 'Distributed systems journal',
+      styleConfig: DEFAULT_STYLE_CONFIG,
     });
     expect(mocks.categoryProvider.getAllCategories).toHaveBeenCalledTimes(2);
+  });
+
+  it('includes normalized styleConfig and rotates versionTag when site theme changes', async () => {
+    const editorialPreset = getStylePresetById('editorial-print')!.config;
+    const tokyoPreset = getStylePresetById('tokyo-night')!.config;
+    let activeStyleConfig = editorialPreset;
+    const article = {
+      id: 88,
+      pathname: 'theme-sync-post',
+      title: 'Theme Sync OG',
+      summary: 'Checks styleConfig propagation',
+      contentFormat: 'markdown',
+      category: 'Design',
+      categories: ['Design'],
+      tags: ['theme'],
+      updatedAt: '2026-12-15T05:00:00.000Z',
+      hidden: false,
+      private: false,
+      deleted: false,
+    };
+
+    const { controller } = createController({
+      metaProvider: {
+        getSiteInfo: jest.fn(async () => ({
+          siteName: 'Acme Notes',
+          siteDesc: 'Journal',
+          author: 'Alice',
+          styleConfig: activeStyleConfig,
+        })),
+      },
+      articleProvider: {
+        getByIdOrPathname: jest.fn().mockResolvedValue(article),
+      },
+    });
+
+    const first = await controller.getPostOg('theme-sync-post');
+    expect(first.data.discoverable).toBe(true);
+    expect(first.data.styleConfig.presetId).toBe('editorial-print');
+
+    activeStyleConfig = tokyoPreset;
+    const second = await controller.getPostOg('theme-sync-post');
+    expect(second.data.discoverable).toBe(true);
+    expect(second.data.styleConfig.presetId).toBe('tokyo-night');
+    expect((second.data as any).versionTag).not.toBe((first.data as any).versionTag);
   });
 });

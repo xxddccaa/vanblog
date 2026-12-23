@@ -3,6 +3,15 @@ import path from "node:path";
 import zlib from "node:zlib";
 import sharp, { type OverlayOptions } from "sharp";
 
+import type { StyleConfigV1 } from "@vanblog/style-engine";
+import {
+  buildShareThemeFromStyleConfig,
+  getStyleThemeDigest,
+  mixHexColors,
+  resolveContrastSafeColor,
+  type ResolvedShareTheme,
+} from "./shareTheme";
+
 export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 630;
 
@@ -26,6 +35,7 @@ export type OgTemplateInput =
       kind: "fallback";
       siteName?: string;
       siteDesc?: string;
+      styleConfig?: StyleConfigV1;
     }
   | {
       discoverable: true;
@@ -37,6 +47,7 @@ export type OgTemplateInput =
       author?: string;
       siteName?: string;
       siteDesc?: string;
+      styleConfig?: StyleConfigV1;
       versionTag?: string;
     }
   | {
@@ -47,6 +58,7 @@ export type OgTemplateInput =
       publishedCount?: number;
       siteName?: string;
       siteDesc?: string;
+      styleConfig?: StyleConfigV1;
       versionTag?: string;
     };
 
@@ -320,56 +332,151 @@ async function withRenderSemaphore<T>(task: () => Promise<T>): Promise<T> {
   }
 }
 
-function buildBackdropSvg(kind: "post" | "work" | "series" | "fallback"): Buffer {
+function resolveOgAccentText(theme: ResolvedShareTheme): string {
+  return resolveContrastSafeColor(
+    theme.palette.accent,
+    theme.palette.surface,
+    4.5,
+    "#f8fafc",
+    "#0f172a",
+  );
+}
+
+function buildSvgMotifOverlay(theme: ResolvedShareTheme, seed: string): {
+  defs: string;
+  layer: string;
+} {
+  const { palette, motif, mode } = theme;
+  const lineOpacity = mode === "dark" ? 0.16 : 0.22;
+  const dotOpacity = mode === "dark" ? 0.2 : 0.16;
+
+  if (motif === "grid") {
+    return {
+      defs: `<pattern id="motif-${seed}" width="40" height="40" patternUnits="userSpaceOnUse">
+        <path d="M 40 0 L 0 0 0 40" fill="none" stroke="${palette.borderStrong}" stroke-opacity="${lineOpacity}" stroke-width="1"/>
+      </pattern>`,
+      layer: `<rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#motif-${seed})"/>`,
+    };
+  }
+
+  if (motif === "dots") {
+    return {
+      defs: `<pattern id="motif-${seed}" width="26" height="26" patternUnits="userSpaceOnUse">
+        <circle cx="3" cy="3" r="1.4" fill="${palette.accent}" fill-opacity="${dotOpacity}"/>
+      </pattern>`,
+      layer: `<rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#motif-${seed})"/>`,
+    };
+  }
+
+  if (motif === "editorial") {
+    return {
+      defs: `<pattern id="motif-${seed}" width="18" height="18" patternUnits="userSpaceOnUse">
+        <circle cx="2" cy="2" r="0.9" fill="${palette.borderStrong}" fill-opacity="${mode === "dark" ? 0.16 : 0.2}"/>
+      </pattern>`,
+      layer: `<rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#motif-${seed})"/>
+        <rect x="20" y="20" width="${OG_WIDTH - 40}" height="${OG_HEIGHT - 40}" fill="none" stroke="${palette.borderStrong}" stroke-opacity="0.45" stroke-width="1"/>`,
+    };
+  }
+
+  return {
+    defs: `<radialGradient id="glowA-${seed}" cx="86%" cy="16%" r="50%">
+        <stop offset="0%" stop-color="${palette.accent}" stop-opacity="${mode === "dark" ? 0.26 : 0.16}"/>
+        <stop offset="100%" stop-color="${palette.accent}" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="glowB-${seed}" cx="14%" cy="88%" r="48%">
+        <stop offset="0%" stop-color="${palette.quoteBorder}" stop-opacity="${mode === "dark" ? 0.2 : 0.12}"/>
+        <stop offset="100%" stop-color="${palette.quoteBorder}" stop-opacity="0"/>
+      </radialGradient>`,
+    layer: `<rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#glowA-${seed})"/>
+      <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#glowB-${seed})"/>`,
+  };
+}
+
+function buildBackdropSvg(
+  kind: "post" | "work" | "series" | "fallback",
+  theme: ResolvedShareTheme,
+): Buffer {
+  const { palette, mode, motif } = theme;
+  const isEditorial = motif === "editorial";
+  const cardRx = isEditorial ? 0 : Math.min(28, Math.max(8, Math.round(theme.radius.lg * 1.35)));
+  const bgStart = mixHexColors(palette.bg, palette.surfaceMuted, 0.5);
+  const bgMid = palette.bg;
+  const bgEnd = mixHexColors(palette.bg, palette.accentSoft, mode === "dark" ? 0.45 : 0.65);
+  const cardStroke = mode === "dark" ? palette.borderStrong : palette.border;
+  const cardFillOpacity = mode === "dark" ? 0.9 : 0.95;
+  const motifOverlay = buildSvgMotifOverlay(theme, kind);
+  const orbOpacity = mode === "dark" ? 0.2 : 0.14;
+
+  const editorialTopRule = isEditorial
+    ? `<rect x="44" y="42" width="1112" height="4" fill="${palette.accent}"/>
+       <rect x="44" y="52" width="1112" height="1" fill="${palette.borderStrong}"/>`
+    : "";
+
+  const clipRect = (x: number, y: number, w: number, h: number) =>
+    `<clipPath id="card-clip-${kind}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${cardRx}"/></clipPath>`;
+
+  const ambientOrbDef = (cx: string, cy: string, r: string) =>
+    `<radialGradient id="ambient-${kind}" cx="${cx}" cy="${cy}" r="${r}">
+      <stop offset="0%" stop-color="${palette.accent}" stop-opacity="${orbOpacity}"/>
+      <stop offset="100%" stop-color="${palette.accent}" stop-opacity="0"/>
+    </radialGradient>`;
+
   if (kind === "work") {
     return Buffer.from(
       `<svg xmlns="http://www.w3.org/2000/svg" width="${OG_WIDTH}" height="${OG_HEIGHT}" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}">
         <defs>
           <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#090d1a"/>
-            <stop offset="55%" stop-color="#131936"/>
-            <stop offset="100%" stop-color="#0b1f2e"/>
+            <stop offset="0%" stop-color="${bgStart}"/>
+            <stop offset="55%" stop-color="${bgMid}"/>
+            <stop offset="100%" stop-color="${bgEnd}"/>
           </linearGradient>
-          <radialGradient id="glowA" cx="85%" cy="18%" r="48%">
-            <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.28"/>
-            <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
-          </radialGradient>
-          <radialGradient id="glowB" cx="15%" cy="88%" r="45%">
-            <stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.26"/>
-            <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0"/>
-          </radialGradient>
-          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-            <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#94a3b8" stroke-opacity="0.08" stroke-width="1"/>
-          </pattern>
+          ${ambientOrbDef("84%", "32%", "32%")}
+          ${motifOverlay.defs}
+          ${clipRect(44, 42, 1112, 546)}
         </defs>
         <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#bg)"/>
-        <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#grid)"/>
-        <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#glowA)"/>
-        <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#glowB)"/>
-        <rect x="44" y="42" width="1112" height="546" rx="26" fill="#0f172a" fill-opacity="0.72" stroke="#38bdf8" stroke-opacity="0.32" stroke-width="2"/>
-        <circle cx="1010" cy="185" r="88" fill="none" stroke="#22d3ee" stroke-opacity="0.24" stroke-width="2"/>
-        <circle cx="1010" cy="185" r="56" fill="#22d3ee" fill-opacity="0.1"/>
-        <rect x="84" y="510" width="1032" height="1" fill="#334155" fill-opacity="0.8"/>
+        ${motifOverlay.layer}
+        <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#ambient-${kind})"/>
+        <rect x="44" y="42" width="1112" height="546" rx="${cardRx}" fill="${palette.surface}" fill-opacity="${cardFillOpacity}" stroke="${cardStroke}" stroke-width="1.5"/>
+        <g clip-path="url(#card-clip-${kind})">
+          ${editorialTopRule || `<rect x="44" y="42" width="10" height="546" fill="${palette.accent}"/>`}
+        </g>
+        <circle cx="1012" cy="212" r="96" fill="none" stroke="${palette.accent}" stroke-opacity="0.28" stroke-width="1.5"/>
+        <circle cx="1012" cy="212" r="56" fill="${palette.accent}" fill-opacity="0.1"/>
+        <circle cx="1012" cy="212" r="12" fill="${palette.accent}" fill-opacity="0.72"/>
+        <rect x="92" y="502" width="1016" height="1" fill="${palette.border}"/>
       </svg>`,
     );
   }
 
   if (kind === "series") {
+    const spineColor = mixHexColors(palette.surfaceElevated, palette.accent, 0.24);
     return Buffer.from(
       `<svg xmlns="http://www.w3.org/2000/svg" width="${OG_WIDTH}" height="${OG_HEIGHT}" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}">
         <defs>
           <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#071f1d"/>
-            <stop offset="55%" stop-color="#0f2d2c"/>
-            <stop offset="100%" stop-color="#172554"/>
+            <stop offset="0%" stop-color="${bgStart}"/>
+            <stop offset="55%" stop-color="${bgMid}"/>
+            <stop offset="100%" stop-color="${bgEnd}"/>
           </linearGradient>
+          ${ambientOrbDef("88%", "18%", "34%")}
+          ${motifOverlay.defs}
+          ${clipRect(44, 42, 1112, 546)}
+          <clipPath id="spine-clip-${kind}"><rect x="908" y="160" width="144" height="202" rx="${Math.min(14, cardRx)}"/></clipPath>
         </defs>
         <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#bg)"/>
-        <circle cx="1080" cy="95" r="240" fill="#10b981" fill-opacity="0.12"/>
-        <rect x="64" y="56" width="1072" height="518" rx="28" fill="#0f172a" fill-opacity="0.65" stroke="#34d399" stroke-opacity="0.35" stroke-width="2"/>
-        <rect x="930" y="138" width="150" height="205" rx="14" fill="#1e293b" stroke="#34d399" stroke-opacity="0.3"/>
-        <rect x="910" y="158" width="150" height="205" rx="14" fill="#0f172a" stroke="#6ee7b7" stroke-opacity="0.45"/>
-        <rect x="88" y="492" width="1024" height="1" fill="#1e293b"/>
+        ${motifOverlay.layer}
+        <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#ambient-${kind})"/>
+        <rect x="44" y="42" width="1112" height="546" rx="${cardRx}" fill="${palette.surface}" fill-opacity="${cardFillOpacity}" stroke="${cardStroke}" stroke-width="1.5"/>
+        <g clip-path="url(#card-clip-${kind})">
+          ${editorialTopRule}
+        </g>
+        <rect x="932" y="138" width="144" height="202" rx="${Math.min(14, cardRx)}" fill="${palette.surfaceMuted}" stroke="${palette.borderStrong}" stroke-width="1.5"/>
+        <rect x="908" y="160" width="144" height="202" rx="${Math.min(14, cardRx)}" fill="${spineColor}" stroke="${palette.accent}" stroke-opacity="0.45" stroke-width="1.5"/>
+        <g clip-path="url(#spine-clip-${kind})">
+          <rect x="908" y="160" width="12" height="202" fill="${palette.accent}"/>
+        </g>
+        <rect x="96" y="496" width="1008" height="1" fill="${palette.border}"/>
       </svg>`,
     );
   }
@@ -379,16 +486,18 @@ function buildBackdropSvg(kind: "post" | "work" | "series" | "fallback"): Buffer
       `<svg xmlns="http://www.w3.org/2000/svg" width="${OG_WIDTH}" height="${OG_HEIGHT}" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}">
         <defs>
           <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#0f172a"/>
-            <stop offset="50%" stop-color="#1e293b"/>
-            <stop offset="100%" stop-color="#312e81"/>
+            <stop offset="0%" stop-color="${bgStart}"/>
+            <stop offset="50%" stop-color="${bgMid}"/>
+            <stop offset="100%" stop-color="${bgEnd}"/>
           </linearGradient>
+          ${ambientOrbDef("84%", "20%", "38%")}
+          ${motifOverlay.defs}
         </defs>
         <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#bg)"/>
-        <circle cx="990" cy="140" r="190" fill="#6366f1" fill-opacity="0.18"/>
-        <circle cx="200" cy="540" r="170" fill="#38bdf8" fill-opacity="0.12"/>
-        <rect x="68" y="64" width="1064" height="502" rx="28" fill="#0f172a" fill-opacity="0.58" stroke="#94a3b8" stroke-opacity="0.28" stroke-width="2"/>
-        <rect x="112" y="116" width="56" height="8" rx="4" fill="#818cf8"/>
+        ${motifOverlay.layer}
+        <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#ambient-${kind})"/>
+        <rect x="64" y="60" width="1072" height="510" rx="${cardRx}" fill="${palette.surface}" fill-opacity="${cardFillOpacity}" stroke="${cardStroke}" stroke-width="1.5"/>
+        <rect x="112" y="128" width="56" height="6" rx="${isEditorial ? 0 : 3}" fill="${palette.accent}"/>
       </svg>`,
     );
   }
@@ -397,17 +506,22 @@ function buildBackdropSvg(kind: "post" | "work" | "series" | "fallback"): Buffer
     `<svg xmlns="http://www.w3.org/2000/svg" width="${OG_WIDTH}" height="${OG_HEIGHT}" viewBox="0 0 ${OG_WIDTH} ${OG_HEIGHT}">
       <defs>
         <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stop-color="#f8fafc"/>
-          <stop offset="55%" stop-color="#eef2ff"/>
-          <stop offset="100%" stop-color="#e0e7ff"/>
+          <stop offset="0%" stop-color="${bgStart}"/>
+          <stop offset="55%" stop-color="${bgMid}"/>
+          <stop offset="100%" stop-color="${bgEnd}"/>
         </linearGradient>
+        ${ambientOrbDef("90%", "14%", "36%")}
+        ${motifOverlay.defs}
+        ${clipRect(44, 42, 1112, 546)}
       </defs>
       <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#bg)"/>
-      <circle cx="1090" cy="80" r="240" fill="#6366f1" fill-opacity="0.12"/>
-      <circle cx="110" cy="590" r="190" fill="#0ea5e9" fill-opacity="0.10"/>
-      <rect x="44" y="42" width="1112" height="546" rx="28" fill="#ffffff" fill-opacity="0.94" stroke="#cbd5e1" stroke-width="1.5"/>
-      <rect x="44" y="42" width="14" height="546" rx="7" fill="#4f46e5"/>
-      <rect x="92" y="496" width="1016" height="1" fill="#e2e8f0"/>
+      ${motifOverlay.layer}
+      <rect width="${OG_WIDTH}" height="${OG_HEIGHT}" fill="url(#ambient-${kind})"/>
+      <rect x="44" y="42" width="1112" height="546" rx="${cardRx}" fill="${palette.surface}" fill-opacity="${cardFillOpacity}" stroke="${cardStroke}" stroke-width="1.5"/>
+      <g clip-path="url(#card-clip-${kind})">
+        ${editorialTopRule || `<rect x="44" y="42" width="10" height="546" fill="${palette.accent}"/>`}
+      </g>
+      <rect x="96" y="496" width="1008" height="1" fill="${palette.border}"/>
     </svg>`,
   );
 }
@@ -473,13 +587,19 @@ async function renderTextLayer(
   };
 }
 
-function buildCacheKey(input: OgTemplateInput, siteName: string, siteDesc: string): string {
+function buildCacheKey(
+  input: OgTemplateInput,
+  siteName: string,
+  siteDesc: string,
+  styleDigest: string,
+): string {
   if (!input.discoverable) {
-    return `fallback\u001f${siteName}\u001f${siteDesc}`;
+    return `fallback\u001f${styleDigest}\u001f${siteName}\u001f${siteDesc}`;
   }
   if (input.kind === "series") {
     return [
       "series",
+      styleDigest,
       input.versionTag || "",
       input.title,
       input.summary || "",
@@ -490,6 +610,7 @@ function buildCacheKey(input: OgTemplateInput, siteName: string, siteDesc: strin
   }
   return [
     input.kind,
+    styleDigest,
     input.versionTag || "",
     input.title,
     input.summary || "",
@@ -504,6 +625,7 @@ function buildCacheKey(input: OgTemplateInput, siteName: string, siteDesc: strin
 async function renderLayersToBuffer(
   fontPath: string,
   templateKind: "post" | "work" | "series" | "fallback",
+  theme: ResolvedShareTheme,
   layers: TextLayerSpec[],
 ): Promise<Buffer> {
   const renderedLayers = await Promise.all(
@@ -512,7 +634,7 @@ async function renderLayersToBuffer(
   const compositeItems = renderedLayers.filter(
     (item): item is OverlayOptions => item !== null,
   );
-  const bgSvg = buildBackdropSvg(templateKind);
+  const bgSvg = buildBackdropSvg(templateKind, theme);
   const base = sharp(bgSvg)
     .resize(OG_WIDTH, OG_HEIGHT)
     .timeout({ seconds: SHARP_TIMEOUT_SECONDS });
@@ -524,28 +646,33 @@ async function renderLayersToBuffer(
   return await base.png({ compressionLevel: 9 }).toBuffer();
 }
 
-function buildFallbackLayers(siteName: string, siteDesc: string): TextLayerSpec[] {
+function buildFallbackLayers(
+  siteName: string,
+  siteDesc: string,
+  theme: ResolvedShareTheme,
+): TextLayerSpec[] {
+  const accentText = resolveOgAccentText(theme);
   const layers: TextLayerSpec[] = [
     {
-      markup: `<span foreground="#a5b4fc" size="20pt" weight="bold">VANBLOG SITE</span>`,
+      markup: `<span foreground="${accentText}" size="18pt" weight="bold">SITE</span>`,
       left: 112,
-      top: 146,
+      top: 158,
       width: 960,
       maxHeight: 40,
     },
     {
-      markup: `<span foreground="#f8fafc" size="50pt" weight="bold">${escapePango(siteName)}</span>`,
+      markup: `<span foreground="${theme.palette.ink}" size="50pt" weight="bold">${escapePango(siteName)}</span>`,
       left: 112,
-      top: 215,
+      top: 220,
       width: 960,
       maxHeight: 160,
     },
   ];
   if (siteDesc) {
     layers.push({
-      markup: `<span foreground="#cbd5e1" size="24pt">${escapePango(siteDesc)}</span>`,
+      markup: `<span foreground="${theme.palette.inkSecondary}" size="24pt">${escapePango(siteDesc)}</span>`,
       left: 112,
-      top: 390,
+      top: 392,
       width: 960,
       maxHeight: 110,
     });
@@ -556,12 +683,14 @@ function buildFallbackLayers(siteName: string, siteDesc: string): TextLayerSpec[
 async function renderFallbackIndependent(
   rawSiteName = "VanBlog",
   rawSiteDesc = "",
+  styleConfig?: StyleConfigV1,
 ): Promise<Buffer> {
   try {
     const { fontPath } = resolveOgFontAssets();
     const siteName = resolveRenderableText(rawSiteName, "VanBlog", 48) || "VanBlog";
     const siteDesc = resolveRenderableText(rawSiteDesc, "Personal Blog", 90);
-    const cacheKey = `fallback\u001f${siteName}\u001f${siteDesc}`;
+    const styleDigest = getStyleThemeDigest(styleConfig);
+    const cacheKey = `fallback\u001f${styleDigest}\u001f${siteName}\u001f${siteDesc}`;
     const cached = getCachedBufferFrom(fallbackCache, cacheKey);
     if (cached) {
       return cached;
@@ -571,12 +700,14 @@ async function renderFallbackIndependent(
       return await existingFlight;
     }
 
+    const theme = buildShareThemeFromStyleConfig(styleConfig, "auto");
     const promise = (async () => {
       try {
         const buf = await renderLayersToBuffer(
           fontPath,
           "fallback",
-          buildFallbackLayers(siteName, siteDesc),
+          theme,
+          buildFallbackLayers(siteName, siteDesc, theme),
         );
         setCachedBufferIn(fallbackCache, MAX_FALLBACK_CACHE_ENTRIES, cacheKey, buf);
         return buf;
@@ -596,13 +727,14 @@ async function renderFallbackIndependent(
 
 async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
   if (!input.discoverable) {
-    return await renderFallbackIndependent(input.siteName, input.siteDesc);
+    return await renderFallbackIndependent(input.siteName, input.siteDesc, input.styleConfig);
   }
 
   const { fontPath } = resolveOgFontAssets();
   const siteName = resolveRenderableText(input.siteName, "VanBlog", 48) || "VanBlog";
   const siteDesc = resolveRenderableText(input.siteDesc, "Personal Blog", 90);
-  const cacheKey = buildCacheKey(input, siteName, siteDesc);
+  const styleDigest = getStyleThemeDigest(input.styleConfig);
+  const cacheKey = buildCacheKey(input, siteName, siteDesc, styleDigest);
   const cached = getCachedBufferFrom(pngCache, cacheKey);
   if (cached) {
     return cached;
@@ -612,6 +744,8 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
     return await existingFlight;
   }
 
+  const theme = buildShareThemeFromStyleConfig(input.styleConfig, "auto");
+  const accentText = resolveOgAccentText(theme);
   const layers: TextLayerSpec[] = [];
   let templateKind: "post" | "work" | "series" | "fallback" = "fallback";
 
@@ -626,45 +760,45 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
     const footerParts = [siteName];
     const author = resolveRenderableText(input.author, "", 32);
     if (author) {
-      footerParts.push(`Author: ${author}`);
+      footerParts.push(author);
     }
 
     layers.push({
-      markup: `<span foreground="#22d3ee" size="18pt" weight="bold">INTERACTIVE HTML WORK</span>`,
-      left: 88,
-      top: 84,
+      markup: `<span foreground="${accentText}" size="18pt" weight="bold">HTML WORK</span>`,
+      left: 96,
+      top: 90,
       width: 780,
       maxHeight: 40,
     });
     layers.push({
-      markup: `<span foreground="#f8fafc" size="40pt" weight="bold">${escapePango(title)}</span>`,
-      left: 88,
-      top: 142,
+      markup: `<span foreground="${theme.palette.ink}" size="40pt" weight="bold">${escapePango(title)}</span>`,
+      left: 96,
+      top: 148,
       width: 780,
       maxHeight: 180,
     });
     if (summary) {
       layers.push({
-        markup: `<span foreground="#cbd5e1" size="21pt">${escapePango(summary)}</span>`,
-        left: 88,
-        top: 334,
-        width: 920,
+        markup: `<span foreground="${theme.palette.inkSecondary}" size="21pt">${escapePango(summary)}</span>`,
+        left: 96,
+        top: 338,
+        width: 780,
         maxHeight: 110,
       });
     }
     if (tags.length > 0) {
       layers.push({
-        markup: `<span foreground="#a78bfa" size="17pt">${escapePango(tags.map((t) => `#${t}`).join("   "))}</span>`,
-        left: 88,
-        top: 462,
-        width: 1000,
+        markup: `<span foreground="${accentText}" size="17pt">${escapePango(tags.map((t) => `#${t}`).join("   "))}</span>`,
+        left: 96,
+        top: 454,
+        width: 980,
         maxHeight: 38,
       });
     }
     layers.push({
-      markup: `<span foreground="#94a3b8" size="18pt">${escapePango(footerParts.join("  |  "))}</span>`,
-      left: 88,
-      top: 530,
+      markup: `<span foreground="${theme.palette.inkMuted}" size="18pt">${escapePango(footerParts.join("  ·  "))}</span>`,
+      left: 96,
+      top: 526,
       width: 1000,
       maxHeight: 44,
     });
@@ -675,32 +809,32 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
     const count = Math.max(1, Number(input.publishedCount || 1));
 
     layers.push({
-      markup: `<span foreground="#34d399" size="18pt" weight="bold">${escapePango(`专栏  ·  ${count} 篇章节`)}</span>`,
-      left: 102,
+      markup: `<span foreground="${accentText}" size="18pt" weight="bold">${escapePango(`专栏  ·  ${count} 篇`)}</span>`,
+      left: 96,
       top: 100,
       width: 760,
       maxHeight: 40,
     });
     layers.push({
-      markup: `<span foreground="#f8fafc" size="42pt" weight="bold">${escapePango(title)}</span>`,
-      left: 102,
+      markup: `<span foreground="${theme.palette.ink}" size="42pt" weight="bold">${escapePango(title)}</span>`,
+      left: 96,
       top: 164,
       width: 760,
       maxHeight: 185,
     });
     if (summary) {
       layers.push({
-        markup: `<span foreground="#cbd5e1" size="21pt">${escapePango(summary)}</span>`,
-        left: 102,
+        markup: `<span foreground="${theme.palette.inkSecondary}" size="21pt">${escapePango(summary)}</span>`,
+        left: 96,
         top: 364,
         width: 760,
         maxHeight: 110,
       });
     }
     layers.push({
-      markup: `<span foreground="#94a3b8" size="18pt">${escapePango(siteName)}</span>`,
-      left: 102,
-      top: 516,
+      markup: `<span foreground="${theme.palette.inkMuted}" size="18pt">${escapePango(siteName)}</span>`,
+      left: 96,
+      top: 522,
       width: 960,
       maxHeight: 44,
     });
@@ -720,31 +854,31 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
     }
 
     layers.push({
-      markup: `<span foreground="#4f46e5" size="18pt" weight="bold">${escapePango(category)}</span>`,
+      markup: `<span foreground="${accentText}" size="18pt" weight="bold">${escapePango(category)}</span>`,
       left: 96,
-      top: 84,
+      top: 88,
       width: 980,
       maxHeight: 40,
     });
     layers.push({
-      markup: `<span foreground="#0f172a" size="40pt" weight="bold">${escapePango(title)}</span>`,
+      markup: `<span foreground="${theme.palette.ink}" size="40pt" weight="bold">${escapePango(title)}</span>`,
       left: 96,
-      top: 140,
+      top: 144,
       width: 980,
       maxHeight: 180,
     });
     if (summary) {
       layers.push({
-        markup: `<span foreground="#475569" size="21pt">${escapePango(summary)}</span>`,
+        markup: `<span foreground="${theme.palette.inkSecondary}" size="21pt">${escapePango(summary)}</span>`,
         left: 96,
-        top: 332,
+        top: 334,
         width: 980,
         maxHeight: 115,
       });
     }
     if (tags.length > 0) {
       layers.push({
-        markup: `<span foreground="#6366f1" size="17pt">${escapePango(tags.map((t) => `#${t}`).join("   "))}</span>`,
+        markup: `<span foreground="${accentText}" size="17pt">${escapePango(tags.map((t) => `#${t}`).join("   "))}</span>`,
         left: 96,
         top: 454,
         width: 980,
@@ -752,9 +886,9 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
       });
     }
     layers.push({
-      markup: `<span foreground="#334155" size="18pt" weight="bold">${escapePango(footerParts.join("  ·  "))}</span>`,
+      markup: `<span foreground="${theme.palette.inkMuted}" size="18pt" weight="bold">${escapePango(footerParts.join("  ·  "))}</span>`,
       left: 96,
-      top: 520,
+      top: 522,
       width: 980,
       maxHeight: 44,
     });
@@ -763,7 +897,7 @@ async function composeOgPng(input: OgTemplateInput): Promise<Buffer> {
   const renderPromise = (async () => {
     try {
       const buffer = await withRenderSemaphore(() =>
-        renderLayersToBuffer(fontPath, templateKind, layers),
+        renderLayersToBuffer(fontPath, templateKind, theme, layers),
       );
       setCachedBufferIn(pngCache, MAX_CACHE_ENTRIES, cacheKey, buffer);
       return buffer;
@@ -783,6 +917,7 @@ export async function renderOgPng(input: OgTemplateInput): Promise<Buffer> {
 export async function renderFallbackOgPng(
   siteName = "VanBlog",
   siteDesc = "",
+  styleConfig?: StyleConfigV1,
 ): Promise<Buffer> {
-  return await renderFallbackIndependent(siteName, siteDesc);
+  return await renderFallbackIndependent(siteName, siteDesc, styleConfig);
 }
