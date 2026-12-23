@@ -33,12 +33,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 8px 12px;
   min-height: 44px;
   border-bottom: 1px solid var(--admin-surface-border, rgba(148, 163, 184, 0.24));
   background: var(--admin-surface-bg-subtle, #f8fafc);
   flex-shrink: 0;
+}
+
+.vb-html-editor-toolbar-title {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.vb-html-editor-toolbar-actions {
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 .vb-html-article-editor.dark .vb-html-editor-toolbar {
@@ -86,6 +97,10 @@
   width: 100%;
   height: 100%;
   background: #ffffff;
+}
+
+.vb-html-article-editor.dark .vb-html-editor-frame-shell {
+  background: #0b1120;
 }
 
 .vb-html-editor-stage--mobile {

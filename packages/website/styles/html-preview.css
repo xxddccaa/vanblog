@@ -164,6 +164,8 @@
   overflow: hidden;
 }
 
+.markdown-body .vb-html-preview-btn[hidden],
+.vb-html-article-viewer .vb-html-preview-btn[hidden],
 .markdown-body .vb-html-preview-stage[hidden],
 .markdown-body .vb-html-preview-source[hidden],
 .markdown-body .vb-html-preview-loading[hidden],
@@ -298,7 +300,7 @@ html.dark .markdown-body .vb-html-preview-stage,
 .dark .markdown-body .vb-html-preview-stage,
 html.dark .vb-html-article-viewer .vb-html-preview-stage,
 .dark .vb-html-article-viewer .vb-html-preview-stage {
-  background: #0b1120;
+  background: var(--vb-color-bg, #0b1120);
 }
 
 html.dark .markdown-body .vb-html-preview-loading,

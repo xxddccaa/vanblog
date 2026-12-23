@@ -6,10 +6,15 @@ import { normalizeMermaidThemeMode } from '../Markdown/themeMode';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
   HTML_SANDBOX_HOST_PATH,
+  SandboxDarkAdaptMode,
   SandboxThemeMode,
   clampSandboxHeight,
   normalizeSandboxTheme,
 } from '../../utils/htmlSandbox';
+import {
+  observeHostSandboxThemeTokens,
+  readHostSandboxThemeTokens,
+} from '../../utils/sandboxThemeTokens';
 import { ThemeContext } from '../../utils/themeContext';
 
 const DEFAULT_ARTICLE_VIEWER_HEIGHT = 560;
@@ -41,7 +46,13 @@ export default function HtmlArticleViewer(props: {
   const [loading, setLoading] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [mountVersion, setMountVersion] = useState(0);
+  const [darkAdaptMode, setDarkAdaptMode] = useState<SandboxDarkAdaptMode>('auto');
+  const [effectiveAdapt, setEffectiveAdapt] = useState<'off' | 'base' | 'invert'>('base');
 
+  const darkAdaptRef = useRef<SandboxDarkAdaptMode>(darkAdaptMode);
+  darkAdaptRef.current = darkAdaptMode;
+  const effectiveAdaptRef = useRef<'off' | 'base' | 'invert'>(effectiveAdapt);
+  effectiveAdaptRef.current = effectiveAdapt;
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
   const htmlRef = useRef(html);
@@ -86,8 +97,24 @@ export default function HtmlArticleViewer(props: {
   }, [isFullscreen]);
 
   useEffect(() => {
-    livePortRef.current?.postMessage({ type: 'vb-sandbox-theme', theme: currentTheme });
-  }, [currentTheme]);
+    livePortRef.current?.postMessage({
+      type: 'vb-sandbox-theme',
+      theme: currentTheme,
+      darkAdapt: darkAdaptMode,
+      tokens: readHostSandboxThemeTokens(),
+    });
+  }, [currentTheme, darkAdaptMode]);
+
+  useEffect(() => {
+    return observeHostSandboxThemeTokens((tokens) => {
+      livePortRef.current?.postMessage({
+        type: 'vb-sandbox-theme',
+        theme: themeRef.current,
+        darkAdapt: darkAdaptRef.current,
+        tokens,
+      });
+    });
+  }, []);
 
   useEffect(() => {
     const iframe = iframeRef.current;
@@ -134,6 +161,8 @@ export default function HtmlArticleViewer(props: {
           type: 'vb-sandbox-render',
           html: htmlRef.current || '',
           theme: themeRef.current,
+          darkAdapt: darkAdaptRef.current,
+          tokens: readHostSandboxThemeTokens(),
           token,
         });
         return;
@@ -156,6 +185,16 @@ export default function HtmlArticleViewer(props: {
             }
             return;
           }
+          if (
+            msg.type === 'vb-sandbox-adapt-state' &&
+            (msg.effectiveAdapt === 'off' ||
+              msg.effectiveAdapt === 'base' ||
+              msg.effectiveAdapt === 'invert')
+          ) {
+            effectiveAdaptRef.current = msg.effectiveAdapt;
+            setEffectiveAdapt(msg.effectiveAdapt);
+            return;
+          }
           if (msg.type === 'vb-sandbox-escape' && isFullscreenRef.current) {
             setIsFullscreen(false);
             window.requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
@@ -166,7 +205,12 @@ export default function HtmlArticleViewer(props: {
           window.location.origin,
           [liveChannel.port2],
         );
-        liveChannel.port1.postMessage({ type: 'vb-sandbox-theme', theme: themeRef.current });
+        liveChannel.port1.postMessage({
+          type: 'vb-sandbox-theme',
+          theme: themeRef.current,
+          darkAdapt: darkAdaptRef.current,
+          tokens: readHostSandboxThemeTokens(),
+        });
         setLoading(false);
       }
     };
@@ -190,6 +234,18 @@ export default function HtmlArticleViewer(props: {
     setMountVersion((prev) => prev + 1);
   }, []);
 
+  const handleToggleDarkAdapt = useCallback(() => {
+    const nextMode: SandboxDarkAdaptMode =
+      effectiveAdaptRef.current === 'invert' ? 'off' : 'invert';
+    const nextEffective: 'off' | 'invert' = nextMode === 'invert' ? 'invert' : 'off';
+    darkAdaptRef.current = nextMode;
+    effectiveAdaptRef.current = nextEffective;
+    setDarkAdaptMode(nextMode);
+    setEffectiveAdapt(nextEffective);
+  }, []);
+
+  const isInverted = effectiveAdapt === 'invert';
+
   return (
     <div className="vb-html-article-viewer" data-html-article-viewer="true">
       <div
@@ -202,6 +258,18 @@ export default function HtmlArticleViewer(props: {
             <span className="vb-html-preview-title">{title || '单页交互 HTML'}</span>
           </div>
           <div className="vb-html-preview-actions">
+            <button
+              type="button"
+              className="vb-html-preview-btn"
+              data-vb-action="dark-adapt"
+              hidden={currentTheme !== 'dark'}
+              aria-label={isInverted ? '已启用智能暗色，点击切回原色' : '点击启用智能暗色反转'}
+              aria-pressed={isInverted}
+              title={isInverted ? '已启用智能暗色，点击切回原色' : '点击启用智能暗色反转'}
+              onClick={handleToggleDarkAdapt}
+            >
+              {isInverted ? '还原原色' : '智能暗色'}
+            </button>
             <button
               type="button"
               className="vb-html-preview-btn"

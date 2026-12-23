@@ -397,4 +397,105 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
       livePort?.close();
     }
   });
+
+  it('shows dark-adapt toggle only in dark admin theme and sends darkAdapt changes over livePort', async () => {
+    vi.useRealTimers();
+    mockState.navTheme = 'realDark';
+    const onChange = vi.fn();
+
+    render(<HtmlArticleEditor value="<div style='background:#fff'>White</div>" onChange={onChange} />);
+
+    const darkBtn = screen.getByTestId('html-editor-dark-adapt-btn') as HTMLButtonElement;
+    expect(darkBtn).toBeTruthy();
+    expect(darkBtn.getAttribute('aria-pressed')).toBe('false');
+
+    const iframe = document.querySelector('iframe.vb-html-editor-iframe') as HTMLIFrameElement;
+    const postedToHost: any[] = [];
+    const mockHostWindow = {
+      postMessage: (msg: any, targetOrigin: string, transfer?: Transferable[]) => {
+        postedToHost.push({ msg, targetOrigin, transfer });
+      },
+    } as any;
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      value: mockHostWindow,
+    });
+
+    let initPort: MessagePort | null = null;
+    let livePort: MessagePort | null = null;
+    try {
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-boot' },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      initPort = postedToHost[0].transfer[0] as MessagePort;
+      let renderPayload: any = null;
+      initPort.onmessage = (ev: MessageEvent) => {
+        renderPayload = ev.data;
+      };
+      await waitFor(() => {
+        expect(renderPayload?.darkAdapt).toBe('auto');
+      });
+
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-mounted', token: renderPayload.token },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      livePort = postedToHost[1].transfer[0] as MessagePort;
+      const liveReceived: any[] = [];
+      livePort.onmessage = (ev: MessageEvent) => {
+        liveReceived.push(ev.data);
+      };
+
+      livePort.postMessage({
+        type: 'vb-sandbox-adapt-state',
+        effectiveAdapt: 'invert',
+        autoDetected: true,
+      });
+      await waitFor(() => {
+        expect(darkBtn.getAttribute('aria-pressed')).toBe('true');
+      });
+
+      fireEvent.click(darkBtn);
+      await waitFor(() => {
+        expect(
+          liveReceived.some((m) => m.type === 'vb-sandbox-theme' && m.darkAdapt === 'off'),
+        ).toBe(true);
+      });
+
+      // Rapid double-click must toggle invert -> off -> invert optimistically instead of repeating off.
+      livePort.postMessage({
+        type: 'vb-sandbox-adapt-state',
+        effectiveAdapt: 'invert',
+        autoDetected: true,
+      });
+      await waitFor(() => {
+        expect(darkBtn.getAttribute('aria-pressed')).toBe('true');
+      });
+      liveReceived.length = 0;
+      fireEvent.click(darkBtn);
+      fireEvent.click(darkBtn);
+      await waitFor(() => {
+        expect(darkBtn.getAttribute('aria-pressed')).toBe('true');
+        expect(
+          liveReceived.some((m) => m.type === 'vb-sandbox-theme' && m.darkAdapt === 'invert'),
+        ).toBe(true);
+      });
+    } finally {
+      initPort?.close();
+      livePort?.close();
+    }
+  });
 });

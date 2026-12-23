@@ -1,6 +1,6 @@
 import { getProcessor } from 'bytemd';
 import { visit } from 'unist-util-visit';
-import { clampSandboxHeight } from './htmlSandbox';
+import { SandboxDarkAdaptMode, clampSandboxHeight } from './htmlSandbox';
 
 export const HTML_PREVIEW_LANGUAGE = 'html-preview';
 const MAX_TITLE_LENGTH = 120;
@@ -8,6 +8,7 @@ const MAX_TITLE_LENGTH = 120;
 export interface HtmlPreviewMeta {
   title?: string;
   height?: number;
+  dark?: SandboxDarkAdaptMode;
 }
 
 /**
@@ -18,13 +19,108 @@ export function isHtmlPreviewLanguage(lang?: string | null): boolean {
   return typeof lang === 'string' && lang.trim().toLowerCase() === HTML_PREVIEW_LANGUAGE;
 }
 
-function unescapeMetaQuotes(raw: string): string {
-  return raw.replace(/\\(["'\\])/g, '$1');
+function decodeFenceTitle(raw: string): string {
+  const clean = raw.replace(/[\r\n]/g, ' ');
+  const fence = clean.includes('`') ? '~'.repeat(Math.max(3, ...((clean.match(/~+/g) || []).map((m) => m.length + 1)))) : '```';
+  const tree = getProcessor({}).parse(`${fence}x ${clean}\n${fence}`) as any;
+  const codeNode = tree?.children?.[0];
+  return typeof codeNode?.meta === 'string' ? codeNode.meta : clean;
+}
+
+export function extractRawFenceMeta(rawSource: unknown, node: any): string {
+  const fallback = typeof node?.meta === 'string' ? node.meta : '';
+  const startOffset = node?.position?.start?.offset;
+  if (typeof startOffset !== 'number' || startOffset < 0) {
+    return fallback;
+  }
+  const input = typeof rawSource === 'string' ? rawSource : String(rawSource || '');
+  // Remark strips a leading UTF-8 BOM before computing AST offsets.
+  const raw = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+  if (!raw || startOffset >= raw.length) {
+    return fallback;
+  }
+  let lineEnd = raw.length;
+  const nl = raw.indexOf('\n', startOffset);
+  const cr = raw.indexOf('\r', startOffset);
+  if (nl !== -1 && nl < lineEnd) lineEnd = nl;
+  if (cr !== -1 && cr < lineEnd) lineEnd = cr;
+  const openingLine = raw.slice(startOffset, lineEnd);
+  const match = openingLine.match(/^(?:`{3,}|~{3,})[ \t]*[^\s`~]+[ \t]*(.*)$/);
+  return match ? match[1].trim() : fallback;
+}
+
+function parseFenceAttributes(source: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const len = source.length;
+  let i = 0;
+
+  while (i < len) {
+    while (i < len && /\s/.test(source[i])) i += 1;
+    if (i >= len) break;
+
+    const keyStart = i;
+    while (i < len && /[A-Za-z0-9_-]/.test(source[i])) i += 1;
+    const key = source.slice(keyStart, i).toLowerCase();
+
+    if (!key || source[i] !== '=') {
+      while (i < len && !/\s/.test(source[i])) {
+        if (source[i] === '"' || source[i] === "'") {
+          const q = source[i++];
+          while (i < len && source[i] !== q) {
+            if (source[i] === '\\' && i + 1 < len) i += 2;
+            else i += 1;
+          }
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    i += 1;
+    let value = '';
+    if (source[i] === '"' || source[i] === "'") {
+      const q = source[i++];
+      const valStart = i;
+      let closed = false;
+      while (i < len) {
+        if (source[i] === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (source[i] === q) {
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) {
+        break;
+      }
+      value = source.slice(valStart, i);
+      i += 1;
+      // Reject trailing non-whitespace attached directly to a closing quote (e.g. dark="off"foo).
+      if (i < len && !/\s/.test(source[i])) {
+        while (i < len && !/\s/.test(source[i])) i += 1;
+        continue;
+      }
+    } else {
+      const valStart = i;
+      while (i < len && !/\s/.test(source[i])) i += 1;
+      value = source.slice(valStart, i);
+      if (value.includes('"') || value.includes("'")) {
+        continue;
+      }
+    }
+
+    attrs[key] = value;
+  }
+
+  return attrs;
 }
 
 /**
- * Extracts optional title and clamped height metadata from a Markdown fence
- * info string such as `title="Demo" height=420`.
+ * Extracts optional title, clamped height, and dark adaptation metadata from a
+ * Markdown fence info string such as `title="Demo" height=420 dark=auto`.
  */
 export function parseHtmlPreviewMeta(meta?: string | null): HtmlPreviewMeta {
   const source = typeof meta === 'string' ? meta.trim() : '';
@@ -33,31 +129,31 @@ export function parseHtmlPreviewMeta(meta?: string | null): HtmlPreviewMeta {
   }
 
   const result: HtmlPreviewMeta = {};
+  const attrs = parseFenceAttributes(source);
 
-  const quotedTitleMatch = source.match(
-    /(?:^|\s)title=("((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')(?=\s|$)/,
-  );
-  let rawTitle = '';
-  if (quotedTitleMatch) {
-    rawTitle = quotedTitleMatch[2] ?? quotedTitleMatch[3] ?? '';
-  } else {
-    const unquotedTitleMatch = source.match(/(?:^|\s)title=([^\s"']+)(?=\s|$)/);
-    if (unquotedTitleMatch) {
-      rawTitle = unquotedTitleMatch[1] || '';
+  if (attrs.title) {
+    const normalizedTitle = decodeFenceTitle(attrs.title).trim();
+    if (normalizedTitle) {
+      result.title = normalizedTitle.slice(0, MAX_TITLE_LENGTH);
     }
   }
 
-  const normalizedTitle = unescapeMetaQuotes(rawTitle).trim();
-  if (normalizedTitle) {
-    result.title = normalizedTitle.slice(0, MAX_TITLE_LENGTH);
-  }
-
-  const heightMatch = source.match(/(?:^|\s)height=(?:"(\d+)"|'(\d+)'|(\d+))(?=\s|$)/);
-  if (heightMatch) {
-    const digits = heightMatch[1] ?? heightMatch[2] ?? heightMatch[3] ?? '';
-    const parsedHeight = Number.parseInt(digits, 10);
+  if (attrs.height && /^\d+$/.test(attrs.height)) {
+    const parsedHeight = Number.parseInt(attrs.height, 10);
     if (Number.isFinite(parsedHeight) && parsedHeight > 0) {
       result.height = clampSandboxHeight(parsedHeight);
+    }
+  }
+
+  if (attrs.dark) {
+    const candidate = attrs.dark.trim().toLowerCase();
+    if (
+      candidate === 'auto' ||
+      candidate === 'base' ||
+      candidate === 'invert' ||
+      candidate === 'off'
+    ) {
+      result.dark = candidate;
     }
   }
 
@@ -79,7 +175,8 @@ export function stripFencedCodeBlocks(
 ): string {
   const onlyHtmlPreview = Boolean(options?.onlyHtmlPreview);
   const keepPreviewTitle = options?.keepPreviewTitle !== false;
-  const normalized = String(content || '').replace(/\r\n?/g, '\n');
+  const normalizedInput = String(content || '').replace(/\r\n?/g, '\n');
+  const normalized = normalizedInput.charCodeAt(0) === 0xfeff ? normalizedInput.slice(1) : normalizedInput;
   if (!normalized) {
     return '';
   }
@@ -107,7 +204,7 @@ export function stripFencedCodeBlocks(
 
     let value = '';
     if (isHtmlPreview && keepPreviewTitle) {
-      const parsed = parseHtmlPreviewMeta(node?.meta);
+      const parsed = parseHtmlPreviewMeta(extractRawFenceMeta(normalized, node));
       if (parsed.title || onlyHtmlPreview) {
         value = `[${buildHtmlPreviewPlaceholderText(parsed.title)}]`;
       }

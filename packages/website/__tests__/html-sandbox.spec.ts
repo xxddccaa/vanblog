@@ -194,4 +194,32 @@ describe('HTML sandbox protocol and route handler', () => {
       out.indexOf('<script>throw new Error("early fail");</script>'),
     );
   });
+
+  it('includes layered dark theme injection, img/video-only double inversion, and safe token serialization in both prelude and runner', () => {
+    const prelude = injectSandboxPrelude('<div>Demo</div>', 'dark', '0123456789abcdef', false, {
+      darkAdapt: 'auto',
+      tokens: {
+        bg: '#0b1120',
+        ink: 'red;}</style><script>alert(1)</script>',
+      },
+    });
+    expect(prelude).toContain('var INITIAL_DARK_ADAPT="auto";');
+    expect(prelude).toContain('vb-sandbox-base-theme');
+    expect(prelude).toContain('vb-sandbox-dark-adapt');
+    expect(prelude).toContain('vb-sandbox-adapt-state');
+    expect(prelude).toContain(':not([data-vb-dark-adapt=\\"invert\\"])');
+    expect(prelude).toContain('html[data-vb-dark-adapt=\\"invert\\"] img,html[data-vb-dark-adapt=\\"invert\\"] video');
+    expect(prelude).not.toContain('html[data-vb-dark-adapt=\\"invert\\"] canvas');
+    expect(prelude).not.toContain('html[data-vb-dark-adapt=\\"invert\\"] picture');
+    expect(prelude).not.toContain('</style><script>alert(1)</script>');
+    expect(prelude).toContain('\\u003c/style>\\u003cscript>alert(1)\\u003c/script>');
+
+    const runnerHtml = buildHtmlSandboxRunnerDocument();
+    expect(runnerHtml).toContain('INITIAL_DARK_ADAPT');
+    expect(runnerHtml).toContain('INITIAL_TOKENS');
+    expect(runnerHtml).toContain('vb-sandbox-base-theme');
+    expect(runnerHtml).toContain('vb-sandbox-dark-adapt');
+    expect(runnerHtml).toContain('vb-sandbox-adapt-state');
+    expect(runnerHtml).toContain('html[data-vb-dark-adapt=\\\\\\"invert\\\\\\"] img');
+  });
 });

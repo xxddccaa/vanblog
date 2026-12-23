@@ -132,4 +132,117 @@ describe('admin htmlPreviewPlugin AST & sourceHover integration', () => {
       }
     }
   });
+
+  it('passes dark attribute through AST, preserves escaped quoted title, rejects unclosed quotes, and toggles darkAdapt over livePort', async () => {
+    const markdown = [
+      '\uFEFF```html-preview dark="base" title="Check \\"one dark=off now\\" today"',
+      '<div style="background:#fff">Escaped</div>',
+      '```',
+      '',
+      '```html-preview title="Fish &amp; Chips" dark="base"',
+      '<div>Ent</div>',
+      '```',
+      '',
+      '```html-preview title="A &rarr; B &copy; 2026 \\&amp;" dark="base"',
+      '<div>Ent2</div>',
+      '```',
+      '',
+      '```html-preview title="Unclosed" dark="off',
+      '<div>Broken</div>',
+      '```',
+      '',
+      '```html-preview title="Compare dark=off vs auto" dark="invert"',
+      '<div style="background:#fff">White</div>',
+      '```',
+    ].join('\n');
+
+    const previewPlugin = htmlPreviewPlugin('dark', { debounceMs: 0 });
+    const html = String(
+      getProcessor({
+        plugins: [gfm(), previewPlugin],
+        remarkRehype: { allowDangerousHtml: true },
+        sanitize: configureMarkdownSanitizeSchema,
+      }).processSync(markdown),
+    );
+    expect(html).toContain('data-vb-html-title="Check &#x22;one dark=off now&#x22; today"');
+    expect(html).toContain('data-vb-html-title="Fish &#x26; Chips"');
+    expect(html).toContain('data-vb-html-title="A → B © 2026 &#x26;amp;"');
+    expect(html).not.toContain('&amp;amp;');
+    expect(html).toContain('data-vb-html-dark="base"');
+    expect(html).not.toContain('data-vb-html-dark="off"');
+    expect(html).toContain('data-vb-html-title="Compare dark=off vs auto"');
+    expect(html).toContain('data-vb-html-dark="invert"');
+
+    const container = document.createElement('div');
+    container.innerHTML = html;
+    document.body.appendChild(container);
+
+    const cleanup = previewPlugin.viewerEffect?.({ markdownBody: container } as any);
+    try {
+      const cards = container.querySelectorAll('.vb-html-preview-card');
+      const card = cards[cards.length - 1] as HTMLElement;
+      const darkBtn = card.querySelector('button[data-vb-action="dark-adapt"]') as HTMLButtonElement;
+      const iframe = card.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+      expect(darkBtn.hidden).toBe(false);
+
+      const posted: any[] = [];
+      const mockHost = {
+        postMessage: (m: any, o: string, t?: Transferable[]) => posted.push({ m, o, t }),
+      };
+      Object.defineProperty(iframe, 'contentWindow', { configurable: true, value: mockHost });
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'vb-sandbox-boot' },
+          source: mockHost as any,
+          origin: window.location.origin,
+        }),
+      );
+      const initPort = posted[0].t[0] as MessagePort;
+      let renderPayload: any = null;
+      initPort.onmessage = (ev: MessageEvent) => {
+        renderPayload = ev.data;
+      };
+      await waitFor(() => {
+        expect(renderPayload?.darkAdapt).toBe('invert');
+      });
+
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'vb-sandbox-mounted', token: renderPayload.token },
+          source: mockHost as any,
+          origin: window.location.origin,
+        }),
+      );
+      const livePort = posted[1].t[0] as MessagePort;
+      const liveReceived: any[] = [];
+      livePort.onmessage = (ev: MessageEvent) => {
+        liveReceived.push(ev.data);
+      };
+
+      try {
+        livePort.postMessage({
+          type: 'vb-sandbox-adapt-state',
+          effectiveAdapt: 'invert',
+          autoDetected: true,
+        });
+        await waitFor(() => {
+          expect(darkBtn.getAttribute('aria-pressed')).toBe('true');
+        });
+        darkBtn.click();
+        await waitFor(() => {
+          expect(
+            liveReceived.some((m) => m.type === 'vb-sandbox-theme' && m.darkAdapt === 'off'),
+          ).toBe(true);
+        });
+      } finally {
+        initPort.close();
+        livePort.close();
+      }
+    } finally {
+      if (typeof cleanup === 'function') {
+        cleanup();
+      }
+    }
+  });
 });

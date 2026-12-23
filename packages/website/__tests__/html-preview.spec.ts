@@ -14,6 +14,29 @@ describe('Feature A html-preview metadata, rendering, and overview stripping', (
       title: 'Sine Wave',
       height: 420,
     });
+    expect(parseHtmlPreviewMeta('title="Dark Demo" dark="OFF"')).toEqual({
+      title: 'Dark Demo',
+      dark: 'off',
+    });
+    expect(parseHtmlPreviewMeta("dark='base'")).toEqual({
+      dark: 'base',
+    });
+    expect(parseHtmlPreviewMeta('dark=invert')).toEqual({
+      dark: 'invert',
+    });
+    expect(parseHtmlPreviewMeta('title="Compare dark=off vs auto" dark=invert')).toEqual({
+      title: 'Compare dark=off vs auto',
+      dark: 'invert',
+    });
+    expect(parseHtmlPreviewMeta('title="Fish &amp; Chips" dark=base')).toEqual({
+      title: 'Fish & Chips',
+      dark: 'base',
+    });
+    expect(parseHtmlPreviewMeta('title="A &rarr; B &copy; 2026 \\&amp;" dark=base')).toEqual({
+      title: 'A → B © 2026 &amp;',
+      dark: 'base',
+    });
+    expect(parseHtmlPreviewMeta('dark=invalid')).toEqual({});
     expect(parseHtmlPreviewMeta("title='Too Small' height=80")).toEqual({
       title: 'Too Small',
       height: 180,
@@ -31,7 +54,15 @@ describe('Feature A html-preview metadata, rendering, and overview stripping', (
     const markdown = [
       'Intro <script>alert(1)</script><iframe src="https://evil.invalid"></iframe>',
       '',
-      '```html-preview title="Widget Demo" height=500',
+      '```html-preview dark="base" title="Check \\"one dark=off now\\" today"',
+      '<div id="app">Hello</div>',
+      '```',
+      '',
+      '```html-preview title="Unclosed" dark="off',
+      '<div id="app2">Hello</div>',
+      '```',
+      '',
+      '```html-preview title="Widget Demo" height=500 dark="base"',
       '<div id="app">Hello</div>',
       '<script>console.log("runs only inside sandbox")</script>',
       '```',
@@ -41,8 +72,24 @@ describe('Feature A html-preview metadata, rendering, and overview stripping', (
       '```',
     ].join('\n');
 
+    const bomMarkdown =
+      '\uFEFF```html-preview dark="base" title="Check \\"one dark=off now\\" today"\n<div>BOM</div>\n```\n\n' +
+      '```html-preview title="Fish &amp; Chips" dark="base"\n<div>Ent</div>\n```';
+    const bomHtml = renderMarkdownToHtml(bomMarkdown, 15);
+    expect(bomHtml).toContain('data-vb-html-title="Check &#x22;one dark=off now&#x22; today"');
+    expect(bomHtml).toContain('data-vb-html-dark="base"');
+    expect(bomHtml).not.toContain('data-vb-html-dark="off"');
+    expect(bomHtml).toContain('data-vb-html-title="Fish &#x26; Chips"');
+    expect(bomHtml).not.toContain('&amp;amp;');
+    const bomOverview = getOverviewPreview(bomMarkdown);
+    expect(bomOverview).toContain('[交互式 HTML 演示：Check "one dark=off now" today]');
+    expect(bomOverview).toContain('[交互式 HTML 演示：Fish & Chips]');
+
     const html = renderMarkdownToHtml(markdown, 15);
 
+    expect(html).toContain('data-vb-html-title="Check &#x22;one dark=off now&#x22; today"');
+    expect(html).toContain('data-vb-html-title="Unclosed"');
+    expect(html).not.toContain('data-vb-html-dark="off"');
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('<iframe');
     expect(html).toContain('vb-html-preview-pre');
@@ -50,6 +97,7 @@ describe('Feature A html-preview metadata, rendering, and overview stripping', (
     expect(html).toContain('data-vb-html-preview="true"');
     expect(html).toContain('data-vb-html-title="Widget Demo"');
     expect(html).toContain('data-vb-html-height="500"');
+    expect(html).toContain('data-vb-html-dark="base"');
     expect(html).toContain('code-block-wrapper');
     expect(html).toContain('language-html');
   });

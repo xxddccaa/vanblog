@@ -1,9 +1,10 @@
-import type { BytemdPlugin } from 'bytemd';
+import { getProcessor, type BytemdPlugin } from 'bytemd';
 import { message } from 'antd';
 import copy from 'copy-to-clipboard';
 import { visit } from 'unist-util-visit';
 
 export type AdminSandboxThemeMode = 'light' | 'dark';
+export type AdminSandboxDarkAdaptMode = 'auto' | 'base' | 'invert' | 'off';
 
 const HTML_PREVIEW_LANGUAGE = 'html-preview';
 const HTML_SANDBOX_HOST_PATH = '/sandbox/html-host';
@@ -15,10 +16,18 @@ const MAX_TITLE_LENGTH = 120;
 interface HtmlPreviewMeta {
   title?: string;
   height?: number;
+  dark?: AdminSandboxDarkAdaptMode;
 }
 
 function normalizeThemeMode(theme: unknown): AdminSandboxThemeMode {
   return theme === 'dark' ? 'dark' : 'light';
+}
+
+function normalizeDarkAdaptMode(mode: unknown): AdminSandboxDarkAdaptMode {
+  if (mode === 'auto' || mode === 'base' || mode === 'invert' || mode === 'off') {
+    return mode;
+  }
+  return 'auto';
 }
 
 function clampHeight(height: number): number {
@@ -32,6 +41,82 @@ function isHtmlPreviewLanguage(lang?: string | null): boolean {
   return typeof lang === 'string' && lang.trim().toLowerCase() === HTML_PREVIEW_LANGUAGE;
 }
 
+function parseFenceAttributes(source: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const len = source.length;
+  let i = 0;
+
+  while (i < len) {
+    while (i < len && /\s/.test(source[i])) i += 1;
+    if (i >= len) break;
+
+    const keyStart = i;
+    while (i < len && /[A-Za-z0-9_-]/.test(source[i])) i += 1;
+    const key = source.slice(keyStart, i).toLowerCase();
+
+    if (!key || source[i] !== '=') {
+      while (i < len && !/\s/.test(source[i])) {
+        if (source[i] === '"' || source[i] === "'") {
+          const q = source[i++];
+          while (i < len && source[i] !== q) {
+            if (source[i] === '\\' && i + 1 < len) i += 2;
+            else i += 1;
+          }
+        }
+        i += 1;
+      }
+      continue;
+    }
+
+    i += 1;
+    let value = '';
+    if (source[i] === '"' || source[i] === "'") {
+      const q = source[i++];
+      const valStart = i;
+      let closed = false;
+      while (i < len) {
+        if (source[i] === '\\' && i + 1 < len) {
+          i += 2;
+          continue;
+        }
+        if (source[i] === q) {
+          closed = true;
+          break;
+        }
+        i += 1;
+      }
+      if (!closed) {
+        break;
+      }
+      value = source.slice(valStart, i);
+      i += 1;
+      if (i < len && !/\s/.test(source[i])) {
+        while (i < len && !/\s/.test(source[i])) i += 1;
+        continue;
+      }
+    } else {
+      const valStart = i;
+      while (i < len && !/\s/.test(source[i])) i += 1;
+      value = source.slice(valStart, i);
+      if (value.includes('"') || value.includes("'")) {
+        continue;
+      }
+    }
+
+    attrs[key] = value;
+  }
+
+  return attrs;
+}
+
+function decodeFenceTitle(raw: string): string {
+  const clean = raw.replace(/[\r\n]/g, ' ');
+  const fence = clean.includes('`') ? '~'.repeat(Math.max(3, ...((clean.match(/~+/g) || []).map((m) => m.length + 1)))) : '```';
+  const tree = getProcessor({}).parse(`${fence}x ${clean}\n${fence}`) as any;
+  const codeNode = tree?.children?.[0];
+  return typeof codeNode?.meta === 'string' ? codeNode.meta : clean;
+}
+
 function parseHtmlPreviewMeta(meta?: string | null): HtmlPreviewMeta {
   const source = typeof meta === 'string' ? meta.trim() : '';
   if (!source) {
@@ -39,30 +124,31 @@ function parseHtmlPreviewMeta(meta?: string | null): HtmlPreviewMeta {
   }
 
   const result: HtmlPreviewMeta = {};
-  const quotedTitleMatch = source.match(
-    /(?:^|\s)title=("((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')(?=\s|$)/,
-  );
-  let rawTitle = '';
-  if (quotedTitleMatch) {
-    rawTitle = quotedTitleMatch[2] ?? quotedTitleMatch[3] ?? '';
-  } else {
-    const unquotedTitleMatch = source.match(/(?:^|\s)title=([^\s"']+)(?=\s|$)/);
-    if (unquotedTitleMatch) {
-      rawTitle = unquotedTitleMatch[1] || '';
+  const attrs = parseFenceAttributes(source);
+
+  if (attrs.title) {
+    const normalizedTitle = decodeFenceTitle(attrs.title).trim();
+    if (normalizedTitle) {
+      result.title = normalizedTitle.slice(0, MAX_TITLE_LENGTH);
     }
   }
 
-  const normalizedTitle = rawTitle.replace(/\\(["'\\])/g, '$1').trim();
-  if (normalizedTitle) {
-    result.title = normalizedTitle.slice(0, MAX_TITLE_LENGTH);
-  }
-
-  const heightMatch = source.match(/(?:^|\s)height=(?:"(\d+)"|'(\d+)'|(\d+))(?=\s|$)/);
-  if (heightMatch) {
-    const digits = heightMatch[1] ?? heightMatch[2] ?? heightMatch[3] ?? '';
-    const parsedHeight = Number.parseInt(digits, 10);
+  if (attrs.height && /^\d+$/.test(attrs.height)) {
+    const parsedHeight = Number.parseInt(attrs.height, 10);
     if (Number.isFinite(parsedHeight) && parsedHeight > 0) {
       result.height = clampHeight(parsedHeight);
+    }
+  }
+
+  if (attrs.dark) {
+    const candidate = attrs.dark.trim().toLowerCase();
+    if (
+      candidate === 'auto' ||
+      candidate === 'base' ||
+      candidate === 'invert' ||
+      candidate === 'off'
+    ) {
+      result.dark = candidate;
     }
   }
 
@@ -104,16 +190,58 @@ function createActionButton(label: string, action: string, pressed?: boolean): H
   return button;
 }
 
+interface PersistedAdminDarkAdaptEntry {
+  declaredDark: AdminSandboxDarkAdaptMode;
+  override: AdminSandboxDarkAdaptMode;
+}
+
+const persistedAdminDarkAdaptPrefs = new WeakMap<
+  Element,
+  Map<string, PersistedAdminDarkAdaptEntry>
+>();
+
+function buildAdminCardPrefKey(index: number, title: string, source: string): string {
+  let hash = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    hash = (hash * 31 + source.charCodeAt(i)) | 0;
+  }
+  return `${index}:${title}:${source.length}:${hash >>> 0}`;
+}
+
+function getAdminPrefStore(container: HTMLElement): Map<string, PersistedAdminDarkAdaptEntry> {
+  const scope = container.closest('.document-viewer, .editor-wrapper') || container;
+  let store = persistedAdminDarkAdaptPrefs.get(scope);
+  if (!store) {
+    store = new Map();
+    persistedAdminDarkAdaptPrefs.set(scope, store);
+  }
+  return store;
+}
+
 function createHtmlPreviewCard(
   codeEl: HTMLElement,
   initialTheme: AdminSandboxThemeMode,
   debounceMs: number,
+  prefStore?: Map<string, PersistedAdminDarkAdaptEntry>,
+  prefKey?: string,
 ): { cardEl: HTMLElement; destroy: () => void } {
   const source = codeEl.textContent || '';
   const title = (codeEl.getAttribute('data-vb-html-title') || '').trim();
   const fixedHeight = parseOptionalFixedHeight(codeEl.getAttribute('data-vb-html-height'));
 
   const currentTheme = normalizeThemeMode(initialTheme);
+  const declaredDark = normalizeDarkAdaptMode(codeEl.getAttribute('data-vb-html-dark'));
+  const savedEntry = prefStore && prefKey ? prefStore.get(prefKey) : undefined;
+  let savedPref: AdminSandboxDarkAdaptMode | undefined;
+  if (savedEntry) {
+    if (savedEntry.declaredDark === declaredDark) {
+      savedPref = savedEntry.override;
+    } else if (prefStore && prefKey) {
+      prefStore.delete(prefKey);
+    }
+  }
+  let currentDarkAdapt = savedPref ?? declaredDark;
+  let effectiveAdapt: 'off' | 'base' | 'invert' = currentTheme === 'dark' ? 'base' : 'off';
   let currentHeight = fixedHeight ?? clampHeight(DEFAULT_INITIAL_HEIGHT);
   let showingSource = false;
   let isFullscreen = false;
@@ -153,11 +281,25 @@ function createHtmlPreviewCard(
 
   const sourceBtn = createActionButton('查看源码', 'source', false);
   const copyBtn = createActionButton('复制', 'copy');
+  const darkAdaptBtn = createActionButton('智能暗色', 'dark-adapt', false);
   const resetBtn = createActionButton('重置', 'reset');
   const fullscreenBtn = createActionButton('全屏', 'fullscreen', false);
 
+  const syncDarkAdaptButton = () => {
+    const isInverted = effectiveAdapt === 'invert';
+    const label = isInverted ? '还原原色' : '智能暗色';
+    const tooltip = isInverted ? '已启用智能暗色，点击切回原色' : '点击启用智能暗色反转';
+    darkAdaptBtn.hidden = currentTheme !== 'dark';
+    darkAdaptBtn.textContent = label;
+    darkAdaptBtn.title = tooltip;
+    darkAdaptBtn.setAttribute('aria-label', tooltip);
+    darkAdaptBtn.setAttribute('aria-pressed', isInverted ? 'true' : 'false');
+  };
+  syncDarkAdaptButton();
+
   actionsEl.appendChild(sourceBtn);
   actionsEl.appendChild(copyBtn);
+  actionsEl.appendChild(darkAdaptBtn);
   actionsEl.appendChild(resetBtn);
   actionsEl.appendChild(fullscreenBtn);
 
@@ -320,6 +462,7 @@ function createHtmlPreviewCard(
         type: 'vb-sandbox-render',
         html: source,
         theme: currentTheme,
+        darkAdapt: currentDarkAdapt,
         token: activeToken,
       });
       return;
@@ -342,6 +485,16 @@ function createHtmlPreviewCard(
           }
           return;
         }
+        if (
+          msg.type === 'vb-sandbox-adapt-state' &&
+          (msg.effectiveAdapt === 'off' ||
+            msg.effectiveAdapt === 'base' ||
+            msg.effectiveAdapt === 'invert')
+        ) {
+          effectiveAdapt = msg.effectiveAdapt;
+          syncDarkAdaptButton();
+          return;
+        }
         if (msg.type === 'vb-sandbox-escape' && isFullscreen) {
           setFullscreen(false);
           fullscreenBtn.focus();
@@ -352,10 +505,33 @@ function createHtmlPreviewCard(
         window.location.origin,
         [liveChannel.port2],
       );
-      liveChannel.port1.postMessage({ type: 'vb-sandbox-theme', theme: currentTheme });
+      liveChannel.port1.postMessage({
+        type: 'vb-sandbox-theme',
+        theme: currentTheme,
+        darkAdapt: currentDarkAdapt,
+      });
       loadingEl.hidden = true;
     }
   };
+
+  darkAdaptBtn.addEventListener('click', () => {
+    currentDarkAdapt = effectiveAdapt === 'invert' ? 'off' : 'invert';
+    effectiveAdapt = currentDarkAdapt === 'invert' ? 'invert' : 'off';
+    if (prefStore && prefKey) {
+      prefStore.set(prefKey, {
+        declaredDark,
+        override: currentDarkAdapt,
+      });
+    }
+    syncDarkAdaptButton();
+    if (activeLivePort) {
+      activeLivePort.postMessage({
+        type: 'vb-sandbox-theme',
+        theme: currentTheme,
+        darkAdapt: currentDarkAdapt,
+      });
+    }
+  });
 
   sourceBtn.addEventListener('click', () => {
     setSourceVisible(!showingSource);
@@ -426,6 +602,7 @@ function createHtmlPreviewCard(
 interface AstHtmlPreviewEntry {
   title?: string;
   height?: number;
+  dark?: AdminSandboxDarkAdaptMode;
   source: string;
 }
 
@@ -440,6 +617,28 @@ function extractHastText(node: any): string {
     return '';
   }
   return node.children.map((child: any) => extractHastText(child)).join('');
+}
+
+function extractRawFenceMeta(file: any, node: any): string {
+  const fallback = typeof node?.meta === 'string' ? node.meta : '';
+  const startOffset = node?.position?.start?.offset;
+  if (typeof startOffset !== 'number' || startOffset < 0) {
+    return fallback;
+  }
+  const input = typeof file?.value === 'string' ? file.value : String(file?.value || '');
+  // Remark strips a leading UTF-8 BOM before computing AST offsets.
+  const raw = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+  if (!raw || startOffset >= raw.length) {
+    return fallback;
+  }
+  let lineEnd = raw.length;
+  const nl = raw.indexOf('\n', startOffset);
+  const cr = raw.indexOf('\r', startOffset);
+  if (nl !== -1 && nl < lineEnd) lineEnd = nl;
+  if (cr !== -1 && cr < lineEnd) lineEnd = cr;
+  const openingLine = raw.slice(startOffset, lineEnd);
+  const match = openingLine.match(/^(?:`{3,}|~{3,})[ \t]*[^\s`~]+[ \t]*(.*)$/);
+  return match ? match[1].trim() : fallback;
 }
 
 function remarkHtmlPreviewMeta() {
@@ -458,13 +657,14 @@ function remarkHtmlPreviewMeta() {
           file.data.vbHtmlPreviewMap = previewMap;
         }
       }
-      const meta = parseHtmlPreviewMeta(node.meta);
+      const meta = parseHtmlPreviewMeta(extractRawFenceMeta(file, node));
       const source = typeof node.value === 'string' ? node.value : '';
       const key = `${VB_HTML_PREVIEW_SENTINEL_PREFIX}${nonce}:${seq}`;
       seq += 1;
       previewMap.set(key, {
         title: meta.title,
         height: meta.height,
+        dark: meta.dark,
         source,
       });
       node.lang = HTML_PREVIEW_LANGUAGE;
@@ -506,6 +706,7 @@ function rehypeHtmlPreviewBlocks() {
         'data-vb-html-preview': 'true',
         ...(entry.title ? { 'data-vb-html-title': entry.title } : {}),
         ...(entry.height ? { 'data-vb-html-height': String(entry.height) } : {}),
+        ...(entry.dark ? { 'data-vb-html-dark': entry.dark } : {}),
       };
       codeNode.children = [{ type: 'text', value: entry.source }];
 
@@ -532,16 +733,28 @@ export function htmlPreviewPlugin(
     rehype: (processor) => processor.use(rehypeHtmlPreviewBlocks() as any),
     viewerEffect: ({ markdownBody }) => {
       const cleanups: Array<() => void> = [];
+      const prefStore = getAdminPrefStore(markdownBody);
       const codeNodes = markdownBody.querySelectorAll<HTMLElement>(
         'pre > code[data-vb-html-preview="true"]',
       );
 
-      codeNodes.forEach((codeEl) => {
+      codeNodes.forEach((codeEl, index) => {
         const preEl = codeEl.parentElement;
         if (!preEl || !preEl.parentNode || preEl.closest('.vb-html-preview-card')) {
           return;
         }
-        const { cardEl, destroy } = createHtmlPreviewCard(codeEl, normalizedTheme, debounceMs);
+        const prefKey = buildAdminCardPrefKey(
+          index,
+          (codeEl.getAttribute('data-vb-html-title') || '').trim(),
+          codeEl.textContent || '',
+        );
+        const { cardEl, destroy } = createHtmlPreviewCard(
+          codeEl,
+          normalizedTheme,
+          debounceMs,
+          prefStore,
+          prefKey,
+        );
         const sourceStart = preEl.getAttribute('data-vb-source-start');
         const sourceEnd = preEl.getAttribute('data-vb-source-end');
         if (sourceStart && sourceEnd) {

@@ -4,15 +4,22 @@ import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
   HTML_PREVIEW_LANGUAGE,
   buildHtmlPreviewPlaceholderText,
+  extractRawFenceMeta,
   isHtmlPreviewLanguage,
   parseHtmlPreviewMeta,
 } from '../../utils/htmlPreviewMeta';
 import {
   HTML_SANDBOX_HOST_PATH,
+  SandboxDarkAdaptMode,
   SandboxThemeMode,
   clampSandboxHeight,
+  normalizeSandboxDarkAdapt,
   normalizeSandboxTheme,
 } from '../../utils/htmlSandbox';
+import {
+  observeHostSandboxThemeTokens,
+  readHostSandboxThemeTokens,
+} from '../../utils/sandboxThemeTokens';
 
 const DEFAULT_INITIAL_HEIGHT = 320;
 
@@ -21,7 +28,31 @@ interface HtmlPreviewCardHandle {
   destroy: () => void;
 }
 
+interface PersistedDarkAdaptEntry {
+  declaredDark: SandboxDarkAdaptMode;
+  override: SandboxDarkAdaptMode;
+}
+
 const cardHandles = new WeakMap<HTMLElement, HtmlPreviewCardHandle>();
+const persistedDarkAdaptPrefs = new WeakMap<Element, Map<string, PersistedDarkAdaptEntry>>();
+
+function buildCardPrefKey(index: number, title: string, source: string): string {
+  let hash = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    hash = (hash * 31 + source.charCodeAt(i)) | 0;
+  }
+  return `${index}:${title}:${source.length}:${hash >>> 0}`;
+}
+
+function getPrefStore(container: HTMLElement): Map<string, PersistedDarkAdaptEntry> {
+  const scope = container.closest('#write, .document-viewer') || container;
+  let store = persistedDarkAdaptPrefs.get(scope);
+  if (!store) {
+    store = new Map();
+    persistedDarkAdaptPrefs.set(scope, store);
+  }
+  return store;
+}
 
 function createHandshakeToken(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -65,13 +96,31 @@ function createActionButton(
 function createHtmlPreviewCard(
   codeEl: HTMLElement,
   initialTheme: SandboxThemeMode,
-  options: { lazy: boolean; debounceMs: number },
+  options: {
+    lazy: boolean;
+    debounceMs: number;
+    prefStore?: Map<string, PersistedDarkAdaptEntry>;
+    prefKey?: string;
+  },
 ): { cardEl: HTMLElement; handle: HtmlPreviewCardHandle } {
   const source = codeEl.textContent || '';
   const title = (codeEl.getAttribute('data-vb-html-title') || '').trim();
   const fixedHeight = parseOptionalFixedHeight(codeEl.getAttribute('data-vb-html-height'));
 
   let currentTheme = normalizeSandboxTheme(initialTheme);
+  const declaredDark = normalizeSandboxDarkAdapt(codeEl.getAttribute('data-vb-html-dark'));
+  const savedEntry =
+    options.prefStore && options.prefKey ? options.prefStore.get(options.prefKey) : undefined;
+  let savedPref: SandboxDarkAdaptMode | undefined;
+  if (savedEntry) {
+    if (savedEntry.declaredDark === declaredDark) {
+      savedPref = savedEntry.override;
+    } else if (options.prefStore && options.prefKey) {
+      options.prefStore.delete(options.prefKey);
+    }
+  }
+  let currentDarkAdapt: SandboxDarkAdaptMode = savedPref ?? declaredDark;
+  let effectiveAdapt: 'off' | 'base' | 'invert' = currentTheme === 'dark' ? 'base' : 'off';
   let currentHeight = fixedHeight ?? clampSandboxHeight(DEFAULT_INITIAL_HEIGHT);
   let isFullscreen = false;
   let destroyed = false;
@@ -108,9 +157,23 @@ function createHtmlPreviewCard(
   const actionsEl = document.createElement('div');
   actionsEl.className = 'vb-html-preview-actions';
 
+  const darkAdaptBtn = createActionButton('智能暗色', 'dark-adapt', false);
   const resetBtn = createActionButton('重置', 'reset');
   const fullscreenBtn = createActionButton('全屏', 'fullscreen', false);
 
+  const syncDarkAdaptButton = () => {
+    const isInverted = effectiveAdapt === 'invert';
+    const label = isInverted ? '还原原色' : '智能暗色';
+    const tooltip = isInverted ? '已启用智能暗色，点击切回原色' : '点击启用智能暗色反转';
+    darkAdaptBtn.hidden = currentTheme !== 'dark';
+    darkAdaptBtn.textContent = label;
+    darkAdaptBtn.title = tooltip;
+    darkAdaptBtn.setAttribute('aria-label', tooltip);
+    darkAdaptBtn.setAttribute('aria-pressed', isInverted ? 'true' : 'false');
+  };
+  syncDarkAdaptButton();
+
+  actionsEl.appendChild(darkAdaptBtn);
   actionsEl.appendChild(resetBtn);
   actionsEl.appendChild(fullscreenBtn);
 
@@ -241,6 +304,8 @@ function createHtmlPreviewCard(
         type: 'vb-sandbox-render',
         html: source,
         theme: currentTheme,
+        darkAdapt: currentDarkAdapt,
+        tokens: readHostSandboxThemeTokens(),
         token: activeToken,
       });
       return;
@@ -263,6 +328,16 @@ function createHtmlPreviewCard(
           }
           return;
         }
+        if (
+          msg.type === 'vb-sandbox-adapt-state' &&
+          (msg.effectiveAdapt === 'off' ||
+            msg.effectiveAdapt === 'base' ||
+            msg.effectiveAdapt === 'invert')
+        ) {
+          effectiveAdapt = msg.effectiveAdapt;
+          syncDarkAdaptButton();
+          return;
+        }
         if (msg.type === 'vb-sandbox-escape' && isFullscreen) {
           setFullscreen(false);
           fullscreenBtn.focus();
@@ -273,10 +348,35 @@ function createHtmlPreviewCard(
         window.location.origin,
         [liveChannel.port2],
       );
-      liveChannel.port1.postMessage({ type: 'vb-sandbox-theme', theme: currentTheme });
+      liveChannel.port1.postMessage({
+        type: 'vb-sandbox-theme',
+        theme: currentTheme,
+        darkAdapt: currentDarkAdapt,
+        tokens: readHostSandboxThemeTokens(),
+      });
       loadingEl.hidden = true;
     }
   };
+
+  darkAdaptBtn.addEventListener('click', () => {
+    currentDarkAdapt = effectiveAdapt === 'invert' ? 'off' : 'invert';
+    effectiveAdapt = currentDarkAdapt === 'invert' ? 'invert' : 'off';
+    if (options.prefStore && options.prefKey) {
+      options.prefStore.set(options.prefKey, {
+        declaredDark,
+        override: currentDarkAdapt,
+      });
+    }
+    syncDarkAdaptButton();
+    if (activeLivePort) {
+      activeLivePort.postMessage({
+        type: 'vb-sandbox-theme',
+        theme: currentTheme,
+        darkAdapt: currentDarkAdapt,
+        tokens: readHostSandboxThemeTokens(),
+      });
+    }
+  });
 
   resetBtn.addEventListener('click', () => {
     mountSandbox();
@@ -287,6 +387,15 @@ function createHtmlPreviewCard(
   });
 
   window.addEventListener('message', onWindowMessage);
+  const stopObservingTokens = observeHostSandboxThemeTokens((tokens) => {
+    if (destroyed || !activeLivePort) return;
+    activeLivePort.postMessage({
+      type: 'vb-sandbox-theme',
+      theme: currentTheme,
+      darkAdapt: currentDarkAdapt,
+      tokens,
+    });
+  });
 
   const scheduleMount = () => {
     if (destroyed) return;
@@ -318,8 +427,17 @@ function createHtmlPreviewCard(
     setTheme(nextTheme: SandboxThemeMode) {
       const normalized = normalizeSandboxTheme(nextTheme);
       currentTheme = normalized;
+      if (normalized !== 'dark') {
+        effectiveAdapt = 'off';
+      }
+      syncDarkAdaptButton();
       if (activeLivePort) {
-        activeLivePort.postMessage({ type: 'vb-sandbox-theme', theme: normalized });
+        activeLivePort.postMessage({
+          type: 'vb-sandbox-theme',
+          theme: normalized,
+          darkAdapt: currentDarkAdapt,
+          tokens: readHostSandboxThemeTokens(),
+        });
       }
     },
     destroy() {
@@ -336,6 +454,7 @@ function createHtmlPreviewCard(
       if (isFullscreen) {
         setFullscreen(false);
       }
+      stopObservingTokens();
       window.removeEventListener('message', onWindowMessage);
       document.removeEventListener('keydown', onEscapeKey);
       teardownSandbox();
@@ -359,19 +478,27 @@ export function enhanceHtmlPreviewBlocks(
   options?: { lazy?: boolean; debounceMs?: number },
 ): () => void {
   const handles: HtmlPreviewCardHandle[] = [];
+  const prefStore = getPrefStore(container);
   const codeNodes = container.querySelectorAll<HTMLElement>(
     'pre > code[data-vb-html-preview="true"]',
   );
 
-  codeNodes.forEach((codeEl) => {
+  codeNodes.forEach((codeEl, index) => {
     const preEl = codeEl.parentElement;
     if (!preEl || !preEl.parentNode || preEl.closest('.vb-html-preview-card')) {
       return;
     }
 
+    const prefKey = buildCardPrefKey(
+      index,
+      (codeEl.getAttribute('data-vb-html-title') || '').trim(),
+      codeEl.textContent || '',
+    );
     const { cardEl, handle } = createHtmlPreviewCard(codeEl, initialTheme, {
       lazy: options?.lazy !== false,
       debounceMs: options?.debounceMs ?? 0,
+      prefStore,
+      prefKey,
     });
     cardHandles.set(cardEl, handle);
     handles.push(handle);
@@ -386,6 +513,7 @@ export function enhanceHtmlPreviewBlocks(
 interface AstHtmlPreviewEntry {
   title?: string;
   height?: number;
+  dark?: SandboxDarkAdaptMode;
   source: string;
 }
 
@@ -418,13 +546,14 @@ function remarkHtmlPreviewMeta() {
           file.data.vbHtmlPreviewMap = previewMap;
         }
       }
-      const meta = parseHtmlPreviewMeta(node.meta);
+      const meta = parseHtmlPreviewMeta(extractRawFenceMeta(file?.value, node));
       const source = typeof node.value === 'string' ? node.value : '';
       const key = `${VB_HTML_PREVIEW_SENTINEL_PREFIX}${nonce}:${seq}`;
       seq += 1;
       previewMap.set(key, {
         title: meta.title,
         height: meta.height,
+        dark: meta.dark,
         source,
       });
       node.lang = HTML_PREVIEW_LANGUAGE;
@@ -488,6 +617,7 @@ function rehypeHtmlPreviewBlocks(summary: boolean) {
         'data-vb-html-preview': 'true',
         ...(entry.title ? { 'data-vb-html-title': entry.title } : {}),
         ...(entry.height ? { 'data-vb-html-height': String(entry.height) } : {}),
+        ...(entry.dark ? { 'data-vb-html-dark': entry.dark } : {}),
       };
       codeNode.children = [{ type: 'text', value: entry.source }];
 

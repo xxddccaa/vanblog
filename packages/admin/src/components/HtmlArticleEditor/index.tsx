@@ -12,6 +12,8 @@ export interface HtmlArticleEditorProps {
 }
 
 type SandboxThemeMode = 'light' | 'dark';
+type SandboxDarkAdaptMode = 'auto' | 'base' | 'invert' | 'off';
+type SandboxEffectiveAdapt = 'off' | 'base' | 'invert';
 type PreviewViewportMode = 'desktop' | 'mobile';
 type SandboxErrorKind = 'error' | 'unhandledrejection';
 
@@ -54,7 +56,15 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const [mountVersion, setMountVersion] = useState(0);
   const [sandboxErrors, setSandboxErrors] = useState<SandboxErrorEntry[]>([]);
   const [consoleExpanded, setConsoleExpanded] = useState(false);
+  const [darkAdaptMode, setDarkAdaptMode] = useState<SandboxDarkAdaptMode>('auto');
+  const [effectiveAdapt, setEffectiveAdapt] = useState<SandboxEffectiveAdapt>(
+    currentTheme === 'dark' ? 'base' : 'off',
+  );
 
+  const darkAdaptRef = useRef<SandboxDarkAdaptMode>(darkAdaptMode);
+  darkAdaptRef.current = darkAdaptMode;
+  const effectiveAdaptRef = useRef<SandboxEffectiveAdapt>(effectiveAdapt);
+  effectiveAdaptRef.current = effectiveAdapt;
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
   const debouncedHtmlRef = useRef(value || '');
@@ -111,8 +121,12 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   }, [isFullscreen]);
 
   useEffect(() => {
-    livePortRef.current?.postMessage({ type: 'vb-sandbox-theme', theme: currentTheme });
-  }, [currentTheme]);
+    livePortRef.current?.postMessage({
+      type: 'vb-sandbox-theme',
+      theme: currentTheme,
+      darkAdapt: darkAdaptMode,
+    });
+  }, [currentTheme, darkAdaptMode]);
 
   useEffect(() => {
     setSandboxErrors([]);
@@ -160,6 +174,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
           type: 'vb-sandbox-render',
           html: debouncedHtmlRef.current || '',
           theme: themeRef.current,
+          darkAdapt: darkAdaptRef.current,
           token,
           reportErrors: true,
         });
@@ -177,6 +192,16 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
         liveChannel.port1.onmessage = (portEvent: MessageEvent) => {
           const msg = portEvent.data;
           if (!msg || typeof msg !== 'object') return;
+          if (
+            msg.type === 'vb-sandbox-adapt-state' &&
+            (msg.effectiveAdapt === 'off' ||
+              msg.effectiveAdapt === 'base' ||
+              msg.effectiveAdapt === 'invert')
+          ) {
+            effectiveAdaptRef.current = msg.effectiveAdapt;
+            setEffectiveAdapt(msg.effectiveAdapt);
+            return;
+          }
           if (msg.type === 'vb-sandbox-escape' && isFullscreenRef.current) {
             setIsFullscreen(false);
             window.requestAnimationFrame(() => fullscreenBtnRef.current?.focus());
@@ -237,7 +262,11 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
           window.location.origin,
           [liveChannel.port2],
         );
-        liveChannel.port1.postMessage({ type: 'vb-sandbox-theme', theme: themeRef.current });
+        liveChannel.port1.postMessage({
+          type: 'vb-sandbox-theme',
+          theme: themeRef.current,
+          darkAdapt: darkAdaptRef.current,
+        });
         setPreviewLoading(false);
       }
     };
@@ -396,6 +425,18 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
     setMountVersion((prev) => prev + 1);
   }, [value]);
 
+  const handleToggleDarkAdapt = useCallback(() => {
+    const nextMode: SandboxDarkAdaptMode =
+      effectiveAdaptRef.current === 'invert' ? 'off' : 'invert';
+    const nextEffective: SandboxEffectiveAdapt = nextMode === 'invert' ? 'invert' : 'off';
+    darkAdaptRef.current = nextMode;
+    effectiveAdaptRef.current = nextEffective;
+    setDarkAdaptMode(nextMode);
+    setEffectiveAdapt(nextEffective);
+  }, []);
+
+  const isInverted = effectiveAdapt === 'invert';
+
   return (
     <Spin spinning={loading}>
       <div className={`vb-html-article-editor ${currentTheme}`} data-testid="html-article-editor">
@@ -442,11 +483,11 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
               isFullscreen ? ' vb-html-editor-pane--fullscreen' : ''
             }`}
           >
-            <div className="vb-html-editor-toolbar">
-              <Space size={8}>
+            <div className="vb-html-editor-toolbar vb-html-editor-toolbar--preview">
+              <div className="vb-html-editor-toolbar-title">
                 <Typography.Text strong>隔离沙箱实时预览</Typography.Text>
-              </Space>
-              <Space size={6}>
+              </div>
+              <Space size={6} wrap className="vb-html-editor-toolbar-actions">
                 <Segmented
                   size="small"
                   data-testid="html-editor-viewport-switch"
@@ -457,6 +498,19 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                     { label: '移动端', value: 'mobile' },
                   ]}
                 />
+                {currentTheme === 'dark' ? (
+                  <Button
+                    size="small"
+                    type={isInverted ? 'primary' : 'default'}
+                    ghost={isInverted}
+                    data-testid="html-editor-dark-adapt-btn"
+                    aria-pressed={isInverted}
+                    title={isInverted ? '已启用智能暗色，点击切回原色' : '点击启用智能暗色反转'}
+                    onClick={handleToggleDarkAdapt}
+                  >
+                    {isInverted ? '还原原色' : '智能暗色'}
+                  </Button>
+                ) : null}
                 <Button
                   size="small"
                   data-testid="html-editor-reset-btn"
