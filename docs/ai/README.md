@@ -38,4 +38,6 @@
 | `vanblog-comment-patrol` | ✅ 已就绪 | 拉取评论统计与待审队列、区分正常/广告、生成回复草案与批量处理 | [`SKILL.md`](./skills/vanblog-comment-patrol/SKILL.md) |
 | `vanblog-pipeline-author` | ✅ 已就绪 | 依据 12 个系统事件与沙箱禁用硬约束编写合规流水线脚本（供人工审阅保存） | [`SKILL.md`](./skills/vanblog-pipeline-author/SKILL.md) |
 | `vanblog-article-maintenance` | ✅ 已就绪 | 批量巡检存量文章标签一致、图床孤儿图/死链、缺失 `<!-- more -->` 摘要与 `pathname` 规范 | [`SKILL.md`](./skills/vanblog-article-maintenance/SKILL.md) |
+| `vanblog-html-work-author` | ✅ 已就绪 | 编写与调试单页 HTML 作品和 `html-preview` 代码块（零外联 CSP、暗色注入策略、`--vb-*` 变量） | [`SKILL.md`](./skills/vanblog-html-work-author/SKILL.md) |
+| `vanblog-local-verify` | ✅ 已就绪 | 核实本机 `18080`/`8020` 开发环境、防卡死 `vitest run`、类型检查、构建与静态路由验活 | [`SKILL.md`](./skills/vanblog-local-verify/SKILL.md) |
 | `vanblog-style-tuner` | ⏳ 规划位 | 下阶段配合风格工作台知识文档调整主题预设与排版配置 | — |

@@ -37,6 +37,8 @@
 - [`ai/skills/vanblog-comment-patrol/SKILL.md`](./ai/skills/vanblog-comment-patrol/SKILL.md)：每日评论巡检、垃圾识别、回复草案与批量审核 Skill
 - [`ai/skills/vanblog-pipeline-author/SKILL.md`](./ai/skills/vanblog-pipeline-author/SKILL.md)：流水线 12 事件与沙箱禁用硬约束脚本编写 Skill
 - [`ai/skills/vanblog-article-maintenance/SKILL.md`](./ai/skills/vanblog-article-maintenance/SKILL.md)：存量文章标签统一、图床死链/孤儿图、摘要与 `pathname` 批量巡检 Skill
+- [`ai/skills/vanblog-html-work-author/SKILL.md`](./ai/skills/vanblog-html-work-author/SKILL.md)：单页 HTML 作品与 `html-preview` 代码块编写、沙箱 CSP 及暗色注入排查 Skill
+- [`ai/skills/vanblog-local-verify/SKILL.md`](./ai/skills/vanblog-local-verify/SKILL.md)：本机 `18080`/`8020` 环境识别、防卡死 `vitest run`、构建与验活 Skill
 
 ### `knowledge/` — 后台子系统知识库（10 篇全覆盖）
 - [`knowledge/README.md`](./knowledge/README.md)：AI 读取顺序、L1/L2/L3 三层风险模型、标准文档模板与子系统总览
