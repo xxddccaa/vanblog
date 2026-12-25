@@ -386,6 +386,26 @@ describe('SettingProvider adminTheme', () => {
         },
         {
           mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '/static/font/a\tWenKai.woff2' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '/static/font/a\nWenKai.woff2' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '/static/font/a\u00a0WenKai.woff2' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: 'https://cdn.example.com/My Font.woff2' }],
+        },
+        {
+          mode: 'custom',
+          fontFamily: '"UnclosedFont',
+        },
+        {
+          mode: 'custom',
           faces: [{ family: 'GoodFont', src: '/static/font/a.woff2', format: 'svg' }],
         },
         {
@@ -447,6 +467,13 @@ describe('SettingProvider adminTheme', () => {
             style: 'normal',
             format: 'woff2',
           },
+          {
+            family: 'LXGW WenKai',
+            src: '/static/font/abc123.LXGW WenKai.woff2',
+            weight: '400',
+            style: 'normal',
+            format: 'woff2',
+          },
         ],
       });
 
@@ -462,6 +489,13 @@ describe('SettingProvider adminTheme', () => {
                 family: 'MyFont',
                 src: 'https://cdn.example.com/fonts/MyFont.woff2',
                 weight: '100 900',
+                style: 'normal',
+                format: 'woff2',
+              },
+              {
+                family: 'LXGW WenKai',
+                src: '/static/font/abc123.LXGW WenKai.woff2',
+                weight: '400',
                 style: 'normal',
                 format: 'woff2',
               },

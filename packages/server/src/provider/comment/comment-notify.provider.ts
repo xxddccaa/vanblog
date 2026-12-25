@@ -414,7 +414,7 @@ export class CommentNotifyProvider implements CommentLifecycleHooks {
   /** Separate so tests can capture the outgoing messages. */
   protected createTransport(smtp: CommentSmtpSetting, resolvedHost?: string): CommentMailTransport {
     const timeout = COMMENT_NOTIFY_LIMITS.smtpTimeoutMs;
-    const rawHost = stripIpv6BracketsAndZone(smtp.host);
+    const rawHost = stripIpv6BracketsAndZone(smtp.host).replace(/\.+$/, '');
     const targetHost = resolvedHost || smtp.host;
     // Pin the validated IP to prevent DNS rebinding while preserving TLS SNI and cert checks for hostnames.
     const servername = resolvedHost && isIP(rawHost) === 0 ? rawHost : undefined;

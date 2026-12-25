@@ -59,22 +59,69 @@ const hasDangerousCss = (v: string): boolean => DANGEROUS_CSS_PATTERN.test(v);
 const escapeCss = (v: string): string =>
   String(v || '').replace(/["\\;<>(){}\r\n\u0000-\u001f\u007f]/g, '');
 
+// Construct via RegExp so ES5 tsc target accepts the runtime Unicode property escape.
+const FONT_FAMILY_STACK_PATTERN = new RegExp("^[\\p{L}\\p{N} ,'\"_.-]+$", 'u');
+
+const hasBalancedFamilyQuotes = (stack: string): boolean => {
+  const tokens = stack
+    .split(',')
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (!tokens.length) return false;
+  for (const token of tokens) {
+    const doubleQuoted = token.startsWith('"') && token.endsWith('"') && token.length >= 2;
+    const singleQuoted = token.startsWith("'") && token.endsWith("'") && token.length >= 2;
+    if (doubleQuoted) {
+      const inner = token.slice(1, -1);
+      if (!inner.trim() || inner.includes('"') || inner.includes("'")) return false;
+    } else if (singleQuoted) {
+      const inner = token.slice(1, -1);
+      if (!inner.trim() || inner.includes("'") || inner.includes('"')) return false;
+    } else if (token.includes('"') || token.includes("'")) {
+      return false;
+    }
+  }
+  return true;
+};
+
 const sanitizeFontFamilyStack = (v: string): string => {
-  const raw = String(v || '').trim();
-  if (!raw || hasDangerousCss(raw)) return '';
+  const raw = String(v || '');
+  // Strip backslash escapes before re-checking keywords so payloads like @im\port cannot bypass the guard.
+  const deEscaped = raw.replace(/[\u0000-\u001f\u007f\\]/g, '');
+  if (hasDangerousCss(raw) || hasDangerousCss(deEscaped)) return '';
   // Preserve quotes around multi-word families while stripping CSS/HTML breakout chars.
-  return raw.replace(/[\\;<>(){}\r\n\u0000-\u001f\u007f]/g, '').trim();
+  const cleaned = deEscaped.replace(/[;<>(){}\r\n]/g, '').trim();
+  if (
+    !cleaned ||
+    hasDangerousCss(cleaned) ||
+    cleaned.includes('/*') ||
+    cleaned.includes('*/') ||
+    !FONT_FAMILY_STACK_PATTERN.test(cleaned) ||
+    !hasBalancedFamilyQuotes(cleaned)
+  ) {
+    return '';
+  }
+  return cleaned;
 };
 
 const sanitizeFontSrc = (src: string): string => {
   const raw = String(src || '').trim();
-  if (!raw || /[\s<>'"();\\\u0000-\u001f\u007f]/.test(raw) || hasDangerousCss(raw)) {
+  if (!raw || /[<>'"(){};\\\u0000-\u001f\u007f]/.test(raw) || hasDangerousCss(raw)) {
     return '';
   }
   if (raw.startsWith('/static/')) {
+    // Upload stems preserve plain ASCII spaces (0x20), so only reject control/tab/newline/non-ASCII whitespace.
+    if (/[^\S ]/.test(raw)) {
+      return '';
+    }
     try {
       const decoded = decodeURIComponent(raw);
-      if (/(?:^|\/)\.\.(?:\/|$|\?|#)/.test(decoded) || /\\/.test(decoded)) {
+      if (
+        /[\u0000-\u001f\u007f]/.test(decoded) ||
+        /[^\S ]/.test(decoded) ||
+        /(?:^|\/)\.\.(?:\/|$|\?|#)/.test(decoded) ||
+        /\\/.test(decoded)
+      ) {
         return '';
       }
       return raw;
@@ -83,6 +130,9 @@ const sanitizeFontSrc = (src: string): string => {
     }
   }
   if (raw.startsWith('https://')) {
+    if (/\s/.test(raw)) {
+      return '';
+    }
     try {
       const parsed = new URL(raw);
       if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && parsed.hostname) {

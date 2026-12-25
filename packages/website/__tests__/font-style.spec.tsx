@@ -43,6 +43,11 @@ describe('FontStyle XSS and CSS injection hardening', () => {
       'http://cdn.example.com/font.woff2',
       '//cdn.example.com/font.woff2',
       '/static/../secret.woff2',
+      '/static/font/a\tWenKai.woff2',
+      '/static/font/a\nWenKai.woff2',
+      '/static/font/a\u00a0WenKai.woff2',
+      '/static/font/a{x}.woff2',
+      'https://cdn.example.com/My Font.woff2',
       '/other/font.woff2',
       'https://user:pass@cdn.example.com/font.woff2',
     ];
@@ -82,6 +87,35 @@ describe('FontStyle XSS and CSS injection hardening', () => {
 
     expect(
       buildFontCss({
+        mode: 'custom',
+        scope: 'body',
+        fontFamily: '"MyFont", /*',
+      }),
+    ).toBe('');
+    expect(
+      buildFontCss({
+        mode: 'custom',
+        scope: 'body',
+        fontFamily: '"MyFont',
+      }),
+    ).toBe('');
+    expect(
+      buildFontCss({
+        mode: 'custom',
+        scope: 'body',
+        fontFamily: '@im\\port "https://evil.example/x.css"',
+      }),
+    ).toBe('');
+    expect(
+      buildFontCss({
+        mode: 'custom',
+        scope: 'body',
+        fontFamily: 'ex\\pression(alert(1))',
+      }),
+    ).toBe('');
+
+    expect(
+      buildFontCss({
         mode: 'preset',
         scope: 'body',
         enFont: 'toString',
@@ -104,6 +138,13 @@ describe('FontStyle XSS and CSS injection hardening', () => {
           style: 'normal',
         },
         {
+          family: 'LXGW WenKai',
+          src: '/static/font/abc123.LXGW WenKai.woff2',
+          format: 'woff2',
+          weight: '400',
+          style: 'normal',
+        },
+        {
           family: 'RemoteFont',
           src: 'https://fonts.example.com/RemoteFont.woff2',
           format: 'woff2',
@@ -116,6 +157,7 @@ describe('FontStyle XSS and CSS injection hardening', () => {
     const html = renderToStaticMarkup(<FontStyle font={valid} />);
     expect(html).toContain('@font-face');
     expect(html).toContain('url("/static/font/abc.MyFont.woff2")');
+    expect(html).toContain('url("/static/font/abc123.LXGW WenKai.woff2")');
     expect(html).toContain('url("https://fonts.example.com/RemoteFont.woff2")');
     expect(html).toContain('font-weight: 100 900');
     expect(html).toContain('data-precedence="vanblog-font"');

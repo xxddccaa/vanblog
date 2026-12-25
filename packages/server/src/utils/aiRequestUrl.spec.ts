@@ -70,8 +70,17 @@ describe('aiRequestUrl SSRF protections', () => {
 
   it('evaluates DNS-resolved IPv4 and IPv6 addresses consistently and disables axios proxy bypass', () => {
     expect(isPublicOutboundIp('::1')).toBe(false);
+    expect(isPublicOutboundIp('0::1')).toBe(false);
+    expect(isPublicOutboundIp('0::0')).toBe(false);
     expect(isPublicOutboundIp('::ffff:127.0.0.1')).toBe(false);
     expect(isPublicOutboundIp('::ffff:7f00:1')).toBe(false);
+    expect(isPublicOutboundIp('0:0:0:0:0:ffff:127.0.0.1')).toBe(false);
+    expect(isPublicOutboundIp('0:0:0:0:0:ffff:169.254.169.254')).toBe(false);
+    expect(isPublicOutboundIp('::127.0.0.1')).toBe(false);
+    expect(isPublicOutboundIp('::169.254.169.254')).toBe(false);
+    expect(isPublicOutboundIp('::ffff:0:127.0.0.1')).toBe(false);
+    expect(isPublicOutboundIp('64:ff9b::169.254.169.254')).toBe(false);
+    expect(isPublicOutboundIp('64:ff9b::8.8.8.8')).toBe(false);
     expect(isPublicOutboundIp('fc00::1')).toBe(false);
     expect(isPublicOutboundIp('ff02::1')).toBe(false);
     expect(isPublicOutboundIp('100.64.1.2')).toBe(false);
@@ -83,11 +92,16 @@ describe('aiRequestUrl SSRF protections', () => {
     expect(isPublicOutboundIp('240.0.0.1')).toBe(false);
     expect(isPublicOutboundIp('255.255.255.255')).toBe(false);
     expect(isPublicOutboundIp('8.8.8.8')).toBe(true);
+    expect(isPublicOutboundIp('::ffff:8.8.8.8')).toBe(true);
     expect(isPublicOutboundIp('2606:4700:4700::1111')).toBe(true);
 
     expect(isMetadataOutboundIp('169.254.169.254')).toBe(true);
     expect(isMetadataOutboundIp('100.100.100.200')).toBe(true);
     expect(isMetadataOutboundIp('::ffff:169.254.169.254')).toBe(true);
+    expect(isMetadataOutboundIp('0:0:0:0:0:ffff:169.254.169.254')).toBe(true);
+    expect(isMetadataOutboundIp('::169.254.169.254')).toBe(true);
+    expect(isMetadataOutboundIp('::ffff:0:169.254.169.254')).toBe(true);
+    expect(isMetadataOutboundIp('64:ff9b::169.254.169.254')).toBe(true);
     expect(isMetadataOutboundIp('fd00:ec2::254')).toBe(true);
     expect(isMetadataOutboundIp('10.0.0.5')).toBe(false);
     expect(isMetadataOutboundIp('8.8.8.8')).toBe(false);
@@ -132,6 +146,18 @@ describe('aiRequestUrl SSRF protections', () => {
     await expect(assertSafeOutboundHostname('127.0.0.1')).rejects.toThrow();
     await expect(assertSafeOutboundHostname('mailhog')).rejects.toThrow();
     await expect(assertSafeOutboundHostname('169.254.169.254', { allowPrivate: true })).rejects.toThrow();
+    await expect(
+      assertSafeOutboundHostname('[0:0:0:0:0:ffff:169.254.169.254]', { allowPrivate: true }),
+    ).rejects.toThrow();
+    await expect(assertSafeOutboundHostname('[::169.254.169.254]', { allowPrivate: true })).rejects.toThrow();
+    await expect(
+      assertSafeOutboundHostname('[64:ff9b::169.254.169.254]', { allowPrivate: true }),
+    ).rejects.toThrow();
+    await expect(assertSafeOutboundHostname('[0::1]')).rejects.toThrow();
+    await expect(assertSafeOutboundHostname('[0::0]')).rejects.toThrow();
+    await expect(assertSafeOutboundHostname('[0:0:0:0:0:ffff:127.0.0.1]')).rejects.toThrow();
+    await expect(assertSafeOutboundHostname('[::127.0.0.1]')).rejects.toThrow();
+    await expect(assertSafeOutboundHostname('[0::1]', { allowPrivate: true })).resolves.toBe('0::1');
     await expect(
       assertSafeOutboundHostname('metadata.example.com', { allowPrivate: true }),
     ).rejects.toThrow();

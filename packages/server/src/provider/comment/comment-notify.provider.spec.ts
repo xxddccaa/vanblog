@@ -510,7 +510,7 @@ describe('CommentNotifyProvider', () => {
       createTransport.mockRestore();
     });
 
-    it('blocks private, loopback, metadata, single-label, and rebinding SMTP hosts by default', async () => {
+    it('blocks private, loopback, metadata, non-canonical IPv6, single-label, and rebinding SMTP hosts by default', async () => {
       for (const host of [
         '127.0.0.1',
         'localhost',
@@ -519,6 +519,13 @@ describe('CommentNotifyProvider', () => {
         '169.254.169.254',
         '100.100.100.200',
         '[fd00:ec2::254]',
+        '[0::1]',
+        '[0::0]',
+        '[0:0:0:0:0:ffff:127.0.0.1]',
+        '[0:0:0:0:0:ffff:169.254.169.254]',
+        '[::127.0.0.1]',
+        '[::169.254.169.254]',
+        '[64:ff9b::169.254.169.254]',
         'postgres',
         'rebind.example.com',
         'metadata.example.com',
@@ -538,7 +545,15 @@ describe('CommentNotifyProvider', () => {
       }
       expect(provider.sent).toHaveLength(3);
 
-      for (const host of ['169.254.169.254', '100.100.100.200', '[fd00:ec2::254]', 'metadata.example.com']) {
+      for (const host of [
+        '169.254.169.254',
+        '100.100.100.200',
+        '[fd00:ec2::254]',
+        '[0:0:0:0:0:ffff:169.254.169.254]',
+        '[::169.254.169.254]',
+        '[64:ff9b::169.254.169.254]',
+        'metadata.example.com',
+      ]) {
         setting.notify.smtp.host = host;
         await create(makeComment());
       }

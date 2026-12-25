@@ -26,18 +26,42 @@ describe('admin fontInject sanitization', () => {
           src: 'data:font/woff2;base64,AAAA',
           format: 'woff2',
         },
+        {
+          family: 'TabSpace',
+          src: '/static/font/a\tWenKai.woff2',
+          format: 'woff2',
+        },
+        {
+          family: 'NbspSpace',
+          src: '/static/font/a\u00a0WenKai.woff2',
+          format: 'woff2',
+        },
+        {
+          family: 'BracesInSrc',
+          src: '/static/font/a{x}.woff2',
+          format: 'woff2',
+        },
+        {
+          family: 'SpaceInHttps',
+          src: 'https://cdn.example.com/My Font.woff2',
+          format: 'woff2',
+        },
       ],
     });
     expect(faceCss).toBe('');
 
-    const stack = buildFontFamily({
-      mode: 'custom',
-      fontFamily: '"Foo";}</style><script>alert(1)</script>',
-    });
-    expect(stack).toBe('');
+    for (const badStack of [
+      '"Foo";}</style><script>alert(1)</script>',
+      '"MyFont", /*',
+      '"MyFont',
+      '@im\\port "https://evil.example/x.css"',
+      'ex\\pression(alert(1))',
+    ]) {
+      expect(buildFontFamily({ mode: 'custom', fontFamily: badStack })).toBe('');
+    }
   });
 
-  it('keeps valid /static/ and https:// custom font faces and sanitizes descriptors', () => {
+  it('keeps valid /static/ (including spaces) and https:// custom font faces and sanitizes descriptors', () => {
     const faceCss = buildFaceCss({
       mode: 'custom',
       faces: [
@@ -47,6 +71,13 @@ describe('admin fontInject sanitization', () => {
           format: 'woff2',
           weight: '400;color:red',
           style: 'italic',
+        },
+        {
+          family: 'LXGW WenKai',
+          src: '/static/font/abc123.LXGW WenKai.woff2',
+          format: 'woff2',
+          weight: '400',
+          style: 'normal',
         },
         {
           family: 'RemoteFont',
@@ -61,6 +92,7 @@ describe('admin fontInject sanitization', () => {
     expect(faceCss).toContain('font-family:"MyFont"');
     expect(faceCss).toContain('url("/static/font/abc.woff2") format("woff2")');
     expect(faceCss).toContain('font-weight:normal;font-style:italic');
+    expect(faceCss).toContain('url("/static/font/abc123.LXGW WenKai.woff2") format("woff2")');
     expect(faceCss).toContain('url("https://cdn.example.com/remote.woff2") format("woff2")');
     expect(faceCss).toContain('font-weight:500;font-style:normal');
   });

@@ -64,27 +64,29 @@ export function stripIpv6BracketsAndZone(hostname: string): string {
   return zoneIndex === -1 ? unbracketed : unbracketed.slice(0, zoneIndex);
 }
 
-function extractMappedIpv4(normalizedIpv6: string): string | null {
-  const mappedDotted = normalizedIpv6.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
-  if (mappedDotted) {
-    return mappedDotted[1];
+function parseIpv6ToHextets(hostname: string): number[] | null {
+  let candidate = stripIpv6BracketsAndZone(hostname).toLowerCase();
+  if (!candidate) {
+    return null;
   }
 
-  // Node URL canonicalizes IPv4-mapped IPv6 addresses such as [::ffff:127.0.0.1] into ::ffff:7f00:1.
-  const mappedHex = normalizedIpv6.match(
-    /^(?:0{0,4}:){0,5}(?:::)?(?:ffff|0):([0-9a-f]{1,4}):([0-9a-f]{1,4})$/,
-  );
-  if (mappedHex) {
-    const hi = parseInt(mappedHex[1], 16);
-    const lo = parseInt(mappedHex[2], 16);
-    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  // Convert trailing dotted-quad IPv4 (e.g. ::ffff:127.0.0.1, ::169.254.169.254) into two 16-bit hextets.
+  const lastColon = candidate.lastIndexOf(':');
+  if (lastColon === -1) {
+    return null;
+  }
+  const tailToken = candidate.slice(lastColon + 1);
+  if (tailToken.includes('.')) {
+    const ipv4Segments = parseIpv4Segments(tailToken);
+    if (!ipv4Segments) {
+      return null;
+    }
+    const hi = (ipv4Segments[0] << 8) | ipv4Segments[1];
+    const lo = (ipv4Segments[2] << 8) | ipv4Segments[3];
+    candidate = `${candidate.slice(0, lastColon + 1)}${hi.toString(16)}:${lo.toString(16)}`;
   }
 
-  return null;
-}
-
-function expandIpv6(address: string): string[] | null {
-  const parts = address.split('::');
+  const parts = candidate.split('::');
   if (parts.length > 2) {
     return null;
   }
@@ -94,57 +96,101 @@ function expandIpv6(address: string): string[] | null {
     return null;
   }
   const missing = 8 - head.length - tail.length;
-  if (parts.length === 2 && missing < 0) {
+  if (parts.length === 2 && missing < 1) {
     return null;
   }
   const groups = parts.length === 2 ? [...head, ...Array(missing).fill('0'), ...tail] : head;
   if (groups.length !== 8 || groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) {
     return null;
   }
-  return groups.map((group) => group.padStart(4, '0'));
+  return groups.map((group) => parseInt(group, 16));
+}
+
+function getEmbeddedIpv4(hextets: number[]): { kind: 'mapped' | 'compat' | 'translated' | 'nat64'; segments: number[] } | null {
+  const segments = [
+    (hextets[6] >> 8) & 0xff,
+    hextets[6] & 0xff,
+    (hextets[7] >> 8) & 0xff,
+    hextets[7] & 0xff,
+  ];
+  const leadingFourZero =
+    hextets[0] === 0 && hextets[1] === 0 && hextets[2] === 0 && hextets[3] === 0;
+
+  if (leadingFourZero && hextets[4] === 0 && hextets[5] === 0xffff) {
+    return { kind: 'mapped', segments };
+  }
+  if (leadingFourZero && hextets[4] === 0xffff && hextets[5] === 0) {
+    return { kind: 'translated', segments };
+  }
+  if (leadingFourZero && hextets[4] === 0 && hextets[5] === 0) {
+    return { kind: 'compat', segments };
+  }
+  if (
+    hextets[0] === 0x0064 &&
+    hextets[1] === 0xff9b &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0
+  ) {
+    return { kind: 'nat64', segments };
+  }
+  return null;
 }
 
 function isCloudMetadataIpv6(normalized: string): boolean {
-  const mappedIpv4 = extractMappedIpv4(normalized);
-  if (mappedIpv4) {
-    const segments = parseIpv4Segments(mappedIpv4);
-    return Boolean(segments && isCloudMetadataIpv4Segments(segments));
-  }
-  const expanded = expandIpv6(normalized);
-  if (!expanded) {
+  const hextets = parseIpv6ToHextets(normalized);
+  if (!hextets) {
     return false;
   }
+  const embedded = getEmbeddedIpv4(hextets);
+  if (embedded) {
+    return isCloudMetadataIpv4Segments(embedded.segments);
+  }
   // AWS IMDS IPv6 endpoint fd00:ec2::254.
-  return expanded.join(':') === 'fd00:0ec2:0000:0000:0000:0000:0000:0254';
+  return (
+    hextets[0] === 0xfd00 &&
+    hextets[1] === 0x0ec2 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0 &&
+    hextets[6] === 0 &&
+    hextets[7] === 0x0254
+  );
 }
 
 function isPrivateIpv6(hostname: string) {
-  const normalized = stripIpv6BracketsAndZone(hostname).toLowerCase();
-  if (!normalized) {
+  const hextets = parseIpv6ToHextets(hostname);
+  if (!hextets) {
     return true;
   }
 
-  const mappedIpv4 = extractMappedIpv4(normalized);
-  if (mappedIpv4) {
-    return isPrivateIpv4(mappedIpv4);
-  }
-
-  const normalizedNoZeros = normalized.replace(/(^|:)0+(?=[0-9a-f])/g, '$1');
-  if (
-    normalized === '::1' ||
-    normalized === '::' ||
-    /^(?:0+:){7}0*[01]$/.test(normalized) ||
-    normalizedNoZeros === '::1' ||
-    normalizedNoZeros === '::'
-  ) {
+  const allZero = hextets.every((value) => value === 0);
+  const isLoopback =
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0 &&
+    hextets[6] === 0 &&
+    hextets[7] === 1;
+  if (allZero || isLoopback) {
     return true;
   }
 
-  const firstHextet = normalized.split(':')[0] || '';
-  if (!/^[0-9a-f]{1,4}$/.test(firstHextet)) {
-    return false;
+  const embedded = getEmbeddedIpv4(hextets);
+  if (embedded) {
+    if (embedded.kind === 'mapped') {
+      const [a, b, c, d] = embedded.segments;
+      return isPrivateIpv4(`${a}.${b}.${c}.${d}`);
+    }
+    // Block deprecated IPv4-compatible (::/96), IPv4-translated (::ffff:0:0:0/96), and NAT64 (64:ff9b::/96) prefixes.
+    return true;
   }
-  const firstValue = parseInt(firstHextet, 16);
+
+  const firstValue = hextets[0];
   // Block fc00::/7 (ULA), fe80::/10 (link-local), and ff00::/8 (multicast).
   return (
     (firstValue & 0xfe00) === 0xfc00 ||
@@ -180,26 +226,28 @@ function normalizeHostnameForCompare(hostname: string): string {
 
 function createValidatedLookup(expectedHostname: string) {
   const expected = normalizeHostnameForCompare(expectedHostname);
-  return (hostname: string, options: any, callback: any) => {
+  return (hostname: string, options: any, callback?: any) => {
+    const cb = typeof options === 'function' ? options : callback;
+    const opts = typeof options === 'function' ? undefined : options;
     const actual = normalizeHostnameForCompare(hostname);
     if (actual !== expected) {
-      callback(new Error('outbound hostname changed unexpectedly'));
+      cb(new Error('outbound hostname changed unexpectedly'));
       return;
     }
     lookup(actual, { all: true, verbatim: true }, (error, addresses) => {
       if (error) {
-        callback(error);
+        cb(error);
         return;
       }
       if (!addresses.length || addresses.some(({ address }) => !isPublicOutboundIp(address))) {
-        callback(new Error('outbound hostname resolves to a non-public address'));
+        cb(new Error('outbound hostname resolves to a non-public address'));
         return;
       }
-      if (options && typeof options === 'object' && options.all) {
-        callback(null, addresses);
+      if (opts && typeof opts === 'object' && opts.all) {
+        cb(null, addresses);
         return;
       }
-      callback(null, addresses[0].address, addresses[0].family);
+      cb(null, addresses[0].address, addresses[0].family);
     });
   };
 }

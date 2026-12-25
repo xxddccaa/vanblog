@@ -46,14 +46,23 @@ function hasDangerousCss(value: string): boolean {
 
 function isSafeFontSrc(src: string): boolean {
   if (!src || src.length > MAX_FACE_SRC_LENGTH) return false;
-  if (/\s/u.test(src) || FORBIDDEN_CSS_CHARS.test(src) || hasDangerousCss(src)) {
+  if (FORBIDDEN_CSS_CHARS.test(src) || hasDangerousCss(src)) {
     return false;
   }
 
   if (src.startsWith('/static/')) {
+    // Upload stems preserve plain ASCII spaces (0x20), so only reject control/tab/newline/non-ASCII whitespace.
+    if (/[^\S ]/u.test(src)) {
+      return false;
+    }
     try {
       const decoded = decodeURIComponent(src);
-      if (/(?:^|\/)\.\.(?:\/|$|\?|#)/u.test(decoded) || /\\/u.test(decoded)) {
+      if (
+        CONTROL_CHARACTERS.test(decoded) ||
+        /[^\S ]/u.test(decoded) ||
+        /(?:^|\/)\.\.(?:\/|$|\?|#)/u.test(decoded) ||
+        /\\/u.test(decoded)
+      ) {
         return false;
       }
       return true;
@@ -63,6 +72,9 @@ function isSafeFontSrc(src: string): boolean {
   }
 
   if (src.startsWith('https://')) {
+    if (/\s/u.test(src)) {
+      return false;
+    }
     try {
       const parsed = new URL(src);
       return (
@@ -79,6 +91,28 @@ function isSafeFontSrc(src: string): boolean {
   return false;
 }
 
+function hasBalancedFamilyQuotes(stack: string): boolean {
+  const tokens = stack
+    .split(',')
+    .map((token) => token.trim())
+    .filter(Boolean);
+  if (!tokens.length) return false;
+  for (const token of tokens) {
+    const doubleQuoted = token.startsWith('"') && token.endsWith('"') && token.length >= 2;
+    const singleQuoted = token.startsWith("'") && token.endsWith("'") && token.length >= 2;
+    if (doubleQuoted) {
+      const inner = token.slice(1, -1);
+      if (!inner.trim() || inner.includes('"') || inner.includes("'")) return false;
+    } else if (singleQuoted) {
+      const inner = token.slice(1, -1);
+      if (!inner.trim() || inner.includes("'") || inner.includes('"')) return false;
+    } else if (token.includes('"') || token.includes("'")) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function normalizeFontFamilyStack(value: unknown, field = 'fontFamily'): string {
   if (typeof value !== 'string') {
     throw invalid(field, 'expected a string');
@@ -91,7 +125,7 @@ function normalizeFontFamilyStack(value: unknown, field = 'fontFamily'): string 
   if (hasDangerousCss(trimmed) || /[<>(){};\\]/u.test(trimmed)) {
     throw invalid(field, 'contains disallowed CSS or HTML characters');
   }
-  if (!FONT_FAMILY_STACK_PATTERN.test(trimmed)) {
+  if (!FONT_FAMILY_STACK_PATTERN.test(trimmed) || !hasBalancedFamilyQuotes(trimmed)) {
     throw invalid(field, 'contains invalid characters');
   }
   return trimmed;
@@ -116,6 +150,9 @@ function normalizeFontFace(raw: unknown, index: number): FontFace {
 
   if (typeof raw.src !== 'string') {
     throw invalid(`${prefix}.src`, 'expected a string');
+  }
+  if (CONTROL_CHARACTERS.test(raw.src) || /[^\S ]/u.test(raw.src)) {
+    throw invalid(`${prefix}.src`, 'must be a safe /static/ path or https:// URL');
   }
   const src = raw.src.trim();
   if (!isSafeFontSrc(src)) {
