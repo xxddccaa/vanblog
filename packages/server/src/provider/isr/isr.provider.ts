@@ -32,6 +32,7 @@ export class ISRProvider {
   // A forced refresh must survive the debounce even if a later, non-forced call
   // replaces the pending timer.
   private pendingForceActive = false;
+  private pendingPostId?: number;
   constructor(
     private readonly articleProvider: ArticleProvider,
     private readonly rssProvider: RssProvider,
@@ -69,18 +70,28 @@ export class ISRProvider {
     } else {
       this.logger.log('首次启动触发全量渲染！');
     }
-    // ! 配置差的机器可能并发多了会卡，所以改成串行的。
+    // Invalidate the full App Router tree via root layout instead of serially
+    // scanning and requesting every static, post, archive, category, and tag URL.
+    await this.revalidateWholeSite();
 
-    await this.activeUrls(this.urlList, false);
-    let postId: any = null;
-    const articleWithThisId = await this.articleProvider.getById(postId, 'list');
-    if (articleWithThisId) {
-      postId = articleWithThisId.pathname || articleWithThisId.id;
+    const requestedPostId = activeConfig?.postId;
+    if (requestedPostId !== undefined && requestedPostId !== null) {
+      const targetPostUrls = new Set<string>();
+      const articleWithThisId = await this.articleProvider.getById(requestedPostId, 'list');
+      if (articleWithThisId) {
+        if (articleWithThisId.pathname) {
+          targetPostUrls.add(`/post/${articleWithThisId.pathname}`);
+        }
+        if (articleWithThisId.id !== undefined && articleWithThisId.id !== null) {
+          targetPostUrls.add(`/post/${articleWithThisId.id}`);
+        }
+      }
+      if (targetPostUrls.size === 0) {
+        targetPostUrls.add(`/post/${requestedPostId}`);
+      }
+      await this.activeUrls([...targetPostUrls], false);
     }
-    await this.activePath('post', postId || undefined);
-    await this.activePath('archive');
-    await this.activePath('category');
-    await this.activePath('tag');
+
     this.logger.log('触发全量渲染完成！');
   }
   private getFullSitePurgeTags() {
@@ -113,12 +124,17 @@ export class ISRProvider {
       clearTimeout(this.timer);
     }
     this.pendingForceActive = this.pendingForceActive || Boolean(activeConfig?.forceActice);
+    if (activeConfig?.postId !== undefined && activeConfig?.postId !== null) {
+      this.pendingPostId = activeConfig.postId;
+    }
     this.timer = setTimeout(() => {
       const effectiveConfig: ActiveConfig = {
         ...(activeConfig || {}),
         forceActice: this.pendingForceActive,
+        ...(this.pendingPostId !== undefined ? { postId: this.pendingPostId } : {}),
       };
       this.pendingForceActive = false;
+      this.pendingPostId = undefined;
       this.rssProvider.generateRssFeed(info || '', delay);
       this.sitemapProvider.generateSiteMap(info || '', delay);
       this.searchIndexProvider.generateSearchIndex(info || '', delay);
