@@ -12,6 +12,7 @@ const MIME_TYPES_BY_EXT = {
 };
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 const parsePositiveTimeoutMs = (value) => {
   if (value === undefined || value === null || value === '') {
@@ -19,6 +20,24 @@ const parsePositiveTimeoutMs = (value) => {
   }
   const num = Number(value);
   return Number.isSafeInteger(num) && num > 0 ? num : null;
+};
+
+const parseUploadRoots = (raw) => {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item ?? '').trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .split(path.delimiter)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+const isPathWithinRoot = (realRoot, realTarget) => {
+  const rel = path.relative(realRoot, realTarget);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 };
 
 const requirePathSegment = (value, field) => {
@@ -100,7 +119,14 @@ const normalizeBaseUrl = (rawUrl) => {
 };
 
 export class VanBlogClient {
-  constructor({ baseUrl, token, fetchImpl = globalThis.fetch, timeoutMs } = {}) {
+  constructor({
+    baseUrl,
+    token,
+    fetchImpl = globalThis.fetch,
+    timeoutMs,
+    uploadRoot,
+    maxUploadBytes,
+  } = {}) {
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.token = String(token || '').trim();
     if (!this.token) {
@@ -114,6 +140,54 @@ export class VanBlogClient {
       parsePositiveTimeoutMs(timeoutMs) ??
       parsePositiveTimeoutMs(process.env.VANBLOG_TIMEOUT_MS) ??
       DEFAULT_REQUEST_TIMEOUT_MS;
+    this._explicitUploadRoot = uploadRoot;
+    if (maxUploadBytes !== undefined && maxUploadBytes !== null && maxUploadBytes !== '') {
+      const parsedLimit = parsePositiveTimeoutMs(maxUploadBytes);
+      if (parsedLimit === null) {
+        throw new Error('maxUploadBytes must be a positive integer');
+      }
+      this._explicitMaxUploadBytes = parsedLimit;
+    } else {
+      this._explicitMaxUploadBytes = null;
+    }
+  }
+
+  getMaxUploadBytes() {
+    if (this._explicitMaxUploadBytes !== null) {
+      return this._explicitMaxUploadBytes;
+    }
+    const rawEnvLimit =
+      process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES ?? process.env.MAX_UPLOAD_BYTES;
+    if (rawEnvLimit !== undefined && String(rawEnvLimit).trim() !== '') {
+      const parsed = parsePositiveTimeoutMs(rawEnvLimit);
+      if (parsed === null) {
+        throw new Error('MAX_UPLOAD_BYTES must be a positive integer');
+      }
+      return parsed;
+    }
+    return MAX_UPLOAD_BYTES;
+  }
+
+  async resolveAllowedUploadRoots() {
+    const rawSource =
+      this._explicitUploadRoot !== undefined
+        ? this._explicitUploadRoot
+        : process.env.VANBLOG_MCP_UPLOAD_ROOT;
+    const configuredRoots = parseUploadRoots(rawSource);
+    if (configuredRoots.length === 0) {
+      return null;
+    }
+    const resolved = [];
+    for (const root of configuredRoots) {
+      const resolvedRoot = path.resolve(root);
+      const realRoot = await fs.realpath(resolvedRoot);
+      const stat = await fs.stat(realRoot);
+      if (!stat.isDirectory()) {
+        throw new Error(`Configured VANBLOG_MCP_UPLOAD_ROOT "${root}" is not a directory`);
+      }
+      resolved.push({ resolvedRoot, realRoot });
+    }
+    return resolved;
   }
 
   async request(method, apiPath, { query, body, formData, timeoutMs } = {}) {
@@ -410,25 +484,90 @@ export class VanBlogClient {
   }
 
   async uploadImage({ filePath, withWaterMark = false, waterMarkText, skipCompress = false } = {}) {
-    const resolvedPath = String(filePath || '').trim();
-    if (!resolvedPath) {
+    const inputPath = String(filePath || '').trim();
+    if (!inputPath) {
       throw new Error('filePath is required');
     }
-    const ext = path.extname(resolvedPath).toLowerCase();
-    const mimeType = MIME_TYPES_BY_EXT[ext];
-    if (!mimeType) {
+    const resolvedInput = path.resolve(inputPath);
+    const allowedRoots = await this.resolveAllowedUploadRoots();
+    const inputExt = path.extname(resolvedInput).toLowerCase();
+
+    // When no upload root allowlist is configured, fail fast on unsupported extensions before fs calls.
+    if (!allowedRoots && !MIME_TYPES_BY_EXT[inputExt]) {
       throw new Error(
-        `Unsupported image extension "${ext || '(none)'}"; allowed: ${Object.keys(MIME_TYPES_BY_EXT).join(', ')}`,
+        `Unsupported image extension "${inputExt || '(none)'}"; allowed: ${Object.keys(MIME_TYPES_BY_EXT).join(', ')}`,
       );
     }
 
-    const bytes = await fs.readFile(resolvedPath);
+    let realFilePath;
+    try {
+      realFilePath = await fs.realpath(resolvedInput);
+    } catch (error) {
+      // Avoid leaking file existence outside configured upload roots on ENOENT/EACCES.
+      if (
+        allowedRoots &&
+        !allowedRoots.some(
+          ({ resolvedRoot, realRoot }) =>
+            isPathWithinRoot(resolvedRoot, resolvedInput) ||
+            isPathWithinRoot(realRoot, resolvedInput),
+        )
+      ) {
+        throw new Error('Upload path is outside allowed VANBLOG_MCP_UPLOAD_ROOT');
+      }
+      throw error;
+    }
+
+    if (allowedRoots) {
+      const withinAllowedRoot = allowedRoots.some(({ realRoot }) =>
+        isPathWithinRoot(realRoot, realFilePath),
+      );
+      if (!withinAllowedRoot) {
+        throw new Error('Upload path is outside allowed VANBLOG_MCP_UPLOAD_ROOT');
+      }
+    }
+
+    const realExt = path.extname(realFilePath).toLowerCase();
+    const mimeType = MIME_TYPES_BY_EXT[realExt];
+    if (!MIME_TYPES_BY_EXT[inputExt] || !mimeType) {
+      const rejectedExt = !MIME_TYPES_BY_EXT[inputExt] ? inputExt : realExt;
+      throw new Error(
+        `Unsupported image extension "${rejectedExt || '(none)'}"; allowed: ${Object.keys(MIME_TYPES_BY_EXT).join(', ')}`,
+      );
+    }
+
+    const maxBytes = this.getMaxUploadBytes();
+    // Open once and stat the descriptor before reading to prevent OOM and minimize stat/read TOCTOU.
+    const handle = await fs.open(realFilePath, 'r');
+    let bytes;
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) {
+        throw new Error('filePath must point to a regular file');
+      }
+      if (stat.size === 0) {
+        throw new Error('Cannot upload an empty file');
+      }
+      if (stat.size > maxBytes) {
+        throw new Error(
+          `File size (${stat.size} bytes) exceeds MAX_UPLOAD_BYTES limit (${maxBytes} bytes)`,
+        );
+      }
+      bytes = await handle.readFile();
+    } finally {
+      await handle.close();
+    }
+
     if (!bytes.length) {
       throw new Error('Cannot upload an empty file');
     }
+    if (bytes.length > maxBytes) {
+      throw new Error(
+        `File size (${bytes.length} bytes) exceeds MAX_UPLOAD_BYTES limit (${maxBytes} bytes)`,
+      );
+    }
 
     const formData = new FormData();
-    formData.append('file', new Blob([bytes], { type: mimeType }), path.basename(resolvedPath));
+    formData.append('file', new Blob([bytes], { type: mimeType }), path.basename(resolvedInput));
 
     return this.request('POST', '/api/admin/img/upload', {
       query: {
@@ -438,6 +577,14 @@ export class VanBlogClient {
       },
       formData,
     });
+  }
+
+  deleteImage(sign) {
+    return this.request('DELETE', `/api/admin/img/${requirePathSegment(sign, 'sign')}`);
+  }
+
+  scanArticleImages() {
+    return this.request('POST', '/api/admin/img/scan');
   }
 
   async listCategoriesAndTags() {
@@ -450,6 +597,10 @@ export class VanBlogClient {
 
   getSiteMeta() {
     return this.request('GET', '/api/admin/meta');
+  }
+
+  getSiteInfo() {
+    return this.request('GET', '/api/admin/meta/site');
   }
 
   manageCategory(params = {}) {
@@ -809,5 +960,17 @@ export class VanBlogClient {
         limit: params.limit ?? 5,
       },
     });
+  }
+
+  triggerIsr() {
+    return this.request('POST', '/api/admin/isr');
+  }
+
+  getIsrSetting() {
+    return this.request('GET', '/api/admin/isr');
+  }
+
+  getSearchIndexStatus() {
+    return this.request('GET', '/api/admin/search/status');
   }
 }

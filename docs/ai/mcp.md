@@ -8,7 +8,8 @@ VanBlog 内置了零外部依赖的 stdio MCP Server（包路径：[`packages/mc
 
 - **零额外依赖**：`packages/mcp` 不引入第三方运行时包，不增加生产容器攻击面，也不需要额外常驻进程。
 - **最小权限隔离**：必须配合[分级 API Token](../architecture/security.md#4-分级-api-token-scoped-api-tokens) 使用；默认仅授予文章/草稿/动态/私密文档/传图/评论审核/发前脱敏预检权限（可选按需加选 `meta:write`、`pipeline:read`、`pipeline:draft`、`nav:write`），Server 会在路由守卫拒绝备份清库、账号改密、系统设置或激活流水线等高危请求（HTTP `403`）。
-- **工具面裁剪与动态过滤**：MCP Server 本身不注册任何备份、清库、用户权限、系统设置，也不提供启用/删除/触发流水线的工具；同时在 `tools/list` 时默认调用 `verify_token` 按当前 Token 拥有的作用域自动裁剪暴露的工具列表（支持 `--all-tools` 或 `VANBLOG_MCP_ALL_TOOLS=1` 关闭裁剪），从工具定义、上下文可见性与后端鉴权三层收口。
+- **工具面裁剪与动态过滤**：MCP Server 本身不注册任何备份、清库、用户权限、系统设置，也不提供启用/删除/触发流水线的工具；同时在 `tools/list` 与 `tools/call` 两侧默认调用 `verify_token` 按当前 Token 拥有的作用域自动裁剪与拦截（支持 `--all-tools` 或 `VANBLOG_MCP_ALL_TOOLS=1` 关闭裁剪），从工具定义、上下文可见性、客户端调用拦截与后端鉴权四层收口。
+- **本地上传边界防护**：`upload_image` 默认限制单文件体积不超过 `MAX_UPLOAD_BYTES`（默认 20MB，可通过 `VANBLOG_MCP_MAX_UPLOAD_BYTES` 调整），并支持通过 `VANBLOG_MCP_UPLOAD_ROOT` 限定允许读取的本地根目录白名单（经 `fs.realpath` 防止路径穿越与软链逃逸）。
 - **行为注解与危险动作隔离**：所有工具均附带 MCP 标准 `annotations`（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint: false`），并将不可逆的评论物理清库拆分为需显式 `confirm: true` 的独立工具 `purge_comment`。
 - **内置文档资源（Resources）**：通过 MCP `resources/list` 与 `resources/read` 暴露 `vanblog://docs/...` 文档资源（`docs/README.md`、`docs/architecture/`、`docs/knowledge/`、`docs/ai/`），即使纯对话或远程客户端本地没有源码仓库，AI 也能直接读取博客架构与子系统规则。
 
@@ -65,7 +66,7 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 
 ---
 
-## 4. 可用工具清单（64 个安全工具）
+## 4. 可用工具清单（70 个安全工具）
 
 | 分组 | 工具名 | 说明 | 所需 Token Scope |
 | --- | --- | --- | --- |
@@ -103,8 +104,11 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 | 私密文档 | `convert_document_to_draft` | 将叶子私密文档转为指定分类下的博客草稿 | `content:write` |
 | 图床管理 | `list_images` | 分页查询图床图片或传 `all: true` 获取全部图片元数据 | `media:upload` |
 | 图床上传 | `upload_image` | 读取本地图片文件（支持 `.png/.jpg/.jpeg/.webp/.gif/.bmp/.ico`，可选 `withWaterMark`/`skipCompress`）上传至图床 | `media:upload` |
+| 图床管理 | `delete_image` | 按图片 `sign` 标识删除单张图床图片与文件 | `admin:full` |
+| 图床管理 | `scan_article_images` | 扫描全站文章中的图片链接并同步入图床记录 | `admin:full` |
 | 分类标签 | `list_categories_and_tags` | 获取全部分类与标签列表 | `content:read` |
 | 元数据与配置 | `get_site_meta` | 获取版本、`baseUrl`、评论开关与 `styleConfig` 等基础站点元数据 | `content:read` |
+| 元数据与配置 | `get_site_info` | 只读获取站点名称、作者、描述与 `baseUrl` 等站点配置明细 | `meta:write` |
 | 元数据与配置 | `manage_category` | 创建、重命名/加密、删除或排序分类 | `meta:write` |
 | 元数据与配置 | `manage_tag` | 同步标签聚合、全站重命名标签或删除标签 | `meta:write` |
 | 元数据与配置 | `get_about` | 读取关于页 Markdown 正文 | `meta:write` |
@@ -133,6 +137,9 @@ printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"verify_t
 | 专栏管理 | `delete_series` | 删除专栏编排本身（不删除任何成员文章） | `content:write` |
 | 数据洞察 | `get_blog_analytics` | 只读查看站点概览、访问排行（`viewer`）或分类/标签排行（`article`） | `analytics:read` |
 | 数据洞察 | `get_welcome_insights` | 只读查看近期热门文章、Reaction 互动汇总及专栏/作品概览 | `analytics:read` |
+| 运维管理 | `trigger_isr` | 手动触发全站 Next.js ISR 缓存刷新 | `admin:full` |
+| 运维管理 | `get_isr_setting` | 只读查看当前 ISR 模式与延迟配置 | `admin:full` |
+| 运维管理 | `get_search_index_status` | 只读查看混合检索与 pgvector 向量索引健康状态 | `admin:full` |
 
 ## 5. 可用文档资源（MCP Resources）
 
