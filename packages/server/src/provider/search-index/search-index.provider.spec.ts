@@ -1,5 +1,10 @@
 import fs from 'fs';
-import { SearchIndexProvider } from './search-index.provider';
+import {
+  PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS,
+  PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS,
+  PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT,
+  SearchIndexProvider,
+} from './search-index.provider';
 import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { defaultPublicMaskSetting } from 'src/utils/publicMask';
 import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
@@ -841,6 +846,181 @@ describe('SearchIndexProvider', () => {
       expect(res.updated).toBe(1);
       expect(delPattern).toHaveBeenCalledWith('public:article:related:*');
       expect(delPattern).toHaveBeenCalledWith('public:article:fragments:*');
+      expect(delPattern).toHaveBeenCalledWith('search:public:result:*');
+    });
+
+    it('caches public semantic search results and query vectors with short TTLs to avoid redundant embedQuery calls', async () => {
+      const store = new Map<string, any>();
+      const counters = new Map<string, number>();
+      const setMock = jest.fn(async (key: string, value: any) => {
+        store.set(key, value);
+      });
+      const getMock = jest.fn(async (key: string) => store.get(key) ?? null);
+      const incrementWithTtl = jest.fn(async (key: string) => {
+        const next = (counters.get(key) || 0) + 1;
+        counters.set(key, next);
+        return next;
+      });
+      const delPattern = jest.fn().mockResolvedValue(undefined);
+
+      const { provider, structuredDataService, searchEmbeddingService } = createMockHarness({
+        cacheProvider: {
+          get: getMock,
+          set: setMock,
+          incrementWithTtl,
+          delPattern,
+        },
+        structuredDataService: {
+          searchHybridChunks: jest.fn().mockResolvedValue([
+            {
+              source_type: 'article',
+              source_id: '55',
+              pathname: 'semantic-cache',
+              title: 'Semantic Cache Guide',
+              heading: 'Overview',
+              heading_anchor: 'overview',
+              category: 'Backend',
+              categories: ['Backend'],
+              tags: ['redis'],
+              content_plain: 'Short TTL caching protects paid embedding endpoints.',
+              source_created_at: '2026-12-01T00:00:00.000Z',
+              source_updated_at: '2026-12-02T00:00:00.000Z',
+              kw_rank: 1,
+              sem_rank: 1,
+              rrf_score: 0.04,
+            },
+          ]),
+        },
+      });
+
+      const first = await provider.searchPublic({
+        value: '  semantic   cache ',
+        mode: 'hybrid',
+        limit: 10,
+        rateLimitKey: '203.0.113.70',
+      });
+      expect(first.mode).toBe('hybrid');
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(1);
+      expect(structuredDataService.searchHybridChunks).toHaveBeenCalledTimes(1);
+
+      expect(setMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^search:public:qvec:/),
+        [0.1, 0.2, 0.3],
+        PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS,
+      );
+      expect(setMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^search:public:result:/),
+        expect.objectContaining({ mode: 'hybrid', total: 1 }),
+        PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS,
+      );
+
+      // Identical normalized query and limit hits the short-TTL result cache directly.
+      const second = await provider.searchPublic({
+        value: 'semantic cache',
+        mode: 'hybrid',
+        limit: 10,
+        rateLimitKey: '203.0.113.70',
+      });
+      expect(second).toEqual(first);
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(1);
+      expect(structuredDataService.searchHybridChunks).toHaveBeenCalledTimes(1);
+
+      // Different limit misses the result cache but still reuses the cached query vector.
+      const third = await provider.searchPublic({
+        value: 'semantic cache',
+        mode: 'hybrid',
+        limit: 5,
+        rateLimitKey: '203.0.113.70',
+      });
+      expect(third.mode).toBe('hybrid');
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(1);
+      expect(structuredDataService.searchHybridChunks).toHaveBeenCalledTimes(2);
+
+      await provider.invalidateEmbeddingsForModelChange();
+      expect(delPattern).toHaveBeenCalledWith('search:public:qvec:*');
+      expect(delPattern).toHaveBeenCalledWith('search:public:result:*');
+    });
+
+    it('throttles uncached public semantic embeddings and degrades cleanly to keyword search on limit or exception', async () => {
+      const store = new Map<string, any>();
+      const counters = new Map<string, number>();
+      const cacheProvider = {
+        get: jest.fn(async (key: string) => store.get(key) ?? null),
+        set: jest.fn(async (key: string, value: any) => {
+          store.set(key, value);
+        }),
+        incrementWithTtl: jest.fn(async (key: string) => {
+          const next = (counters.get(key) || 0) + 1;
+          counters.set(key, next);
+          return next;
+        }),
+      };
+
+      const { provider, structuredDataService, searchEmbeddingService } = createMockHarness({
+        cacheProvider,
+        structuredDataService: {
+          searchHybridChunks: jest.fn().mockResolvedValue([]),
+        },
+      });
+
+      for (let i = 0; i < PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT; i++) {
+        const res = await provider.searchPublic({
+          value: `unique-query-${i}`,
+          mode: 'auto',
+          limit: 10,
+          rateLimitKey: '203.0.113.80',
+        });
+        expect(res.mode).toBe('hybrid');
+        expect(res.degraded).toBeUndefined();
+      }
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(
+        PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT,
+      );
+
+      // Next distinct query exceeds the stricter semantic embed limit and degrades without calling embedQuery.
+      const throttled = await provider.searchPublic({
+        value: 'unique-query-over-limit',
+        mode: 'auto',
+        limit: 10,
+        rateLimitKey: '203.0.113.80',
+      });
+      expect(throttled.mode).toBe('keyword');
+      expect(throttled.degraded).toBe(true);
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(
+        PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT,
+      );
+      expect(structuredDataService.searchHybridChunks).toHaveBeenLastCalledWith(
+        expect.objectContaining({ queryVector: null }),
+      );
+
+      // Repeating an already-cached query still returns the cached hybrid payload without calling embedQuery.
+      const cachedHit = await provider.searchPublic({
+        value: 'unique-query-0',
+        mode: 'auto',
+        limit: 10,
+        rateLimitKey: '203.0.113.80',
+      });
+      expect(cachedHit.mode).toBe('hybrid');
+      expect(cachedHit.degraded).toBeUndefined();
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledTimes(
+        PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT,
+      );
+
+      // Unexpected embedQuery throws degrade cleanly to keyword search without caching the degraded result.
+      searchEmbeddingService.embedQuery.mockRejectedValueOnce(new Error('upstream 503'));
+      const errored = await provider.searchPublic({
+        value: 'throw-query',
+        mode: 'hybrid',
+        limit: 10,
+        rateLimitKey: '203.0.113.81',
+      });
+      expect(errored.mode).toBe('keyword');
+      expect(errored.degraded).toBe(true);
+      expect(
+        Array.from(store.keys()).some(
+          (key) => key.startsWith('search:public:result:') && store.get(key)?.degraded,
+        ),
+      ).toBe(false);
     });
 
     describe('single-file HTML contentFormat exclusions', () => {

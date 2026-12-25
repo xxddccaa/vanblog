@@ -1,7 +1,13 @@
+import { BadRequestException } from '@nestjs/common';
 import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
 import { config } from 'src/config';
 import { ADMIN_UPLOAD_LIMITS } from 'src/utils/uploadLimits';
-import { isValidAudioBuffer, MusicController } from './music.controller';
+import {
+  isValidAudioBuffer,
+  MUSIC_PLAYLIST_ITEM_MAX_LENGTH,
+  MUSIC_PLAYLIST_MAX_ITEMS,
+  MusicController,
+} from './music.controller';
 
 describe('isValidAudioBuffer', () => {
   it('accepts valid magic headers for supported audio formats', () => {
@@ -141,6 +147,73 @@ describe('MusicController', () => {
       expect.objectContaining({
         fileSize: ADMIN_UPLOAD_LIMITS.music.fileSize,
         files: 1,
+      }),
+    );
+  });
+
+  it('validates updatePlaylist payloads and rejects invalid types, lengths, or out-of-bounds indices with 400', async () => {
+    const settingProvider = {
+      getMusicSetting: jest.fn().mockResolvedValue({
+        enabled: true,
+        volume: 50,
+        currentPlaylist: [],
+        currentIndex: 0,
+      }),
+      updateMusicSetting: jest.fn().mockImplementation(async (next) => next),
+    };
+    const isrProvider = {
+      activeAll: jest.fn(),
+    };
+    const controller = new MusicController({} as any, settingProvider as any, isrProvider as any);
+
+    const invalidPayloads: unknown[] = [
+      null,
+      undefined,
+      'not-an-object',
+      ['track-1'],
+      {},
+      { playlist: 'not-an-array' },
+      { playlist: [123] },
+      { playlist: [''] },
+      { playlist: ['   '] },
+      { playlist: ['bad\0sign'] },
+      { playlist: ['a'.repeat(MUSIC_PLAYLIST_ITEM_MAX_LENGTH + 1)] },
+      { playlist: Array.from({ length: MUSIC_PLAYLIST_MAX_ITEMS + 1 }, (_, i) => `track-${i}`) },
+      { playlist: ['track-1'], currentIndex: -1 },
+      { playlist: ['track-1'], currentIndex: 1 },
+      { playlist: ['track-1'], currentIndex: 0.5 },
+      { playlist: ['track-1'], currentIndex: '0' },
+      { playlist: [], currentIndex: 1 },
+    ];
+
+    for (const payload of invalidPayloads) {
+      await expect(controller.updatePlaylist(payload as any)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    }
+    expect(settingProvider.updateMusicSetting).not.toHaveBeenCalled();
+
+    // Valid playlist payload with an extra undeclared field remains compatible.
+    const okRes = await controller.updatePlaylist({
+      playlist: ['track-1', 'track-2'],
+      currentIndex: 1,
+      source: 'admin-ui',
+    } as any);
+    expect(okRes.statusCode).toBe(200);
+    expect(settingProvider.updateMusicSetting).toHaveBeenCalledWith(
+      expect.objectContaining({
+        currentPlaylist: ['track-1', 'track-2'],
+        currentIndex: 1,
+      }),
+    );
+
+    // Clearing the playlist with omitted currentIndex resets index to 0.
+    const emptyRes = await controller.updatePlaylist({ playlist: [] });
+    expect(emptyRes.statusCode).toBe(200);
+    expect(settingProvider.updateMusicSetting).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        currentPlaylist: [],
+        currentIndex: 0,
       }),
     );
   });

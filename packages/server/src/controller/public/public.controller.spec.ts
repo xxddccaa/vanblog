@@ -1,4 +1,16 @@
-import { PublicController } from './public.controller';
+import { BadRequestException, HttpStatus } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
+import {
+  PUBLIC_ADMIN_TOKEN_MAX_LENGTH,
+  PUBLIC_ARTICLE_ADMIN_RATE_LIMITS,
+  PUBLIC_ARTICLE_ID_MAX_LENGTH,
+  PUBLIC_SEARCH_QUERY_MAX_LENGTH,
+  PUBLIC_SEARCH_RATE_LIMITS,
+  PUBLIC_VERIFY_ADMIN_TOKEN_RATE_LIMITS,
+  PublicController,
+} from './public.controller';
+import { RATE_LIMIT_METADATA_KEY, RateLimitGuard } from 'src/provider/rate-limit';
 import { defaultAdminThemeSetting } from 'src/types/setting.dto';
 
 describe('PublicController', () => {
@@ -1992,5 +2004,248 @@ describe('PublicController', () => {
     expect(articleProvider.getPublicWorks).not.toHaveBeenCalled();
     expect(failClosedRes.data.items).toEqual([]);
     expect(failClosedRes.data.total).toBe(0);
+  });
+
+  describe('rate limiting and strict input validation', () => {
+    const createRateLimitGuard = () => {
+      const counters = new Map<string, number>();
+      const cacheProvider = {
+        incrementWithTtl: jest.fn(async (key: string) => {
+          const next = (counters.get(key) || 0) + 1;
+          counters.set(key, next);
+          return next;
+        }),
+      };
+      return {
+        guard: new RateLimitGuard(new Reflector(), cacheProvider as any),
+        cacheProvider,
+      };
+    };
+
+    const createGuardContext = (
+      handler: (...args: any[]) => any,
+      req: Record<string, any>,
+    ) => {
+      const headers = new Map<string, string>();
+      const res = {
+        headers,
+        setHeader: jest.fn((name: string, value: string) => {
+          headers.set(name.toLowerCase(), value);
+        }),
+      };
+      const context = {
+        getHandler: () => handler,
+        getClass: () => PublicController,
+        switchToHttp: () => ({
+          getRequest: () => req,
+          getResponse: () => res,
+        }),
+      };
+      return { context: context as any, res };
+    };
+
+    it('attaches RateLimitGuard and tiered rate-limit metadata to sensitive public endpoints', () => {
+      for (const methodName of [
+        'verifyAdminToken',
+        'getArticleByIdOrPathnameWithAdminToken',
+        'searchArticle',
+      ] as const) {
+        const handler = PublicController.prototype[methodName];
+        const guards = Reflect.getMetadata(GUARDS_METADATA, handler);
+        expect(guards).toContain(RateLimitGuard);
+      }
+
+      expect(
+        Reflect.getMetadata(RATE_LIMIT_METADATA_KEY, PublicController.prototype.verifyAdminToken),
+      ).toEqual(PUBLIC_VERIFY_ADMIN_TOKEN_RATE_LIMITS);
+      expect(
+        Reflect.getMetadata(
+          RATE_LIMIT_METADATA_KEY,
+          PublicController.prototype.getArticleByIdOrPathnameWithAdminToken,
+        ),
+      ).toEqual(PUBLIC_ARTICLE_ADMIN_RATE_LIMITS);
+      expect(
+        Reflect.getMetadata(RATE_LIMIT_METADATA_KEY, PublicController.prototype.searchArticle),
+      ).toEqual(PUBLIC_SEARCH_RATE_LIMITS);
+    });
+
+    it('throttles verify-admin-token and article/:id/admin with 429 and Cache-Control: no-store', async () => {
+      const { guard } = createRateLimitGuard();
+      const verifyBurstLimit = PUBLIC_VERIFY_ADMIN_TOKEN_RATE_LIMITS[0].limit;
+      const req = { socket: { remoteAddress: '203.0.113.50' } };
+
+      for (let i = 0; i < verifyBurstLimit; i++) {
+        const { context } = createGuardContext(PublicController.prototype.verifyAdminToken, req);
+        await expect(guard.canActivate(context)).resolves.toBe(true);
+      }
+
+      const verifyBlocked = createGuardContext(PublicController.prototype.verifyAdminToken, req);
+      await expect(guard.canActivate(verifyBlocked.context)).rejects.toMatchObject({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+      });
+      expect(verifyBlocked.res.headers.get('cache-control')).toBe('no-store');
+
+      const articleAdminBurstLimit = PUBLIC_ARTICLE_ADMIN_RATE_LIMITS[0].limit;
+      for (let i = 0; i < articleAdminBurstLimit; i++) {
+        const { context } = createGuardContext(
+          PublicController.prototype.getArticleByIdOrPathnameWithAdminToken,
+          req,
+        );
+        await expect(guard.canActivate(context)).resolves.toBe(true);
+      }
+
+      const articleBlocked = createGuardContext(
+        PublicController.prototype.getArticleByIdOrPathnameWithAdminToken,
+        req,
+      );
+      await expect(guard.canActivate(articleBlocked.context)).rejects.toMatchObject({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+      });
+      expect(articleBlocked.res.headers.get('cache-control')).toBe('no-store');
+    });
+
+    it('applies a stricter semantic search tier on hybrid queries while keeping keyword search available', async () => {
+      const { guard } = createRateLimitGuard();
+      const semanticBurstLimit = PUBLIC_SEARCH_RATE_LIMITS.find(
+        (rule) => rule.scope === 'public-search-semantic:burst',
+      )!.limit;
+      const hybridReq = { socket: { remoteAddress: '203.0.113.51' }, query: { mode: 'hybrid' } };
+      const keywordReq = { socket: { remoteAddress: '203.0.113.51' }, query: { mode: 'keyword' } };
+
+      for (let i = 0; i < semanticBurstLimit; i++) {
+        const { context } = createGuardContext(PublicController.prototype.searchArticle, hybridReq);
+        await expect(guard.canActivate(context)).resolves.toBe(true);
+      }
+
+      const hybridBlocked = createGuardContext(PublicController.prototype.searchArticle, hybridReq);
+      await expect(guard.canActivate(hybridBlocked.context)).rejects.toMatchObject({
+        status: HttpStatus.TOO_MANY_REQUESTS,
+      });
+      expect(hybridBlocked.res.headers.get('cache-control')).toBe('no-store');
+
+      const keywordAllowed = createGuardContext(
+        PublicController.prototype.searchArticle,
+        keywordReq,
+      );
+      await expect(guard.canActivate(keywordAllowed.context)).resolves.toBe(true);
+    });
+
+    it('rejects invalid payloads on verify-admin-token and article/:id/admin with 400 while preserving extra fields', async () => {
+      const { controller, tokenProvider, articleProvider } = createController();
+      articleProvider.getByIdOrPathname.mockResolvedValue({
+        id: 12,
+        title: 'Secret Draft',
+        password: 'hidden',
+      });
+
+      const invalidTokenBodies: unknown[] = [
+        null,
+        undefined,
+        ['token'],
+        {},
+        { token: '' },
+        { token: '   ' },
+        { token: 12345 },
+        { token: 'a'.repeat(PUBLIC_ADMIN_TOKEN_MAX_LENGTH + 1) },
+        { token: 'abc\0def' },
+      ];
+
+      for (const badBody of invalidTokenBodies) {
+        await expect(controller.verifyAdminToken(badBody as any)).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+        await expect(
+          controller.getArticleByIdOrPathnameWithAdminToken('12', badBody as any),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+
+      for (const badId of ['', '   ', 'a'.repeat(PUBLIC_ARTICLE_ID_MAX_LENGTH + 1), 'bad\0id']) {
+        await expect(
+          controller.getArticleByIdOrPathnameWithAdminToken(badId, { token: 'valid-token' }),
+        ).rejects.toBeInstanceOf(BadRequestException);
+      }
+
+      expect(tokenProvider.checkSuperAdminSessionToken).not.toHaveBeenCalled();
+
+      // Undeclared extra fields from callers remain compatible.
+      const verifyOk = await controller.verifyAdminToken({
+        token: 'valid-token',
+        clientVersion: '1.0',
+      } as any);
+      expect(verifyOk).toEqual({
+        statusCode: 200,
+        data: { valid: true },
+        message: 'Token is valid',
+      });
+
+      const articleOk = await controller.getArticleByIdOrPathnameWithAdminToken('12', {
+        token: 'valid-token',
+        extraField: true,
+      } as any);
+      expect(articleOk.statusCode).toBe(200);
+      expect(articleOk.data?.password).toBeUndefined();
+    });
+
+    it('rejects invalid search query types/lengths with 400 and forwards client rate-limit bucket', async () => {
+      const searchIndexProvider = {
+        searchPublic: jest.fn().mockResolvedValue({
+          total: 0,
+          data: [],
+          mode: 'keyword',
+          semanticEnabled: false,
+          pgvectorAvailable: false,
+        }),
+      };
+      const controller = new PublicController(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        undefined,
+        undefined,
+        undefined,
+        searchIndexProvider as any,
+      );
+
+      await expect(controller.searchArticle(['a', 'b'] as any)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(
+        controller.searchArticle('x'.repeat(PUBLIC_SEARCH_QUERY_MAX_LENGTH + 1)),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(controller.searchArticle('hello\0world')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(
+        controller.searchArticle('hello', 'invalid-mode' as any),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(controller.searchArticle('hello', 'keyword', 'abc')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(controller.searchArticle('hello', 'keyword', '0')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      await expect(controller.searchArticle('hello', 'keyword', '-5')).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+
+      await controller.searchArticle('pgvector', 'hybrid', '10', {
+        socket: { remoteAddress: '203.0.113.99' },
+      } as any);
+      expect(searchIndexProvider.searchPublic).toHaveBeenCalledWith({
+        value: 'pgvector',
+        mode: 'hybrid',
+        limit: 10,
+        rateLimitKey: '203.0.113.99',
+      });
+    });
   });
 });
