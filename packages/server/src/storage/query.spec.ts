@@ -171,4 +171,68 @@ describe('StorageQuery', () => {
       secret: 'hidden',
     });
   });
+
+  it('pushes $exists, $ne, and comparison range queries directly into PostgreSQL with pagination and count', async () => {
+    const store = {
+      getRecords: jest.fn().mockResolvedValue([
+        { recordId: '2', payload: { _id: '2', id: 2, deleted: false, score: 15, status: 'open' } },
+      ]),
+      getAll: jest.fn(),
+      countRecords: jest.fn().mockResolvedValue(3),
+    };
+    const filter = {
+      $or: [{ deleted: false }, { deleted: { $exists: false } }],
+      status: { $ne: 'archived' },
+      score: { $gte: 10, $lt: 20 },
+    };
+
+    const page = await new StorageQuery(store as any, 'items', filter, wrapDocument, 'many')
+      .sort({ id: 1 })
+      .skip(1)
+      .limit(1)
+      .lean()
+      .exec();
+    const count = await new StorageQuery(store as any, 'items', filter, wrapDocument, 'count').exec();
+
+    expect(page).toEqual([{ _id: '2', id: 2, deleted: false, score: 15, status: 'open' }]);
+    expect(count).toBe(3);
+    expect(store.getRecords).toHaveBeenCalledWith(
+      'items',
+      expect.objectContaining({ exact: true, hasCandidate: true }),
+      expect.objectContaining({
+        skip: 1,
+        limit: 1,
+        sortPlan: expect.objectContaining({ exact: true }),
+      }),
+    );
+    expect(store.countRecords).toHaveBeenCalledWith(
+      'items',
+      expect.objectContaining({ exact: true, hasCandidate: true }),
+    );
+    expect(store.getAll).not.toHaveBeenCalled();
+  });
+
+  it('falls back safely without SQL count pushdown for non-exact range bounds like Date or null', async () => {
+    const store = {
+      getRecords: jest.fn(),
+      getAll: jest.fn().mockResolvedValue([
+        { _id: '1', createdAt: '2026-04-01T00:00:00.000Z' },
+        { _id: '2', createdAt: '2026-05-01T00:00:00.000Z' },
+      ]),
+      countRecords: jest.fn(),
+    };
+
+    const count = await new StorageQuery(
+      store as any,
+      'items',
+      { createdAt: { $gte: new Date('2026-04-15T00:00:00.000Z') } },
+      wrapDocument,
+      'count',
+    ).exec();
+
+    expect(count).toBe(1);
+    expect(store.countRecords).not.toHaveBeenCalled();
+    expect(store.getRecords).not.toHaveBeenCalled();
+    expect(store.getAll).toHaveBeenCalledWith('items');
+  });
 });

@@ -1,4 +1,8 @@
-import { StructuredDataService } from './structured-data.service';
+import {
+  FORCE_STRUCTURED_REPLAY_ENV,
+  STRUCTURED_DATA_COLD_INIT_MIGRATION,
+  StructuredDataService,
+} from './structured-data.service';
 
 describe('StructuredDataService', () => {
   const flushAsyncWork = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -831,8 +835,41 @@ describe('StructuredDataService', () => {
     const queries = store.query.mock.calls.map(([sql]) => String(sql)).join('\n');
     expect(queries).toContain('CREATE TABLE IF NOT EXISTS vanblog_search_chunks');
     expect(queries).toContain('uq_vanblog_search_chunks_source');
+    expect(queries).toContain('idx_vanblog_search_chunks_content_hash ON vanblog_search_chunks (content_hash)');
     expect(queries).toContain('idx_vanblog_search_chunks_vector ON vanblog_search_chunks USING GIN (search_vector)');
     expect(queries).toContain('idx_vanblog_search_chunks_title_trgm ON vanblog_search_chunks USING GIN (title gin_trgm_ops)');
+    expect(queries).not.toContain('idx_vanblog_search_chunks_pending_embedding');
+    expect(queries).toContain(
+      'CREATE INDEX IF NOT EXISTS idx_vanblog_comment_likes_actor_comment ON vanblog_comment_likes (actor_hash, comment_id)',
+    );
+    expect(queries).toContain(
+      'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_viewer_rank ON vanblog_articles (deleted, viewer DESC, created_at DESC)',
+    );
+    expect(queries).toContain(
+      'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_visited_rank ON vanblog_articles (deleted, visited DESC, created_at DESC)',
+    );
+  });
+
+  it('creates the partial pending-embedding index when pgvector is available', async () => {
+    const store = {
+      query: jest.fn(async (sql: string) => {
+        if (String(sql).includes("SELECT 1 FROM pg_type WHERE typname = 'halfvec'")) {
+          return { rows: [{ '?column?': 1 }] };
+        }
+        return { rows: [] };
+      }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await service.ensureSchema();
+
+    const queries = store.query.mock.calls.map(([sql]) => String(sql)).join('\n');
+    expect(queries).toContain(
+      'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_content_hash ON vanblog_search_chunks (content_hash)',
+    );
+    expect(queries).toContain(
+      'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_pending_embedding ON vanblog_search_chunks (visibility, source_updated_at DESC, id ASC) WHERE embedding IS NULL',
+    );
   });
 
   it('persists and updates vanblog_tokens last_used_at in schema, upsert, and touch queries', async () => {
@@ -1063,5 +1100,105 @@ describe('StructuredDataService', () => {
       { name: 'ts', count: 1 },
       { name: 'pg', count: 1 },
     ]);
+  });
+
+  describe('onModuleInit cold-start replay guard', () => {
+    let savedForceReplayEnv: string | undefined;
+
+    beforeEach(() => {
+      savedForceReplayEnv = process.env[FORCE_STRUCTURED_REPLAY_ENV];
+      delete process.env[FORCE_STRUCTURED_REPLAY_ENV];
+    });
+
+    afterEach(() => {
+      if (savedForceReplayEnv === undefined) {
+        delete process.env[FORCE_STRUCTURED_REPLAY_ENV];
+      } else {
+        process.env[FORCE_STRUCTURED_REPLAY_ENV] = savedForceReplayEnv;
+      }
+    });
+
+    const createMigrationStore = (initialMigrations: string[] = []) => {
+      const appliedMigrations = new Set<string>(initialMigrations);
+      const executeQuery = async (sql: string, params: any[] = []) => {
+        const normalizedSql = String(sql);
+        if (normalizedSql.includes('SELECT name FROM vanblog_schema_migrations WHERE name = $1')) {
+          return { rows: appliedMigrations.has(params[0]) ? [{ name: params[0] }] : [] };
+        }
+        if (normalizedSql.includes('SELECT name FROM vanblog_schema_migrations')) {
+          return { rows: Array.from(appliedMigrations).map((name) => ({ name })) };
+        }
+        if (normalizedSql.includes('INSERT INTO vanblog_schema_migrations')) {
+          appliedMigrations.add(String(params[0]));
+          return { rows: [] };
+        }
+        return { rows: [] };
+      };
+      return {
+        appliedMigrations,
+        store: {
+          query: jest.fn(executeQuery),
+          withTransaction: jest.fn(async (callback: any) => await callback(executeQuery)),
+          getAll: jest.fn().mockResolvedValue([]),
+        },
+      };
+    };
+
+    it('replays once on cold start, records the cold-init migration, and skips replay on subsequent restarts', async () => {
+      const { store, appliedMigrations } = createMigrationStore();
+      const firstBoot = new StructuredDataService(store as any);
+      const firstReplaySpy = jest
+        .spyOn(firstBoot, 'refreshAllFromRecordStore')
+        .mockResolvedValue(undefined);
+
+      await firstBoot.onModuleInit();
+
+      expect(firstReplaySpy).toHaveBeenCalledTimes(1);
+      expect(firstReplaySpy).toHaveBeenCalledWith('startup');
+      expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(true);
+      expect(firstBoot.isInitialized()).toBe(true);
+
+      const secondBoot = new StructuredDataService(store as any);
+      const secondReplaySpy = jest
+        .spyOn(secondBoot, 'refreshAllFromRecordStore')
+        .mockResolvedValue(undefined);
+
+      await secondBoot.onModuleInit();
+
+      expect(secondReplaySpy).not.toHaveBeenCalled();
+      expect(secondBoot.isInitialized()).toBe(true);
+    });
+
+    it('forces replay on startup when VANBLOG_FORCE_STRUCTURED_REPLAY=true even after cold init completed', async () => {
+      const { store, appliedMigrations } = createMigrationStore([
+        STRUCTURED_DATA_COLD_INIT_MIGRATION,
+      ]);
+      process.env[FORCE_STRUCTURED_REPLAY_ENV] = 'true';
+
+      const service = new StructuredDataService(store as any);
+      const replaySpy = jest
+        .spyOn(service, 'refreshAllFromRecordStore')
+        .mockResolvedValue(undefined);
+
+      await service.onModuleInit();
+
+      expect(replaySpy).toHaveBeenCalledTimes(1);
+      expect(replaySpy).toHaveBeenCalledWith('startup');
+      expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(true);
+      expect(service.isInitialized()).toBe(true);
+    });
+
+    it('does not record the cold-init marker if startup replay fails', async () => {
+      const { store, appliedMigrations } = createMigrationStore();
+      const service = new StructuredDataService(store as any);
+      jest
+        .spyOn(service, 'refreshAllFromRecordStore')
+        .mockRejectedValueOnce(new Error('replay failed'));
+
+      await expect(service.onModuleInit()).rejects.toThrow('replay failed');
+
+      expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(false);
+      expect(service.isInitialized()).toBe(false);
+    });
   });
 });

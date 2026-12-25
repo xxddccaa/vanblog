@@ -24,6 +24,9 @@ import type { ReactionType } from 'src/types/reaction.dto';
 import type { CreateSeriesDto, SeriesStatus, UpdateSeriesDto } from 'src/types/series.dto';
 import { dedupeRecords, normalizeNumericId } from './structured-data.mappers';
 
+export const STRUCTURED_DATA_COLD_INIT_MIGRATION = 'structured_data_cold_init_v1';
+export const FORCE_STRUCTURED_REPLAY_ENV = 'VANBLOG_FORCE_STRUCTURED_REPLAY';
+
 @Injectable()
 export class StructuredDataService implements OnModuleInit {
   private readonly logger = new Logger(StructuredDataService.name);
@@ -89,9 +92,41 @@ export class StructuredDataService implements OnModuleInit {
     }
   }
 
+  private isForceStructuredReplayEnabled(): boolean {
+    const raw = String(process.env[FORCE_STRUCTURED_REPLAY_ENV] ?? '')
+      .trim()
+      .toLowerCase();
+    return raw === 'true' || raw === '1';
+  }
+
+  private async hasColdInitMigration(): Promise<boolean> {
+    const result = await this.store.query<{ name: string }>(
+      'SELECT name FROM vanblog_schema_migrations WHERE name = $1 LIMIT 1',
+      [STRUCTURED_DATA_COLD_INIT_MIGRATION],
+    );
+    return Array.isArray(result?.rows) && result.rows.length > 0;
+  }
+
+  private async markColdInitMigrationApplied(): Promise<void> {
+    await this.store.query(
+      'INSERT INTO vanblog_schema_migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING',
+      [STRUCTURED_DATA_COLD_INIT_MIGRATION],
+    );
+  }
+
   async onModuleInit() {
     await this.ensureSchema();
-    await this.refreshAllFromRecordStore('startup');
+    const forceReplay = this.isForceStructuredReplayEnabled();
+    const needsColdInit = forceReplay || !(await this.hasColdInitMigration());
+    if (needsColdInit) {
+      await this.refreshAllFromRecordStore('startup');
+      // Record only after full replay succeeds so an interrupted cold start retries on next boot.
+      await this.markColdInitMigrationApplied();
+    } else {
+      this.logger.log(
+        `Skipping startup structured data replay; migration ${STRUCTURED_DATA_COLD_INIT_MIGRATION} already applied`,
+      );
+    }
     this.initialized = true;
   }
 

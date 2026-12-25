@@ -201,6 +201,7 @@ async function ensureCommentSchema(store: PostgresStoreService) {
     'CREATE INDEX IF NOT EXISTS idx_vanblog_comments_created ON vanblog_comments (created_at DESC, id DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vanblog_comments_content_trgm ON vanblog_comments USING GIN (content gin_trgm_ops)',
     'CREATE INDEX IF NOT EXISTS idx_vanblog_comments_nick_trgm ON vanblog_comments USING GIN (nick gin_trgm_ops)',
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_comment_likes_actor_comment ON vanblog_comment_likes (actor_hash, comment_id)',
   ];
   for (const sql of indexes) {
     await store.query(sql);
@@ -249,6 +250,7 @@ async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<bo
   const chunkIndexes = [
     'CREATE UNIQUE INDEX IF NOT EXISTS uq_vanblog_search_chunks_source ON vanblog_search_chunks (visibility, source_type, source_id, chunk_index)',
     'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_vis_type ON vanblog_search_chunks (visibility, source_type, source_updated_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_content_hash ON vanblog_search_chunks (content_hash)',
     'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_vector ON vanblog_search_chunks USING GIN (search_vector)',
     'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_title_trgm ON vanblog_search_chunks USING GIN (title gin_trgm_ops)',
   ];
@@ -334,6 +336,7 @@ export async function ensureSearchChunkVectorColumn(
     await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw');
     await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_public');
     await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_admin');
+    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_pending_embedding');
     await store.query('ALTER TABLE vanblog_search_chunks DROP COLUMN IF EXISTS embedding');
     await store.query(`ALTER TABLE vanblog_search_chunks ADD COLUMN embedding halfvec(${dimensions})`);
     await store.query('UPDATE vanblog_search_chunks SET embedding_profile = NULL');
@@ -346,6 +349,10 @@ export async function ensureSearchChunkVectorColumn(
   );
   await store.query(
     `CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_hnsw_admin ON vanblog_search_chunks USING hnsw (embedding halfvec_cosine_ops) WHERE visibility = 'admin'`,
+  );
+  // Created only after the embedding column is ensured because pgvector-less deployments omit that column.
+  await store.query(
+    `CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_pending_embedding ON vanblog_search_chunks (visibility, source_updated_at DESC, id ASC) WHERE embedding IS NULL`,
   );
 
   return { pgvectorAvailable: true, dimensionsChanged, dimensions };
@@ -915,6 +922,12 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_last_visited ON vanblog_articles (last_visited_time DESC)',
+  );
+  await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_viewer_rank ON vanblog_articles (deleted, viewer DESC, created_at DESC)',
+  );
+  await store.query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_visited_rank ON vanblog_articles (deleted, visited DESC, created_at DESC)',
   );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_article_tags_name ON vanblog_article_tags (tag_name, article_id)',

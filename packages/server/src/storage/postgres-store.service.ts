@@ -13,7 +13,7 @@ import {
   loadDatabaseStatementTimeout,
   parseBoundedInt,
 } from 'src/config';
-import { deepClone, isPlainObject } from './storage.utils';
+import { deepClone, isPlainObject, maybeDateValue } from './storage.utils';
 
 export interface PostgresPoolOverrides {
   connectionString?: string;
@@ -59,6 +59,7 @@ export interface StorageQueryPlan {
   params: any[];
   exact: boolean;
   hasCandidate: boolean;
+  singleRecordId?: string;
 }
 
 export interface StorageSortPlan {
@@ -119,6 +120,69 @@ const isSupportedScalar = (value: any) =>
   typeof value === 'boolean' ||
   (typeof value === 'number' && Number.isFinite(value));
 
+const COMPARISON_SQL_OPERATORS: Record<string, string> = {
+  $gt: '>',
+  $gte: '>=',
+  $lt: '<',
+  $lte: '<=',
+};
+
+const getComparableJsonbType = (value: any): 'number' | 'string' | 'boolean' | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return 'number';
+  }
+  if (typeof value === 'boolean') {
+    return 'boolean';
+  }
+  if (typeof value === 'string') {
+    // ISO-8601 datetime strings are coerced to epoch ms by maybeDateValue, so raw JSONB string ordering can diverge across offsets or precision.
+    return maybeDateValue(value) === value ? 'string' : null;
+  }
+  return null;
+};
+
+const extractSingleRecordId = (query: any): string | undefined => {
+  if (!query || !isPlainObject(query) || Object.keys(query).length === 0) {
+    return undefined;
+  }
+
+  let matchedId: string | undefined;
+  let conflicted = false;
+
+  const inspect = (node: any) => {
+    if (conflicted || !node || !isPlainObject(node)) {
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === '_id') {
+        if (
+          (typeof value === 'string' && value.length > 0) ||
+          (typeof value === 'number' && Number.isFinite(value))
+        ) {
+          const normalized = String(value);
+          if (matchedId !== undefined && matchedId !== normalized) {
+            conflicted = true;
+            return;
+          }
+          matchedId = normalized;
+        }
+        continue;
+      }
+      if (key === '$and' && Array.isArray(value)) {
+        for (const item of value) {
+          inspect(item);
+          if (conflicted) {
+            return;
+          }
+        }
+      }
+    }
+  };
+
+  inspect(query);
+  return conflicted ? undefined : matchedId;
+};
+
 const toJsonParameter = (value: any) => JSON.stringify(value);
 
 export const compileStorageQueryPlan = (
@@ -171,6 +235,61 @@ export const compileStorageQueryPlan = (
           const choices = values.map((value) => scalarPredicate(path, value));
           fragments.push({
             sql: `(${choices.map((choice) => choice.sql).join(' OR ')})`,
+            exact: true,
+            hasCandidate: true,
+          });
+          continue;
+        }
+        if (operator === '$exists') {
+          const valueExpression = pathExpression(path);
+          // JSON null yields 'null'::jsonb (SQL NOT NULL), matching JS value !== undefined.
+          fragments.push({
+            sql: Boolean(operatorValue)
+              ? `(${valueExpression} IS NOT NULL)`
+              : `(${valueExpression} IS NULL)`,
+            exact: true,
+            hasCandidate: true,
+          });
+          continue;
+        }
+        if (operator === '$ne') {
+          if (!isSupportedScalar(operatorValue)) {
+            exact = false;
+            continue;
+          }
+          const valueExpression = pathExpression(path);
+          const valueParam = addParam(toJsonParameter(operatorValue));
+          // Explicit IS NULL guard preserves SQL three-valued logic parity when the field is absent.
+          fragments.push({
+            sql: `(
+              ${valueExpression} IS NULL
+              OR (
+                ${valueExpression} <> ${valueParam}::jsonb
+                AND NOT (
+                  jsonb_typeof(${valueExpression}) = 'array'
+                  AND ${valueExpression} @> jsonb_build_array(${valueParam}::jsonb)
+                )
+              )
+            )`,
+            exact: true,
+            hasCandidate: true,
+          });
+          continue;
+        }
+        const sqlOperator = COMPARISON_SQL_OPERATORS[operator];
+        if (sqlOperator) {
+          const jsonbType = getComparableJsonbType(operatorValue);
+          if (!jsonbType) {
+            exact = false;
+            continue;
+          }
+          const valueExpression = pathExpression(path);
+          const valueParam = addParam(toJsonParameter(operatorValue));
+          fragments.push({
+            sql: `(
+              jsonb_typeof(${valueExpression}) = '${jsonbType}'
+              AND ${valueExpression} ${sqlOperator} ${valueParam}::jsonb
+            )`,
             exact: true,
             hasCandidate: true,
           });
@@ -261,11 +380,13 @@ export const compileStorageQueryPlan = (
   };
 
   const compiled = compileNode(query);
+  const singleRecordId = compiled.exact ? extractSingleRecordId(query) : undefined;
   return {
     whereSql: compiled.sql,
     params,
     exact: compiled.exact,
     hasCandidate: compiled.hasCandidate,
+    ...(singleRecordId !== undefined ? { singleRecordId } : {}),
   };
 };
 
@@ -585,10 +706,29 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
-        `vanblog_records:${collectionName}`,
-      ]);
+      const singleRecordId =
+        queryPlan.exact &&
+        typeof queryPlan.singleRecordId === 'string' &&
+        queryPlan.singleRecordId.length > 0
+          ? queryPlan.singleRecordId
+          : undefined;
+      if (singleRecordId !== undefined) {
+        // Shared collection lock keeps collection-wide mutations exclusive while distinct _id mutations run concurrently.
+        await client.query(
+          'SELECT pg_advisory_xact_lock_shared(hashtext($1)), pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+          [`vanblog_records:${collectionName}`, singleRecordId],
+        );
+      } else {
+        await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+          `vanblog_records:${collectionName}`,
+        ]);
+      }
       const params = [collectionName, ...queryPlan.params];
+      let recordIdSql = '';
+      if (singleRecordId !== undefined) {
+        params.push(singleRecordId);
+        recordIdSql = `AND record_id = $${params.length}`;
+      }
       let limitSql = '';
       if (typeof options.limit === 'number' && options.limit > 0) {
         params.push(Math.trunc(options.limit));
@@ -599,6 +739,7 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
           SELECT record_id, payload
           FROM vanblog_records
           WHERE collection_name = $1
+            ${recordIdSql}
             AND (${queryPlan.whereSql})
           ORDER BY updated_at ASC, record_id ASC
           ${limitSql}
