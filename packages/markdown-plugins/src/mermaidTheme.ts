@@ -1,4 +1,5 @@
 import type { MarkdownBytemdPlugin } from './types.js';
+import { sanitizeDiagramSvg } from './sanitize.js';
 import { normalizeMermaidThemeMode, type MermaidThemeMode } from './themeMode.js';
 
 export { normalizeMermaidThemeMode, type MermaidThemeMode };
@@ -89,16 +90,14 @@ export function getMermaidConfig(
   const startOnLoad = options?.startOnLoad ?? true;
   const fontFamily = options?.fontFamily ?? WEBSITE_MERMAID_FONT_FAMILY;
   const includeDarkModeFlag = options?.includeDarkModeFlag !== false;
-  // Disable HTML labels under strict mode so Mermaid emits native SVG text instead of <foreignObject>, which sanitizeDiagramSvg strips.
-  const securityConfig = options?.strictSecurity
-    ? {
-        securityLevel: 'strict' as const,
-        htmlLabels: false,
-        flowchart: {
-          htmlLabels: false,
-        },
-      }
-    : {};
+  // Always lock strict mode and disable HTML labels so Mermaid emits native SVG text instead of <foreignObject>, which sanitizeDiagramSvg strips.
+  const securityConfig = {
+    securityLevel: 'strict' as const,
+    htmlLabels: false,
+    flowchart: {
+      htmlLabels: false,
+    },
+  };
 
   if (resolvedThemeMode === 'dark') {
     return {
@@ -129,6 +128,7 @@ export async function renderMermaidBlocks(
   const isActive = options.isActive ?? (() => true);
   const idPrefix = options.idPrefix ?? 'vb-mermaid';
   const logLabel = options.logLabel ?? 'Mermaid render failed';
+  const sanitizeSvg = options.sanitizeSvg ?? sanitizeDiagramSvg;
   const getConfig =
     options.getConfig ?? ((mode: MermaidThemeMode) => ({ ...getMermaidConfig(mode), startOnLoad: false }));
 
@@ -168,7 +168,7 @@ export async function renderMermaidBlocks(
           container.dataset.vbMermaidSource = source;
           container.dataset.vbMermaidRendered = themeMode;
           container.style.lineHeight = 'initial';
-          container.innerHTML = options.sanitizeSvg ? options.sanitizeSvg(svg) : svg;
+          container.innerHTML = sanitizeSvg(svg);
           target.replaceWith(container);
         } catch (error) {
           if (canCommit()) console.error(logLabel, error);
@@ -248,14 +248,20 @@ export function createMermaidPlugin(
 ): MarkdownBytemdPlugin {
   return {
     viewerEffect({ markdownBody }) {
+      let active = true;
+      const scopedOptions: RenderMermaidBlocksOptions = {
+        ...options,
+        isActive: () => active && (options.isActive ? options.isActive() : true),
+      };
+
       if (options.observeMutations) {
         const existingObserver = observerRegistry.get(markdownBody);
         existingObserver?.disconnect();
 
-        void renderMermaidBlocks(markdownBody, themeMode, options);
+        void renderMermaidBlocks(markdownBody, themeMode, scopedOptions);
 
         const observer = new MutationObserver(() => {
-          void renderMermaidBlocks(markdownBody, themeMode, options);
+          void renderMermaidBlocks(markdownBody, themeMode, scopedOptions);
         });
 
         observer.observe(markdownBody, {
@@ -264,10 +270,19 @@ export function createMermaidPlugin(
         });
 
         observerRegistry.set(markdownBody, observer);
-        return;
+        return () => {
+          active = false;
+          observer.disconnect();
+          if (observerRegistry.get(markdownBody) === observer) {
+            observerRegistry.delete(markdownBody);
+          }
+        };
       }
 
-      void renderMermaidBlocks(markdownBody, themeMode, options);
+      void renderMermaidBlocks(markdownBody, themeMode, scopedOptions);
+      return () => {
+        active = false;
+      };
     },
     ...(options.withActions ? { actions: createMermaidEditorActions() } : {}),
   };

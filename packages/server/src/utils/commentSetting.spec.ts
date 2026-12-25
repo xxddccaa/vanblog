@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { defaultCommentSetting } from 'src/types/comment.dto';
 import {
   applyCommentSettingUpdate,
+  isValidCommentWebhook,
   maskCommentSetting,
   normalizeStoredCommentSetting,
   parseForbiddenWords,
@@ -151,5 +152,27 @@ describe('comment setting', () => {
     expect(() => parseForbiddenWords(Array.from({ length: 501 }, (_, i) => `w${i}`))).toThrow(
       BadRequestException,
     );
+  });
+
+  it('rejects private, loopback, metadata, reserved, and single-label webhook URLs', () => {
+    for (const url of [
+      'http://127.0.0.1/hook',
+      'http://localhost/hook',
+      'http://[::1]/hook',
+      'http://169.254.169.254/latest/meta-data',
+      'http://10.0.0.1/hook',
+      'http://172.16.0.1/hook',
+      'http://192.168.1.1/hook',
+      'http://198.18.0.1/hook',
+      'http://224.0.0.1/hook',
+      'http://caddy/hook',
+      'http://website:3001/hook',
+      'http://redis:6379/hook',
+      'http://postgres:5432/hook',
+    ]) {
+      expect(isValidCommentWebhook(url)).toBe(false);
+    }
+
+    expect(isValidCommentWebhook('https://hooks.example.com/comment')).toBe(true);
   });
 });

@@ -62,8 +62,59 @@ function controlResetRule(scope: "body" | "site"): string {
   return `${contentRoot(scope)} :is(button, input, select, textarea) { font-family: ${UI_FONT_STACK} !important; }`;
 }
 
+const DANGEROUS_CSS_PATTERN =
+  /<\/style|javascript:|data:|vbscript:|expression\s*\(|@import|url\s*\(/i;
+const FONT_WEIGHT_PATTERN = /^(?:normal|bold|bolder|lighter|[1-9]\d{2}(?:\s+[1-9]\d{2})?)$/i;
+const FONT_STYLE_PATTERN =
+  /^(?:normal|italic|oblique(?:\s+-?\d{1,3}deg(?:\s+-?\d{1,3}deg)?)?)$/i;
+const ALLOWED_FONT_FORMATS = new Set(["woff2", "woff", "truetype", "opentype"]);
+
+function hasOwn<T extends object>(record: T, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function hasDangerousCss(value: string): boolean {
+  return DANGEROUS_CSS_PATTERN.test(value);
+}
+
 function escapeFontFamily(value: string): string {
-  return value.replace(/[<>{}]/g, "");
+  return String(value || "").replace(/["\\;<>(){}\r\n\u0000-\u001f\u007f]/g, "");
+}
+
+function sanitizeFontFamilyStack(value: string): string {
+  const raw = String(value || "").trim();
+  if (!raw || hasDangerousCss(raw)) return "";
+  // Preserve quotes around multi-word families while stripping CSS/HTML breakout chars.
+  return raw.replace(/[\\;<>(){}\r\n\u0000-\u001f\u007f]/g, "").trim();
+}
+
+function sanitizeFontSrc(src: string): string {
+  const raw = String(src || "").trim();
+  if (!raw || /[\s<>'"();\\\u0000-\u001f\u007f]/.test(raw) || hasDangerousCss(raw)) {
+    return "";
+  }
+  if (raw.startsWith("/static/")) {
+    try {
+      const decoded = decodeURIComponent(raw);
+      if (/(?:^|\/)\.\.(?:\/|$|\?|#)/.test(decoded) || /\\/.test(decoded)) {
+        return "";
+      }
+      return raw;
+    } catch {
+      return "";
+    }
+  }
+  if (raw.startsWith("https://")) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === "https:" && !parsed.username && !parsed.password && parsed.hostname) {
+        return raw;
+      }
+    } catch {
+      return "";
+    }
+  }
+  return "";
 }
 
 function buildFaceCss(face: {
@@ -74,11 +125,23 @@ function buildFaceCss(face: {
   format?: string;
 }): string {
   if (!face?.family || !face?.src) return "";
-  const family = escapeFontFamily(face.family);
-  const src = face.src.replace(/["\\]/g, "");
-  const format = face.format ? ` format("${escapeFontFamily(face.format)}")` : "";
-  const weight = face.weight ? `  font-weight: ${escapeFontFamily(face.weight)};\n` : "";
-  const style = face.style ? `  font-style: ${escapeFontFamily(face.style)};\n` : "";
+  if (hasDangerousCss(face.family)) return "";
+  const family = escapeFontFamily(face.family).trim();
+  const src = sanitizeFontSrc(face.src);
+  if (!family || !src) return "";
+
+  const rawFormat = face.format ? escapeFontFamily(face.format).trim().toLowerCase() : "";
+  const format = ALLOWED_FONT_FORMATS.has(rawFormat) ? ` format("${rawFormat}")` : "";
+  const rawWeight = face.weight ? escapeFontFamily(face.weight).trim() : "";
+  const weight =
+    rawWeight && !hasDangerousCss(rawWeight) && FONT_WEIGHT_PATTERN.test(rawWeight)
+      ? `  font-weight: ${rawWeight};\n`
+      : "";
+  const rawStyle = face.style ? escapeFontFamily(face.style).trim() : "";
+  const style =
+    rawStyle && !hasDangerousCss(rawStyle) && FONT_STYLE_PATTERN.test(rawStyle)
+      ? `  font-style: ${rawStyle};\n`
+      : "";
   return `@font-face {
   font-family: "${family}";
   src: url("${src}")${format};
@@ -89,8 +152,10 @@ ${weight}${style}}`;
 // 预设模式：英文字体在前、中文字体在后（逐字形回退实现"英文用 A、中文用 B"），
 // 未选（system）的一侧自动回退到系统字体。
 function presetFontFamily(font: FontSettingProp): string {
-  const en = PRESET_EN_FONTS[font.enFont || "system"]?.family;
-  const cn = PRESET_CN_FONTS[font.cnFont || "system"]?.family;
+  const enKey = font.enFont || "system";
+  const cnKey = font.cnFont || "system";
+  const en = hasOwn(PRESET_EN_FONTS, enKey) ? PRESET_EN_FONTS[enKey]?.family : null;
+  const cn = hasOwn(PRESET_CN_FONTS, cnKey) ? PRESET_CN_FONTS[cnKey]?.family : null;
   const parts: string[] = [];
   if (en) parts.push(`"${en}"`);
   if (cn) parts.push(`"${cn}"`);
@@ -99,8 +164,8 @@ function presetFontFamily(font: FontSettingProp): string {
 }
 
 export function buildFontCss(font?: FontSettingProp): string {
-  if (!font || font.mode === "off") return "";
-  const scope = font.scope || "body";
+  if (!font || (font.mode !== "preset" && font.mode !== "custom")) return "";
+  const scope: "body" | "site" = font.scope === "site" ? "site" : "body";
   const selector = fontFamilySelector(scope);
 
   if (font.mode === "preset") {
@@ -112,9 +177,9 @@ export function buildFontCss(font?: FontSettingProp): string {
   // custom
   const faces = Array.isArray(font.faces) ? font.faces : [];
   const faceCss = faces.map(buildFaceCss).filter(Boolean).join("\n");
-  const stack = (font.fontFamily || "").trim();
+  const stack = sanitizeFontFamilyStack(font.fontFamily || "");
   const familyRule = stack
-    ? `${selector} { font-family: ${escapeFontFamily(stack)} !important; }\n${controlResetRule(scope)}`
+    ? `${selector} { font-family: ${stack} !important; }\n${controlResetRule(scope)}`
     : "";
   return [faceCss, familyRule].filter(Boolean).join("\n");
 }
@@ -122,8 +187,10 @@ export function buildFontCss(font?: FontSettingProp): string {
 // 预设模式下需要按需加载的 @font-face 表（仅选中的字体，system 不加载）
 function presetHrefs(font: FontSettingProp): string[] {
   const hrefs: string[] = [];
-  const en = PRESET_EN_FONTS[font.enFont || "system"]?.href;
-  const cn = PRESET_CN_FONTS[font.cnFont || "system"]?.href;
+  const enKey = font.enFont || "system";
+  const cnKey = font.cnFont || "system";
+  const en = hasOwn(PRESET_EN_FONTS, enKey) ? PRESET_EN_FONTS[enKey]?.href : undefined;
+  const cn = hasOwn(PRESET_CN_FONTS, cnKey) ? PRESET_CN_FONTS[cnKey]?.href : undefined;
   if (en) hrefs.push(en);
   if (cn) hrefs.push(cn);
   return hrefs;
@@ -134,7 +201,8 @@ const ASSET_VERSION =
 
 export default function FontStyle(props: { font?: FontSettingProp }) {
   const font = props.font;
-  if (!font || font.mode === "off") return null;
+  if (!font || (font.mode !== "preset" && font.mode !== "custom")) return null;
+  const scope: "body" | "site" = font.scope === "site" ? "site" : "body";
 
   const css = buildFontCss(font);
   const hrefs = font.mode === "preset" ? presetHrefs(font) : [];
@@ -155,7 +223,7 @@ export default function FontStyle(props: { font?: FontSettingProp }) {
       {css ? (
         // <style> 需同时带 href(去重键) + precedence，React 19 才会去重并提升。
         <style
-          href={`vanblog-font-${font.mode}-${font.scope || "body"}`}
+          href={`vanblog-font-${font.mode}-${scope}`}
           precedence="vanblog-font"
           data-vb-font={font.mode}
         >

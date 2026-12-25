@@ -1,7 +1,12 @@
 jest.mock('axios', () => ({ __esModule: true, default: { post: jest.fn() } }));
+jest.mock('node:dns', () => {
+  const actual = jest.requireActual('node:dns');
+  return { ...actual, lookup: jest.fn() };
+});
 
 import { HttpException, Logger } from '@nestjs/common';
 import axios from 'axios';
+import * as dns from 'node:dns';
 import nodemailer from 'nodemailer';
 import {
   COMMENT_NOTIFY_LIMITS,
@@ -126,18 +131,50 @@ describe('CommentNotifyProvider', () => {
     await provider.drain();
   };
 
+  let originalAllowPrivateSmtp: string | undefined;
+
   beforeAll(() => {
+    originalAllowPrivateSmtp = process.env.VANBLOG_ALLOW_PRIVATE_SMTP;
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
   afterAll(() => {
+    if (originalAllowPrivateSmtp === undefined) {
+      delete process.env.VANBLOG_ALLOW_PRIVATE_SMTP;
+    } else {
+      process.env.VANBLOG_ALLOW_PRIVATE_SMTP = originalAllowPrivateSmtp;
+    }
     jest.restoreAllMocks();
   });
 
   beforeEach(() => {
     jest.clearAllMocks();
+    delete process.env.VANBLOG_ALLOW_PRIVATE_SMTP;
+    (dns.lookup as unknown as jest.Mock).mockImplementation(
+      (hostname: string, _opts: any, cb: any) => {
+        if (hostname === 'smtp.example.com') {
+          cb(null, [{ address: '93.184.216.34', family: 4 }]);
+          return;
+        }
+        if (hostname === 'rebind.example.com') {
+          cb(null, [{ address: '127.0.0.1', family: 4 }]);
+          return;
+        }
+        if (hostname === 'metadata.example.com') {
+          cb(null, [{ address: '169.254.169.254', family: 4 }]);
+          return;
+        }
+        if (hostname === 'mailhog') {
+          cb(null, [{ address: '10.0.0.25', family: 4 }]);
+          return;
+        }
+        const err: any = new Error(`ENOTFOUND ${hostname}`);
+        err.code = 'ENOTFOUND';
+        cb(err);
+      },
+    );
     setting = makeSetting();
     siteInfo = { siteName: 'Test Blog', baseUrl: 'https://blog.example.com/' };
     counters = new Map();
@@ -452,9 +489,11 @@ describe('CommentNotifyProvider', () => {
       const timeout = COMMENT_NOTIFY_LIMITS.smtpTimeoutMs;
       expect(createTransport).toHaveBeenCalledWith(
         expect.objectContaining({
-          host: 'smtp.example.com',
+          host: '93.184.216.34',
           port: 465,
           secure: true,
+          servername: 'smtp.example.com',
+          tls: { servername: 'smtp.example.com' },
           auth: { user: 'mailer@example.com', pass: 'super-secret-password' },
           connectionTimeout: timeout,
           greetingTimeout: timeout,
@@ -469,6 +508,41 @@ describe('CommentNotifyProvider', () => {
       await real.drain();
       expect(createTransport.mock.calls[1][0]).not.toHaveProperty('auth');
       createTransport.mockRestore();
+    });
+
+    it('blocks private, loopback, metadata, single-label, and rebinding SMTP hosts by default', async () => {
+      for (const host of [
+        '127.0.0.1',
+        'localhost',
+        '10.0.0.5',
+        '192.168.1.10',
+        '169.254.169.254',
+        '100.100.100.200',
+        '[fd00:ec2::254]',
+        'postgres',
+        'rebind.example.com',
+        'metadata.example.com',
+      ]) {
+        setting.notify.smtp.host = host;
+        await create(makeComment());
+      }
+      expect(provider.sent).toEqual([]);
+    });
+
+    it('allows private SMTP relays when VANBLOG_ALLOW_PRIVATE_SMTP=true while still blocking cloud metadata', async () => {
+      process.env.VANBLOG_ALLOW_PRIVATE_SMTP = 'true';
+
+      for (const host of ['127.0.0.1', '10.0.0.5', 'mailhog']) {
+        setting.notify.smtp.host = host;
+        await create(makeComment());
+      }
+      expect(provider.sent).toHaveLength(3);
+
+      for (const host of ['169.254.169.254', '100.100.100.200', '[fd00:ec2::254]', 'metadata.example.com']) {
+        setting.notify.smtp.host = host;
+        await create(makeComment());
+      }
+      expect(provider.sent).toHaveLength(3);
     });
   });
 
@@ -572,6 +646,9 @@ describe('CommentNotifyProvider', () => {
         expect.objectContaining({
           timeout: COMMENT_NOTIFY_LIMITS.webhookTimeoutMs,
           maxRedirects: 0,
+          proxy: false,
+          httpAgent: expect.anything(),
+          httpsAgent: expect.anything(),
           headers: expect.objectContaining({ 'User-Agent': COMMENT_WEBHOOK_USER_AGENT }),
         }),
       );
@@ -584,11 +661,23 @@ describe('CommentNotifyProvider', () => {
       expect(excerpt.endsWith('…')).toBe(true);
     });
 
-    it('skips an empty or invalid webhook URL', async () => {
-      setting.notify.webhook = '';
-      await create(makeComment());
-      setting.notify.webhook = 'ftp://hooks.example.com';
-      await create(makeComment());
+    it('skips an empty, invalid, or SSRF webhook URL', async () => {
+      for (const webhook of [
+        '',
+        'ftp://hooks.example.com',
+        'http://127.0.0.1/hook',
+        'http://localhost/hook',
+        'http://[::1]/hook',
+        'http://169.254.169.254/latest/meta-data',
+        'http://10.0.0.5/hook',
+        'http://198.18.0.1/hook',
+        'http://224.0.0.1/hook',
+        'http://caddy/hook',
+        'http://redis:6379/hook',
+      ]) {
+        setting.notify.webhook = webhook;
+        await create(makeComment());
+      }
       expect(post).not.toHaveBeenCalled();
     });
 

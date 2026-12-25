@@ -47,7 +47,53 @@ export const UI_FONT_STACK =
 export const findFont = (list: AdminFontDef[], value?: string): AdminFontDef =>
   list.find((f) => f.value === value) || list[0];
 
-const escapeCss = (v: string): string => (v || '').replace(/[<>{}]/g, '');
+const DANGEROUS_CSS_PATTERN =
+  /<\/style|javascript:|data:|vbscript:|expression\s*\(|@import|url\s*\(/i;
+const FONT_WEIGHT_PATTERN = /^(?:normal|bold|bolder|lighter|[1-9]\d{2}(?:\s+[1-9]\d{2})?)$/i;
+const FONT_STYLE_PATTERN =
+  /^(?:normal|italic|oblique(?:\s+-?\d{1,3}deg(?:\s+-?\d{1,3}deg)?)?)$/i;
+const ALLOWED_FONT_FORMATS = new Set(['woff2', 'woff', 'truetype', 'opentype']);
+
+const hasDangerousCss = (v: string): boolean => DANGEROUS_CSS_PATTERN.test(v);
+
+const escapeCss = (v: string): string =>
+  String(v || '').replace(/["\\;<>(){}\r\n\u0000-\u001f\u007f]/g, '');
+
+const sanitizeFontFamilyStack = (v: string): string => {
+  const raw = String(v || '').trim();
+  if (!raw || hasDangerousCss(raw)) return '';
+  // Preserve quotes around multi-word families while stripping CSS/HTML breakout chars.
+  return raw.replace(/[\\;<>(){}\r\n\u0000-\u001f\u007f]/g, '').trim();
+};
+
+const sanitizeFontSrc = (src: string): string => {
+  const raw = String(src || '').trim();
+  if (!raw || /[\s<>'"();\\\u0000-\u001f\u007f]/.test(raw) || hasDangerousCss(raw)) {
+    return '';
+  }
+  if (raw.startsWith('/static/')) {
+    try {
+      const decoded = decodeURIComponent(raw);
+      if (/(?:^|\/)\.\.(?:\/|$|\?|#)/.test(decoded) || /\\/.test(decoded)) {
+        return '';
+      }
+      return raw;
+    } catch {
+      return '';
+    }
+  }
+  if (raw.startsWith('https://')) {
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && parsed.hostname) {
+        return raw;
+      }
+    } catch {
+      return '';
+    }
+  }
+  return '';
+};
 
 // preset 模式下需要按需加载的 @font-face 表 href（仅选中的字体，system 不加载）
 export function getPresetHrefs(font: AdminFontSetting): string[] {
@@ -60,20 +106,32 @@ export function getPresetHrefs(font: AdminFontSetting): string[] {
   return hrefs;
 }
 
-// custom 模式的 @font-face CSS（src 指向 /static/font/...）
+// Build @font-face CSS for custom mode (allows only /static/ paths or https:// URLs).
 export function buildFaceCss(font: AdminFontSetting): string {
   if (!font || font.mode !== 'custom') return '';
   const faces = Array.isArray(font.faces) ? font.faces : [];
   return faces
     .filter((f) => f && f.family && f.src)
     .map((f) => {
-      const family = escapeCss(f.family as string);
-      const src = (f.src as string).replace(/["\\]/g, '');
-      const format = f.format ? ` format("${escapeCss(f.format)}")` : '';
-      return `@font-face{font-family:"${family}";src:url("${src}")${format};font-weight:${
-        escapeCss(f.weight || 'normal')
-      };font-style:${escapeCss(f.style || 'normal')};font-display:swap;}`;
+      if (hasDangerousCss(f.family as string)) return '';
+      const family = escapeCss(f.family as string).trim();
+      const src = sanitizeFontSrc(f.src as string);
+      if (!family || !src) return '';
+      const rawFormat = f.format ? escapeCss(f.format).trim().toLowerCase() : '';
+      const format = ALLOWED_FONT_FORMATS.has(rawFormat) ? ` format("${rawFormat}")` : '';
+      const rawWeight = escapeCss(f.weight || 'normal').trim();
+      const weight =
+        rawWeight && !hasDangerousCss(rawWeight) && FONT_WEIGHT_PATTERN.test(rawWeight)
+          ? rawWeight
+          : 'normal';
+      const rawStyle = escapeCss(f.style || 'normal').trim();
+      const style =
+        rawStyle && !hasDangerousCss(rawStyle) && FONT_STYLE_PATTERN.test(rawStyle)
+          ? rawStyle
+          : 'normal';
+      return `@font-face{font-family:"${family}";src:url("${src}")${format};font-weight:${weight};font-style:${style};font-display:swap;}`;
     })
+    .filter(Boolean)
     .join('\n');
 }
 
@@ -91,7 +149,7 @@ export function buildFontFamily(font: AdminFontSetting): string {
     return `${parts.join(', ')}, ${SYSTEM_FALLBACK}`;
   }
   // custom
-  return escapeCss((font.fontFamily || '').trim());
+  return sanitizeFontFamilyStack(font.fontFamily || '');
 }
 
 // 给指定作用域生成完整的字体 CSS（@font-face + font-family 规则 + 表单控件还原）。

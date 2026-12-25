@@ -413,7 +413,15 @@ test('mermaidTheme and markdownTheme compute consistent light/dark configs and C
   assert.equal(websiteLight.theme, 'default');
   assert.equal(websiteLight.darkMode, false);
   assert.equal(websiteLight.startOnLoad, true);
+  assert.equal(websiteLight.securityLevel, 'strict');
+  assert.equal(websiteLight.htmlLabels, false);
+  assert.deepEqual(websiteLight.flowchart, { htmlLabels: false });
   assert.equal(websiteLight.fontFamily, esmPlugins.WEBSITE_MERMAID_FONT_FAMILY);
+
+  const websiteDark = esmPlugins.getMermaidConfig('dark');
+  assert.equal(websiteDark.securityLevel, 'strict');
+  assert.equal(websiteDark.htmlLabels, false);
+  assert.deepEqual(websiteDark.flowchart, { htmlLabels: false });
 
   const adminDark = esmPlugins.getMermaidConfig('dark', {
     startOnLoad: false,
@@ -447,6 +455,56 @@ test('mermaidTheme and markdownTheme compute consistent light/dark configs and C
     {
       markdownLightThemeUrl: compiledSite.lightPalette.id,
       markdownDarkThemeUrl: compiledSite.darkPalette.id,
+    },
+  );
+});
+
+test('renderMermaidBlocks sanitizes SVG by default and createMermaidPlugin disconnects observer on cleanup', async () => {
+  await withDom(
+    '<pre><code class="language-mermaid">graph TD; A-->B</code></pre>',
+    async () => {
+      let initializedConfig = null;
+      const loadMermaid = async () => ({
+        initialize(config) {
+          initializedConfig = config;
+        },
+        async render() {
+          return {
+            svg: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><foreignObject><div>bad</div></foreignObject><rect width="10" height="10" onload="alert(2)" /></svg>',
+          };
+        },
+      });
+
+      await esmPlugins.renderMermaidBlocks(document.body, 'light', { loadMermaid });
+      assert.equal(initializedConfig?.securityLevel, 'strict');
+      assert.equal(initializedConfig?.htmlLabels, false);
+      const rendered = document.querySelector('.bytemd-mermaid');
+      assert.ok(rendered);
+      assert.equal(rendered.querySelector('script'), null);
+      assert.equal(rendered.querySelector('foreignObject'), null);
+      assert.equal(rendered.querySelector('rect')?.getAttribute('onload'), null);
+      assert.ok(rendered.querySelector('rect'));
+
+      let disconnected = 0;
+      const OriginalObserver = globalThis.MutationObserver;
+      globalThis.MutationObserver = class MockObserver {
+        observe() {}
+        disconnect() {
+          disconnected += 1;
+        }
+      };
+      try {
+        const plugin = esmPlugins.createMermaidPlugin('light', {
+          loadMermaid,
+          observeMutations: true,
+        });
+        const cleanup = plugin.viewerEffect({ markdownBody: document.body });
+        assert.equal(typeof cleanup, 'function');
+        cleanup();
+        assert.equal(disconnected, 1);
+      } finally {
+        globalThis.MutationObserver = OriginalObserver;
+      }
     },
   );
 });

@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThemeContext } from '../utils/themeContext';
 
 let mermaidTheme = 'default';
+let lastMermaidConfig: Record<string, unknown> | null = null;
 const mermaidRender = vi.fn(async (..._args: unknown[]) => ({
-  svg: `<svg data-theme="${mermaidTheme}"></svg>`,
+  svg: `<svg xmlns="http://www.w3.org/2000/svg" data-theme="${mermaidTheme}"><script>alert(1)</script><foreignObject><div>x</div></foreignObject><rect width="10" height="10" onload="alert(2)" /></svg>`,
 }));
 const waveRender = vi.fn(
   async (...args: any[]) =>
@@ -15,10 +16,11 @@ const waveRender = vi.fn(
 
 vi.mock('mermaid', () => ({
   default: {
-    initialize: (config) => {
-      mermaidTheme = config.theme;
+    initialize: (config: Record<string, unknown>) => {
+      lastMermaidConfig = config;
+      mermaidTheme = String(config.theme);
     },
-    render: (...args) => mermaidRender(...args),
+    render: (...args: unknown[]) => mermaidRender(...args),
   },
 }));
 vi.mock('../components/Markdown/diagrams/wavedromRenderer', () => ({
@@ -101,6 +103,16 @@ describe('rendered diagram themes', () => {
       expect(container.querySelector('.bytemd-mermaid svg')?.getAttribute('data-theme')).toBe(
         theme === 'light' ? 'default' : 'dark',
       );
+      expect(lastMermaidConfig).toMatchObject({
+        securityLevel: 'strict',
+        htmlLabels: false,
+        flowchart: { htmlLabels: false },
+      });
+      const mermaidContainer = container.querySelector('.bytemd-mermaid')!;
+      expect(mermaidContainer.querySelector('script')).toBeNull();
+      expect(mermaidContainer.querySelector('foreignObject')).toBeNull();
+      expect(mermaidContainer.querySelector('rect')?.getAttribute('onload')).toBeNull();
+      expect(mermaidContainer.querySelector('rect')).not.toBeNull();
       expect(container.querySelectorAll('.vb-diagram-container')).toHaveLength(1);
       // PlantUML is no longer rendered as a diagram; it stays ordinary code.
       expect(container.querySelector('code.language-plantuml')?.textContent).toContain('Alice -> Bob');

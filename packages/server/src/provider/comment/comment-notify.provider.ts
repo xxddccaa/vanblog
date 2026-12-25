@@ -15,6 +15,12 @@ import {
   CommentSetting,
   CommentSmtpSetting,
 } from 'src/types/comment.dto';
+import { isIP } from 'node:net';
+import {
+  assertSafeOutboundHostname,
+  getSafeOutboundAxiosConfig,
+  stripIpv6BracketsAndZone,
+} from 'src/utils/aiRequestUrl';
 import { isValidCommentEmail, isValidCommentWebhook } from 'src/utils/commentSetting';
 import { commentError } from './comment-request.service';
 import {
@@ -116,6 +122,9 @@ export function describeSmtpError(error: unknown): string {
       break;
     case 'ECONFIG':
       message = 'SMTP is not fully configured';
+      break;
+    case 'ESSRF':
+      message = 'The SMTP host is not allowed';
       break;
     default:
       message = 'Sending the email failed';
@@ -362,7 +371,19 @@ export class CommentNotifyProvider implements CommentLifecycleHooks {
       name: cleanLine(smtp.fromName || env.site.name, FROM_NAME_MAX_LENGTH).replace(/[<>"]/gu, ''),
       address,
     };
-    const transport = this.createTransport(smtp);
+    const allowPrivate = process.env.VANBLOG_ALLOW_PRIVATE_SMTP === 'true';
+    let resolvedHost: string;
+    try {
+      resolvedHost = await assertSafeOutboundHostname(smtp.host, { allowPrivate });
+    } catch (error) {
+      const code = String((error as any)?.code || '').toUpperCase();
+      // Preserve DNS lookup failures so admins see the real resolution error instead of an SSRF block.
+      if (code === 'EDNS' || code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+        throw error;
+      }
+      throw new SmtpError('SMTP host is not allowed', 'ESSRF');
+    }
+    const transport = this.createTransport(smtp, resolvedHost);
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([
@@ -391,12 +412,17 @@ export class CommentNotifyProvider implements CommentLifecycleHooks {
   }
 
   /** Separate so tests can capture the outgoing messages. */
-  protected createTransport(smtp: CommentSmtpSetting): CommentMailTransport {
+  protected createTransport(smtp: CommentSmtpSetting, resolvedHost?: string): CommentMailTransport {
     const timeout = COMMENT_NOTIFY_LIMITS.smtpTimeoutMs;
+    const rawHost = stripIpv6BracketsAndZone(smtp.host);
+    const targetHost = resolvedHost || smtp.host;
+    // Pin the validated IP to prevent DNS rebinding while preserving TLS SNI and cert checks for hostnames.
+    const servername = resolvedHost && isIP(rawHost) === 0 ? rawHost : undefined;
     return nodemailer.createTransport({
-      host: smtp.host,
+      host: targetHost,
       port: smtp.port,
       secure: smtp.secure,
+      ...(servername ? { servername, tls: { servername } } : {}),
       ...(smtp.user ? { auth: { user: smtp.user, pass: smtp.pass } } : {}),
       connectionTimeout: timeout,
       greetingTimeout: timeout,
@@ -411,7 +437,9 @@ export class CommentNotifyProvider implements CommentLifecycleHooks {
   private async postWebhook(env: NotifyEnvironment, payload: CommentWebhookPayload) {
     const url = env.setting.notify.webhook;
     if (!url || !isValidCommentWebhook(url)) return;
+    const safeConfig = getSafeOutboundAxiosConfig(url);
     const response = await axios.post(url, payload, {
+      ...safeConfig,
       timeout: COMMENT_NOTIFY_LIMITS.webhookTimeoutMs,
       maxRedirects: 0,
       maxContentLength: WEBHOOK_MAX_RESPONSE_BYTES,

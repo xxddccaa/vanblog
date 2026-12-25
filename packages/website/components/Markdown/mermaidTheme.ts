@@ -6,6 +6,7 @@ import {
   type MermaidRenderer,
   type MermaidThemeMode,
 } from '@vanblog/markdown-plugins/mermaid-theme';
+import { sanitizeDiagramSvg } from './sanitize';
 import { normalizeMermaidThemeMode } from './themeMode';
 
 export { normalizeMermaidThemeMode, type MermaidThemeMode };
@@ -32,6 +33,7 @@ export function renderMermaidBlocks(
     loadMermaid,
     getConfig: (mode) => ({ ...getMermaidConfig(mode), startOnLoad: false }),
     idPrefix: 'vb-mermaid',
+    sanitizeSvg: sanitizeDiagramSvg,
     logLabel: 'Website Mermaid render failed',
     isActive,
   });
@@ -42,6 +44,7 @@ export const customMermaidPlugin = (themeMode: MermaidThemeMode = 'light'): Byte
     loadMermaid,
     getConfig: (mode) => ({ ...getMermaidConfig(mode), startOnLoad: false }),
     idPrefix: 'vb-mermaid',
+    sanitizeSvg: sanitizeDiagramSvg,
     logLabel: 'Website Mermaid render failed',
     observeMutations: true,
   }) as BytemdPlugin;

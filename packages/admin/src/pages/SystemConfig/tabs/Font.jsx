@@ -1,7 +1,13 @@
 import HelpTip from '@/components/HelpTip';
 import { getFontSetting, updateFontSetting } from '@/services/van-blog/api';
 import UploadBtn from '@/components/UploadBtn';
-import { CN_FONTS, EN_FONTS, SYSTEM_FALLBACK, findFont } from '@/utils/fontInject';
+import {
+  CN_FONTS,
+  EN_FONTS,
+  SYSTEM_FALLBACK,
+  buildFaceCss,
+  buildFontFamily,
+} from '@/utils/fontInject';
 import {
   Button,
   Card,
@@ -102,38 +108,19 @@ export default function FontTab() {
   const previewLinks = useMemo(() => {
     if (mode !== 'preset') return [];
     const links = [];
-    const en = findFont(EN_FONTS, enFont).href;
-    const cn = findFont(CN_FONTS, cnFont).href;
+    const en = EN_FONTS.find((f) => f.value === enFont)?.href;
+    const cn = CN_FONTS.find((f) => f.value === cnFont)?.href;
     if (en) links.push(en);
     if (cn) links.push(cn);
     return links;
   }, [mode, cnFont, enFont]);
 
-  const previewFontFaceCss = useMemo(() => {
-    if (mode !== 'custom') return '';
-    return faces
-      .filter((f) => f.family && f.src)
-      .map(
-        (f) =>
-          `@font-face{font-family:"${f.family}";src:url("${f.src}")${
-            f.format ? ` format("${f.format}")` : ''
-          };font-weight:${f.weight || 'normal'};font-style:${f.style || 'normal'};font-display:swap;}`,
-      )
-      .join('\n');
-  }, [mode, faces]);
+  const previewFontFaceCss = useMemo(() => buildFaceCss({ mode, faces }), [mode, faces]);
 
-  const previewFamily = useMemo(() => {
-    if (mode === 'preset') {
-      const en = findFont(EN_FONTS, enFont).family;
-      const cn = findFont(CN_FONTS, cnFont).family;
-      const parts = [];
-      if (en) parts.push(`"${en}"`);
-      if (cn) parts.push(`"${cn}"`);
-      return parts.length ? `${parts.join(', ')}, ${SYSTEM_FALLBACK}` : 'inherit';
-    }
-    if (mode === 'custom') return fontFamily || 'inherit';
-    return 'inherit';
-  }, [mode, cnFont, enFont, fontFamily]);
+  const previewFamily = useMemo(
+    () => buildFontFamily({ mode, cnFont, enFont, fontFamily }) || 'inherit',
+    [mode, cnFont, enFont, fontFamily],
+  );
 
   const columns = [
     {
@@ -203,7 +190,7 @@ export default function FontTab() {
       {previewLinks.map((href) => (
         <link key={href} rel="stylesheet" href={href} />
       ))}
-      {previewFontFaceCss ? <style dangerouslySetInnerHTML={{ __html: previewFontFaceCss }} /> : null}
+      {previewFontFaceCss ? <style>{previewFontFaceCss}</style> : null}
 
       <div style={{ marginBottom: 16 }}>
         <div style={{ marginBottom: 8, fontWeight: 500 }}>字体模式</div>

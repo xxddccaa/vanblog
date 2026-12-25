@@ -7,6 +7,7 @@ import {
   CommentSetting,
   defaultCommentSetting,
 } from 'src/types/comment.dto';
+import { normalizeSafeOutboundHttpUrl } from './aiRequestUrl';
 
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/u;
 const EMAIL_PATTERN = /^[^\s@<>()[\]\\,;:"]+@[^\s@<>()[\]\\,;:"]+\.[^\s@<>()[\]\\,;:"]+$/u;
@@ -41,15 +42,15 @@ export function isValidCommentEmail(value: unknown): value is string {
   );
 }
 
-/** Accepts only absolute http(s) URLs without embedded credentials. */
+/** Accepts only public absolute http(s) URLs without embedded credentials. */
 export function isValidCommentWebhook(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > WEBHOOK_MAX_LENGTH) return false;
   if (CONTROL_CHARACTERS.test(value) || /\s/u.test(value)) return false;
   try {
-    const url = new URL(value);
-    return (
-      (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password
-    );
+    normalizeSafeOutboundHttpUrl(value, 'Webhook URL', {
+      rejectSingleLabelHostname: true,
+    });
+    return true;
   } catch {
     return false;
   }
@@ -183,7 +184,7 @@ export function applyCommentSettingUpdate(current: CommentSetting, input: unknow
     if (notify.webhook !== undefined) {
       const webhook = parseString(notify.webhook, 'notify.webhook', WEBHOOK_MAX_LENGTH);
       if (webhook && !isValidCommentWebhook(webhook)) {
-        throw invalid('notify.webhook', 'expected an http(s) URL without credentials');
+        throw invalid('notify.webhook', 'expected a public http(s) URL without credentials');
       }
       next.notify.webhook = webhook;
     }

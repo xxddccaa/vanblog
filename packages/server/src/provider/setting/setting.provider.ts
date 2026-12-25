@@ -36,6 +36,7 @@ import {
   maskCommentSetting,
   normalizeStoredCommentSetting,
 } from 'src/utils/commentSetting';
+import { normalizeFontSetting, normalizeStoredFontSetting } from 'src/utils/fontSetting';
 import {
   applySearchSettingUpdate,
   maskSearchSetting,
@@ -634,7 +635,7 @@ export class SettingProvider {
   async getFontSetting(): Promise<FontSetting> {
     const res = await this.findSettingRecord('font');
     if (res) {
-      return { ...defaultFontSetting, ...(res?.value as any) };
+      return normalizeStoredFontSetting(res?.value);
     } else {
       await this.createSettingValue('font', defaultFontSetting);
       return defaultFontSetting;
@@ -643,7 +644,7 @@ export class SettingProvider {
 
   async updateFontSetting(dto: Partial<FontSetting>) {
     const oldValue = await this.getFontSetting();
-    const newValue = { ...oldValue, ...dto };
+    const newValue = normalizeFontSetting(dto, oldValue);
 
     const existingSetting = await this.findSettingRecord('font');
     const res = await this.upsertSettingValue('font', newValue);

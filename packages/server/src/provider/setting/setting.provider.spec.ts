@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { BUILTIN_MENU_VERSION, SettingProvider } from './setting.provider';
 import { defaultMenu } from 'src/types/menu.dto';
 import { defaultAdminThemeSetting } from 'src/types/setting.dto';
@@ -341,6 +342,134 @@ describe('SettingProvider adminTheme', () => {
         '/moment',
         '/about',
       ]);
+    });
+  });
+
+  describe('font setting validation', () => {
+    it('rejects malicious CSS/XSS payloads, disallowed protocols, and invalid whitelist values', async () => {
+      const { provider, structuredDataService, settingModel } = createProvider();
+      structuredDataService.getSetting.mockResolvedValue({
+        value: { mode: 'off', scope: 'body', fontFamily: '', faces: [] },
+      });
+
+      const invalidPayloads: any[] = [
+        { mode: 'evil' },
+        { scope: 'iframe' },
+        { cnFont: 'not-a-preset' },
+        { enFont: 'toString' },
+        { mode: 'custom', fontFamily: '"Bad";}</style><script>alert(1)</script>' },
+        { mode: 'custom', fontFamily: 'expression(alert(1))' },
+        { mode: 'custom', fontFamily: '@import "https://evil.example/x.css"' },
+        {
+          mode: 'custom',
+          faces: [{ family: 'Bad</style><script>alert(1)</script>', src: '/static/font/a.woff2' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: 'javascript:alert(1)' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: 'data:font/woff2;base64,AAAA' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: 'http://cdn.example.com/font.woff2' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '//cdn.example.com/font.woff2' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '/static/../secret.woff2' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '/static/font/a.woff2', format: 'svg' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '/static/font/a.woff2', weight: '400;}</style>' }],
+        },
+        {
+          mode: 'custom',
+          faces: [{ family: 'GoodFont', src: '/static/font/a.woff2', style: 'italic;color:red' }],
+        },
+      ];
+
+      for (const payload of invalidPayloads) {
+        await expect(provider.updateFontSetting(payload)).rejects.toThrow(BadRequestException);
+      }
+      expect(settingModel.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('accepts valid custom fonts and drops unsafe faces when reading legacy records', async () => {
+      const { provider, structuredDataService, settingModel } = createProvider();
+      structuredDataService.getSetting.mockResolvedValue({
+        value: {
+          mode: 'custom',
+          scope: 'site',
+          fontFamily: '"Bad";}</style><script>alert(1)</script>',
+          faces: [
+            { family: 'SafeFont', src: '/static/font/safe.woff2', format: 'woff2', weight: '400', style: 'normal' },
+            { family: 'EvilFont', src: 'javascript:alert(1)' },
+          ],
+        },
+      });
+
+      await expect(provider.getFontSetting()).resolves.toEqual({
+        mode: 'custom',
+        scope: 'site',
+        cnFont: 'system',
+        enFont: 'system',
+        fontFamily: '',
+        faces: [
+          {
+            family: 'SafeFont',
+            src: '/static/font/safe.woff2',
+            format: 'woff2',
+            weight: '400',
+            style: 'normal',
+          },
+        ],
+      });
+
+      await provider.updateFontSetting({
+        mode: 'custom',
+        scope: 'body',
+        fontFamily: '"MyFont", "PingFang SC", sans-serif',
+        faces: [
+          {
+            family: 'MyFont',
+            src: 'https://cdn.example.com/fonts/MyFont.woff2',
+            weight: '100 900',
+            style: 'normal',
+            format: 'woff2',
+          },
+        ],
+      });
+
+      expect(settingModel.updateOne).toHaveBeenCalledWith(
+        { type: 'font' },
+        expect.objectContaining({
+          value: expect.objectContaining({
+            mode: 'custom',
+            scope: 'body',
+            fontFamily: '"MyFont", "PingFang SC", sans-serif',
+            faces: [
+              {
+                family: 'MyFont',
+                src: 'https://cdn.example.com/fonts/MyFont.woff2',
+                weight: '100 900',
+                style: 'normal',
+                format: 'woff2',
+              },
+            ],
+          }),
+        }),
+        { upsert: true },
+      );
     });
   });
 });
