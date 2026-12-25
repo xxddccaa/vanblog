@@ -1,27 +1,79 @@
-import { Viewer } from '@bytemd/react';
 import { useModel } from '@umijs/max';
-import { useMemo } from 'react';
-import '../../style/github-markdown.css';
-import {
-  COMMENT_REMARK_REHYPE_OPTIONS,
-  getCommentPreviewPlugins,
-  sanitizeCommentSchema,
-} from './sanitize';
+import { Button, Spin } from 'antd';
+import { Component, lazy, Suspense, useMemo, useState } from 'react';
+import type { ComponentType, ReactNode } from 'react';
+import type { CommentMarkdownViewerProps } from './viewer';
 
-export default function CommentMarkdownPreview(props: { value: string }) {
+type ViewerLoader = () => Promise<{ default: ComponentType<CommentMarkdownViewerProps> }>;
+
+export interface CommentMarkdownPreviewProps {
+  value: string;
+  viewerLoader?: ViewerLoader;
+}
+
+const defaultViewerLoader: ViewerLoader = () => import('./viewer');
+
+class CommentPreviewErrorBoundary extends Component<
+  { children: ReactNode; onRetry: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div role="alert" data-testid="comment-markdown-preview-error">
+          <p>评论预览加载失败</p>
+          <Button size="small" type="primary" onClick={this.props.onRetry}>
+            重试
+          </Button>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+export default function CommentMarkdownPreview({
+  value,
+  viewerLoader = defaultViewerLoader,
+}: CommentMarkdownPreviewProps) {
   const { initialState } = useModel('@@initialState');
   const navTheme = String(initialState?.settings?.navTheme || '');
   const themeClass = navTheme.toLowerCase().includes('dark') ? 'dark' : 'light';
-  const plugins = useMemo(() => getCommentPreviewPlugins(), []);
+  const [attempt, setAttempt] = useState(0);
+  const content = value || '';
+  const hasContent = content.trim().length > 0;
+
+  // Defer loading the ByteMD viewer bundle until non-empty Markdown actually needs rendering.
+  const LazyViewer = useMemo(() => lazy(viewerLoader), [attempt, viewerLoader]);
 
   return (
     <div className={themeClass} data-testid="comment-markdown-preview">
-      <Viewer
-        value={props.value || ''}
-        plugins={plugins}
-        sanitize={sanitizeCommentSchema}
-        remarkRehype={COMMENT_REMARK_REHYPE_OPTIONS}
-      />
+      {hasContent ? (
+        <CommentPreviewErrorBoundary
+          key={attempt}
+          onRetry={() => setAttempt((current) => current + 1)}
+        >
+          <Suspense
+            fallback={
+              <div
+                data-testid="comment-markdown-preview-loading"
+                style={{ padding: '16px 0', textAlign: 'center' }}
+              >
+                <Spin size="small" />
+              </div>
+            }
+          >
+            <LazyViewer value={content} />
+          </Suspense>
+        </CommentPreviewErrorBoundary>
+      ) : null}
     </div>
   );
 }

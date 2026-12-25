@@ -1,5 +1,4 @@
 // https://umijs.org/config/
-import MonacoWebpackPlugin from 'monaco-editor-webpack-plugin';
 import { defineConfig } from '@umijs/max';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,12 +47,5 @@ export default defineConfig({
   mfsu: {
     // Exclude the local workspace package so rebuilt style tokens/presets are never served stale by MFSU in dev.
     exclude: [/^@vanblog\/style-engine(\/|$)/],
-  },
-  chainWebpack(memo, { env, webpack, createCSSRule }) {
-    memo
-      .plugin('monaco-editor-webpack-plugin')
-      .use(MonacoWebpackPlugin, [
-        { languages: ['css', 'json', 'html', 'javascript', 'typescript'] },
-      ]);
   },
 });
