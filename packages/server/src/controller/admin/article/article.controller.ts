@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiHeader, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { config } from 'src/config';
 import { CreateArticleDto, UpdateArticleDto } from 'src/types/article.dto';
@@ -14,6 +14,8 @@ import { ApiToken } from 'src/provider/swagger/token';
 @UseGuards(...AdminGuard)
 @Controller('/api/admin/article')
 export class ArticleController {
+  private readonly logger = new Logger(ArticleController.name);
+
   constructor(
     private readonly articleProvider: ArticleProvider,
     private readonly isrProvider: ISRProvider,
@@ -32,13 +34,13 @@ export class ArticleController {
   private triggerSearchSyncAsync(task: Promise<any> | undefined, reason: string) {
     if (!task) return;
     void Promise.resolve(task).catch((error) => {
-      console.error(`[SearchSync] ${reason} failed:`, error?.message || error);
+      this.logger.error(`[SearchSync] ${reason} failed: ${error?.message || error}`, error?.stack);
     });
   }
 
   private triggerIsrAsync(task: Promise<any>, reason: string) {
     void Promise.resolve(task).catch((error) => {
-      console.error(`[ISR] ${reason} 失败:`, error?.message || error);
+      this.logger.error(`[ISR] ${reason} failed: ${error?.message || error}`, error?.stack);
     });
   }
 
@@ -497,10 +499,12 @@ export class ArticleController {
       try {
         this.isrProvider.activeUrl('/tag', false);
         this.isrProvider.activePath('tag');
-        console.log(`[${operation}] 标签页刷新已触发`);
+        this.logger.log(`[${operation}] Tag page refresh triggered`);
       } catch (error) {
-        console.error(`[${operation}] 标签页刷新失败:`, error.message);
-        console.error('标签页刷新错误详情:', error.stack);
+        this.logger.error(
+          `[${operation}] Tag page refresh failed: ${(error as any)?.message || error}`,
+          (error as any)?.stack,
+        );
       }
     }, 500);
   }

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { CreateDraftDto, PublishDraftDto, ScheduleDraftDto, UpdateDraftDto } from 'src/types/draft.dto';
 import { SortOrder } from 'src/types/sort';
@@ -18,6 +18,8 @@ import { normalizeContentFormat } from 'src/types/content-format';
 @ApiToken
 @Controller('/api/admin/draft')
 export class DraftController {
+  private readonly logger = new Logger(DraftController.name);
+
   constructor(
     private readonly draftProvider: DraftProvider,
     private readonly articleProvider: ArticleProvider,
@@ -313,10 +315,12 @@ export class DraftController {
       try {
         this.isrProvider.activeUrl('/tag', false);
         this.isrProvider.activePath('tag');
-        console.log(`[${operation}] 标签页刷新已触发`);
+        this.logger.log(`[${operation}] Tag page refresh triggered`);
       } catch (error) {
-        console.error(`[${operation}] 标签页刷新失败:`, error.message);
-        console.error('标签页刷新错误详情:', error.stack);
+        this.logger.error(
+          `[${operation}] Tag page refresh failed: ${(error as any)?.message || error}`,
+          (error as any)?.stack,
+        );
       }
     }, 500);
   }

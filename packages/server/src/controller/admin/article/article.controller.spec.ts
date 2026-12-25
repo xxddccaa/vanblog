@@ -1,9 +1,9 @@
+import { Logger } from '@nestjs/common';
 import { ArticleController } from './article.controller';
 
 describe('ArticleController', () => {
   const originalSetTimeout = global.setTimeout;
-  const originalConsoleLog = console.log;
-  const originalConsoleError = console.error;
+  let loggerErrorSpy: jest.SpyInstance;
 
   beforeEach(() => {
     jest.spyOn(global, 'setTimeout').mockImplementation(((handler: TimerHandler) => {
@@ -12,15 +12,13 @@ describe('ArticleController', () => {
       }
       return 0 as any;
     }) as any);
-    console.log = jest.fn();
-    console.error = jest.fn();
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    loggerErrorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
     global.setTimeout = originalSetTimeout;
-    console.log = originalConsoleLog;
-    console.error = originalConsoleError;
   });
 
   const createController = (overrides: Record<string, any> = {}) => {
@@ -111,7 +109,10 @@ describe('ArticleController', () => {
       7,
       expect.objectContaining({ title: 'new title' }),
     );
-    expect(console.error).toHaveBeenCalledWith('[ISR] 文章更新 失败:', 'boom');
+    expect(loggerErrorSpy).toHaveBeenCalledWith(
+      '[ISR] 文章更新 failed: boom',
+      expect.any(String),
+    );
   });
 
   it('allows updating an article when the pathname stays unchanged on a string route param', async () => {

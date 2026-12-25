@@ -85,7 +85,6 @@ export class CaddyProvider {
         this.logger.log('https 自动重定向已开启');
         return '开启成功！';
       } catch (err) {
-        // console.log(err);
         this.logger.error('开启 https 自动重定向失败');
         return false;
       }
@@ -97,7 +96,6 @@ export class CaddyProvider {
       const res = await axios.get(`${this.apiBaseUrl}/config/apps/tls/automation/policies/subjects`);
       return res?.data;
     } catch (err) {
-      // console.log(err);
       this.logger.error('更新 subjects 失败，通过 IP 进行 https 访问可能受限');
     }
   }
@@ -106,7 +104,7 @@ export class CaddyProvider {
       const res = await axios.get(`${this.apiBaseUrl}/config/apps/tls/certificates/automate`);
       return res?.data;
     } catch (err) {
-      console.log(err);
+      this.logger.warn(`Failed to fetch Caddy automatic domains: ${err?.message || err}`);
     }
   }
 
@@ -120,7 +118,9 @@ export class CaddyProvider {
         return true;
       }
     } catch (err) {
-      console.log(err?.data?.error || err);
+      this.logger.warn(
+        `Failed to update Caddy TLS subjects: ${err?.data?.error || err?.message || err}`,
+      );
     }
     return false;
   }
@@ -138,7 +138,7 @@ export class CaddyProvider {
         return true;
       }
     } catch (err) {
-      console.log(err);
+      this.logger.warn(`Failed to update Caddy HTTPS domains: ${err?.message || err}`);
     }
     return false;
   }
@@ -147,7 +147,7 @@ export class CaddyProvider {
       const res = await axios.get(`${this.apiBaseUrl}/config`);
       return res?.data;
     } catch (err) {
-      console.log(err);
+      this.logger.warn(`Failed to fetch Caddy config: ${err?.message || err}`);
     }
   }
   async getLog() {

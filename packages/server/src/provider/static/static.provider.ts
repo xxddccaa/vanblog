@@ -2,6 +2,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotImplementedException,
   Optional,
 } from '@nestjs/common';
@@ -40,6 +41,8 @@ const ALLOWED_IMAGE_TYPES = SAFE_IMAGE_TYPES;
 
 @Injectable()
 export class StaticProvider {
+  private readonly logger = new Logger(StaticProvider.name);
+
   constructor(
     @InjectModel('Static')
     private staticModel: Model<StaticDocument>,
@@ -143,7 +146,9 @@ export class StaticProvider {
           }
         }
       } catch (err) {
-        // console.log(err);
+        this.logger.warn(
+          `Failed to apply watermark to uploaded image: ${(err as any)?.message || err}`,
+        );
       }
 
       if (isTrue(staticConfigInDB.enableWebp) && !updateConfig?.skipCompress) {
@@ -151,7 +156,9 @@ export class StaticProvider {
           buf = await compressImgToWebp(buf);
           currentSign = encryptFileMD5(buf);
         } catch (err) {
-          // console.log(err);
+          this.logger.warn(
+            `Failed to compress image to WebP, keeping original format: ${(err as any)?.message || err}`,
+          );
           compressSuccess = false;
         }
       }
@@ -258,7 +265,7 @@ export class StaticProvider {
 
       return res.data;
     } catch (err) {
-      console.log(err);
+      this.logger.warn(`Failed to fetch remote image "${link}": ${(err as any)?.message || err}`);
       return null;
     }
   }
@@ -299,7 +306,7 @@ export class StaticProvider {
           });
         } else {
           const hasPicture = await this.getOneBySign(dto?.sign || '');
-          console.log(link, dto);
+          this.logger.debug(`Scanned article image link ${link} (sign=${dto?.sign || 'unknown'})`);
           if (!hasPicture) {
             await this.createInDB(dto);
           }
@@ -470,7 +477,9 @@ export class StaticProvider {
         await this.localProvider.deleteFile(toDeleteData.name, toDeleteData.staticType);
         break;
       case 'picgo':
-        console.log('实际上只删了数据库，网盘上还有的。');
+        this.logger.warn(
+          `Deleted database record only for external PicGo asset: ${toDeleteData.name || sign}`,
+        );
     }
     const result = await this.staticModel.deleteOne({ sign });
     await this.structuredDataService?.deleteStaticBySign(sign);
@@ -531,7 +540,7 @@ export class StaticProvider {
 
       if (shouldSkip) {
         skippedCount++;
-        console.log(`跳过删除必要图片: ${each.name || each.realPath}`);
+        this.logger.log(`Skipped deleting protected site image: ${each.name || each.realPath}`);
       } else {
         await this.deleteOneBySign(each.sign);
         deletedCount++;

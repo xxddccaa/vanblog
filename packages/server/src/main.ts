@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -26,7 +27,10 @@ import {
   createPublicRssGuard,
 } from './provider/public-api-guard/public-api-guard.middleware';
 import { registerGracefulShutdown } from './utils/gracefulShutdown';
+import { createRequestIdMiddleware } from './middleware/request-id.middleware';
 import fs from 'fs';
+
+const bootstrapLogger = new Logger('Bootstrap');
 
 const STDIO_TEE_FLAG = Symbol.for('vanblog.stdio-tee-enabled');
 
@@ -122,12 +126,17 @@ function installProcessSafetyNet() {
   // fire-and-forget promise reachable from a public request would otherwise let
   // anonymous visitors crash the server (and the whole all-in-one container).
   process.on('unhandledRejection', (reason) => {
-    const message = reason instanceof Error ? reason.stack || reason.message : String(reason);
-    console.error(`[vanblog] Unhandled promise rejection: ${message}`);
+    const message = reason instanceof Error ? reason.message : String(reason);
+    const stack = reason instanceof Error ? reason.stack : undefined;
+    bootstrapLogger.error(`Unhandled promise rejection: ${message}`, stack);
   });
 }
 
 async function bootstrap() {
+  const effectiveLogLevel =
+    process.env.VAN_BLOG_LOG_LEVEL || process.env.VANBLOG_LOG_LEVEL || globalConfig.logLevel;
+  const nestLogLevels = [...resolveNestLogLevels(effectiveLogLevel)];
+  Logger.overrideLogger(nestLogLevels);
   installProcessSafetyNet();
   enableStdioLogMirror(path.join(globalConfig.log, 'vanblog-stdio.log'));
   const jwtSecret = await initJwt();
@@ -135,11 +144,13 @@ async function bootstrap() {
   // Pipeline providers initialize during Nest application creation.
   checkOrCreate(globalConfig.codeRunnerPath);
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
-    logger: [...resolveNestLogLevels(globalConfig.logLevel)],
+    logger: nestLogLevels,
   });
   registerGracefulShutdown(app);
   app.disable('x-powered-by');
   app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
+  // Attach x-request-id before Express-level guards/parsers so short-circuited responses carry it too.
+  app.use(createRequestIdMiddleware());
 
   // JSON APIs should not accept backup-sized payloads; file imports use multipart limits.
   app.use(json({ limit: '1mb' }));
@@ -206,6 +217,16 @@ async function bootstrap() {
     .setTitle('VanBlog API Reference')
     .setDescription('API Token 请在后台设置页面获取，请添加到请求头的 token 字段中进行鉴权。')
     .setVersion('1.0')
+    .addApiKey(
+      {
+        type: 'apiKey',
+        in: 'header',
+        name: 'token',
+        description: 'API Token obtained from the admin settings page',
+      },
+      'token',
+    )
+    .addSecurityRequirements('token')
     .build();
   if (process.env.NODE_ENV !== 'production') {
     const document = SwaggerModule.createDocument(app, config);
@@ -245,14 +266,16 @@ async function bootstrap() {
     });
     searchIndexProvider.generateSearchIndex('首次启动生成搜索索引！', 1000);
     void searchIndexProvider.syncAllSourcesIfEmpty('startup').catch((error: any) => {
-      console.warn(`[SearchIndex] Initial search chunk sync failed: ${error?.message || error}`);
+      bootstrapLogger.warn(
+        `[SearchIndex] Initial search chunk sync failed: ${error?.message || error}`,
+      );
     });
   }
   const startupBannerTimer = setTimeout(() => {
-    console.log('应用已启动，端口: 3000');
-    console.log('API 端点地址: http://<domain>/api');
-    console.log('swagger 地址: http://<domain>/swagger');
-    console.log('开源地址: https://github.com/xxddccaa/vanblog');
+    bootstrapLogger.log('Server started on port 3000');
+    bootstrapLogger.log('API endpoint: http://<domain>/api');
+    bootstrapLogger.log('Swagger docs: http://<domain>/swagger');
+    bootstrapLogger.log('Repository: https://github.com/xxddccaa/vanblog');
   }, 3000);
   startupBannerTimer.unref?.();
 }
