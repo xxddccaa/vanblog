@@ -1,9 +1,3 @@
-jest.mock('src/config', () => ({
-  config: {
-    log: '/var/log',
-  },
-}));
-
 jest.mock('src/provider/static/watermark', () => ({
   addWaterMarkToIMG: jest.fn(),
 }));
@@ -13,34 +7,41 @@ jest.mock('src/utils/backupCrypto', () => ({
   writeEncryptedBackupFile: (...args: any[]) => writeEncryptedBackupFileMock(...args),
 }));
 
-jest.mock('fs', () => ({
-  existsSync: jest.fn(() => false),
-  mkdirSync: jest.fn(),
-  chmodSync: jest.fn(),
-  readdirSync: jest.fn(() => []),
-  statSync: jest.fn(),
-  writeFileSync: jest.fn(),
-  renameSync: jest.fn(),
-  unlinkSync: jest.fn(),
-}));
-
 import * as fs from 'fs';
-import { AutoBackupTask } from './auto-backup.task';
+import * as os from 'os';
+import * as path from 'path';
+import { config } from 'src/config';
+import {
+  ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY,
+  AUTO_BACKUP_ADVISORY_LOCK_KEY,
+  AutoBackupTask,
+} from './auto-backup.task';
 
 describe('AutoBackupTask', () => {
+  const originalLogPath = config.log;
+  let tempRoot: string;
+  let createdTasks: AutoBackupTask[] = [];
+
   beforeEach(() => {
-    jest
-      .spyOn(AutoBackupTask.prototype as any, 'initializeDynamicTasks')
-      .mockImplementation(async () => undefined);
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vanblog-auto-backup-spec-'));
+    config.log = tempRoot;
+    createdTasks = [];
+    writeEncryptedBackupFileMock.mockReset();
+    writeEncryptedBackupFileMock.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
+    for (const task of createdTasks) {
+      task.onModuleDestroy();
+    }
+    config.log = originalLogPath;
+    fs.rmSync(tempRoot, { recursive: true, force: true });
     jest.clearAllMocks();
     jest.restoreAllMocks();
   });
 
-  const createTask = (overrides: Record<string, any> = {}) =>
-    new AutoBackupTask(
+  const createTask = (overrides: Record<string, any> = {}) => {
+    const task = new AutoBackupTask(
       { getAll: jest.fn().mockResolvedValue([]), ...overrides.articleProvider } as any,
       { getAllCategories: jest.fn().mockResolvedValue([]), ...overrides.categoryProvider } as any,
       { getAllTagRecords: jest.fn().mockResolvedValue([]), ...overrides.tagProvider } as any,
@@ -71,59 +72,132 @@ describe('AutoBackupTask', () => {
         ...overrides.settingProvider,
       } as any,
       { exportAll: jest.fn().mockResolvedValue([]), ...overrides.staticProvider } as any,
-      { getByOption: jest.fn().mockResolvedValue({ moments: [] }), ...overrides.momentProvider } as any,
+      {
+        getByOption: jest.fn().mockResolvedValue({ moments: [] }),
+        ...overrides.momentProvider,
+      } as any,
       { getAll: jest.fn().mockResolvedValue([]), ...overrides.customPageProvider } as any,
       { getAll: jest.fn().mockResolvedValue([]), ...overrides.pipelineProvider } as any,
       { getAllTokens: jest.fn().mockResolvedValue([]), ...overrides.tokenProvider } as any,
       { getAllTools: jest.fn().mockResolvedValue([]), ...overrides.navToolProvider } as any,
-      { getAllCategories: jest.fn().mockResolvedValue([]), ...overrides.navCategoryProvider } as any,
+      {
+        getAllCategories: jest.fn().mockResolvedValue([]),
+        ...overrides.navCategoryProvider,
+      } as any,
       { getAllIcons: jest.fn().mockResolvedValue([]), ...overrides.iconProvider } as any,
       { getConfig: jest.fn().mockResolvedValue(null), ...overrides.aiTaggingProvider } as any,
-      { ...overrides.aliyunpanProvider } as any,
-      { getByOption: jest.fn().mockResolvedValue({ documents: [] }), ...overrides.documentProvider } as any,
+      {
+        getLoginStatus: jest.fn().mockResolvedValue({ isLoggedIn: true }),
+        executeSync: jest.fn().mockResolvedValue({ success: true, message: 'synced' }),
+        ...overrides.aliyunpanProvider,
+      } as any,
+      {
+        getByOption: jest.fn().mockResolvedValue({ documents: [] }),
+        ...overrides.documentProvider,
+      } as any,
       { getAllForBackup: jest.fn().mockResolvedValue([]), ...overrides.mindMapProvider } as any,
-      { exportAllCollections: jest.fn().mockResolvedValue({}), ...overrides.mongoBackupProvider } as any,
+      {
+        exportAllCollections: jest.fn().mockResolvedValue({}),
+        ...overrides.mongoBackupProvider,
+      } as any,
       overrides.structuredDataService as any,
+      overrides.postgresStoreService as any,
     );
+    createdTasks.push(task);
+    return task;
+  };
 
-  it('stores automatic backups under the non-public log directory', () => {
-    const task = createTask();
-
-    expect((task as any).backupDir).toBe('/var/log/backups');
-    expect(fs.mkdirSync).toHaveBeenCalledWith('/var/log/backups', {
-      recursive: true,
-      mode: 0o700,
+  it('has no side effects in the constructor and initializes directory and schedules in onModuleInit', async () => {
+    const getAutoBackupSetting = jest.fn().mockResolvedValue({
+      enabled: true,
+      backupTime: '03:00',
+      retentionCount: 10,
+      aliyunpan: {
+        enabled: true,
+        syncTime: '03:30',
+        localPath: '/app/static',
+        panPath: '/backup/vanblog-static',
+      },
     });
-    expect(fs.chmodSync).toHaveBeenCalledWith('/var/log/backups', 0o700);
+    const backupDir = path.join(tempRoot, 'backups');
+
+    const task = createTask({
+      settingProvider: { getAutoBackupSetting },
+    });
+
+    expect((task as any).backupDir).toBe(backupDir);
+    expect(fs.existsSync(backupDir)).toBe(false);
+    expect(getAutoBackupSetting).not.toHaveBeenCalled();
+    expect((task as any).backupTimer).toBeNull();
+    expect((task as any).aliyunpanTimer).toBeNull();
+
+    await task.onModuleInit();
+
+    expect(fs.existsSync(backupDir)).toBe(true);
+    expect(fs.statSync(backupDir).mode & 0o777).toBe(0o700);
+    expect(getAutoBackupSetting).toHaveBeenCalledTimes(1);
+    expect((task as any).backupTimer).not.toBeNull();
+    expect((task as any).aliyunpanTimer).not.toBeNull();
+
+    task.onModuleDestroy();
+    expect((task as any).backupTimer).toBeNull();
+    expect((task as any).aliyunpanTimer).toBeNull();
   });
 
-  it('lists backup files from the non-public backup directory only', () => {
-    (fs.readdirSync as jest.Mock).mockReturnValueOnce([
-      'vanblog-backup-a.vbe',
-      'vanblog-backup-legacy.json',
-      'note.txt',
-    ]);
-    (fs.statSync as jest.Mock).mockReturnValue({
-      size: 123,
-      birthtime: new Date('2026-04-13T10:00:00.000Z'),
-      mtime: new Date('2026-04-13T11:00:00.000Z'),
-    });
-    const task = createTask();
-
-    const files = task.getBackupFiles();
-
-    expect(fs.readdirSync).toHaveBeenLastCalledWith('/var/log/backups');
-    expect(fs.statSync).toHaveBeenCalledWith('/var/log/backups/vanblog-backup-a.vbe');
-    expect(files).toHaveLength(2);
-    expect(files[0]).toEqual(
-      expect.objectContaining({
-        name: 'vanblog-backup-a.vbe',
-        size: 123,
+  it('recovers backup and aliyunpan schedules after restart even if a stale lock file remains', async () => {
+    const backupDir = path.join(tempRoot, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(backupDir, '.auto-backup.lock'),
+      JSON.stringify({
+        instanceId: 'crashed-instance',
+        pid: 999999,
+        hostname: os.hostname(),
+        createdAt: new Date(Date.now() - 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
       }),
     );
+
+    const task = createTask({
+      settingProvider: {
+        getAutoBackupSetting: jest.fn().mockResolvedValue({
+          enabled: true,
+          backupTime: '03:00',
+          retentionCount: 10,
+          aliyunpan: {
+            enabled: true,
+            syncTime: '03:30',
+            localPath: '/app/static',
+            panPath: '/backup/vanblog-static',
+          },
+        }),
+      },
+    });
+
+    await task.onModuleInit();
+
+    expect((task as any).backupTimer).not.toBeNull();
+    expect((task as any).aliyunpanTimer).not.toBeNull();
   });
 
-  it('excludes active tokens from automatic json backups', async () => {
+  it('lists backup files from the non-public backup directory and ignores hidden lock files', async () => {
+    const backupDir = path.join(tempRoot, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(backupDir, 'vanblog-backup-a.vbe'), 'encrypted');
+    fs.writeFileSync(path.join(backupDir, 'vanblog-backup-legacy.json'), '{}');
+    fs.writeFileSync(path.join(backupDir, 'note.txt'), 'ignore');
+    fs.writeFileSync(path.join(backupDir, '.auto-backup.lock'), '{}');
+
+    const task = createTask();
+    const files = task.getBackupFiles();
+
+    expect(files.map((item) => item.name).sort()).toEqual([
+      'vanblog-backup-a.vbe',
+      'vanblog-backup-legacy.json',
+    ]);
+  });
+
+  it('excludes active tokens from automatic encrypted backups', async () => {
     const task = createTask({
       articleProvider: {
         getAll: jest.fn().mockResolvedValue([{ id: 1, title: 'post' }]),
@@ -145,9 +219,7 @@ describe('AutoBackupTask', () => {
     await task.executeBackup();
 
     expect(writeEncryptedBackupFileMock).toHaveBeenCalledWith(
-      expect.stringMatching(
-        /^\/var\/log\/backups\/vanblog-backup-\d{4}-\d{2}-\d{2}-\d{6}\.vbe$/,
-      ),
+      expect.stringMatching(/\/backups\/vanblog-backup-\d{4}-\d{2}-\d{2}-\d{6}\.vbe$/),
       expect.any(Object),
     );
     const payload = writeEncryptedBackupFileMock.mock.calls[0][1];
@@ -185,5 +257,197 @@ describe('AutoBackupTask', () => {
     const payload = writeEncryptedBackupFileMock.mock.calls[0][1];
     expect(payload.series).toEqual([{ id: 1, slug: 'notes', title: 'Notes', status: 'published' }]);
     expect(payload.seriesItems).toEqual([{ seriesId: 1, articleId: 10, position: 1 }]);
+  });
+
+  it('uses PostgreSQL pg_try_advisory_lock when available and releases it after completion or failure', async () => {
+    const releaseMock = jest.fn().mockResolvedValue(undefined);
+    const tryAdvisoryLock = jest.fn().mockResolvedValue({ release: releaseMock });
+    const task = createTask({
+      postgresStoreService: { tryAdvisoryLock },
+    });
+
+    const executed = await task.executeBackup();
+
+    expect(executed).toBe(true);
+    expect(tryAdvisoryLock).toHaveBeenCalledWith(
+      AUTO_BACKUP_ADVISORY_LOCK_KEY[0],
+      AUTO_BACKUP_ADVISORY_LOCK_KEY[1],
+    );
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(path.join(tempRoot, 'backups', '.auto-backup.lock'))).toBe(false);
+
+    writeEncryptedBackupFileMock.mockRejectedValueOnce(new Error('disk full'));
+    await expect(task.executeBackup()).rejects.toThrow('disk full');
+    expect(releaseMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips backup without falling back to file locks when PostgreSQL reports lock contention', async () => {
+    const tryAdvisoryLock = jest.fn().mockResolvedValue(null);
+    const task = createTask({
+      postgresStoreService: { tryAdvisoryLock },
+    });
+
+    const executed = await task.executeBackup();
+
+    expect(executed).toBe(false);
+    expect(writeEncryptedBackupFileMock).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(tempRoot, 'backups', '.auto-backup.lock'))).toBe(false);
+    await expect(task.triggerManualBackup()).rejects.toThrow('备份任务正在执行中，请稍后再试');
+  });
+
+  it('falls back to an atomic O_CREAT|O_EXCL lock file inside backupDir when PostgreSQL is unavailable', async () => {
+    const tryAdvisoryLock = jest.fn().mockRejectedValue(new Error('connection refused'));
+    const lockPath = path.join(tempRoot, 'backups', '.auto-backup.lock');
+    let lockObservedDuringBackup = false;
+    let lockModeDuringBackup = 0;
+
+    writeEncryptedBackupFileMock.mockImplementationOnce(async () => {
+      lockObservedDuringBackup = fs.existsSync(lockPath);
+      lockModeDuringBackup = fs.statSync(lockPath).mode & 0o777;
+    });
+
+    const task = createTask({
+      postgresStoreService: { tryAdvisoryLock },
+    });
+
+    const executed = await task.executeBackup();
+
+    expect(executed).toBe(true);
+    expect(lockObservedDuringBackup).toBe(true);
+    expect(lockModeDuringBackup).toBe(0o600);
+    expect(fs.existsSync(lockPath)).toBe(false);
+  });
+
+  it('prevents concurrent fallback backups across separate instances without TOCTOU races', async () => {
+    let releaseFirstBackup!: () => void;
+    const firstBackupStarted = new Promise<void>((resolve) => {
+      writeEncryptedBackupFileMock.mockImplementationOnce(async () => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseFirstBackup = done;
+        });
+      });
+    });
+
+    const taskA = createTask();
+    const taskB = createTask();
+
+    const runA = taskA.executeBackup();
+    await firstBackupStarted;
+
+    const sameInstanceOverlap = await taskA.executeBackup();
+    expect(sameInstanceOverlap).toBe(false);
+
+    const resultB = await taskB.executeBackup();
+    expect(resultB).toBe(false);
+    expect(writeEncryptedBackupFileMock).toHaveBeenCalledTimes(1);
+
+    releaseFirstBackup();
+    await expect(runA).resolves.toBe(true);
+    expect(fs.existsSync(path.join(tempRoot, 'backups', '.auto-backup.lock'))).toBe(false);
+  });
+
+  it('reclaims an expired fallback lock file automatically', async () => {
+    const backupDir = path.join(tempRoot, 'backups');
+    const lockPath = path.join(backupDir, '.auto-backup.lock');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      lockPath,
+      JSON.stringify({
+        instanceId: 'stale-expired-instance',
+        pid: process.pid,
+        hostname: os.hostname(),
+        createdAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+        expiresAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      }),
+    );
+
+    const task = createTask();
+    const executed = await task.executeBackup();
+
+    expect(executed).toBe(true);
+    expect(writeEncryptedBackupFileMock).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(lockPath)).toBe(false);
+  });
+
+  it('reclaims a fallback lock file held by a dead PID on the same host', async () => {
+    const backupDir = path.join(tempRoot, 'backups');
+    const lockPath = path.join(backupDir, '.auto-backup.lock');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    const deadPid = 999_991;
+    fs.writeFileSync(
+      lockPath,
+      JSON.stringify({
+        instanceId: 'crashed-pid-instance',
+        pid: deadPid,
+        hostname: os.hostname(),
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      }),
+    );
+
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation((pid: number) => {
+      if (pid === deadPid) {
+        const error: NodeJS.ErrnoException = new Error('No such process');
+        error.code = 'ESRCH';
+        throw error;
+      }
+      return true;
+    });
+
+    const task = createTask();
+    const executed = await task.executeBackup();
+
+    expect(killSpy).toHaveBeenCalledWith(deadPid, 0);
+    expect(executed).toBe(true);
+    expect(writeEncryptedBackupFileMock).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(lockPath)).toBe(false);
+  });
+
+  it('respects an active non-expired fallback lock owned by a live PID', async () => {
+    const backupDir = path.join(tempRoot, 'backups');
+    const lockPath = path.join(backupDir, '.auto-backup.lock');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    const activePayload = JSON.stringify({
+      instanceId: 'active-other-instance',
+      pid: process.pid,
+      hostname: os.hostname(),
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+    });
+    fs.writeFileSync(lockPath, activePayload);
+
+    const task = createTask();
+    const executed = await task.executeBackup();
+
+    expect(executed).toBe(false);
+    expect(writeEncryptedBackupFileMock).not.toHaveBeenCalled();
+    expect(fs.readFileSync(lockPath, 'utf8')).toBe(activePayload);
+  });
+
+  it('guards Aliyunpan sync with PostgreSQL advisory lock and skips when contended', async () => {
+    const releaseMock = jest.fn().mockResolvedValue(undefined);
+    const tryAdvisoryLock = jest
+      .fn()
+      .mockResolvedValueOnce({ release: releaseMock })
+      .mockResolvedValueOnce(null);
+    const executeSync = jest.fn().mockResolvedValue({ success: true, message: 'ok' });
+
+    const task = createTask({
+      postgresStoreService: { tryAdvisoryLock },
+      aliyunpanProvider: { executeSync },
+    });
+
+    await expect(task.executeAliyunpanSync()).resolves.toBe(true);
+    expect(tryAdvisoryLock).toHaveBeenNthCalledWith(
+      1,
+      ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY[0],
+      ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY[1],
+    );
+    expect(executeSync).toHaveBeenCalledTimes(1);
+    expect(releaseMock).toHaveBeenCalledTimes(1);
+
+    await expect(task.executeAliyunpanSync()).resolves.toBe(false);
+    expect(executeSync).toHaveBeenCalledTimes(1);
   });
 });

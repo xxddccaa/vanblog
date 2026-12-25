@@ -77,6 +77,10 @@ export interface StorageMutationContext {
   deleteByIds(recordIds: string[]): Promise<number>;
 }
 
+export interface AdvisoryLockHandle {
+  release(): Promise<void>;
+}
+
 type CompiledFragment = {
   sql: string;
   exact: boolean;
@@ -150,10 +154,7 @@ export const compileStorageQueryPlan = (
   };
 
   const compileField = (path: string, expected: any): CompiledFragment => {
-    if (
-      isPlainObject(expected) &&
-      Object.keys(expected).some((key) => key.startsWith('$'))
-    ) {
+    if (isPlainObject(expected) && Object.keys(expected).some((key) => key.startsWith('$'))) {
       const fragments: CompiledFragment[] = [];
       let exact = true;
       for (const [operator, operatorValue] of Object.entries(expected)) {
@@ -232,9 +233,7 @@ export const compileStorageQueryPlan = (
           params.splice(parameterCountBeforeOr);
         }
         fragments.push({
-          sql: canRestrict
-            ? `(${children.map((child) => child.sql).join(' OR ')})`
-            : 'TRUE',
+          sql: canRestrict ? `(${children.map((child) => child.sql).join(' OR ')})` : 'TRUE',
           exact: canRestrict && children.every((child) => child.exact),
           hasCandidate: canRestrict,
         });
@@ -449,8 +448,68 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
     return await this.pool.query<T>(sql, params);
   }
 
+  // Acquire a session-level PostgreSQL advisory lock on a dedicated connection
+  // so unlock always executes on the same session and crashes auto-release it.
+  async tryAdvisoryLock(key1: number, key2: number): Promise<AdvisoryLockHandle | null> {
+    await this.ensureReady();
+    const client = await this.pool.connect();
+    let released = false;
+    let clientErrored = false;
+    const onError = (error: Error) => {
+      clientErrored = true;
+      this.logger.warn(
+        `PostgreSQL advisory lock client error (${key1}, ${key2}): ${error?.message || error}`,
+      );
+    };
+    client.on('error', onError);
+
+    try {
+      const result = await client.query<{ locked: boolean }>(
+        'SELECT pg_try_advisory_lock($1, $2) AS locked',
+        [key1, key2],
+      );
+      const locked = Boolean(result.rows[0]?.locked);
+      if (!locked) {
+        client.removeListener('error', onError);
+        client.release(clientErrored);
+        return null;
+      }
+
+      return {
+        release: async () => {
+          if (released) {
+            return;
+          }
+          released = true;
+          try {
+            if (!clientErrored) {
+              await client.query('SELECT pg_advisory_unlock($1, $2)', [key1, key2]);
+            }
+          } catch (error: any) {
+            clientErrored = true;
+            this.logger.warn(
+              `Failed to unlock PostgreSQL advisory lock (${key1}, ${key2}): ${
+                error?.message || error
+              }`,
+            );
+          } finally {
+            client.removeListener('error', onError);
+            // Destroy the client on error so a leaked session lock cannot return to the pool.
+            client.release(clientErrored);
+          }
+        },
+      };
+    } catch (error) {
+      client.removeListener('error', onError);
+      client.release(true);
+      throw error;
+    }
+  }
+
   async withTransaction<T>(
-    callback: (query: <R = any>(sql: string, params?: any[]) => Promise<QueryResult<R>>) => Promise<T>,
+    callback: (
+      query: <R = any>(sql: string, params?: any[]) => Promise<QueryResult<R>>,
+    ) => Promise<T>,
   ): Promise<T> {
     await this.ensureReady();
     const client = await this.pool.connect();
@@ -519,10 +578,7 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
   async mutateRecords<T>(
     collectionName: string,
     queryPlan: StorageQueryPlan,
-    mutation: (
-      records: StorageRecord[],
-      context: StorageMutationContext,
-    ) => Promise<T> | T,
+    mutation: (records: StorageRecord[], context: StorageMutationContext) => Promise<T> | T,
     options: { limit?: number } = {},
   ): Promise<T> {
     await this.ensureReady();
@@ -551,8 +607,7 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
         params,
       );
       const context: StorageMutationContext = {
-        upsert: async (payload) =>
-          await this.upsertRecord(client, collectionName, payload),
+        upsert: async (payload) => await this.upsertRecord(client, collectionName, payload),
         deleteByIds: async (recordIds) => {
           if (!recordIds.length) {
             return 0;

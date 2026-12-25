@@ -8,6 +8,7 @@ import {
   buildPostgresPoolConfig,
   compileStorageQueryPlan,
   compileStorageSortPlan,
+  PostgresStoreService,
 } from './postgres-store.service';
 
 describe('PostgresStoreService query plans', () => {
@@ -82,10 +83,7 @@ describe('PostgresStoreService query plans', () => {
       id: 7,
       $and: [
         {
-          $or: [
-            { deleted: false },
-            { deleted: { $exists: false } },
-          ],
+          $or: [{ deleted: false }, { deleted: { $exists: false } }],
         },
       ],
     });
@@ -176,5 +174,88 @@ describe('buildPostgresPoolConfig', () => {
     expect(poolConfig.max).toBe(DEFAULT_DATABASE_POOL_MAX);
     expect(poolConfig.connectionTimeoutMillis).toBe(DEFAULT_DATABASE_CONNECTION_TIMEOUT_MILLIS);
     expect(poolConfig).not.toHaveProperty('statement_timeout');
+  });
+});
+
+describe('PostgresStoreService.tryAdvisoryLock', () => {
+  const createMockStore = (client: any) => {
+    const store = Object.create(PostgresStoreService.prototype) as PostgresStoreService;
+    (store as any).logger = { warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+    (store as any).ensureReady = jest.fn().mockResolvedValue(undefined);
+    (store as any).pool = {
+      connect: jest.fn().mockResolvedValue(client),
+    };
+    return store;
+  };
+
+  it('acquires and unlocks a session advisory lock on the same client', async () => {
+    const client = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ locked: true }] })
+        .mockResolvedValueOnce({ rows: [{ pg_advisory_unlock: true }] }),
+      release: jest.fn(),
+    };
+    const store = createMockStore(client);
+
+    const handle = await store.tryAdvisoryLock(12686, 2);
+
+    expect(handle).not.toBeNull();
+    expect(client.query).toHaveBeenNthCalledWith(
+      1,
+      'SELECT pg_try_advisory_lock($1, $2) AS locked',
+      [12686, 2],
+    );
+    expect(client.release).not.toHaveBeenCalled();
+
+    await handle!.release();
+    await handle!.release();
+
+    expect(client.query).toHaveBeenNthCalledWith(
+      2,
+      'SELECT pg_advisory_unlock($1, $2)',
+      [12686, 2],
+    );
+    expect(client.query).toHaveBeenCalledTimes(2);
+    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith(false);
+  });
+
+  it('releases the client immediately and returns null when the lock is contended', async () => {
+    const client = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      query: jest.fn().mockResolvedValueOnce({ rows: [{ locked: false }] }),
+      release: jest.fn(),
+    };
+    const store = createMockStore(client);
+
+    const handle = await store.tryAdvisoryLock(12686, 2);
+
+    expect(handle).toBeNull();
+    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith(false);
+  });
+
+  it('destroys the client if unlocking fails so no leaked session lock returns to the pool', async () => {
+    const client = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ locked: true }] })
+        .mockRejectedValueOnce(new Error('connection lost')),
+      release: jest.fn(),
+    };
+    const store = createMockStore(client);
+
+    const handle = await store.tryAdvisoryLock(12686, 2);
+    expect(handle).not.toBeNull();
+
+    await handle!.release();
+
+    expect(client.release).toHaveBeenCalledWith(true);
   });
 });
