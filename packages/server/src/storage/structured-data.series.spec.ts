@@ -3,7 +3,7 @@ import { ensureStructuredDataSchema, NUMERIC_ID_SEQUENCES } from './structured-d
 import { StructuredDataService } from './structured-data.service';
 
 describe('StructuredDataService series schema, locking, visibility CTE, and backup mapping', () => {
-  it('registers vanblog_series_id_seq and keeps vanblog_series_items article_id detached from cascading article truncates', async () => {
+  it('registers vanblog_series_id_seq and idempotently enforces vanblog_series_items article_id FK with orphan cleanup', async () => {
     expect(NUMERIC_ID_SEQUENCES.some((seq) => seq.name === 'vanblog_series_id_seq')).toBe(true);
 
     const executedSql: string[] = [];
@@ -15,12 +15,18 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
     };
 
     await ensureStructuredDataSchema(store as any);
+    await ensureStructuredDataSchema(store as any);
 
     const seriesTableSql = executedSql.find((sql) =>
       sql.includes('CREATE TABLE IF NOT EXISTS vanblog_series ('),
     );
     const seriesItemsTableSql = executedSql.find((sql) =>
       sql.includes('CREATE TABLE IF NOT EXISTS vanblog_series_items ('),
+    );
+    const seriesFkMigrationSql = executedSql.find(
+      (sql) =>
+        sql.includes('vanblog_series_items_article_id_fkey') &&
+        sql.includes('ADD CONSTRAINT vanblog_series_items_article_id_fkey'),
     );
 
     expect(seriesTableSql).toBeDefined();
@@ -30,7 +36,12 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
       'series_id BIGINT NOT NULL REFERENCES vanblog_series(id) ON DELETE CASCADE',
     );
     expect(seriesItemsTableSql).toContain('DEFERRABLE INITIALLY DEFERRED');
-    expect(seriesItemsTableSql).not.toContain('REFERENCES vanblog_articles');
+    expect(seriesFkMigrationSql).toBeDefined();
+    expect(seriesFkMigrationSql).toContain('IF NOT EXISTS');
+    expect(seriesFkMigrationSql).toContain('DELETE FROM vanblog_series_items si');
+    expect(seriesFkMigrationSql).toContain('REFERENCES vanblog_articles(id)');
+    expect(seriesFkMigrationSql).toContain('ON DELETE CASCADE');
+    expect(seriesFkMigrationSql).toContain('DEFERRABLE INITIALLY DEFERRED');
   });
 
   it('truncates vanblog_series_items and vanblog_series on full backup restore cleanup', async () => {

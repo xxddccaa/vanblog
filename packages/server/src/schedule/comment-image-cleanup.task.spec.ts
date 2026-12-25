@@ -12,8 +12,6 @@ import {
 import os from 'os';
 import path from 'path';
 import { config } from 'src/config';
-import { compileStorageQueryPlan } from 'src/storage/postgres-store.service';
-import { applyProjection, matchesQuery } from 'src/storage/query-engine';
 import { COMMENT_LIMITS } from 'src/types/comment.dto';
 import { CommentImageCleanupTask } from './comment-image-cleanup.task';
 
@@ -27,19 +25,22 @@ describe('CommentImageCleanupTask', () => {
   let staticRoot: string;
   let imageDir: string;
   let comments: Array<Record<string, any>>;
-  let queries: any[];
+  let batches: string[][];
   let failQuery: boolean;
-  const commentModel = {
-    find: jest.fn((query: any, projection: any) => {
-      queries.push(query);
-      return {
-        lean: async () => {
-          if (failQuery) throw new Error('database unavailable');
-          return comments
-            .filter((item) => matchesQuery(item, query))
-            .map((item) => applyProjection(item, projection));
-        },
-      };
+  const structuredDataService = {
+    getReferencedCommentImages: jest.fn(async (names: string[]) => {
+      batches.push(names);
+      if (failQuery) throw new Error('database unavailable');
+      const wanted = new Set(names);
+      const referenced = new Set<string>();
+      for (const comment of comments) {
+        for (const image of comment.images || []) {
+          if (typeof image === 'string' && wanted.has(image)) {
+            referenced.add(image);
+          }
+        }
+      }
+      return [...referenced].sort();
     }),
   };
   let task: CommentImageCleanupTask;
@@ -69,10 +70,10 @@ describe('CommentImageCleanupTask', () => {
     imageDir = path.join(staticRoot, 'img', 'comment');
     mkdirSync(imageDir, { recursive: true });
     comments = [];
-    queries = [];
+    batches = [];
     failQuery = false;
-    commentModel.find.mockClear();
-    task = new CommentImageCleanupTask(commentModel as any);
+    structuredDataService.getReferencedCommentImages.mockClear();
+    task = new CommentImageCleanupTask(structuredDataService as any);
   });
 
   afterEach(() => {
@@ -125,7 +126,7 @@ describe('CommentImageCleanupTask', () => {
     const result = await task.run(NOW);
     expect(result).toEqual({ scanned: 0, removed: 0, kept: 0 });
     expect(readdirSync(imageDir).sort()).toEqual([...others].sort());
-    expect(commentModel.find).not.toHaveBeenCalled();
+    expect(structuredDataService.getReferencedCommentImages).not.toHaveBeenCalled();
   });
 
   it('never follows or removes symlinks and never leaves the directory', async () => {
@@ -182,22 +183,18 @@ describe('CommentImageCleanupTask', () => {
 
   it('keeps a file whose age is refreshed by a re-upload during the run', async () => {
     const file = writeImage(hashName('a'), TTL_MS * 2);
-    commentModel.find.mockImplementationOnce((query: any) => {
-      queries.push(query);
-      return {
-        lean: async () => {
-          const fresh = new Date(NOW);
-          utimesSync(file, fresh, fresh);
-          return [];
-        },
-      };
+    structuredDataService.getReferencedCommentImages.mockImplementationOnce(async (names: string[]) => {
+      batches.push(names);
+      const fresh = new Date(NOW);
+      utimesSync(file, fresh, fresh);
+      return [];
     });
     const result = await task.run(NOW);
     expect(result.removed).toBe(0);
     expect(existsSync(file)).toBe(true);
   });
 
-  it('queries references in batches with an exact SQL plan', async () => {
+  it('queries referenced images from structured storage in bounded batches', async () => {
     const names = Array.from(
       { length: 150 },
       (_, index) => `${index.toString(16).padStart(64, '0')}.webp`,
@@ -208,11 +205,9 @@ describe('CommentImageCleanupTask', () => {
     const result = await task.run(NOW);
 
     expect(result).toEqual({ scanned: 150, removed: 148, kept: 2 });
-    expect(queries).toHaveLength(2);
-    for (const query of queries) {
-      expect(Object.keys(query)).toEqual(['images']);
-      expect(query.images.$in.length).toBeLessThanOrEqual(100);
-      expect(compileStorageQueryPlan(query).exact).toBe(true);
+    expect(batches).toHaveLength(2);
+    for (const batch of batches) {
+      expect(batch.length).toBeLessThanOrEqual(100);
     }
     expect(readdirSync(imageDir).sort()).toEqual([names[3], names[140]].sort());
   });
@@ -225,15 +220,15 @@ describe('CommentImageCleanupTask', () => {
     const result = await task.run(NOW);
     expect(result.removed).toBe(1);
     expect(readdirSync(imageDir)).toEqual([fresh]);
-    expect(commentModel.find).not.toHaveBeenCalled();
+    expect(structuredDataService.getReferencedCommentImages).not.toHaveBeenCalled();
   });
 
   it('does not run twice at the same time', async () => {
     writeImage(hashName('a'), TTL_MS * 2);
     let release: () => void;
-    commentModel.find.mockImplementationOnce(() => ({
-      lean: () => new Promise((resolve) => (release = () => resolve([]))),
-    }));
+    structuredDataService.getReferencedCommentImages.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve([]))),
+    );
     const first = task.run(NOW);
     await new Promise((resolve) => setTimeout(resolve, 20));
     await expect(task.run(NOW)).resolves.toEqual({ scanned: 0, removed: 0, kept: 0 });

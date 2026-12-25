@@ -36,13 +36,17 @@ export interface PreparedImportPayload {
   articleReactions: any[];
 }
 
-export type StructuredImportCollection =
-  | 'articles'
-  | 'drafts'
-  | 'documents'
-  | 'moments'
-  | 'comments'
-  | 'commentLikes';
+export type StructuredImportCollection = 'drafts' | 'documents' | 'moments';
+
+export const RETIRED_RAW_BACKUP_COLLECTIONS = [
+  'articles',
+  'visits',
+  'viewers',
+  'comments',
+  'comment_likes',
+] as const;
+
+const RETIRED_RAW_BACKUP_COLLECTION_SET = new Set<string>(RETIRED_RAW_BACKUP_COLLECTIONS);
 
 export function cloneAdminSnapshot(currentAdmin: any) {
   if (!currentAdmin) {
@@ -134,10 +138,16 @@ export function sanitizeTokensForBackup(_tokens: any[]) {
 export function sanitizeRawCollectionsForBackup(
   rawCollections: Record<string, any[]>,
 ): Record<string, any[]> {
-  return {
-    ...(rawCollections || {}),
-    tokens: [],
-  };
+  const sanitized: Record<string, any[]> = {};
+  for (const [collectionName, docs] of Object.entries(rawCollections || {})) {
+    // High-frequency domains are exported directly from structured tables, never from stale vanblog_records.
+    if (RETIRED_RAW_BACKUP_COLLECTION_SET.has(collectionName)) {
+      continue;
+    }
+    sanitized[collectionName] = docs;
+  }
+  sanitized.tokens = [];
+  return sanitized;
 }
 
 export function buildImportSummary(prepared: PreparedImportPayload) {
@@ -268,9 +278,6 @@ export function buildImportStages(prepared: PreparedImportPayload) {
 
 export function getStructuredCollectionsForImport(prepared: PreparedImportPayload) {
   const collections: StructuredImportCollection[] = [];
-  if (prepared.articles.length > 0) {
-    collections.push('articles');
-  }
   if (prepared.drafts.length > 0) {
     collections.push('drafts');
   }
@@ -279,9 +286,6 @@ export function getStructuredCollectionsForImport(prepared: PreparedImportPayloa
   }
   if (prepared.documents.length > 0) {
     collections.push('documents');
-  }
-  if (prepared.comments.length > 0) {
-    collections.push('comments', 'commentLikes');
   }
   return collections;
 }

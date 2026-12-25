@@ -226,7 +226,6 @@ describe('AutoBackupTask', () => {
 
     expect(payload.tokens).toEqual([]);
     expect(payload.rawCollections).toEqual({
-      articles: [{ id: 1, title: 'post' }],
       tokens: [],
     });
     expect(payload.mongoCollections).toEqual(payload.rawCollections);
@@ -240,23 +239,35 @@ describe('AutoBackupTask', () => {
     });
   });
 
-  it('exports series from the directly injected StructuredDataService', async () => {
+  it('exports series and comments from the directly injected StructuredDataService', async () => {
     const exportAllSeriesForBackup = jest.fn().mockResolvedValue({
       series: [{ id: 1, slug: 'notes', title: 'Notes', status: 'published' }],
       seriesItems: [{ seriesId: 1, articleId: 10, position: 1 }],
     });
+    const exportAllCommentsForBackup = jest.fn().mockResolvedValue({
+      comments: [{ id: 3, targetType: 'post', targetId: '10', content: 'hi', status: 'approved' }],
+      commentLikes: [{ commentId: 3, actorHash: 'b'.repeat(64) }],
+    });
     const task = createTask({
       structuredDataService: {
         exportAllSeriesForBackup,
+        exportAllCommentsForBackup,
       },
     });
 
     await task.executeBackup();
 
     expect(exportAllSeriesForBackup).toHaveBeenCalledTimes(1);
+    expect(exportAllCommentsForBackup).toHaveBeenCalledTimes(1);
     const payload = writeEncryptedBackupFileMock.mock.calls[0][1];
     expect(payload.series).toEqual([{ id: 1, slug: 'notes', title: 'Notes', status: 'published' }]);
     expect(payload.seriesItems).toEqual([{ seriesId: 1, articleId: 10, position: 1 }]);
+    expect(payload.comments).toEqual([
+      { id: 3, targetType: 'post', targetId: '10', content: 'hi', status: 'approved' },
+    ]);
+    expect(payload.commentLikes).toEqual([{ commentId: 3, actorHash: 'b'.repeat(64) }]);
+    expect(payload.backupInfo.counts.comments).toBe(1);
+    expect(payload.backupInfo.counts.commentLikes).toBe(1);
   });
 
   it('uses PostgreSQL pg_try_advisory_lock when available and releases it after completion or failure', async () => {

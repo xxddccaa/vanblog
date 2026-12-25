@@ -25,7 +25,27 @@ import type { CreateSeriesDto, SeriesStatus, UpdateSeriesDto } from 'src/types/s
 import { dedupeRecords, normalizeNumericId } from './structured-data.mappers';
 
 export const STRUCTURED_DATA_COLD_INIT_MIGRATION = 'structured_data_cold_init_v1';
+export const HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION = 'structured_data_high_freq_ssot_v1';
 export const FORCE_STRUCTURED_REPLAY_ENV = 'VANBLOG_FORCE_STRUCTURED_REPLAY';
+export const RETIRED_RECORD_STORE_COLLECTIONS = [
+  'articles',
+  'visits',
+  'viewers',
+  'comments',
+  'commentLikes',
+] as const;
+
+export type RetiredRecordStoreCollection = (typeof RETIRED_RECORD_STORE_COLLECTIONS)[number];
+
+const RETIRED_RECORD_STORE_COLLECTION_SET = new Set<string>(RETIRED_RECORD_STORE_COLLECTIONS);
+
+const RETIRED_COLLECTION_TABLES: Record<RetiredRecordStoreCollection, string> = {
+  articles: 'vanblog_articles',
+  visits: 'vanblog_visits',
+  viewers: 'vanblog_viewers',
+  comments: 'vanblog_comments',
+  commentLikes: 'vanblog_comment_likes',
+};
 
 @Injectable()
 export class StructuredDataService implements OnModuleInit {
@@ -62,7 +82,7 @@ export class StructuredDataService implements OnModuleInit {
       (query) => this.rebuildTagAggregates(query),
       (pathname) => this.safeDecodePathnameSegment(pathname),
     );
-    this.commentsRepo = new StructuredDataCommentsRepository(this.store, dedupe);
+    this.commentsRepo = new StructuredDataCommentsRepository(this.store, dedupe, ensureSeq);
     this.contentRepo = new StructuredDataContentRepository(this.store, dedupe, ensureSeq);
     this.searchChunksRepo = new StructuredDataSearchChunksRepository(this.store);
     this.siteRepo = new StructuredDataSiteRepository(this.store, dedupe);
@@ -99,30 +119,60 @@ export class StructuredDataService implements OnModuleInit {
     return raw === 'true' || raw === '1';
   }
 
-  private async hasColdInitMigration(): Promise<boolean> {
+  private async hasMigration(name: string): Promise<boolean> {
     const result = await this.store.query<{ name: string }>(
       'SELECT name FROM vanblog_schema_migrations WHERE name = $1 LIMIT 1',
-      [STRUCTURED_DATA_COLD_INIT_MIGRATION],
+      [name],
     );
     return Array.isArray(result?.rows) && result.rows.length > 0;
   }
 
-  private async markColdInitMigrationApplied(): Promise<void> {
+  private async markMigrationApplied(name: string): Promise<void> {
     await this.store.query(
       'INSERT INTO vanblog_schema_migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING',
-      [STRUCTURED_DATA_COLD_INIT_MIGRATION],
+      [name],
     );
+  }
+
+  private async hasColdInitMigration(): Promise<boolean> {
+    return await this.hasMigration(STRUCTURED_DATA_COLD_INIT_MIGRATION);
+  }
+
+  private async markColdInitMigrationApplied(): Promise<void> {
+    await this.markMigrationApplied(STRUCTURED_DATA_COLD_INIT_MIGRATION);
+  }
+
+  private async hasHighFreqSsotMigration(): Promise<boolean> {
+    return await this.hasMigration(HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION);
+  }
+
+  private async markHighFreqSsotMigrationApplied(): Promise<void> {
+    await this.markMigrationApplied(HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION);
+  }
+
+  private async isTableEmpty(tableName: string): Promise<boolean> {
+    const result = await this.store.query(`SELECT 1 FROM ${tableName} LIMIT 1`);
+    return !Array.isArray(result?.rows) || result.rows.length === 0;
+  }
+
+  isRetiredRecordStoreCollection(collection: string): boolean {
+    return RETIRED_RECORD_STORE_COLLECTION_SET.has(collection);
   }
 
   async onModuleInit() {
     await this.ensureSchema();
     const forceReplay = this.isForceStructuredReplayEnabled();
-    const needsColdInit = forceReplay || !(await this.hasColdInitMigration());
+    const coldInitApplied = await this.hasColdInitMigration();
+    const needsColdInit = forceReplay || !coldInitApplied;
     if (needsColdInit) {
       await this.refreshAllFromRecordStore('startup');
       // Record only after full replay succeeds so an interrupted cold start retries on next boot.
       await this.markColdInitMigrationApplied();
+      await this.markHighFreqSsotMigrationApplied();
     } else {
+      if (!(await this.hasHighFreqSsotMigration())) {
+        await this.markHighFreqSsotMigrationApplied();
+      }
       this.logger.log(
         `Skipping startup structured data replay; migration ${STRUCTURED_DATA_COLD_INIT_MIGRATION} already applied`,
       );
@@ -321,24 +371,42 @@ export class StructuredDataService implements OnModuleInit {
     } as const;
 
     const uniqueCollections = Array.from(new Set(collections || []));
+    const skippedRetired: string[] = [];
+    const activeCollections: typeof uniqueCollections = [];
     for (const collection of uniqueCollections) {
+      if (this.isRetiredRecordStoreCollection(collection)) {
+        skippedRetired.push(collection);
+      } else {
+        activeCollections.push(collection);
+      }
+    }
+    if (skippedRetired.length > 0) {
+      this.logger.log(
+        `Skipping record-store replay for structured-SSoT collections (${reason}): ${skippedRetired.join(', ')}`,
+      );
+    }
+    for (const collection of activeCollections) {
       await refreshers[collection]();
     }
 
     await this.syncNumericIdSequences();
-    this.logger.log(`结构化表定向同步完成: ${reason} (${uniqueCollections.join(', ') || 'none'})`);
+    this.logger.log(`结构化表定向同步完成: ${reason} (${activeCollections.join(', ') || 'none'})`);
   }
 
 
   async refreshAllFromRecordStore(reason = 'manual') {
     await this.ensureSchema();
+    // High-frequency domains are structured-table SSoT; only allow one-time cold backfill when
+    // neither cold-init nor high-freq SSOT migration has run and the target table is still empty.
+    const highFreqRetired =
+      reason !== 'startup' ||
+      (await this.hasHighFreqSsotMigration()) ||
+      (await this.hasColdInitMigration());
+
     await this.refreshUsersFromRecordStore();
     await this.refreshSettingsFromRecordStore();
     await this.refreshMetaFromRecordStore();
-    await this.refreshViewersFromRecordStore();
-    await this.refreshVisitsFromRecordStore();
     await this.refreshCategoriesFromRecordStore();
-    await this.refreshArticlesFromRecordStore();
     await this.refreshDraftsFromRecordStore();
     await this.refreshCustomPagesFromRecordStore();
     await this.refreshNavCategoriesFromRecordStore();
@@ -350,8 +418,33 @@ export class StructuredDataService implements OnModuleInit {
     await this.refreshDocumentsFromRecordStore();
     await this.refreshMomentsFromRecordStore();
     await this.refreshMindMapsFromRecordStore();
-    await this.refreshCommentsFromRecordStore();
-    await this.refreshCommentLikesFromRecordStore();
+
+    if (highFreqRetired) {
+      this.logger.log(
+        `Skipping retired high-frequency collections during record-store replay (${reason}): ${RETIRED_RECORD_STORE_COLLECTIONS.join(', ')}`,
+      );
+    } else {
+      const retiredRefreshers: Array<
+        readonly [RetiredRecordStoreCollection, () => Promise<void>]
+      > = [
+        ['viewers', () => this.refreshViewersFromRecordStore()],
+        ['visits', () => this.refreshVisitsFromRecordStore()],
+        ['articles', () => this.refreshArticlesFromRecordStore(reason)],
+        ['comments', () => this.refreshCommentsFromRecordStore()],
+        ['commentLikes', () => this.refreshCommentLikesFromRecordStore()],
+      ];
+      for (const [collection, refresh] of retiredRefreshers) {
+        const tableName = RETIRED_COLLECTION_TABLES[collection];
+        if (await this.isTableEmpty(tableName)) {
+          await refresh();
+        } else {
+          this.logger.log(
+            `Skipping cold backfill for ${collection}: structured table ${tableName} already contains data`,
+          );
+        }
+      }
+    }
+
     await this.syncNumericIdSequences();
     this.logger.log(`结构化表同步完成: ${reason}`);
   }
@@ -516,6 +609,26 @@ export class StructuredDataService implements OnModuleInit {
 
   async upsertComment(comment: any) {
     return await this.commentsRepo.upsertComment(comment);
+  }
+
+
+  async updateCommentsStatus(ids: number[], status: string, updatedAt = new Date()) {
+    return await this.commentsRepo.updateCommentsStatus(ids, status, updatedAt);
+  }
+
+
+  async setCommentLikes(commentId: number, likes: number) {
+    return await this.commentsRepo.setCommentLikes(commentId, likes);
+  }
+
+
+  async deleteAllComments() {
+    return await this.commentsRepo.deleteAllComments();
+  }
+
+
+  async exportAllCommentsForBackup() {
+    return await this.commentsRepo.exportAllCommentsForBackup();
   }
 
 
@@ -731,8 +844,12 @@ export class StructuredDataService implements OnModuleInit {
     return await this.articlesRepo.rebuildArticleTagAggregates();
   }
 
-  async upsertArticle(article: any) {
-    return await this.articlesRepo.upsertArticle(article);
+  async upsertArticle(article: any, options?: { skipTagRebuild?: boolean }) {
+    return await this.articlesRepo.upsertArticle(article, options);
+  }
+
+  async deleteAllArticles() {
+    return await this.articlesRepo.deleteAllArticles();
   }
 
   async getArticleById(id: number) {
@@ -982,15 +1099,47 @@ export class StructuredDataService implements OnModuleInit {
     return await this.articlesRepo.getArticleRevision(articleId, revisionId);
   }
 
-  async deleteArticleRevisionsByArticleIds(articleIds: number[] = []) {
-    return await this.articlesRepo.deleteArticleRevisionsByArticleIds(articleIds);
+  async deleteArticleRevisionsByArticleIds(articleIds: number[] = [], query?: QueryExecutor) {
+    return await this.articlesRepo.deleteArticleRevisionsByArticleIds(articleIds, query);
   }
 
   async remapArticleRevisionIds(
     idMapping: Map<number, number>,
     deletedArticleIds: number[] = [],
+    query?: QueryExecutor,
   ) {
-    return await this.articlesRepo.remapArticleRevisionIds(idMapping, deletedArticleIds);
+    return await this.articlesRepo.remapArticleRevisionIds(idMapping, deletedArticleIds, query);
+  }
+
+  async reorderArticlesStructured(hooks?: {
+    deleteArticleIds?: (articleIds: number[], query: QueryExecutor) => Promise<void>;
+    remapArticleIds?: (
+      idMapping: Map<number, number>,
+      deletedArticleIds: number[],
+      query: QueryExecutor,
+    ) => Promise<void>;
+  }) {
+    return await this.articlesRepo.reorderArticlesStructured(hooks);
+  }
+
+  async fixNegativeArticleIdsStructured(hooks?: {
+    remapArticleIds?: (
+      idMapping: Map<number, number>,
+      deletedArticleIds: number[],
+      query: QueryExecutor,
+    ) => Promise<void>;
+  }) {
+    return await this.articlesRepo.fixNegativeArticleIdsStructured(hooks);
+  }
+
+  async cleanupTempArticleIdsStructured(hooks?: {
+    deleteArticleIds?: (articleIds: number[], query: QueryExecutor) => Promise<void>;
+  }) {
+    return await this.articlesRepo.cleanupTempArticleIdsStructured(hooks);
+  }
+
+  async cleanupDuplicateArticlePathnamesStructured() {
+    return await this.articlesRepo.cleanupDuplicateArticlePathnamesStructured();
   }
 
   private async replaceDrafts(drafts: any[]) {
@@ -1407,6 +1556,10 @@ export class StructuredDataService implements OnModuleInit {
     return await this.systemRepo.getViewerSeries(dateFrom, dateTo);
   }
 
+  async deleteAllViewers() {
+    return await this.systemRepo.deleteAllViewers();
+  }
+
   private async replaceVisits(visits: any[]) {
     return await this.systemRepo.replaceVisits(visits);
   }
@@ -1429,6 +1582,10 @@ export class StructuredDataService implements OnModuleInit {
 
   async listVisits() {
     return await this.systemRepo.listVisits();
+  }
+
+  async deleteAllVisits() {
+    return await this.systemRepo.deleteAllVisits();
   }
 
   private async replacePipelines(pipelines: any[]) {
@@ -1568,15 +1725,16 @@ export class StructuredDataService implements OnModuleInit {
     return await this.seriesRepo.getPublicArticleSeriesNav(articleId);
   }
 
-  async deleteSeriesItemsByArticleIds(articleIds: number[] = []) {
-    return await this.seriesRepo.deleteSeriesItemsByArticleIds(articleIds);
+  async deleteSeriesItemsByArticleIds(articleIds: number[] = [], query?: QueryExecutor) {
+    return await this.seriesRepo.deleteSeriesItemsByArticleIds(articleIds, query);
   }
 
   async remapSeriesArticleIds(
     idMapping: Map<number, number>,
     deletedArticleIds: number[] = [],
+    query?: QueryExecutor,
   ) {
-    return await this.seriesRepo.remapSeriesArticleIds(idMapping, deletedArticleIds);
+    return await this.seriesRepo.remapSeriesArticleIds(idMapping, deletedArticleIds, query);
   }
 
   async exportAllSeriesForBackup() {

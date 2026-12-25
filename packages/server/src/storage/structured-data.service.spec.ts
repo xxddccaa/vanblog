@@ -1,5 +1,7 @@
 import {
   FORCE_STRUCTURED_REPLAY_ENV,
+  HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION,
+  RETIRED_RECORD_STORE_COLLECTIONS,
   STRUCTURED_DATA_COLD_INIT_MIGRATION,
   StructuredDataService,
 } from './structured-data.service';
@@ -703,23 +705,42 @@ describe('StructuredDataService', () => {
     expect(countParams).toEqual([2024, 2]);
   });
 
-  it('keeps vanblog_article_revisions detached from cascading article truncates and drops legacy FK', async () => {
+  it('idempotently restores article_id foreign keys with orphan cleanup on vanblog_article_revisions and vanblog_series_items', async () => {
     const store = {
       query: jest.fn().mockResolvedValue({ rows: [] }),
     };
     const service = new StructuredDataService(store as any);
 
-    await service.ensureSchema();
+    await expect(service.ensureSchema()).resolves.toBeUndefined();
+    await expect(service.ensureSchema()).resolves.toBeUndefined();
 
     const queries = store.query.mock.calls.map(([sql]) => String(sql));
-    const createRevisionsSql = queries.find((sql) =>
-      sql.includes('CREATE TABLE IF NOT EXISTS vanblog_article_revisions'),
+    const joined = queries.join('\n');
+    expect(joined).not.toContain('DROP CONSTRAINT IF EXISTS vanblog_article_revisions_article_id_fkey');
+
+    const revisionsFkSql = queries.find(
+      (sql) =>
+        sql.includes('vanblog_article_revisions_article_id_fkey') &&
+        sql.includes('ADD CONSTRAINT vanblog_article_revisions_article_id_fkey'),
     );
-    expect(createRevisionsSql).toBeDefined();
-    expect(createRevisionsSql).not.toMatch(/REFERENCES\s+vanblog_articles/i);
-    expect(queries.join('\n')).toContain(
-      'ALTER TABLE vanblog_article_revisions DROP CONSTRAINT IF EXISTS vanblog_article_revisions_article_id_fkey',
+    expect(revisionsFkSql).toBeDefined();
+    expect(revisionsFkSql).toContain('IF NOT EXISTS');
+    expect(revisionsFkSql).toContain('DELETE FROM vanblog_article_revisions r');
+    expect(revisionsFkSql).toContain('REFERENCES vanblog_articles(id)');
+    expect(revisionsFkSql).toContain('ON DELETE CASCADE');
+    expect(revisionsFkSql).toContain('DEFERRABLE INITIALLY DEFERRED');
+
+    const seriesFkSql = queries.find(
+      (sql) =>
+        sql.includes('vanblog_series_items_article_id_fkey') &&
+        sql.includes('ADD CONSTRAINT vanblog_series_items_article_id_fkey'),
     );
+    expect(seriesFkSql).toBeDefined();
+    expect(seriesFkSql).toContain('IF NOT EXISTS');
+    expect(seriesFkSql).toContain('DELETE FROM vanblog_series_items si');
+    expect(seriesFkSql).toContain('REFERENCES vanblog_articles(id)');
+    expect(seriesFkSql).toContain('ON DELETE CASCADE');
+    expect(seriesFkSql).toContain('DEFERRABLE INITIALLY DEFERRED');
   });
 
   it('preserves scheduled_at, scheduled_options, and schedule_error when rebuilding drafts', async () => {
@@ -1120,7 +1141,7 @@ describe('StructuredDataService', () => {
 
     const createMigrationStore = (initialMigrations: string[] = []) => {
       const appliedMigrations = new Set<string>(initialMigrations);
-      const executeQuery = async (sql: string, params: any[] = []) => {
+      const executeQuery = async (sql: string, params: any[] = []): Promise<{ rows: any[] }> => {
         const normalizedSql = String(sql);
         if (normalizedSql.includes('SELECT name FROM vanblog_schema_migrations WHERE name = $1')) {
           return { rows: appliedMigrations.has(params[0]) ? [{ name: params[0] }] : [] };
@@ -1200,5 +1221,204 @@ describe('StructuredDataService', () => {
       expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(false);
       expect(service.isInitialized()).toBe(false);
     });
+
+    it('never overwrites retired high-frequency structured tables on VANBLOG_FORCE_STRUCTURED_REPLAY=true', async () => {
+      const { store, appliedMigrations } = createMigrationStore([
+        STRUCTURED_DATA_COLD_INIT_MIGRATION,
+        HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION,
+      ]);
+      process.env[FORCE_STRUCTURED_REPLAY_ENV] = 'true';
+
+      const service = new StructuredDataService(store as any);
+      jest.spyOn(service, 'ensureSchema').mockResolvedValue(undefined);
+      const articlesSpy = jest.spyOn(service, 'refreshArticlesFromRecordStore');
+      const visitsSpy = jest.spyOn(service, 'refreshVisitsFromRecordStore');
+      const viewersSpy = jest.spyOn(service, 'refreshViewersFromRecordStore');
+      const commentsSpy = jest.spyOn(service, 'refreshCommentsFromRecordStore');
+      const commentLikesSpy = jest.spyOn(service, 'refreshCommentLikesFromRecordStore');
+      const settingsSpy = jest
+        .spyOn(service, 'refreshSettingsFromRecordStore')
+        .mockResolvedValue(undefined);
+
+      await service.onModuleInit();
+
+      expect(settingsSpy).toHaveBeenCalledTimes(1);
+      expect(articlesSpy).not.toHaveBeenCalled();
+      expect(visitsSpy).not.toHaveBeenCalled();
+      expect(viewersSpy).not.toHaveBeenCalled();
+      expect(commentsSpy).not.toHaveBeenCalled();
+      expect(commentLikesSpy).not.toHaveBeenCalled();
+      const fetchedCollections = store.getAll.mock.calls.map(([name]) => name);
+      expect(fetchedCollections).not.toContain('articles');
+      expect(fetchedCollections).not.toContain('visits');
+      expect(fetchedCollections).not.toContain('viewers');
+      expect(fetchedCollections).not.toContain('comments');
+      expect(fetchedCollections).not.toContain('comment_likes');
+      expect(appliedMigrations.has(HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION)).toBe(true);
+    });
+
+    it('skips retired high-frequency collections in refreshCollectionsFromRecordStore and protects non-empty tables on cold start', async () => {
+      const { store } = createMigrationStore();
+      store.query.mockImplementation(async (sql: string, params: any[] = []) => {
+        const normalizedSql = String(sql);
+        if (normalizedSql.includes('SELECT 1 FROM vanblog_articles LIMIT 1')) {
+          return { rows: [{ '?column?': 1 }] };
+        }
+        if (normalizedSql.includes('SELECT name FROM vanblog_schema_migrations')) {
+          return { rows: [] };
+        }
+        return { rows: [] };
+      });
+      const service = new StructuredDataService(store as any);
+      jest.spyOn(service, 'ensureSchema').mockResolvedValue(undefined);
+      const articlesSpy = jest
+        .spyOn(service, 'refreshArticlesFromRecordStore')
+        .mockResolvedValue(undefined);
+      const visitsSpy = jest
+        .spyOn(service, 'refreshVisitsFromRecordStore')
+        .mockResolvedValue(undefined);
+      const draftsSpy = jest
+        .spyOn(service, 'refreshDraftsFromRecordStore')
+        .mockResolvedValue(undefined);
+
+      await service.refreshAllFromRecordStore('startup');
+      // Non-empty vanblog_articles is protected while empty vanblog_visits can backfill once.
+      expect(articlesSpy).not.toHaveBeenCalled();
+      expect(visitsSpy).toHaveBeenCalledTimes(1);
+
+      articlesSpy.mockClear();
+      visitsSpy.mockClear();
+      draftsSpy.mockClear();
+
+      await service.refreshCollectionsFromRecordStore(
+        [...RETIRED_RECORD_STORE_COLLECTIONS, 'drafts'],
+        'backup-import',
+      );
+      expect(articlesSpy).not.toHaveBeenCalled();
+      expect(visitsSpy).not.toHaveBeenCalled();
+      expect(draftsSpy).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('exports comments and comment likes directly from structured tables for backup', async () => {
+    const store = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: '5',
+              target_type: 'post',
+              target_id: '12',
+              parent_id: null,
+              root_id: null,
+              reply_to_nick: null,
+              nick: 'Alice',
+              mail: 'alice@example.com',
+              link: '',
+              content: 'Structured comment',
+              status: 'approved',
+              is_admin: false,
+              pinned: false,
+              likes: 1,
+              ip: '127.0.0.1',
+              ua: 'UA',
+              location: '',
+              browser: '',
+              os: '',
+              images: [],
+              created_at: '2026-12-25T00:00:00.000Z',
+              updated_at: '2026-12-25T00:00:00.000Z',
+              source_record_id: 'rec-5',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              comment_id: '5',
+              actor_hash: 'a'.repeat(64),
+              created_at: '2026-12-25T00:01:00.000Z',
+              source_record_id: `5:${'a'.repeat(64)}`,
+            },
+          ],
+        }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    const exported = await service.exportAllCommentsForBackup();
+
+    expect(exported.comments).toEqual([
+      expect.objectContaining({
+        id: 5,
+        targetType: 'post',
+        targetId: '12',
+        content: 'Structured comment',
+        status: 'approved',
+      }),
+    ]);
+    expect(exported.commentLikes).toEqual([
+      expect.objectContaining({
+        commentId: 5,
+        actorHash: 'a'.repeat(64),
+      }),
+    ]);
+  });
+
+  it('reorders articles atomically in structured storage while moving tags and running FK hooks inside the same transaction', async () => {
+    const txQueries: Array<{ sql: string; params: any[] }> = [];
+    const txQuery = jest.fn(async (sql: string, params: any[] = []) => {
+      txQueries.push({ sql: String(sql), params });
+      if (String(sql).includes('FROM vanblog_articles') && String(sql).includes('WHERE deleted = FALSE')) {
+        return {
+          rows: [
+            { id: '10', title: 'First', content: 'See /post/20', content_format: 'markdown', pathname: '' },
+            { id: '20', title: 'Second', content: 'Plain', content_format: 'markdown', pathname: 'second' },
+          ],
+        };
+      }
+      if (String(sql).includes('WHERE deleted = TRUE AND id <= $1')) {
+        return { rows: [{ id: '1' }] };
+      }
+      if (String(sql).includes('FROM vanblog_article_tags')) {
+        return { rows: [{ article_id: '10', tag_name: 'ts' }] };
+      }
+      if (String(sql).includes('SELECT MAX(id)::text AS max_id FROM vanblog_articles')) {
+        return { rows: [{ max_id: '20' }] };
+      }
+      return { rows: [] };
+    });
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+      withTransaction: jest.fn(async (callback: any) => await callback(txQuery)),
+    };
+    const service = new StructuredDataService(store as any);
+    const deleteArticleIds = jest.fn().mockResolvedValue(undefined);
+    const remapArticleIds = jest.fn().mockResolvedValue(undefined);
+
+    const result = await service.reorderArticlesStructured({
+      deleteArticleIds,
+      remapArticleIds,
+    });
+
+    expect(result.totalArticles).toBe(2);
+    expect(result.updatedReferences).toBe(1);
+    expect(result.customPathArticles).toBe(1);
+    expect(result.deletedArticleIds).toEqual([1]);
+    expect(result.idMapping).toEqual(
+      new Map([
+        [10, 1],
+        [20, 2],
+      ]),
+    );
+    expect(deleteArticleIds).toHaveBeenCalledWith([1], txQuery);
+    expect(remapArticleIds).toHaveBeenCalledWith(result.idMapping, [], txQuery);
+    expect(txQueries.some((q) => q.sql.includes('DELETE FROM vanblog_article_tags'))).toBe(true);
+    expect(txQueries.some((q) => q.sql.includes('INSERT INTO vanblog_article_tags'))).toBe(true);
+    expect(txQueries.some((q) => q.sql.includes('UPDATE vanblog_articles SET id = $2'))).toBe(true);
+    expect(store.query).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT setval'),
+      ['vanblog_articles_id_seq', 'vanblog_articles_id_seq', 2, 1],
+    );
   });
 });

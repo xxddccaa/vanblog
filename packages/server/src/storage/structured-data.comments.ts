@@ -17,13 +17,14 @@ export class StructuredDataCommentsRepository {
   constructor(
     private readonly store: PostgresStoreService,
     private readonly dedupeRecords: RecordDeduper,
+    private readonly ensureSequenceAtLeast?: (sequenceName: string, id: any) => Promise<void>,
   ) {}
 
   // ---------------------------------------------------------------------------
   // Comments
   //
-  // Records live in the `comments` and `comment_likes` collections; these
-  // tables are the query side and are rebuilt from the records on startup.
+  // Structured tables `vanblog_comments` and `vanblog_comment_likes` are the
+  // single source of truth for both reads and writes.
   // ---------------------------------------------------------------------------
 
   private static readonly COMMENT_COLUMNS = `
@@ -245,6 +246,10 @@ export class StructuredDataCommentsRepository {
     if (!this.isStorableComment(comment)) {
       return;
     }
+    const id = normalizeNumericId(comment.id)!;
+    if (this.ensureSequenceAtLeast) {
+      await this.ensureSequenceAtLeast('vanblog_comments_id_seq', id);
+    }
     await this.store.query(
       `
         INSERT INTO vanblog_comments (${StructuredDataCommentsRepository.COMMENT_COLUMNS})
@@ -273,8 +278,57 @@ export class StructuredDataCommentsRepository {
           updated_at = EXCLUDED.updated_at,
           source_record_id = EXCLUDED.source_record_id
       `,
-      this.toCommentRowParams(comment, normalizeNumericId(comment.id)!),
+      this.toCommentRowParams(comment, id),
     );
+  }
+
+  async updateCommentsStatus(ids: number[], status: string, updatedAt = new Date()) {
+    const normalized = this.normalizeCommentIdList(ids);
+    if (!normalized.length) {
+      return;
+    }
+    await this.store.query(
+      'UPDATE vanblog_comments SET status = $2, updated_at = $3 WHERE id = ANY($1::bigint[])',
+      [normalized, String(status), asDate(updatedAt)],
+    );
+  }
+
+  async setCommentLikes(commentId: number, likes: number) {
+    const normalizedId = this.normalizeOptionalCommentId(commentId);
+    if (normalizedId === null) {
+      return;
+    }
+    await this.store.query('UPDATE vanblog_comments SET likes = $2 WHERE id = $1', [
+      normalizedId,
+      Math.max(0, Math.trunc(Number(likes) || 0)),
+    ]);
+  }
+
+  async deleteAllComments() {
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_comment_likes CASCADE');
+      await query('TRUNCATE TABLE vanblog_comments CASCADE');
+    });
+  }
+
+  async exportAllCommentsForBackup() {
+    const [commentsResult, likesResult] = await Promise.all([
+      this.store.query(
+        `SELECT ${StructuredDataCommentsRepository.COMMENT_COLUMNS} FROM vanblog_comments ORDER BY id ASC`,
+      ),
+      this.store.query(
+        `SELECT comment_id, actor_hash, created_at, source_record_id FROM vanblog_comment_likes ORDER BY comment_id ASC, actor_hash ASC`,
+      ),
+    ]);
+    return {
+      comments: commentsResult.rows.map((row) => this.mapCommentRow(row)).filter(Boolean),
+      commentLikes: likesResult.rows.map((row) => ({
+        _id: row.source_record_id || `${Number(row.comment_id)}:${row.actor_hash}`,
+        commentId: Number(row.comment_id),
+        actorHash: row.actor_hash,
+        createdAt: row.created_at,
+      })),
+    };
   }
 
   async deleteCommentsByIds(ids: number[]) {

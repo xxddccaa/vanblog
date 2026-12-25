@@ -29,6 +29,7 @@ import { PostgresStoreService } from 'src/storage/postgres-store.service';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { config } from 'src/config';
 import { writeEncryptedBackupFile } from 'src/utils/backupCrypto';
+import { sanitizeRawCollectionsForBackup } from 'src/provider/backup/backup-payload.helper';
 
 export const AUTO_BACKUP_ADVISORY_LOCK_KEY: readonly [number, number] = [12686, 2];
 export const ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY: readonly [number, number] = [12686, 3];
@@ -74,10 +75,7 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
   }
 
   private sanitizeRawCollectionsForBackup(rawCollections: Record<string, any[]>) {
-    return {
-      ...(rawCollections || {}),
-      tokens: [],
-    };
+    return sanitizeRawCollectionsForBackup(rawCollections);
   }
 
   constructor(
@@ -653,6 +651,7 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
         mindMaps,
         rawCollections,
         seriesExport,
+        commentExport,
       ] = await Promise.all([
         this.articleProvider.getAll('admin', true),
         this.categoryProvider.getAllCategories(true),
@@ -685,6 +684,9 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
         typeof this.structuredDataService?.exportAllSeriesForBackup === 'function'
           ? this.structuredDataService.exportAllSeriesForBackup()
           : Promise.resolve({ series: [], seriesItems: [] }),
+        typeof this.structuredDataService?.exportAllCommentsForBackup === 'function'
+          ? this.structuredDataService.exportAllCommentsForBackup()
+          : Promise.resolve({ comments: [], commentLikes: [] }),
       ]);
 
       const safeTokens = this.sanitizeTokensForBackup(tokens);
@@ -695,6 +697,11 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
           Array.isArray(docs) ? docs.length : 0,
         ]),
       );
+
+      const comments = Array.isArray(commentExport?.comments) ? commentExport.comments : [];
+      const commentLikes = Array.isArray(commentExport?.commentLikes)
+        ? commentExport.commentLikes
+        : [];
 
       const data = {
         articles,
@@ -722,6 +729,8 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
         mindMaps,
         series: seriesExport?.series || [],
         seriesItems: seriesExport?.seriesItems || [],
+        comments,
+        commentLikes,
         rawCollections: safeRawCollections,
         mongoCollections: safeRawCollections,
         backupInfo: {
@@ -758,6 +767,8 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
             'mindMaps',
             'series',
             'seriesItems',
+            'comments',
+            'commentLikes',
             'rawCollections',
             'mongoCollections',
           ],
@@ -782,6 +793,8 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
             mindMaps: mindMaps?.length || 0,
             series: seriesExport?.series?.length || 0,
             seriesItems: seriesExport?.seriesItems?.length || 0,
+            comments: comments.length,
+            commentLikes: commentLikes.length,
           },
           rawCollectionCounts,
           mongoCollectionCounts: rawCollectionCounts,

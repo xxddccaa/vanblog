@@ -245,12 +245,18 @@ describe('BackupController import mode', () => {
       refreshAllFromRecordStore: jest.fn().mockResolvedValue(undefined),
       refreshCollectionsFromRecordStore: jest.fn().mockResolvedValue(undefined),
       clearStructuredDataForRestore: jest.fn().mockResolvedValue(undefined),
+      deleteAllArticles: jest.fn().mockResolvedValue(undefined),
+      deleteAllViewers: jest.fn().mockResolvedValue(undefined),
+      deleteAllVisits: jest.fn().mockResolvedValue(undefined),
       deleteAllSettings: jest.fn().mockResolvedValue(undefined),
       deleteAllStatics: jest.fn().mockResolvedValue(undefined),
       deleteUsersExcept: jest.fn().mockResolvedValue(undefined),
       clearAllSeries: jest.fn().mockResolvedValue(0),
       countAllSeries: jest.fn().mockResolvedValue(0),
       restoreSeriesForBackup: jest.fn().mockResolvedValue({ seriesCount: 0, itemCount: 0, skippedItems: 0 }),
+      exportAllCommentsForBackup: jest.fn().mockResolvedValue({ comments: [], commentLikes: [] }),
+      upsertArticle: jest.fn().mockResolvedValue(undefined),
+      rebuildArticleTagAggregates: jest.fn().mockResolvedValue(undefined),
       upsertMeta: jest.fn().mockResolvedValue(undefined),
       upsertDraft: jest.fn().mockResolvedValue(undefined),
       upsertMoment: jest.fn().mockResolvedValue(undefined),
@@ -337,40 +343,68 @@ describe('BackupController import mode', () => {
     };
   };
 
-  it('exports full-site backup data including compatibility raw collections', async () => {
+  it('exports full-site backup data from structured tables and excludes retired collections from rawCollections', async () => {
     let downloadCallback: (() => void) | undefined;
     const download = jest.fn((name, cb) => {
       downloadCallback = cb;
     });
-    const { controller, categoryProvider, tagProvider, tokenProvider, mongoBackupProvider } =
-      createController({
-        categoryProvider: {
-          getAllCategories: jest.fn().mockResolvedValue([{ id: 1, name: 'Tech' }]),
-        },
-        customPageProvider: {
-          getAll: jest.fn().mockResolvedValue([{ path: '/landing', type: 'folder' }]),
-        },
-        tagProvider: {
-          getAllTagRecords: jest.fn().mockResolvedValue([{ name: 'cloudflare', articleCount: 3 }]),
-        },
-        staticProvider: {
-          exportAll: jest
-            .fn()
-            .mockResolvedValue([{ sign: 'img-1', storageType: 'local', staticType: 'img' }]),
-        },
-        tokenProvider: {
-          getAllTokens: jest.fn().mockResolvedValue([
-            { token: 'api-token', userId: 666666 },
-            { token: 'login-token', userId: 0 },
-          ]),
-        },
-        mongoBackupProvider: {
-          exportAllCollections: jest.fn().mockResolvedValue({
-            articles: [{ id: 1, title: 'post' }],
-            tokens: [{ token: 'login-token', userId: 0 }],
-          }),
-        },
-      });
+    const {
+      controller,
+      categoryProvider,
+      tagProvider,
+      tokenProvider,
+      mongoBackupProvider,
+      structuredDataService,
+    } = createController({
+      articleProvider: {
+        getAll: jest.fn().mockResolvedValue([{ id: 1, title: 'structured-post' }]),
+      },
+      viewerProvider: {
+        getAll: jest.fn().mockResolvedValue([{ date: '2026-12-25', viewer: 10, visited: 5 }]),
+      },
+      visitProvider: {
+        getAll: jest
+          .fn()
+          .mockResolvedValue([{ date: '2026-12-25', pathname: '/post/1', viewer: 10, visited: 5 }]),
+      },
+      structuredDataService: {
+        exportAllCommentsForBackup: jest.fn().mockResolvedValue({
+          comments: [{ id: 7, targetType: 'post', targetId: '1', content: 'structured comment', status: 'approved' }],
+          commentLikes: [{ commentId: 7, actorHash: 'a'.repeat(64) }],
+        }),
+      },
+      categoryProvider: {
+        getAllCategories: jest.fn().mockResolvedValue([{ id: 1, name: 'Tech' }]),
+      },
+      customPageProvider: {
+        getAll: jest.fn().mockResolvedValue([{ path: '/landing', type: 'folder' }]),
+      },
+      tagProvider: {
+        getAllTagRecords: jest.fn().mockResolvedValue([{ name: 'cloudflare', articleCount: 3 }]),
+      },
+      staticProvider: {
+        exportAll: jest
+          .fn()
+          .mockResolvedValue([{ sign: 'img-1', storageType: 'local', staticType: 'img' }]),
+      },
+      tokenProvider: {
+        getAllTokens: jest.fn().mockResolvedValue([
+          { token: 'api-token', userId: 666666 },
+          { token: 'login-token', userId: 0 },
+        ]),
+      },
+      mongoBackupProvider: {
+        exportAllCollections: jest.fn().mockResolvedValue({
+          articles: [{ id: 999, title: 'stale-raw-post' }],
+          comments: [{ id: 999, content: 'stale-raw-comment' }],
+          comment_likes: [{ commentId: 999 }],
+          visits: [{ pathname: '/stale' }],
+          viewers: [{ date: '1999-01-01' }],
+          settings: [{ type: 'site', value: {} }],
+          tokens: [{ token: 'login-token', userId: 0 }],
+        }),
+      },
+    });
 
     await controller.getAll({ download } as any);
 
@@ -383,14 +417,27 @@ describe('BackupController import mode', () => {
     expect(tagProvider.getAllTagRecords).toHaveBeenCalled();
     expect(tokenProvider.getAllTokens).toHaveBeenCalled();
     expect(mongoBackupProvider.exportAllCollections).toHaveBeenCalled();
+    expect(structuredDataService.exportAllCommentsForBackup).toHaveBeenCalledTimes(1);
+    expect(exportedJson.articles).toEqual([{ id: 1, title: 'structured-post' }]);
+    expect(exportedJson.viewer).toEqual([{ date: '2026-12-25', viewer: 10, visited: 5 }]);
+    expect(exportedJson.visit).toEqual([
+      { date: '2026-12-25', pathname: '/post/1', viewer: 10, visited: 5 },
+    ]);
+    expect(exportedJson.comments).toEqual([
+      { id: 7, targetType: 'post', targetId: '1', content: 'structured comment', status: 'approved' },
+    ]);
+    expect(exportedJson.commentLikes).toEqual([{ commentId: 7, actorHash: 'a'.repeat(64) }]);
     expect(exportedJson.tokens).toEqual([]);
     expect(exportedJson.rawCollections).toEqual({
-      articles: [{ id: 1, title: 'post' }],
+      settings: [{ type: 'site', value: {} }],
       tokens: [],
     });
     expect(exportedJson.mongoCollections).toEqual(exportedJson.rawCollections);
+    expect(exportedJson.backupInfo.counts.articles).toBe(1);
+    expect(exportedJson.backupInfo.counts.comments).toBe(1);
+    expect(exportedJson.backupInfo.counts.commentLikes).toBe(1);
     expect(exportedJson.backupInfo.rawCollectionCounts).toEqual({
-      articles: 1,
+      settings: 1,
       tokens: 0,
     });
     expect(exportedJson.backupInfo.mongoCollectionCounts).toEqual(
@@ -530,7 +577,7 @@ describe('BackupController import mode', () => {
     } as any);
 
     expect(result.statusCode).toBe(200);
-    expect(articleProvider.articleModel.deleteMany).toHaveBeenCalled();
+    expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
     expect(staticProvider.deleteCustomPage).toHaveBeenCalledWith('/landing');
     expect(staticProvider.deleteOneBySign).toHaveBeenCalledWith('img-1');
     expect(userProvider.userModel.deleteMany).toHaveBeenCalledWith({ id: { $ne: 0 } });
@@ -760,14 +807,13 @@ describe('BackupController import mode', () => {
     expect(result.statusCode).toBe(200);
     expect(commentProvider.deleteAllRecords).toHaveBeenCalled();
     expect(commentProvider.importRecords).toHaveBeenCalledWith(comments, commentLikes);
-    expect(structuredDataService.refreshCollectionsFromRecordStore).toHaveBeenCalledWith(
-      expect.arrayContaining(['comments', 'commentLikes']),
-      expect.any(String),
-    );
+    expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('backup-import');
+    expect(structuredDataService.refreshCollectionsFromRecordStore).not.toHaveBeenCalled();
   });
 
-  it('hydrates comments from the raw record collections of a backup', async () => {
-    const { controller, commentProvider } = createController();
+  it('hydrates comments, articles, visits, and viewers from legacy rawCollections and writes them into structured storage', async () => {
+    const { controller, commentProvider, structuredDataService, visitProvider, viewerProvider } =
+      createController();
     const comments = [
       {
         id: 7,
@@ -779,21 +825,39 @@ describe('BackupController import mode', () => {
         content: 'raw',
       },
     ];
+    const articles = [{ id: 3, title: 'Legacy Raw Article', content: 'body', category: 'Tech' }];
+    const visits = [{ date: '2026-01-01', pathname: '/post/3', viewer: 4, visited: 2 }];
+    const viewers = [{ date: '2026-01-01', viewer: 4, visited: 2 }];
 
-    const result = await controller.importAllSync({
-      buffer: Buffer.from(
-        JSON.stringify({
-          backupInfo: { version: '4.0.0', formatVersion: '4.0.0' },
-          mongoCollections: { comments, comment_likes: [] },
-        }),
-      ),
-    } as any);
+    const result = await controller.importAllSync(
+      {
+        buffer: Buffer.from(
+          JSON.stringify({
+            backupInfo: { version: '4.0.0', formatVersion: '4.0.0' },
+            mongoCollections: {
+              articles,
+              comments,
+              comment_likes: [],
+              visits,
+              viewers,
+            },
+          }),
+        ),
+      } as any,
+      true,
+    );
 
     expect(result.statusCode).toBe(200);
+    expect(structuredDataService.upsertArticle).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 3, title: 'Legacy Raw Article' }),
+      { skipTagRebuild: true },
+    );
     expect(commentProvider.importRecords).toHaveBeenCalledWith(comments, []);
+    expect(visitProvider.import).toHaveBeenCalledWith(visits);
+    expect(viewerProvider.import).toHaveBeenCalledWith(viewers);
   });
 
-  it('restores articles with direct create saves instead of per-title merge lookups', async () => {
+  it('restores articles directly to structured tables instead of articleModel or per-title lookups', async () => {
     const articleSaveMock = jest.fn().mockResolvedValue(undefined);
     const articleModel = Object.assign(
       jest.fn(() => ({
@@ -827,12 +891,11 @@ describe('BackupController import mode', () => {
     } as any);
 
     expect(result.statusCode).toBe(200);
-    expect(articleSaveMock).toHaveBeenCalledTimes(2);
+    expect(articleSaveMock).not.toHaveBeenCalled();
+    expect(structuredDataService.upsertArticle).toHaveBeenCalledTimes(2);
+    expect(structuredDataService.rebuildArticleTagAggregates).toHaveBeenCalledTimes(1);
     expect(articleProvider.findOneByTitle).not.toHaveBeenCalled();
-    expect(structuredDataService.refreshCollectionsFromRecordStore).toHaveBeenCalledWith(
-      ['articles'],
-      'backup-import',
-    );
+    expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('backup-import');
   });
 
   it('fails synchronously when required article categories cannot be recreated during restore', async () => {
@@ -994,6 +1057,9 @@ describe('BackupController import mode', () => {
     expect(customPageProvider.deleteByPath).toHaveBeenCalledWith('/landing');
     expect(staticProvider.deleteOneBySign).toHaveBeenCalledWith('static-1');
     expect(tokenProvider.disableAll).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllArticles).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllViewers).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllVisits).toHaveBeenCalled();
     expect(structuredDataService.deleteUsersExcept).toHaveBeenCalledWith([]);
     expect(structuredDataService.deleteAllSettings).toHaveBeenCalled();
     expect(structuredDataService.clearAllSeries).toHaveBeenCalled();
@@ -1175,7 +1241,6 @@ describe('BackupController import mode', () => {
     const exportedJson = await parseBackupBuffer(fs.readFileSync(exportedPath));
     expect(exportedJson.articles).toEqual([{ id: 1, title: 'Streamed Post', content: 'hello' }]);
     expect(exportedJson.rawCollections).toEqual({
-      articles: [{ id: 1, title: 'Streamed Post', content: 'hello' }],
       tokens: [],
     });
     expect(exportedJson.mongoCollections).toEqual(exportedJson.rawCollections);
@@ -1183,5 +1248,75 @@ describe('BackupController import mode', () => {
     expect(exportedJson.backupInfo.counts.drafts).toBe(1);
 
     downloadCallback?.();
+  });
+
+  it('round-trips structured export into backup restore without writing high-frequency domains to vanblog_records', async () => {
+    let exportedBuffer: Buffer | null = null;
+    const download = jest.fn((filePath: string, cb: () => void) => {
+      exportedBuffer = fs.readFileSync(filePath);
+      cb();
+    });
+
+    const sourceArticles = [
+      { id: 1, title: 'RoundTrip Post', content: 'Hello PG', category: 'Tech', tags: ['pg'] },
+    ];
+    const sourceComments = [
+      {
+        id: 11,
+        targetType: 'post',
+        targetId: '1',
+        parentId: null,
+        rootId: null,
+        status: 'approved',
+        content: 'Great article',
+      },
+    ];
+    const sourceCommentLikes = [{ commentId: 11, actorHash: 'a'.repeat(64) }];
+    const sourceViewers = [{ date: '2026-12-25', viewer: 9, visited: 4 }];
+    const sourceVisits = [{ date: '2026-12-25', pathname: '/post/1', viewer: 9, visited: 4 }];
+
+    const exporterEnv = createController({
+      articleProvider: { getAll: jest.fn().mockResolvedValue(sourceArticles) },
+      viewerProvider: { getAll: jest.fn().mockResolvedValue(sourceViewers) },
+      visitProvider: { getAll: jest.fn().mockResolvedValue(sourceVisits) },
+      structuredDataService: {
+        exportAllCommentsForBackup: jest.fn().mockResolvedValue({
+          comments: sourceComments,
+          commentLikes: sourceCommentLikes,
+        }),
+      },
+      mongoBackupProvider: {
+        exportAllCollections: jest.fn().mockResolvedValue({
+          articles: [{ id: 999, title: 'Stale Record' }],
+          comments: [{ id: 999, content: 'Stale Comment' }],
+        }),
+      },
+    });
+
+    await exporterEnv.controller.getAll({ download } as any);
+    expect(exportedBuffer).not.toBeNull();
+
+    const restoreEnv = createController({
+      commentProvider: {
+        importRecords: jest.fn().mockResolvedValue({ comments: 1, likes: 1, skipped: 0 }),
+      },
+    });
+    const restoreRes = await restoreEnv.controller.importAllSync(
+      { buffer: exportedBuffer! } as any,
+      true,
+    );
+
+    expect(restoreRes.statusCode).toBe(200);
+    expect(restoreEnv.structuredDataService.upsertArticle).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1, title: 'RoundTrip Post', content: 'Hello PG' }),
+      { skipTagRebuild: true },
+    );
+    expect(restoreEnv.commentProvider.importRecords).toHaveBeenCalledWith(
+      sourceComments,
+      sourceCommentLikes,
+    );
+    expect(restoreEnv.visitProvider.import).toHaveBeenCalledWith(sourceVisits);
+    expect(restoreEnv.viewerProvider.import).toHaveBeenCalledWith(sourceViewers);
+    expect(restoreEnv.articleProvider.articleModel).not.toHaveBeenCalled();
   });
 });

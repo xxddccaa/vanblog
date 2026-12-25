@@ -1,20 +1,21 @@
 import { BackupCollectionImporter } from './backup-collection-importer';
 
 describe('BackupCollectionImporter contentFormat compatibility', () => {
-  it('preserves html contentFormat and defaults missing article formats to markdown', async () => {
-    const savedPayloads: any[] = [];
-    function MockArticleModel(this: any, payload: any) {
-      this.payload = payload;
-      this.save = async () => {
-        savedPayloads.push(payload);
-        return payload;
-      };
-    }
+  it('preserves html contentFormat and defaults missing article formats to markdown without writing to articleModel', async () => {
+    const upsertedPayloads: any[] = [];
+    const MockArticleModel = jest.fn();
 
     const articleProvider: any = {
       getNewId: jest.fn().mockResolvedValue(99),
     };
     articleProvider['articleModel'] = MockArticleModel;
+
+    const structuredDataService: any = {
+      upsertArticle: jest.fn(async (payload: any) => {
+        upsertedPayloads.push(payload);
+      }),
+      rebuildArticleTagAggregates: jest.fn().mockResolvedValue(undefined),
+    };
 
     const metaProvider: any = {
       updateTotalWords: jest.fn().mockResolvedValue(undefined),
@@ -24,6 +25,7 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
       logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
       articleProvider,
       metaProvider,
+      structuredDataService,
     } as any);
 
     await importer.importArticlesEnhanced([
@@ -32,16 +34,22 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
       { id: 3, title: 'Unknown Format Post', content: 'fallback', contentFormat: 'rst' },
     ]);
 
-    expect(savedPayloads).toHaveLength(3);
-    expect(savedPayloads[0]).toEqual(
+    expect(MockArticleModel).not.toHaveBeenCalled();
+    expect(upsertedPayloads).toHaveLength(3);
+    expect(upsertedPayloads[0]).toEqual(
       expect.objectContaining({ id: 1, title: 'Legacy Markdown Post', contentFormat: 'markdown' }),
     );
-    expect(savedPayloads[1]).toEqual(
+    expect(upsertedPayloads[1]).toEqual(
       expect.objectContaining({ id: 2, title: 'Interactive HTML Post', contentFormat: 'html' }),
     );
-    expect(savedPayloads[2]).toEqual(
+    expect(upsertedPayloads[2]).toEqual(
       expect.objectContaining({ id: 3, title: 'Unknown Format Post', contentFormat: 'markdown' }),
     );
+    expect(structuredDataService.upsertArticle).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 1 }),
+      { skipTagRebuild: true },
+    );
+    expect(structuredDataService.rebuildArticleTagAggregates).toHaveBeenCalledTimes(1);
     expect(metaProvider.updateTotalWords).toHaveBeenCalledTimes(1);
   });
 
@@ -109,22 +117,21 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
   });
 
   it('returns article idMap and flags duplicate raw IDs as ambiguous for series restoration', async () => {
-    const savedPayloads: any[] = [];
-    function MockArticleModel(this: any, payload: any) {
-      this.payload = payload;
-      this.save = async () => {
-        savedPayloads.push(payload);
-        return payload;
-      };
-    }
+    const upsertedPayloads: any[] = [];
     const articleProvider: any = {
       getNewId: jest.fn().mockResolvedValueOnce(201).mockResolvedValueOnce(202),
     };
-    articleProvider['articleModel'] = MockArticleModel;
+    const structuredDataService: any = {
+      upsertArticle: jest.fn(async (payload: any) => {
+        upsertedPayloads.push(payload);
+      }),
+      rebuildArticleTagAggregates: jest.fn().mockResolvedValue(undefined),
+    };
     const importer = new BackupCollectionImporter({
       logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
       articleProvider,
       metaProvider: { updateTotalWords: jest.fn().mockResolvedValue(undefined) } as any,
+      structuredDataService,
     } as any);
 
     const res = await importer.importArticlesEnhanced([
@@ -134,6 +141,7 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
       { title: 'No ID Post', content: 'c' },
     ]);
 
+    expect(upsertedPayloads).toHaveLength(4);
     expect(res.count).toBe(4);
     expect(res.idMap.get(10)).toBe(10);
     expect(res.idMap.has(5)).toBe(false);

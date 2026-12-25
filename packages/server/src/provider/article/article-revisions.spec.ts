@@ -359,40 +359,19 @@ describe('Article revisions', () => {
       { id: 2, articleId: 1, title: 'Old B' },
     ];
 
-    let releaseRefresh!: () => void;
-    const refreshPaused = new Promise<void>((resolve) => {
-      releaseRefresh = resolve;
+    let releaseReorder!: () => void;
+    const reorderPaused = new Promise<void>((resolve) => {
+      releaseReorder = resolve;
     });
-    let enterRefresh!: () => void;
-    const refreshEntered = new Promise<void>((resolve) => {
-      enterRefresh = resolve;
+    let enterReorder!: () => void;
+    const reorderEntered = new Promise<void>((resolve) => {
+      enterReorder = resolve;
     });
 
     const articleModel = {
-      find: jest.fn((query: any) => {
-        const list =
-          query?.id?.$lte !== undefined
-            ? records.filter((item) => item.id <= query.id.$lte && !query._id.$nin.includes(item._id))
-            : [...records];
-        return {
-          sort: jest.fn(() => ({
-            exec: jest.fn(async () =>
-              [...list].sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime()),
-            ),
-          })),
-          exec: jest.fn(async () => list),
-        };
-      }),
-      updateOne: jest.fn(async (filter: any, update: any) => {
-        const row = records.find((item) => item.id === filter.id);
-        if (row) {
-          Object.assign(row, update);
-        }
-        return { acknowledged: true };
-      }),
-      findOne: jest.fn(() => ({
-        lean: jest.fn(() => ({ exec: jest.fn(async () => null) })),
-      })),
+      find: jest.fn(),
+      updateOne: jest.fn(),
+      findOne: jest.fn(),
     };
 
     const structuredDataService = {
@@ -403,9 +382,23 @@ describe('Article revisions', () => {
         const row = records.find((r) => r.id === article.id);
         if (row) Object.assign(row, article);
       }),
-      refreshArticlesFromRecordStore: jest.fn(async () => {
-        enterRefresh();
-        await refreshPaused;
+      reorderArticlesStructured: jest.fn(async (hooks?: any) => {
+        const idMapping = new Map([
+          [2, 1],
+          [1, 2],
+        ]);
+        records[0].id = 1;
+        records[1].id = 2;
+        enterReorder();
+        await reorderPaused;
+        await hooks?.remapArticleIds?.(idMapping, [], undefined);
+        return {
+          totalArticles: 2,
+          updatedReferences: 0,
+          customPathArticles: 0,
+          idMapping,
+          deletedArticleIds: [],
+        };
       }),
       remapArticleRevisionIds: jest.fn(async (idMapping: Map<number, number>) => {
         revisions = revisions.map((rev) => ({
@@ -432,7 +425,7 @@ describe('Article revisions', () => {
     );
 
     const reorderPromise = provider.reorderArticleIds();
-    await refreshEntered;
+    await reorderEntered;
 
     // Concurrent update targets Article A's new ID (1) while reorder is mid-flight.
     const updatePromise = provider.updateById(1, {
@@ -442,7 +435,7 @@ describe('Article revisions', () => {
     await Promise.resolve();
     expect(structuredDataService.createArticleRevision).not.toHaveBeenCalled();
 
-    releaseRefresh();
+    releaseReorder();
     await Promise.all([reorderPromise, updatePromise]);
 
     // Old A revision remapped 2 -> 1, old B remapped 1 -> 2, new A snapshot recorded at 1.
@@ -451,6 +444,8 @@ describe('Article revisions', () => {
       'Article A',
     ]);
     expect(revisions.filter((r) => r.articleId === 2).map((r) => r.title)).toEqual(['Old B']);
+    expect(articleModel.find).not.toHaveBeenCalled();
+    expect(articleModel.updateOne).not.toHaveBeenCalled();
   });
 
   it('serializes listRevisions and getRevision behind reorderArticleIds maintenance lock', async () => {
@@ -481,48 +476,41 @@ describe('Article revisions', () => {
       { id: 12, articleId: 1, title: 'Old B', content: 'B body rev' },
     ];
 
-    let releaseRefresh!: () => void;
-    const refreshPaused = new Promise<void>((resolve) => {
-      releaseRefresh = resolve;
+    let releaseReorder!: () => void;
+    const reorderPaused = new Promise<void>((resolve) => {
+      releaseReorder = resolve;
     });
-    let enterRefresh!: () => void;
-    const refreshEntered = new Promise<void>((resolve) => {
-      enterRefresh = resolve;
+    let enterReorder!: () => void;
+    const reorderEntered = new Promise<void>((resolve) => {
+      enterReorder = resolve;
     });
 
     const articleModel = {
-      find: jest.fn((query: any) => {
-        const list =
-          query?.id?.$lte !== undefined
-            ? records.filter((item) => item.id <= query.id.$lte && !query._id.$nin.includes(item._id))
-            : [...records];
-        return {
-          sort: jest.fn(() => ({
-            exec: jest.fn(async () =>
-              [...list].sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime()),
-            ),
-          })),
-          exec: jest.fn(async () => list),
-        };
-      }),
-      updateOne: jest.fn(async (filter: any, update: any) => {
-        const row = records.find((item) => item.id === filter.id);
-        if (row) {
-          Object.assign(row, update);
-        }
-        return { acknowledged: true };
-      }),
-      findOne: jest.fn(() => ({
-        lean: jest.fn(() => ({ exec: jest.fn(async () => null) })),
-      })),
+      find: jest.fn(),
+      updateOne: jest.fn(),
+      findOne: jest.fn(),
     };
 
     const structuredDataService = {
       isInitialized: jest.fn().mockReturnValue(true),
       getArticleById: jest.fn(async (id: number) => records.find((r) => r.id === id) || null),
-      refreshArticlesFromRecordStore: jest.fn(async () => {
-        enterRefresh();
-        await refreshPaused;
+      reorderArticlesStructured: jest.fn(async (hooks?: any) => {
+        const idMapping = new Map([
+          [2, 1],
+          [1, 2],
+        ]);
+        records[0].id = 1;
+        records[1].id = 2;
+        enterReorder();
+        await reorderPaused;
+        await hooks?.remapArticleIds?.(idMapping, [], undefined);
+        return {
+          totalArticles: 2,
+          updatedReferences: 0,
+          customPathArticles: 0,
+          idMapping,
+          deletedArticleIds: [],
+        };
       }),
       remapArticleRevisionIds: jest.fn(async (idMapping: Map<number, number>) => {
         revisions = revisions.map((rev) => ({
@@ -547,7 +535,7 @@ describe('Article revisions', () => {
     );
 
     const reorderPromise = provider.reorderArticleIds();
-    await refreshEntered;
+    await reorderEntered;
 
     // Concurrent reads for new ID 1 (Article A) while reorder has not remapped revisions yet.
     const listPromise = provider.listRevisions(1);
@@ -557,7 +545,7 @@ describe('Article revisions', () => {
     expect(structuredDataService.listArticleRevisions).not.toHaveBeenCalled();
     expect(structuredDataService.getArticleRevision).not.toHaveBeenCalled();
 
-    releaseRefresh();
+    releaseReorder();
     await reorderPromise;
 
     await expect(listPromise).resolves.toEqual([

@@ -780,7 +780,10 @@ export class StructuredDataSeriesRepository {
     });
   }
 
-  async deleteSeriesItemsByArticleIds(articleIds: number[] = []): Promise<void> {
+  async deleteSeriesItemsByArticleIds(
+    articleIds: number[] = [],
+    externalQuery?: QueryRunner,
+  ): Promise<void> {
     const normalizedIds = Array.from(
       new Set(
         (articleIds || [])
@@ -791,7 +794,7 @@ export class StructuredDataSeriesRepository {
     if (!normalizedIds.length) {
       return;
     }
-    await this.runInTransaction(async (query) => {
+    const run = async (query: QueryRunner) => {
       await query(
         `
           SELECT id
@@ -814,14 +817,20 @@ export class StructuredDataSeriesRepository {
       if (affectedSeries.length > 0) {
         await this.normalizePositionsForSeries(query, affectedSeries);
       }
-    });
+    };
+    if (externalQuery) {
+      await run(externalQuery);
+      return;
+    }
+    await this.runInTransaction(run);
   }
 
   async remapSeriesArticleIds(
     idMapping: Map<number, number>,
     deletedArticleIds: number[] = [],
+    externalQuery?: QueryRunner,
   ): Promise<void> {
-    await this.deleteSeriesItemsByArticleIds(deletedArticleIds);
+    await this.deleteSeriesItemsByArticleIds(deletedArticleIds, externalQuery);
     const changes: Array<{ oldId: number; newId: number }> = [];
     for (const [rawOldId, rawNewId] of idMapping.entries()) {
       const oldId = normalizeNumericId(rawOldId);
@@ -838,7 +847,7 @@ export class StructuredDataSeriesRepository {
     const oldIdMap = new Map(changes.map((c) => [c.oldId, c.newId]));
     const sourceOldIds = changes.map((c) => c.oldId);
 
-    await this.runInTransaction(async (query) => {
+    const run = async (query: QueryRunner) => {
       // Lock affected series before snapshotting items so concurrent admin reorders serialize cleanly.
       const lockedSeriesRes = await query<{ id: string }>(
         `
@@ -937,7 +946,13 @@ export class StructuredDataSeriesRepository {
           [insertSeriesIds, insertArticleIds, insertPositions, insertCreatedAt],
         );
       }
-    });
+    };
+
+    if (externalQuery) {
+      await run(externalQuery);
+      return;
+    }
+    await this.runInTransaction(run);
   }
 
   async exportAllSeriesForBackup(): Promise<{

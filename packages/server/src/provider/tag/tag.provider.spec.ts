@@ -68,7 +68,7 @@ describe('TagProvider', () => {
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('tag:*');
   });
 
-  it('renames tags with a targeted PG sync instead of rebuilding all structured articles', async () => {
+  it('renames tags directly in structured PG tables without touching articleModel', async () => {
     const articleModel = {
       updateMany: jest.fn().mockResolvedValue({ acknowledged: true }),
     };
@@ -87,10 +87,7 @@ describe('TagProvider', () => {
     const result = await provider.updateTagByName('old-tag', 'new-tag');
 
     expect(result).toEqual({ message: '更新成功！', total: 3 });
-    expect(articleModel.updateMany).toHaveBeenCalledWith(
-      { tags: 'old-tag' },
-      { $set: { 'tags.$': 'new-tag' } },
-    );
+    expect(articleModel.updateMany).not.toHaveBeenCalled();
     expect((provider as any).structuredDataService.renameTagInArticles).toHaveBeenCalledWith(
       'old-tag',
       'new-tag',

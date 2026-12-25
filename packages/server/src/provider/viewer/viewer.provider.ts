@@ -21,30 +21,24 @@ export class ViewerProvider {
   }
 
   async create(createViewerDto: createViewerDto): Promise<Viewer> {
-    const createdData = new this.viewerModel(createViewerDto);
-    const saved = await createdData.save();
-    await this.structuredDataService.upsertViewer(saved.toObject());
-    return saved;
+    const payload = {
+      ...createViewerDto,
+      createdAt: (createViewerDto as any)?.createdAt || new Date(),
+    };
+    await this.structuredDataService.upsertViewer(payload);
+    return payload as any;
   }
 
   async createOrUpdate(createViewerDto: createViewerDto) {
     const { date } = createViewerDto;
     const oldData = await this.findByDate(date);
-    if (!oldData) {
-      const createdData = new this.viewerModel(createViewerDto);
-      const saved = await createdData.save();
-      await this.structuredDataService.upsertViewer(saved.toObject());
-      return saved;
-    } else {
-      const payload = {
-        ...(oldData?._doc || oldData),
-        ...createViewerDto,
-        _id: oldData?._id,
-      };
-      const result = await this.viewerModel.updateOne({ date }, createViewerDto);
-      await this.structuredDataService.upsertViewer(payload);
-      return result;
-    }
+    const payload = {
+      ...(oldData?._doc || oldData || {}),
+      ...createViewerDto,
+      createdAt: oldData?.createdAt || (createViewerDto as any)?.createdAt || new Date(),
+    };
+    await this.structuredDataService.upsertViewer(payload);
+    return payload;
   }
 
   async getViewerGrid(num: number) {
@@ -134,31 +128,19 @@ export class ViewerProvider {
 
   async getAll(): Promise<Viewer[]> {
     const viewers = await this.structuredDataService.listViewers();
-    if (viewers.length || this.structuredDataService.isInitialized()) {
-      return viewers as any;
-    }
-    return this.viewerModel.find({}).exec();
+    return (viewers || []) as any;
   }
 
   async findByDate(date: string): Promise<Viewer> {
     const viewer = await this.structuredDataService.getViewerByDate(date);
-    if (viewer || this.structuredDataService.isInitialized()) {
-      return viewer as any;
-    }
-    return this.viewerModel.findOne({ date }).exec();
+    return (viewer as any) || null;
   }
 
   async import(data: Viewer[]) {
     for (const each of data) {
       const oldData = await this.findByDate(each.date);
-      if (oldData) {
-        await this.viewerModel.updateOne(this.getViewerUpdateFilter(oldData), each);
-      } else {
-        const newData = new this.viewerModel(each);
-        await newData.save();
-      }
       await this.structuredDataService.upsertViewer({
-        ...(oldData?.toObject?.() || each),
+        ...(oldData?.toObject?.() || oldData || each),
         ...each,
       });
     }

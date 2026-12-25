@@ -116,7 +116,6 @@ async function ensureSeriesSchema(store: PostgresStoreService) {
         CHECK (version > 0)
       )
     `);
-  // article_id stays a logical foreign key because startup article refresh truncates vanblog_articles CASCADE.
   await store.query(`
       CREATE TABLE IF NOT EXISTS vanblog_series_items (
         series_id BIGINT NOT NULL REFERENCES vanblog_series(id) ON DELETE CASCADE,
@@ -128,6 +127,30 @@ async function ensureSeriesSchema(store: PostgresStoreService) {
         CHECK (article_id > 0),
         CHECK (position > 0)
       )
+    `);
+  // Deferrable FK keeps single-statement writes strictly checked while allowing atomic article ID remaps inside a transaction.
+  await store.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint
+          WHERE conname = 'vanblog_series_items_article_id_fkey'
+            AND conrelid = 'vanblog_series_items'::regclass
+        ) THEN
+          DELETE FROM vanblog_series_items si
+          WHERE NOT EXISTS (
+            SELECT 1 FROM vanblog_articles a WHERE a.id = si.article_id
+          );
+          ALTER TABLE vanblog_series_items
+            ADD CONSTRAINT vanblog_series_items_article_id_fkey
+            FOREIGN KEY (article_id)
+            REFERENCES vanblog_articles(id)
+            ON DELETE CASCADE
+            DEFERRABLE INITIALLY DEFERRED;
+        END IF;
+      END
+      $$
     `);
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_series_items_article ON vanblog_series_items (article_id, series_id)',
@@ -492,9 +515,30 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
-  await store.query(
-    'ALTER TABLE vanblog_article_revisions DROP CONSTRAINT IF EXISTS vanblog_article_revisions_article_id_fkey',
-  );
+  // Deferrable FK keeps single-statement writes strictly checked while allowing atomic article ID remaps inside a transaction.
+  await store.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint
+          WHERE conname = 'vanblog_article_revisions_article_id_fkey'
+            AND conrelid = 'vanblog_article_revisions'::regclass
+        ) THEN
+          DELETE FROM vanblog_article_revisions r
+          WHERE NOT EXISTS (
+            SELECT 1 FROM vanblog_articles a WHERE a.id = r.article_id
+          );
+          ALTER TABLE vanblog_article_revisions
+            ADD CONSTRAINT vanblog_article_revisions_article_id_fkey
+            FOREIGN KEY (article_id)
+            REFERENCES vanblog_articles(id)
+            ON DELETE CASCADE
+            DEFERRABLE INITIALLY DEFERRED;
+        END IF;
+      END
+      $$
+    `);
 
   await store.query(`
       CREATE TABLE IF NOT EXISTS vanblog_tags (

@@ -188,6 +188,19 @@ export class BackupExporter {
         counts.articleReactions = articleReactions.length;
         yield ['articleReactions', articleReactions];
 
+        const commentExport =
+          typeof deps.structuredDataService?.exportAllCommentsForBackup === 'function'
+            ? await deps.structuredDataService.exportAllCommentsForBackup()
+            : { comments: [], commentLikes: [] };
+        const comments = Array.isArray(commentExport?.comments) ? commentExport.comments : [];
+        const commentLikes = Array.isArray(commentExport?.commentLikes)
+          ? commentExport.commentLikes
+          : [];
+        counts.comments = comments.length;
+        counts.commentLikes = commentLikes.length;
+        yield ['comments', comments];
+        yield ['commentLikes', commentLikes];
+
         const rawCollections = await deps.mongoBackupProvider.exportAllCollections();
         const safeRawCollections = sanitizeRawCollectionsForBackup(rawCollections);
         rawCollectionCounts = Object.fromEntries(
@@ -196,8 +209,6 @@ export class BackupExporter {
             Array.isArray(docs) ? docs.length : 0,
           ]),
         );
-        counts.comments = rawCollectionCounts.comments || 0;
-        counts.commentLikes = rawCollectionCounts.comment_likes || 0;
         yield ['rawCollections', safeRawCollections];
         yield ['mongoCollections', safeRawCollections];
 
@@ -243,6 +254,8 @@ export class BackupExporter {
             'series',
             'seriesItems',
             'articleReactions',
+            'comments',
+            'commentLikes',
             'rawCollections',
             'mongoCollections',
           ],

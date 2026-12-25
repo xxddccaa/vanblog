@@ -54,133 +54,75 @@ export class VisitProvider {
     if (todayData) {
       const payload = {
         ...(todayData?._doc || todayData),
+        date: today,
+        pathname,
         viewer: Number(todayData.viewer || 0) + viewerDelta,
         visited: Number(todayData.visited || 0) + visitedDelta,
         lastVisitedTime,
       };
-      const result = await this.visitModel.updateOne(
-        { date: today, pathname },
-        {
-          viewer: payload.viewer,
-          visited: payload.visited,
-          lastVisitedTime,
-        },
-      );
       await this.structuredDataService.upsertVisit(payload);
-      return result;
-    } else {
-      const lastData = await this.getLastData(pathname);
-      const lastVisit = Number(lastData?.visited || 0);
-      const lastViewer = Number(lastData?.viewer || 0);
-      const createdData = new this.visitModel({
-        date: today,
-        viewer: lastViewer + viewerDelta,
-        visited: lastVisit + visitedDelta,
-        pathname: pathname,
-        lastVisitedTime,
-      });
-      const saved = await createdData.save();
-      await this.structuredDataService.upsertVisit(saved.toObject());
-      return saved;
+      return payload;
     }
+    const lastData = await this.getLastData(pathname);
+    const lastVisit = Number(lastData?.visited || 0);
+    const lastViewer = Number(lastData?.viewer || 0);
+    const payload = {
+      date: today,
+      viewer: lastViewer + viewerDelta,
+      visited: lastVisit + visitedDelta,
+      pathname,
+      lastVisitedTime,
+      createdAt: new Date(),
+    };
+    await this.structuredDataService.upsertVisit(payload);
+    return payload;
   }
 
   async rewriteToday(pathname: string, viewer: number, visited: number) {
     const today = dayjs().format('YYYY-MM-DD');
     const todayData = await this.findByDateAndPath(today, pathname);
-    if (todayData) {
-      const payload = {
-        ...(todayData?._doc || todayData),
-        viewer,
-        visited,
-      };
-      await this.visitModel.updateOne({ date: today, pathname }, { viewer, visited });
-      await this.structuredDataService.upsertVisit(payload);
-    } else {
-      const created = await this.visitModel.create({
-        date: today,
-        viewer,
-        visited,
-        pathname,
-      });
-      await this.structuredDataService.upsertVisit(created.toObject ? created.toObject() : created);
-    }
+    const payload = {
+      ...(todayData?._doc || todayData || {}),
+      date: today,
+      pathname,
+      viewer,
+      visited,
+      createdAt: todayData?.createdAt || new Date(),
+    };
+    await this.structuredDataService.upsertVisit(payload);
   }
 
   async getLastData(pathname: string) {
     const pgVisit = await this.structuredDataService.getLastVisitByPath(pathname);
-    if (pgVisit || this.structuredDataService.isInitialized()) {
-      return pgVisit as any;
-    }
-    const lastData = await this.visitModel.find({ pathname }).sort({ date: -1 }).limit(1);
-    if (lastData && lastData.length > 0) {
-      return lastData[0];
-    }
-    return null;
+    return (pgVisit as any) || null;
   }
 
   async getAll(): Promise<Visit[]> {
     const visits = await this.structuredDataService.listVisits();
-    if (visits.length || this.structuredDataService.isInitialized()) {
-      return visits as any;
-    }
-    return this.visitModel.find({}).exec();
+    return (visits || []) as any;
   }
 
   async findByDateAndPath(date: string, pathname: string): Promise<Visit> {
     const visit = await this.structuredDataService.getVisitByDateAndPath(date, pathname);
-    if (visit || this.structuredDataService.isInitialized()) {
-      return visit as any;
-    }
-    return this.visitModel.findOne({ date, pathname }).exec();
+    return (visit as any) || null;
   }
 
   async getByArticleId(id: number | string) {
     const pathname = id == 0 ? `/about` : `/post/${id}`;
     const latest = await this.structuredDataService.getLastVisitByPath(pathname);
-    if (latest || this.structuredDataService.isInitialized()) {
-      return latest as any;
-    }
-    const result = await this.visitModel
-      .find({
-        pathname,
-      })
-      .sort({ date: -1 })
-      .limit(1);
-    if (result && result.length) {
-      return result[0];
-    }
-    return null;
+    return (latest as any) || null;
   }
 
   async getLastVisitItem() {
     const latest = await this.structuredDataService.getLastVisitItem();
-    if (latest || this.structuredDataService.isInitialized()) {
-      return latest as any;
-    }
-    const result = await this.visitModel
-      .find({
-        lastVisitedTime: { $exists: true },
-      })
-      .sort({ lastVisitedTime: -1 })
-      .limit(1);
-    if (result && result.length) {
-      return result[0];
-    }
-    return null;
+    return (latest as any) || null;
   }
 
   async import(data: Visit[]) {
     for (const each of data) {
       const oldData = await this.findByDateAndPath(each.date, each.pathname);
-      if (oldData) {
-        await this.visitModel.updateOne(this.getVisitUpdateFilter(oldData), each);
-      } else {
-        const newData = new this.visitModel(each);
-        await newData.save();
-      }
       await this.structuredDataService.upsertVisit({
-        ...(oldData?.toObject?.() || each),
+        ...(oldData?.toObject?.() || oldData || each),
         ...each,
       });
     }

@@ -208,11 +208,6 @@ export class TagProvider {
       throw new Error('标签不存在');
     }
 
-    // 更新文章中的标签
-    await this.articleProvider['articleModel'].updateMany(
-      { tags: oldName },
-      { $set: { 'tags.$': newName } },
-    );
     await this.structuredDataService.renameTagInArticles(oldName, newName);
 
     await this.clearTagCache();
@@ -228,11 +223,6 @@ export class TagProvider {
       throw new Error('标签不存在');
     }
 
-    // 从所有文章中移除该标签
-    await this.articleProvider['articleModel'].updateMany(
-      { tags: name },
-      { $pull: { tags: name } },
-    );
     await this.structuredDataService.removeTagFromArticles(name);
 
     await this.clearTagCache();

@@ -609,25 +609,8 @@ describe('ArticleProvider', () => {
     });
   });
 
-  it('normalizes legacy category-only article creation into categories', async () => {
-    const savedArticle = {
-      id: 0,
-      title: 'Legacy Category',
-      category: 'Tech',
-      categories: ['Tech'],
-      toObject() {
-        return {
-          id: this.id,
-          title: this.title,
-          category: this.category,
-          categories: this.categories,
-        };
-      },
-      save: jest.fn().mockImplementation(function () {
-        return Promise.resolve(this);
-      }),
-    };
-    const articleModel: any = jest.fn().mockImplementation((payload) => Object.assign(savedArticle, payload));
+  it('normalizes legacy category-only article creation into categories without writing to articleModel', async () => {
+    const articleModel: any = jest.fn();
     const structuredDataService = {
       nextArticleId: jest.fn().mockResolvedValue(7),
       upsertArticle: jest.fn().mockResolvedValue(undefined),
@@ -642,59 +625,81 @@ describe('ArticleProvider', () => {
 
     const result = await provider.create({ title: 'Legacy Category', category: 'Tech' } as any, true);
 
-    expect(articleModel).toHaveBeenCalledWith(
-      expect.objectContaining({
-        category: 'Tech',
-        categories: ['Tech'],
-      }),
-    );
+    expect(articleModel).not.toHaveBeenCalled();
     expect(result).toMatchObject({ id: 7, category: 'Tech', categories: ['Tech'] });
     expect(structuredDataService.upsertArticle).toHaveBeenCalledWith(
       expect.objectContaining({ id: 7, category: 'Tech', categories: ['Tech'] }),
     );
   });
 
-  it('deduplicates multi-category article creation and keeps category as the first category', async () => {
-    const savedArticle = {
-      id: 0,
-      title: 'Multi Category',
-      category: 'A',
-      categories: ['A', 'B'],
-      toObject() {
-        return {
-          id: this.id,
-          title: this.title,
-          category: this.category,
-          categories: this.categories,
-        };
-      },
-      save: jest.fn().mockImplementation(function () {
-        return Promise.resolve(this);
-      }),
+  it('deduplicates multi-category article creation and keeps category as the first category without touching articleModel', async () => {
+    const articleModel: any = jest.fn();
+    const structuredDataService = {
+      nextArticleId: jest.fn().mockResolvedValue(8),
+      upsertArticle: jest.fn().mockResolvedValue(undefined),
     };
-    const articleModel: any = jest.fn().mockImplementation((payload) => Object.assign(savedArticle, payload));
     const provider = new ArticleProvider(
       articleModel as any,
       {} as any,
       { updateTotalWords: jest.fn() } as any,
       {} as any,
-      {
-        nextArticleId: jest.fn().mockResolvedValue(8),
-        upsertArticle: jest.fn().mockResolvedValue(undefined),
-      } as any,
+      structuredDataService as any,
     );
 
-    await provider.create(
+    const result = await provider.create(
       { title: 'Multi Category', category: 'ignored', categories: [' A ', 'B', 'A', ''] } as any,
       true,
     );
 
-    expect(articleModel).toHaveBeenCalledWith(
+    expect(articleModel).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ id: 8, category: 'A', categories: ['A', 'B'] });
+    expect(structuredDataService.upsertArticle).toHaveBeenCalledWith(
       expect.objectContaining({
+        id: 8,
         category: 'A',
         categories: ['A', 'B'],
       }),
     );
+  });
+
+  it('soft-deletes articles and counts words directly against structured tables without touching articleModel', async () => {
+    const articleModel = {
+      updateOne: jest.fn(),
+      find: jest.fn(),
+    };
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getArticleById: jest.fn().mockResolvedValue({
+        id: 15,
+        title: 'Soft Delete Target',
+        content: 'hello world',
+        category: 'Tech',
+        categories: ['Tech'],
+        deleted: false,
+      }),
+      upsertArticle: jest.fn().mockResolvedValue(undefined),
+      listArticles: jest.fn().mockResolvedValue([
+        { id: 1, content: 'hello world', contentFormat: 'markdown' },
+        { id: 2, content: '<div>ignored html</div>', contentFormat: 'html' },
+      ]),
+    };
+    const provider = new ArticleProvider(
+      articleModel as any,
+      {} as any,
+      { updateTotalWords: jest.fn() } as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await provider.deleteById(15);
+    const totalWords = await provider.countTotalWords();
+
+    expect(structuredDataService.upsertArticle).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 15, deleted: true }),
+    );
+    expect(totalWords).toBeGreaterThan(0);
+    expect(articleModel.updateOne).not.toHaveBeenCalled();
+    expect(articleModel.find).not.toHaveBeenCalled();
   });
 
   it('uses the structured PG adjacent-article query before falling back to the model scan', async () => {
@@ -1119,24 +1124,20 @@ describe('ArticleProvider', () => {
     await expect(provider.getByIdWithPassword(7, 'secret')).resolves.toBeNull();
   });
 
-  it('refreshes structured articles after fixing negative ids', async () => {
+  it('repairs negative ids directly in structured storage without touching articleModel', async () => {
     const articleModel = {
-      find: jest
-        .fn()
-        .mockImplementationOnce(() => ({
-          sort: jest.fn(() => ({
-            exec: jest.fn().mockResolvedValue([{ id: -3, title: 'legacy negative' }]),
-          })),
-        }))
-        .mockImplementationOnce(() => ({
-          sort: jest.fn(() => ({
-            limit: jest.fn().mockResolvedValue([{ id: 12 }]),
-          })),
-        })),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+      find: jest.fn(),
+      updateOne: jest.fn(),
     };
     const structuredDataService = {
-      refreshArticlesFromRecordStore: jest.fn().mockResolvedValue(undefined),
+      fixNegativeArticleIdsStructured: jest.fn(async (hooks?: any) => {
+        const idMapping = new Map([[-3, 13]]);
+        await hooks?.remapArticleIds?.(idMapping, [], undefined);
+        return { fixedCount: 1, idMapping };
+      }),
+      remapArticleRevisionIds: jest.fn().mockResolvedValue(undefined),
+      remapSeriesArticleIds: jest.fn().mockResolvedValue(undefined),
+      remapReactionArticleIds: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new ArticleProvider(
       articleModel as any,
@@ -1152,24 +1153,38 @@ describe('ArticleProvider', () => {
       fixedCount: 1,
       message: '负数ID修复成功完成',
     });
-    expect(articleModel.updateOne).toHaveBeenCalledWith(
-      { id: -3 },
-      expect.objectContaining({ id: 13 }),
+    expect(articleModel.find).not.toHaveBeenCalled();
+    expect(articleModel.updateOne).not.toHaveBeenCalled();
+    expect(structuredDataService.fixNegativeArticleIdsStructured).toHaveBeenCalledTimes(1);
+    expect(structuredDataService.remapArticleRevisionIds).toHaveBeenCalledWith(
+      new Map([[-3, 13]]),
+      [],
+      undefined,
     );
-    expect(structuredDataService.refreshArticlesFromRecordStore).toHaveBeenCalledWith(
-      'article-fix-negative-ids',
+    expect(structuredDataService.remapSeriesArticleIds).toHaveBeenCalledWith(
+      new Map([[-3, 13]]),
+      [],
+      undefined,
+    );
+    expect(structuredDataService.remapReactionArticleIds).toHaveBeenCalledWith(
+      new Map([[-3, 13]]),
+      [],
     );
   });
 
-  it('refreshes structured articles after cleaning temporary ids', async () => {
+  it('cleans temporary ids directly in structured storage without touching articleModel', async () => {
     const articleModel = {
-      find: jest.fn().mockReturnValue({
-        exec: jest.fn().mockResolvedValue([{ id: 50001, title: 'temp article' }]),
-      }),
-      deleteOne: jest.fn().mockResolvedValue({ acknowledged: true, deletedCount: 1 }),
+      find: jest.fn(),
+      deleteOne: jest.fn(),
     };
     const structuredDataService = {
-      refreshArticlesFromRecordStore: jest.fn().mockResolvedValue(undefined),
+      cleanupTempArticleIdsStructured: jest.fn(async (hooks?: any) => {
+        await hooks?.deleteArticleIds?.([50001], undefined);
+        return { cleanedCount: 1, cleanedIds: [50001] };
+      }),
+      deleteArticleRevisionsByArticleIds: jest.fn().mockResolvedValue(undefined),
+      deleteSeriesItemsByArticleIds: jest.fn().mockResolvedValue(undefined),
+      deleteReactionsByArticleIds: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new ArticleProvider(
       articleModel as any,
@@ -1185,26 +1200,28 @@ describe('ArticleProvider', () => {
       cleanedCount: 1,
       message: '成功清理 1 篇临时ID文章',
     });
-    expect(articleModel.deleteOne).toHaveBeenCalledWith({ id: 50001 });
-    expect(structuredDataService.refreshArticlesFromRecordStore).toHaveBeenCalledWith(
-      'article-cleanup-temp-ids',
+    expect(articleModel.find).not.toHaveBeenCalled();
+    expect(articleModel.deleteOne).not.toHaveBeenCalled();
+    expect(structuredDataService.deleteArticleRevisionsByArticleIds).toHaveBeenCalledWith(
+      [50001],
+      undefined,
     );
+    expect(structuredDataService.deleteSeriesItemsByArticleIds).toHaveBeenCalledWith(
+      [50001],
+      undefined,
+    );
+    expect(structuredDataService.deleteReactionsByArticleIds).toHaveBeenCalledWith([50001]);
   });
 
-  it('refreshes structured articles after clearing duplicate pathnames', async () => {
+  it('clears duplicate pathnames directly in structured storage without touching articleModel', async () => {
     const articleModel = {
-      find: jest.fn().mockReturnValue({
-        sort: jest.fn(() => ({
-          exec: jest.fn().mockResolvedValue([
-            { id: 7, title: 'first', pathname: 'dup-path', createdAt: new Date('2024-01-01') },
-            { id: 8, title: 'second', pathname: 'dup-path', createdAt: new Date('2024-01-02') },
-          ]),
-        })),
-      }),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
+      find: jest.fn(),
+      updateOne: jest.fn(),
     };
     const structuredDataService = {
-      refreshArticlesFromRecordStore: jest.fn().mockResolvedValue(undefined),
+      cleanupDuplicateArticlePathnamesStructured: jest
+        .fn()
+        .mockResolvedValue({ cleanedCount: 1 }),
     };
     const provider = new ArticleProvider(
       articleModel as any,
@@ -1217,40 +1234,34 @@ describe('ArticleProvider', () => {
     const result = await provider.cleanupDuplicatePathnames();
 
     expect(result).toEqual({ cleanedCount: 1 });
-    expect(articleModel.updateOne).toHaveBeenCalledWith(
-      { id: 8 },
-      { $unset: { pathname: '' } },
-    );
-    expect(structuredDataService.refreshArticlesFromRecordStore).toHaveBeenCalledWith(
-      'article-cleanup-duplicate-pathnames',
+    expect(articleModel.find).not.toHaveBeenCalled();
+    expect(articleModel.updateOne).not.toHaveBeenCalled();
+    expect(structuredDataService.cleanupDuplicateArticlePathnamesStructured).toHaveBeenCalledTimes(
+      1,
     );
   });
 
-  it('refreshes structured articles after reordering article ids', async () => {
-    const article = {
-      _id: 'article-1',
-      id: 9,
-      title: 'first',
-      pathname: 'stable-path',
-      content: 'plain body',
-      createdAt: new Date('2024-01-01T00:00:00.000Z'),
-    };
+  it('reorders article ids directly in structured storage without touching articleModel', async () => {
     const articleModel = {
-      find: jest
-        .fn()
-        .mockImplementationOnce(() => ({
-          sort: jest.fn(() => ({
-            exec: jest.fn().mockResolvedValue([article]),
-          })),
-        }))
-        .mockImplementationOnce(() => ({
-          exec: jest.fn().mockResolvedValue([]),
-        })),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      deleteOne: jest.fn().mockResolvedValue({ acknowledged: true, deletedCount: 0 }),
+      find: jest.fn(),
+      updateOne: jest.fn(),
+      deleteOne: jest.fn(),
     };
     const structuredDataService = {
-      refreshArticlesFromRecordStore: jest.fn().mockResolvedValue(undefined),
+      reorderArticlesStructured: jest.fn(async (hooks?: any) => {
+        const idMapping = new Map([[9, 1]]);
+        await hooks?.remapArticleIds?.(idMapping, [], undefined);
+        return {
+          totalArticles: 1,
+          updatedReferences: 0,
+          customPathArticles: 1,
+          idMapping,
+          deletedArticleIds: [],
+        };
+      }),
+      remapArticleRevisionIds: jest.fn().mockResolvedValue(undefined),
+      remapSeriesArticleIds: jest.fn().mockResolvedValue(undefined),
+      remapReactionArticleIds: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new ArticleProvider(
       articleModel as any,
@@ -1268,35 +1279,21 @@ describe('ArticleProvider', () => {
       customPathArticles: 1,
       message: '文章序号重排成功完成',
     });
-    expect(articleModel.updateOne).toHaveBeenNthCalledWith(
-      1,
-      { id: 9 },
-      expect.objectContaining({ id: 100000 }),
-    );
-    expect(articleModel.updateOne).toHaveBeenNthCalledWith(
-      2,
-      { id: 100000 },
-      expect.objectContaining({ id: 1 }),
-    );
-    expect(structuredDataService.refreshArticlesFromRecordStore).toHaveBeenCalledWith(
-      'article-reorder',
+    expect(articleModel.find).not.toHaveBeenCalled();
+    expect(articleModel.updateOne).not.toHaveBeenCalled();
+    expect(articleModel.deleteOne).not.toHaveBeenCalled();
+    expect(structuredDataService.reorderArticlesStructured).toHaveBeenCalledTimes(1);
+    expect(structuredDataService.remapArticleRevisionIds).toHaveBeenCalledWith(
+      new Map([[9, 1]]),
+      [],
+      undefined,
     );
   });
 
   it('validates coverImage/summary, preserves metadata on omitted update & v1 revision restore, and scrubs private works', async () => {
-    const savedDocs: any[] = [];
-    class MockArticleModel {
-      constructor(doc: any) {
-        Object.assign(this, doc);
-      }
-      id = 0;
-      async save() {
-        const snapshot = { ...this };
-        savedDocs.push(snapshot);
-        return { ...snapshot, toObject: () => snapshot };
-      }
-    }
-    const updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
+    const upsertedDocs: any[] = [];
+    const MockArticleModel = jest.fn();
+    const updateOne = jest.fn();
     (MockArticleModel as any).updateOne = updateOne;
 
     const existingArticle = {
@@ -1319,7 +1316,9 @@ describe('ArticleProvider', () => {
     };
     const structuredDataService = {
       isInitialized: jest.fn().mockReturnValue(true),
-      upsertArticle: jest.fn().mockResolvedValue(undefined),
+      upsertArticle: jest.fn(async (payload: any) => {
+        upsertedDocs.push(payload);
+      }),
       getArticleById: jest.fn().mockResolvedValue(existingArticle),
       getArticleByPathname: jest.fn().mockResolvedValue(existingArticle),
       getCategoriesByNames: jest.fn().mockImplementation(async (names: string[]) =>
@@ -1411,14 +1410,20 @@ describe('ArticleProvider', () => {
       coverImage: '/static/img/work.png',
       summary: '  Clean gallery blurb  ',
     } as any);
-    expect(savedDocs[0].coverImage).toBe('/static/img/work.png');
-    expect(savedDocs[0].summary).toBe('Clean gallery blurb');
+    expect(MockArticleModel).not.toHaveBeenCalled();
+    expect(upsertedDocs[0].coverImage).toBe('/static/img/work.png');
+    expect(upsertedDocs[0].summary).toBe('Clean gallery blurb');
 
     // Omitting coverImage/summary preserves existing values cleanly without triggering false changes.
     await provider.updateById(41, { title: 'Renamed Work' } as any);
-    expect(updateOne).toHaveBeenCalledWith(
-      { id: 41 },
-      expect.not.objectContaining({ coverImage: expect.anything(), summary: expect.anything() }),
+    expect(updateOne).not.toHaveBeenCalled();
+    expect(structuredDataService.upsertArticle).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 41,
+        title: 'Renamed Work',
+        coverImage: '/static/img/p.png',
+        summary: 'Existing summary',
+      }),
     );
     expect(structuredDataService.createArticleRevision).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1429,16 +1434,24 @@ describe('ArticleProvider', () => {
 
     // Restoring a v1 snapshot omits coverImage/summary to preserve current metadata.
     await provider.restoreRevision(41, 1);
-    expect(updateOne).toHaveBeenLastCalledWith(
-      { id: 41 },
-      expect.not.objectContaining({ coverImage: null, summary: null }),
+    expect(updateOne).not.toHaveBeenCalled();
+    expect(structuredDataService.upsertArticle).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 41,
+        coverImage: '/static/img/p.png',
+        summary: 'Existing summary',
+      }),
     );
 
     // Restoring a v2 snapshot restores coverImage/summary.
     await provider.restoreRevision(41, 2);
-    expect(updateOne).toHaveBeenLastCalledWith(
-      { id: 41 },
-      expect.objectContaining({ coverImage: '/static/img/v2.png', summary: 'V2 summary' }),
+    expect(updateOne).not.toHaveBeenCalled();
+    expect(structuredDataService.upsertArticle).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 41,
+        coverImage: '/static/img/v2.png',
+        summary: 'V2 summary',
+      }),
     );
 
     // Private categories scrub coverImage/summary & mark publicDiscoverable=false.

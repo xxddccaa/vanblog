@@ -7,7 +7,7 @@ import {
   COMMENT_IMAGE_TEMP_PATTERN,
   commentImageDir,
 } from 'src/provider/comment/comment-image.provider';
-import { InjectModel, Model } from 'src/storage/mongoose-compat';
+import { StructuredDataService } from 'src/storage/structured-data.service';
 import { COMMENT_LIMITS } from 'src/types/comment.dto';
 
 /** Names checked against the database per query; keeps the SQL predicate small. */
@@ -34,7 +34,7 @@ export class CommentImageCleanupTask {
   private readonly logger = new Logger(CommentImageCleanupTask.name);
   private running = false;
 
-  constructor(@InjectModel('Comment') private readonly commentModel: Model<any>) {}
+  constructor(private readonly structuredDataService: StructuredDataService) {}
 
   @Cron('0 30 3 * * *')
   async handleCron(): Promise<void> {
@@ -99,17 +99,13 @@ export class CommentImageCleanupTask {
   }
 
   private async findReferenced(names: string[]): Promise<Set<string>> {
-    const wanted = new Set(names);
     const referenced = new Set<string>();
     for (let index = 0; index < names.length; index += REFERENCE_QUERY_BATCH) {
       const batch = names.slice(index, index + REFERENCE_QUERY_BATCH);
-      const comments: Array<{ images?: unknown }> = await this.commentModel
-        .find({ images: { $in: batch } }, { images: 1 })
-        .lean();
-      for (const comment of comments || []) {
-        if (!Array.isArray(comment?.images)) continue;
-        for (const image of comment.images) {
-          if (typeof image === 'string' && wanted.has(image)) referenced.add(image);
+      const found = await this.structuredDataService.getReferencedCommentImages(batch);
+      for (const image of found || []) {
+        if (typeof image === 'string' && image) {
+          referenced.add(image);
         }
       }
     }

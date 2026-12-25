@@ -20,14 +20,21 @@ describe('backup-payload.helper', () => {
     expect(parseIncludeAnalyticsFlag(undefined)).toBe(false);
   });
 
-  it('strips tokens from raw collections on export', () => {
+  it('strips tokens and retired high-frequency collections from raw collections on export', () => {
     const sanitized = sanitizeRawCollectionsForBackup({
       articles: [{ id: 1 }],
+      visits: [{ date: '2026-01-01', pathname: '/post/1' }],
+      viewers: [{ date: '2026-01-01', viewer: 1 }],
+      comments: [{ id: 1 }],
+      comment_likes: [{ commentId: 1 }],
+      settings: [{ type: 'site', value: {} }],
       tokens: [{ token: 'secret' }],
     });
 
-    expect(sanitized.articles).toEqual([{ id: 1 }]);
-    expect(sanitized.tokens).toEqual([]);
+    expect(sanitized).toEqual({
+      settings: [{ type: 'site', value: {} }],
+      tokens: [],
+    });
   });
 
   it('normalizes legacy mongoCollections into top-level fields', () => {

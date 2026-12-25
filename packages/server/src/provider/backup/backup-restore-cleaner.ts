@@ -49,7 +49,9 @@ export class BackupRestoreCleaner {
         const articles = await this.deps.articleProvider.findAll();
         const articleCount = articles.length;
 
-        await this.deps.articleProvider['articleModel'].deleteMany({});
+        if (typeof this.deps.structuredDataService?.deleteAllArticles === 'function') {
+          await this.deps.structuredDataService.deleteAllArticles();
+        }
 
         clearResults.articles = articleCount;
         this.deps.logger.log(`清空文章数据完成: ${clearResults.articles} 条`);
@@ -97,7 +99,6 @@ export class BackupRestoreCleaner {
 
       try {
         clearResults.comments = await this.deps.commentProvider.deleteAllRecords();
-        await this.deps.refreshStructuredData('clear-all-comments', ['comments', 'commentLikes']);
         this.deps.logger.log(`Comments cleared: ${clearResults.comments}`);
       } catch (error) {
         this.deps.logger.error(`Failed to clear comments: ${error.message}`);
@@ -214,7 +215,9 @@ export class BackupRestoreCleaner {
 
       try {
         const viewers = await this.deps.viewerProvider.getAll();
-        await this.deps.viewerProvider['viewerModel'].deleteMany({});
+        if (typeof this.deps.structuredDataService?.deleteAllViewers === 'function') {
+          await this.deps.structuredDataService.deleteAllViewers();
+        }
         clearResults.viewer = viewers?.length || 0;
         this.deps.logger.log(`清空访客数据完成: ${clearResults.viewer} 条`);
       } catch (error) {
@@ -223,7 +226,9 @@ export class BackupRestoreCleaner {
 
       try {
         const visits = await this.deps.visitProvider.getAll();
-        await this.deps.visitProvider['visitModel'].deleteMany({});
+        if (typeof this.deps.structuredDataService?.deleteAllVisits === 'function') {
+          await this.deps.structuredDataService.deleteAllVisits();
+        }
         clearResults.visit = visits?.length || 0;
         this.deps.logger.log(`清空访问数据完成: ${clearResults.visit} 条`);
       } catch (error) {
@@ -381,7 +386,6 @@ export class BackupRestoreCleaner {
     await this.purgePersistedFiles(customPages, staticItems);
 
     await Promise.all([
-      this.deps.articleProvider['articleModel']?.deleteMany?.({}),
       this.deps.draftProvider['draftModel']?.deleteMany?.({}),
       this.deps.momentProvider['momentModel']?.deleteMany?.({}),
       this.deps.categoryProvider['categoryModal']?.deleteMany?.({}),
@@ -392,8 +396,6 @@ export class BackupRestoreCleaner {
       this.deps.navCategoryProvider['navCategoryModel']?.deleteMany?.({}),
       this.deps.iconProvider['iconModel']?.deleteMany?.({}),
       this.deps.staticProvider['staticModel']?.deleteMany?.({}),
-      this.deps.viewerProvider['viewerModel']?.deleteMany?.({}),
-      this.deps.visitProvider['visitModel']?.deleteMany?.({}),
       this.deps.tokenProvider['tokenModel']?.deleteMany?.({}),
       this.deps.documentProvider['documentModel']?.deleteMany?.({}),
       this.deps.mindMapProvider['mindMapModel']?.deleteMany?.({}),

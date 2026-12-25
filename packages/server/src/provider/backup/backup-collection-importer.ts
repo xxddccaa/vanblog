@@ -454,13 +454,15 @@ export class BackupCollectionImporter {
 
       let processedCount = 0;
       await runWithConcurrency(payloads, getImportConcurrency(payloads.length), async (payload) => {
-        const newArticle = new this.deps.articleProvider['articleModel'](payload);
-        await newArticle.save();
+        await this.deps.structuredDataService.upsertArticle(payload, { skipTagRebuild: true });
         processedCount++;
         if (onProgress && shouldReportProgress(processedCount, payloads.length)) {
           await onProgress(processedCount, payload.title);
         }
       });
+      if (typeof this.deps.structuredDataService?.rebuildArticleTagAggregates === 'function') {
+        await this.deps.structuredDataService.rebuildArticleTagAggregates();
+      }
 
       this.deps.logger.log(`文章快速恢复完成: 创建 ${payloads.length} 篇, 重新分配ID ${newIdCount} 篇`);
       await this.deps.metaProvider.updateTotalWords('增量导入文章');

@@ -122,9 +122,8 @@ const toDate = (value: unknown) => {
 
 /**
  * Core of the native comment system: target resolution, posting, threads,
- * moderation, likes and counts. Writes go to the `comments` / `comment_likes`
- * record collections and are mirrored into the structured tables, which serve
- * every read.
+ * moderation, likes and counts. Structured tables (`vanblog_comments` and
+ * `vanblog_comment_likes`) are the single source of truth for all reads and writes.
  */
 @Injectable()
 export class CommentProvider implements CommentTargetResolver {
@@ -545,8 +544,6 @@ export class CommentProvider implements CommentTargetResolver {
     return await this.runSerialized(async () => {
       const id = await this.structuredDataService.nextCommentId();
       const payload = { ...record, id, _id: randomUUID() };
-      const document = new this.commentModel(payload);
-      await document.save();
       await this.structuredDataService.upsertComment(payload);
       return payload;
     });
@@ -851,20 +848,16 @@ export class CommentProvider implements CommentTargetResolver {
     };
   }
 
-  /** Writes fields to the record and mirrors the result. Runs inside the write queue. */
+  /** Writes fields directly to the structured comment table. Runs inside the write queue. */
   private async writeFields(
     id: number,
     fields: Partial<CommentRecord>,
     touch = true,
   ): Promise<StoredComment> {
+    const current = await this.getStored(id);
+    if (!current) throw this.notFound();
     const update = touch ? { ...fields, updatedAt: new Date() } : fields;
-    const updated = await this.commentModel.findOneAndUpdate(
-      { id },
-      { $set: update },
-      { new: true },
-    );
-    if (!updated) throw this.notFound();
-    const record = this.toRecord(updated);
+    const record = this.toRecord({ ...current, ...update });
     await this.structuredDataService.upsertComment(record);
     return record;
   }
@@ -897,16 +890,19 @@ export class CommentProvider implements CommentTargetResolver {
         .filter((item) => item.status !== 'deleted' && item.status !== next)
         .map((item) => Number(item.id));
       if (ids.length) {
-        await this.commentModel.updateMany(
-          { id: { $in: ids } },
-          { $set: { status: next, updatedAt: new Date() } },
-        );
-        const refreshed = await this.commentModel
-          .find({ id: { $in: ids } })
-          .lean()
-          .exec();
-        for (const record of refreshed || []) {
-          await this.structuredDataService.upsertComment(record);
+        const updatedAt = new Date();
+        if (typeof this.structuredDataService.updateCommentsStatus === 'function') {
+          await this.structuredDataService.updateCommentsStatus(ids, next, updatedAt);
+        } else {
+          for (const item of descendants) {
+            if (item.status !== 'deleted' && item.status !== next) {
+              await this.structuredDataService.upsertComment({
+                ...item,
+                status: next,
+                updatedAt,
+              });
+            }
+          }
         }
       }
     }
@@ -1015,8 +1011,6 @@ export class CommentProvider implements CommentTargetResolver {
     const current = await this.getStored(id);
     if (!current) throw this.notFound();
     const ids = [id, ...(await this.structuredDataService.getCommentDescendantIds(id))];
-    await this.commentModel.deleteMany({ id: { $in: ids } });
-    await this.commentLikeModel.deleteMany({ commentId: { $in: ids } });
     await this.structuredDataService.deleteCommentsByIds(ids);
     await this.structuredDataService.deleteCommentLikesByCommentIds(ids);
     await this.clearBufferedLikesForCommentIds(ids);
@@ -1240,12 +1234,10 @@ export class CommentProvider implements CommentTargetResolver {
       const [existing] = await this.structuredDataService.getLikedCommentIds(actorHash, [id]);
       let liked: boolean;
       if (existing) {
-        await this.commentLikeModel.deleteOne({ _id: recordId });
         await this.structuredDataService.deleteCommentLike(id, actorHash);
         liked = false;
       } else {
         const like = { _id: recordId, commentId: id, actorHash, createdAt: new Date() };
-        await new this.commentLikeModel(like).save();
         await this.structuredDataService.upsertCommentLike(like);
         liked = true;
       }
@@ -1333,10 +1325,8 @@ export class CommentProvider implements CommentTargetResolver {
             const recordId = commentLikeRecordId(commentId, actorHash);
             if (liked) {
               const like = { _id: recordId, commentId, actorHash, createdAt };
-              await new this.commentLikeModel(like).save();
               await this.structuredDataService.upsertCommentLike(like);
             } else {
-              await this.commentLikeModel.deleteOne({ _id: recordId });
               await this.structuredDataService.deleteCommentLike(commentId, actorHash);
             }
             touchedCommentIds.add(commentId);
@@ -1382,16 +1372,16 @@ export class CommentProvider implements CommentTargetResolver {
           }
           try {
             const total = await this.structuredDataService.countCommentLikes(commentId);
-            const updated = await this.commentModel.findOneAndUpdate(
-              { id: commentId },
-              { $set: { likes: total } },
-              { new: true },
-            );
-            if (updated) {
-              await this.structuredDataService.upsertComment({
-                ...this.toRecord(updated),
-                likes: total,
-              });
+            if (typeof this.structuredDataService.setCommentLikes === 'function') {
+              await this.structuredDataService.setCommentLikes(commentId, total);
+            } else {
+              const existing = existingComments.find((item) => Number(item.id) === commentId);
+              if (existing) {
+                await this.structuredDataService.upsertComment({
+                  ...this.toRecord(existing),
+                  likes: total,
+                });
+              }
             }
           } catch (error) {
             this.logger.error(
@@ -1464,8 +1454,9 @@ export class CommentProvider implements CommentTargetResolver {
   async deleteAllRecords(): Promise<number> {
     await this.waitForLikeIdle();
     const total = await this.countAll().catch(() => 0);
-    await this.commentModel.deleteMany({});
-    await this.commentLikeModel.deleteMany({});
+    if (typeof this.structuredDataService.deleteAllComments === 'function') {
+      await this.structuredDataService.deleteAllComments();
+    }
     if (this.isLikeBufferingEnabled()) {
       await this.cacheProvider.del(COMMENT_LIKES_ACTOR_KEY);
       await this.cacheProvider.del(COMMENT_LIKES_DELTA_KEY);
@@ -1474,9 +1465,9 @@ export class CommentProvider implements CommentTargetResolver {
   }
 
   /**
-   * Writes comment and like records from a backup. Malformed entries are
-   * skipped; ids are kept so threads and likes stay connected. The caller
-   * rebuilds the structured tables afterwards.
+   * Writes comment and like records from a backup directly into the structured
+   * tables. Malformed entries are skipped; ids are kept so threads and likes
+   * stay connected.
    */
   async importRecords(
     comments: unknown[],
@@ -1492,7 +1483,7 @@ export class CommentProvider implements CommentTargetResolver {
         continue;
       }
       seen.add(record.id);
-      await new this.commentModel(record).save();
+      await this.structuredDataService.upsertComment(record);
       imported.push(record.id);
     }
     const likeIds = new Set<string>();
@@ -1511,12 +1502,12 @@ export class CommentProvider implements CommentTargetResolver {
       const recordId = commentLikeRecordId(commentId, actorHash);
       if (likeIds.has(recordId)) continue;
       likeIds.add(recordId);
-      await new this.commentLikeModel({
+      await this.structuredDataService.upsertCommentLike({
         _id: recordId,
         commentId,
         actorHash,
         createdAt: toDate(item.createdAt),
-      }).save();
+      });
       likeCount += 1;
     }
     return { comments: imported.length, likes: likeCount, skipped };

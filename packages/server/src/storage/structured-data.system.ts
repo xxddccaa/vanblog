@@ -508,6 +508,11 @@ export class StructuredDataSystemRepository {
   }
 
 
+  async deleteAllViewers() {
+    await this.store.query('TRUNCATE TABLE vanblog_viewers CASCADE');
+  }
+
+
   async replaceVisits(visits: any[]) {
     const prepared = this.dedupeRecords(visits, '访问统计键', (visit) =>
       visit?.date && visit?.pathname ? `${visit.date}::${visit.pathname}` : '',
@@ -634,6 +639,11 @@ export class StructuredDataSystemRepository {
       `,
     );
     return result.rows.map((row) => mapVisitRow(row)).filter(Boolean);
+  }
+
+
+  async deleteAllVisits() {
+    await this.store.query('TRUNCATE TABLE vanblog_visits CASCADE');
   }
 
 

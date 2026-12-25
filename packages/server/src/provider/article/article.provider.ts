@@ -511,15 +511,31 @@ export class ArticleProvider {
     if (normalizedDto.password && !isArgonPasswordHash(normalizedDto.password)) {
       normalizedDto.password = await hashPasswordCredential(normalizedDto.password);
     }
-    const createdData = new this.articleModel(normalizedDto);
     const newId = id || (await this.getNewId());
-    createdData.id = newId;
+    const now = new Date();
+    const articlePayload: any = {
+      content: '',
+      tags: [],
+      top: 0,
+      hidden: false,
+      pathname: '',
+      private: false,
+      password: '',
+      deleted: false,
+      viewer: 0,
+      visited: 0,
+      coverImage: null,
+      summary: null,
+      createdAt: now,
+      updatedAt: now,
+      ...normalizedDto,
+      id: newId,
+    };
     if (!skipUpdateWordCount) {
       this.metaProvider.updateTotalWords('新建文章');
     }
-    const res = await createdData.save();
-    await this.structuredDataService.upsertArticle(res.toObject());
-    return res;
+    await this.structuredDataService.upsertArticle(articlePayload);
+    return articlePayload as Article;
   }
   async searchArticlesByLink(link: string) {
     const normalizedLink = String(link || '').trim().toLowerCase();
@@ -685,7 +701,7 @@ export class ArticleProvider {
 
   async getRecentVisitedArticles(num: number, view: ArticleView) {
     const articles = await this.structuredDataService.getRecentVisitedArticles(num);
-    if (articles.length) {
+    if (articles.length || this.structuredDataService.isInitialized()) {
       return articles.map((article) => this.projectArticleForView(article, view));
     }
     return await this.articleModel
@@ -709,7 +725,7 @@ export class ArticleProvider {
 
   async getTopViewer(view: ArticleView, num: number) {
     const articles = await this.structuredDataService.getTopViewerArticles(num);
-    if (articles.length) {
+    if (articles.length || this.structuredDataService.isInitialized()) {
       return articles.map((article) => this.projectArticleForView(article, view));
     }
     return await this.articleModel
@@ -732,7 +748,7 @@ export class ArticleProvider {
   }
   async getTopVisited(view: ArticleView, num: number) {
     const articles = await this.structuredDataService.getTopVisitedArticles(num);
-    if (articles.length) {
+    if (articles.length || this.structuredDataService.isInitialized()) {
       return articles.map((article) => this.projectArticleForView(article, view));
     }
     return await this.articleModel
@@ -815,33 +831,11 @@ export class ArticleProvider {
   async countTotalWords() {
     //! 默认不保存 hidden 文章的！
     let total = 0;
-    const $and: any = [
-      {
-        $or: [
-          {
-            deleted: false,
-          },
-          {
-            deleted: { $exists: false },
-          },
-        ],
-      },
-      {
-        $or: [
-          {
-            hidden: false,
-          },
-          {
-            hidden: { $exists: false },
-          },
-        ],
-      },
-    ];
-    const articles = await this.articleModel
-      .find({
-        $and,
-      })
-      .exec();
+    const articles = await this.structuredDataService.listArticles({
+      includeHidden: false,
+      includeDelete: false,
+      includeContent: true,
+    });
     articles.forEach((a) => {
       if (normalizeContentFormat((a as any)?.contentFormat) !== 'html') {
         total = total + wordCount(a?.content);
@@ -1886,8 +1880,8 @@ export class ArticleProvider {
 
   async getByPathName(pathname: string, view: ArticleView): Promise<Article> {
     const structuredArticle = await this.structuredDataService.getArticleByPathname(pathname);
-    if (structuredArticle) {
-      return this.projectArticleForView(structuredArticle, view);
+    if (structuredArticle || this.structuredDataService.isInitialized()) {
+      return structuredArticle ? this.projectArticleForView(structuredArticle, view) : (null as any);
     }
     const $and: any = [
       {
@@ -1928,8 +1922,8 @@ export class ArticleProvider {
 
   async getById(id: number, view: ArticleView): Promise<Article> {
     const structuredArticle = await this.structuredDataService.getArticleById(id);
-    if (structuredArticle) {
-      return this.projectArticleForView(structuredArticle, view);
+    if (structuredArticle || this.structuredDataService.isInitialized()) {
+      return structuredArticle ? this.projectArticleForView(structuredArticle, view) : (null as any);
     }
     const $and: any = [
       {
@@ -2192,8 +2186,8 @@ export class ArticleProvider {
 
   async findOneByTitle(title: string): Promise<Article> {
     const article = await this.structuredDataService.getArticleByTitle(title);
-    if (article) {
-      return article as any;
+    if (article || this.structuredDataService.isInitialized()) {
+      return (article as any) || null;
     }
     return this.articleModel.findOne({ title }).exec();
   }
@@ -2315,7 +2309,6 @@ export class ArticleProvider {
   }
   async deleteById(id: number) {
     const originalArticle = await this.getById(id, 'admin');
-    const res = await this.articleModel.updateOne({ id }, { deleted: true });
     if (originalArticle) {
       await this.structuredDataService.upsertArticle({
         ...(originalArticle?._doc || originalArticle),
@@ -2324,7 +2317,11 @@ export class ArticleProvider {
       });
     }
     this.metaProvider.updateTotalWords('删除文章');
-    return res;
+    return {
+      acknowledged: true,
+      matchedCount: originalArticle ? 1 : 0,
+      modifiedCount: originalArticle ? 1 : 0,
+    };
   }
 
   private normalizeRevisionStringList(values?: string[]) {
@@ -2442,7 +2439,6 @@ export class ArticleProvider {
         this.metaProvider.updateTotalWords('修改文章');
       }
 
-      const result = await this.articleModel.updateOne({ id }, updateData);
       if (originalSnapshot) {
         await this.structuredDataService.upsertArticle({
           ...originalSnapshot,
@@ -2450,30 +2446,16 @@ export class ArticleProvider {
         });
       }
 
-      // 如果标签发生变化，更新Tag表
-      if (updateArticleDto.tags !== undefined && originalArticle) {
-        const oldTags = originalArticle.tags || [];
-        const newTags = updateArticleDto.tags || [];
-
-        // 只有当标签真正发生变化时才更新
-        const tagsChanged = JSON.stringify(oldTags.sort()) !== JSON.stringify(newTags.sort());
-        if (tagsChanged) {
-          // 注入TagProvider进行标签更新（需要在constructor中注入）
-          // 这里先注释掉，避免循环依赖
-          // await this.tagProvider.updateTagForArticle(id, oldTags, newTags);
-        }
-      }
-
-      return result;
+      return {
+        acknowledged: true,
+        matchedCount: originalSnapshot ? 1 : 0,
+        modifiedCount: originalSnapshot ? 1 : 0,
+      };
     });
   }
 
   async getNewId() {
     return await this.structuredDataService.nextArticleId();
-  }
-
-  private async refreshStructuredArticles(reason: string) {
-    await this.structuredDataService.refreshArticlesFromRecordStore(reason);
   }
 
   private async withIdLock<T>(task: () => Promise<T>): Promise<T> {
@@ -2506,24 +2488,40 @@ export class ArticleProvider {
       remapArticleIds: async (
         idMapping: Map<number, number>,
         deletedArticleIds: number[] = [],
+        query?: any,
       ) => {
         if (typeof this.structuredDataService?.remapArticleRevisionIds === 'function') {
-          await this.structuredDataService.remapArticleRevisionIds(idMapping, deletedArticleIds);
+          await this.structuredDataService.remapArticleRevisionIds(
+            idMapping,
+            deletedArticleIds,
+            query,
+          );
         }
         if (typeof this.structuredDataService?.remapSeriesArticleIds === 'function') {
-          await this.structuredDataService.remapSeriesArticleIds(idMapping, deletedArticleIds);
+          await this.structuredDataService.remapSeriesArticleIds(
+            idMapping,
+            deletedArticleIds,
+            query,
+          );
         }
+      },
+      deleteArticleIds: async (articleIds: number[], query?: any) => {
+        if (typeof this.structuredDataService?.deleteArticleRevisionsByArticleIds === 'function') {
+          await this.structuredDataService.deleteArticleRevisionsByArticleIds(articleIds, query);
+        }
+        if (typeof this.structuredDataService?.deleteSeriesItemsByArticleIds === 'function') {
+          await this.structuredDataService.deleteSeriesItemsByArticleIds(articleIds, query);
+        }
+      },
+      remapReactionArticleIds: async (
+        idMapping: Map<number, number>,
+        deletedArticleIds: number[] = [],
+      ) => {
         if (typeof this.structuredDataService?.remapReactionArticleIds === 'function') {
           await this.structuredDataService.remapReactionArticleIds(idMapping, deletedArticleIds);
         }
       },
-      deleteArticleIds: async (articleIds: number[]) => {
-        if (typeof this.structuredDataService?.deleteArticleRevisionsByArticleIds === 'function') {
-          await this.structuredDataService.deleteArticleRevisionsByArticleIds(articleIds);
-        }
-        if (typeof this.structuredDataService?.deleteSeriesItemsByArticleIds === 'function') {
-          await this.structuredDataService.deleteSeriesItemsByArticleIds(articleIds);
-        }
+      deleteReactionArticleIds: async (articleIds: number[]) => {
         if (typeof this.structuredDataService?.deleteReactionsByArticleIds === 'function') {
           await this.structuredDataService.deleteReactionsByArticleIds(articleIds);
         }
@@ -2533,38 +2531,24 @@ export class ArticleProvider {
 
   async reorderArticleIds() {
     return await this.withIdLock(() =>
-      reorderArticleIdsHelper(
-        this.articleModel,
-        (reason) => this.refreshStructuredArticles(reason),
-        this.getRevisionMaintenanceHooks(),
-      ),
+      reorderArticleIdsHelper(this.structuredDataService, this.getRevisionMaintenanceHooks()),
     );
   }
 
   async fixNegativeIds() {
     return await this.withIdLock(() =>
-      fixNegativeIdsHelper(
-        this.articleModel,
-        (reason) => this.refreshStructuredArticles(reason),
-        this.getRevisionMaintenanceHooks(),
-      ),
+      fixNegativeIdsHelper(this.structuredDataService, this.getRevisionMaintenanceHooks()),
     );
   }
 
   async cleanupTempIds() {
     return await this.withIdLock(() =>
-      cleanupTempIdsHelper(
-        this.articleModel,
-        (reason) => this.refreshStructuredArticles(reason),
-        this.getRevisionMaintenanceHooks(),
-      ),
+      cleanupTempIdsHelper(this.structuredDataService, this.getRevisionMaintenanceHooks()),
     );
   }
 
   async cleanupDuplicatePathnames() {
-    return await cleanupDuplicatePathnamesHelper(this.articleModel, (reason) =>
-      this.refreshStructuredArticles(reason),
-    );
+    return await cleanupDuplicatePathnamesHelper(this.structuredDataService);
   }
 
   async listRevisions(articleId: number, limit = 30) {
