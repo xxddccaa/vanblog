@@ -869,3 +869,20 @@ test('compiles brutal elevation and floating shell into chrome vars and root dat
   assert.equal(floatingCompiled.chromeVars['--admin-card-border-width'], '1px');
   assert.equal(floatingCompiled.chromeVars['--admin-shell-canvas-radius'], '16px');
 });
+
+test('exports mermaid-export helpers cleanly across ESM and CJS entrypoints', async () => {
+  const esmMermaidExport = await import('../dist/esm/mermaidExport.js');
+  const cjsMermaidExport = require('../dist/cjs/mermaidExport.js');
+
+  for (const mod of [esmMermaidExport, cjsMermaidExport]) {
+    assert.equal(typeof mod.downloadMermaidSvg, 'function');
+    assert.equal(typeof mod.downloadMermaidPng, 'function');
+    assert.equal(typeof mod.enhanceMermaidExportControls, 'function');
+    assert.equal(typeof mod.createMermaidExportViewerEffect, 'function');
+    assert.equal(
+      mod.getMermaidExportErrorMessage('png'),
+      'PNG 导出失败，请优先导出 SVG',
+    );
+    assert.equal(mod.getMermaidExportErrorMessage('svg'), 'SVG 导出失败');
+  }
+});

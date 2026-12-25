@@ -61,7 +61,7 @@ const ConvertToDraftModal = ({ visible, onCancel, onOk, document }) => {
       onOk={handleSubmit}
       onCancel={handleCancel}
       confirmLoading={loading}
-      destroyOnClose
+      destroyOnHidden
     >
       <div style={{ marginBottom: '16px' }}>
         <p>将文档 <strong>"{document?.title}"</strong> 转换为草稿？</p>

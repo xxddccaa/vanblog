@@ -1,11 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  customMermaidExportPlugin,
-  downloadMermaidPng,
-  downloadMermaidSvg,
-  enhanceMermaidExportControls,
-} from '../components/Markdown/mermaidExport';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const toastError = vi.fn();
 
@@ -14,6 +8,20 @@ vi.mock('react-hot-toast', () => ({
     error: (...args: unknown[]) => toastError(...args),
   },
 }));
+
+type MermaidExportModule = typeof import('../components/Markdown/mermaidExport');
+let customMermaidExportPlugin: MermaidExportModule['customMermaidExportPlugin'];
+let downloadMermaidPng: MermaidExportModule['downloadMermaidPng'];
+let downloadMermaidSvg: MermaidExportModule['downloadMermaidSvg'];
+let enhanceMermaidExportControls: MermaidExportModule['enhanceMermaidExportControls'];
+
+beforeAll(async () => {
+  const mod = await import('../components/Markdown/mermaidExport');
+  customMermaidExportPlugin = mod.customMermaidExportPlugin;
+  downloadMermaidPng = mod.downloadMermaidPng;
+  downloadMermaidSvg = mod.downloadMermaidSvg;
+  enhanceMermaidExportControls = mod.enhanceMermaidExportControls;
+});
 
 class MockImage {
   onload: null | (() => void) = null;
@@ -135,5 +143,23 @@ describe('mermaid export toolbar', () => {
     enhanceMermaidExportControls(markdownBody, 'light');
 
     expect(container.querySelector('.vb-mermaid-toolbar')).toBeNull();
+  });
+
+  it('reports export failures through react-hot-toast', async () => {
+    const { markdownBody, container } = createMermaidFixture(true);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    HTMLCanvasElement.prototype.getContext = vi.fn(() => null);
+
+    enhanceMermaidExportControls(markdownBody, 'light');
+    const pngButton = container.querySelector<HTMLButtonElement>('[data-format="png"]');
+    pngButton?.click();
+
+    const deadline = Date.now() + 2000;
+    while (toastError.mock.calls.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    expect(errorSpy).toHaveBeenCalledWith('Mermaid PNG export failed', expect.any(Error));
+    expect(toastError).toHaveBeenCalledWith('PNG 导出失败，请优先导出 SVG');
   });
 });

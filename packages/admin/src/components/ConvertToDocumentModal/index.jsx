@@ -61,7 +61,7 @@ const ConvertToDocumentModal = ({ visible, onCancel, onOk, draft }) => {
       onOk={handleSubmit}
       onCancel={handleCancel}
       confirmLoading={loading}
-      destroyOnClose
+      destroyOnHidden
     >
       <div style={{ marginBottom: '16px' }}>
         <p>将草稿 <strong>"{draft?.title}"</strong> 转换为文档？</p>

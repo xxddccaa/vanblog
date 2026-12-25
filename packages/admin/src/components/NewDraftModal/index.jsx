@@ -12,7 +12,7 @@ import {
   ProFormTextArea,
 } from '@ant-design/pro-components';
 import { Button, message } from 'antd';
-import moment from 'moment';
+import dayjs from '@/utils/dayjs';
 import AuthorField from '../AuthorField';
 
 const normalizeCategory = (value) => {
@@ -153,7 +153,7 @@ export default function (props) {
         label="创建时间"
         placeholder="不填默认为此刻"
         showTime={{
-          defaultValue: moment('00:00:00', 'HH:mm:ss'),
+          defaultValue: dayjs('00:00:00', 'HH:mm:ss'),
         }}
       />
       <ProFormText

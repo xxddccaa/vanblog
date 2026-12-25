@@ -102,7 +102,6 @@
     "mermaid": "^11.16.1",
     "mind-elixir": "^6.0.3",
     "mockjs": "^1.1.0",
-    "moment": "^2.29.4",
     "monaco-editor": "^0.34.1",
     "monaco-editor-webpack-plugin": "^7.1.0",
     "omit.js": "^2.0.2",

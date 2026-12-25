@@ -93,7 +93,7 @@ export default function CommentContentModal({ mode, record, maxLength, onCancel,
         if (!submitting) onCancel?.();
       }}
       width={720}
-      destroyOnClose
+      destroyOnHidden
       maskClosable={false}
     >
       {isReply && record ? (

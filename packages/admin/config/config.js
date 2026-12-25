@@ -39,7 +39,6 @@ export default defineConfig({
   routes,
   access: {},
   title: false,
-  ignoreMomentLocale: true,
   proxy: proxy[REACT_APP_ENV || 'dev'],
   manifest: {
     basePath: '/admin/',

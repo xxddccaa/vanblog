@@ -328,7 +328,7 @@ export default function CategoryTab() {
         maskClosable={!submittingCreate}
         keyboard={!submittingCreate}
         cancelButtonProps={{ disabled: submittingCreate }}
-        destroyOnClose
+        destroyOnHidden
         okText="确认"
         cancelText="取消"
         onOk={() => createForm.submit()}
@@ -369,7 +369,7 @@ export default function CategoryTab() {
       <Modal
         title={editingCategory ? `修改分类 "${editingCategory.name}"` : '修改分类'}
         open={Boolean(editingCategory)}
-        destroyOnClose
+        destroyOnHidden
         okText="确认"
         cancelText="取消"
         onOk={() => editForm.submit()}

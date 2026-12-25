@@ -13,7 +13,7 @@ import {
   ProFormTextArea,
 } from '@ant-design/pro-components';
 import { message, Modal } from 'antd';
-import moment from 'moment';
+import dayjs from 'dayjs';
 
 export default function (props) {
   const { title, id, trigger, action, onFinish, draft, onBeforePublish } = props;
@@ -32,12 +32,12 @@ export default function (props) {
         trigger={trigger}
         width={600}
         autoFocusFirstInput
-        modalProps={{ destroyOnClose: true }}
+        modalProps={{ destroyOnHidden: true }}
         submitTimeout={3000}
         initialValues={{
           publishMode: draft?.scheduledAt ? 'schedule' : 'now',
           scheduledAt: draft?.scheduledAt
-            ? moment(draft.scheduledAt).format('YYYY-MM-DD HH:mm:ss')
+            ? dayjs(draft.scheduledAt).format('YYYY-MM-DD HH:mm:ss')
             : undefined,
           private: scheduledOptions.private ?? false,
           Ctop: scheduledOptions.top,
@@ -84,7 +84,7 @@ export default function (props) {
                 message.error('请选择定时发布时间');
                 return false;
               }
-              const parsedSchedule = moment(values.scheduledAt);
+              const parsedSchedule = dayjs(values.scheduledAt);
               if (!parsedSchedule.isValid()) {
                 message.error('定时发布时间格式无效');
                 return false;

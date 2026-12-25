@@ -13,7 +13,7 @@ import {
   Upload,
   message,
 } from 'antd';
-import moment from 'moment';
+import dayjs from 'dayjs';
 import { useEffect, useRef, useState } from 'react';
 import {
   DeleteOutlined,
@@ -127,7 +127,7 @@ export default function BackupTab() {
       const url = URL.createObjectURL(data);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `vanblog-backup-${moment().format('YYYY-MM-DD-HHmmss')}.json`;
+      link.download = `vanblog-backup-${dayjs().format('YYYY-MM-DD-HHmmss')}.json`;
       link.click();
       message.success('备份文件导出成功！');
     } catch (error) {

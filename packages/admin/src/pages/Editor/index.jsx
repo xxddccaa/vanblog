@@ -53,7 +53,7 @@ import {
 } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { history, useLocation, useModel } from '@umijs/max';
-import moment from 'moment';
+import dayjs from 'dayjs';
 
 export default function () {
   const location = useLocation();
@@ -299,7 +299,7 @@ export default function () {
           return candidate;
         }
         const cacheTime = cacheObj?.time;
-        const serverTime = moment(updatedAt).valueOf();
+        const serverTime = dayjs(updatedAt).valueOf();
         console.log('[缓存检查]', {
           serverTime: new Date(serverTime).toLocaleString(),
           cacheTime: new Date(cacheTime).toLocaleString(),
@@ -876,7 +876,7 @@ export default function () {
                 <Tags tags={currObj?.tags} />
                 {type == 'draft' && currObj?.scheduledAt ? (
                   <Tag color={currObj?.scheduleError ? 'red' : 'purple'}>
-                    定时发布: {moment(currObj.scheduledAt).format('YYYY-MM-DD HH:mm')}
+                    定时发布: {dayjs(currObj.scheduledAt).format('YYYY-MM-DD HH:mm')}
                   </Tag>
                 ) : null}
               </>

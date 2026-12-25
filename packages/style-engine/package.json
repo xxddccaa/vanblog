@@ -15,6 +15,12 @@
       "import": "./dist/esm/index.js",
       "require": "./dist/cjs/index.js",
       "default": "./dist/esm/index.js"
+    },
+    "./mermaid-export": {
+      "types": "./dist/types/mermaidExport.d.ts",
+      "import": "./dist/esm/mermaidExport.js",
+      "require": "./dist/cjs/mermaidExport.js",
+      "default": "./dist/esm/mermaidExport.js"
     }
   },
   "engines": {
