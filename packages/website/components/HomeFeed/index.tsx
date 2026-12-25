@@ -2,7 +2,6 @@
 
 import React from 'react';
 import Link from '../Link';
-import Head from 'next/head';
 import AuthorCard, { AuthorCardProps } from '../AuthorCard';
 import Layout from '../Layout';
 import OverviewPostCard from '../OverviewPostCard';
@@ -10,7 +9,6 @@ import { getTarget } from '../Link/tools';
 import { Article } from '../../types/article';
 import { getArticlePath } from '../../utils/getArticlePath';
 import { LayoutProps } from '../../utils/getLayoutProps';
-import { getArticlesKeyWord } from '../../utils/keywords';
 import { useEffectiveStyleConfig } from '../../utils/styleContext';
 import type { SiteStatsData } from '../../api/getSiteStats';
 
@@ -48,12 +46,6 @@ export default function HomeFeed(props: HomeFeedProps) {
       sideBar={sideBar}
       preview={props.preview}
     >
-      <Head>
-        <meta
-          name="keywords"
-          content={getArticlesKeyWord(props.articles).join(',')}
-        ></meta>
-      </Head>
       <div className={homeLayout === 'minimal-list' ? 'mx-auto max-w-3xl' : undefined}>
         <div
           className={listClassName}

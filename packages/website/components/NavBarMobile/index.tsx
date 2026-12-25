@@ -111,6 +111,7 @@ export default function (props: {
                 <a
                   className="w-full inline-block px-4 "
                   target="_blank"
+                  rel="noopener noreferrer"
                   href={"/admin"}
                 >
                   {"后台"}

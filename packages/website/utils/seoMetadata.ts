@@ -5,6 +5,79 @@ import { getStyleThemeDigest } from "./shareTheme";
 import { getArticlePath } from "./getArticlePath";
 import { stripFencedCodeBlocks } from "./htmlPreviewMeta";
 
+export interface SeoSiteLayoutContext {
+  layoutProps?: {
+    siteName?: string;
+    siteDesc?: string;
+    description?: string;
+    baseUrl?: string;
+    logo?: string;
+    privateSite?: "true" | "false";
+  };
+  authorCardProps?: {
+    author?: string;
+    desc?: string;
+    logo?: string;
+  };
+}
+
+export type SeoSiteContext = PublicMetaProp | SeoSiteLayoutContext;
+
+export interface BreadcrumbJsonLdItem {
+  name: string;
+  pathname?: string;
+}
+
+export interface CollectionPageJsonLdItem {
+  name: string;
+  pathname: string;
+}
+
+export interface CollectionPageJsonLdOptions {
+  name: string;
+  pathname: string;
+  description?: string;
+  items?: CollectionPageJsonLdItem[];
+}
+
+export interface ProfilePageJsonLdOptions {
+  name?: string;
+  pathname?: string;
+  description?: string;
+  dateModified?: string;
+}
+
+const extractSeoSiteContext = (source: SeoSiteContext) => {
+  if ("meta" in source && source.meta?.siteInfo) {
+    const info = source.meta.siteInfo;
+    return {
+      siteName: String(info.siteName || "VanBlog").trim() || "VanBlog",
+      siteDesc: String(info.siteDesc || "").trim(),
+      baseUrl: info.baseUrl,
+      siteLogo: String(info.siteLogo || "").trim(),
+      author: String(info.author || "").trim(),
+      authorDesc: String(info.authorDesc || "").trim(),
+      authorLogo: String(info.authorLogo || "").trim(),
+      privateSite: info.privateSite === "true",
+    };
+  }
+  const layoutProps = "layoutProps" in source ? source.layoutProps : undefined;
+  const authorCardProps =
+    "authorCardProps" in source ? source.authorCardProps : undefined;
+  return {
+    siteName: String(layoutProps?.siteName || "VanBlog").trim() || "VanBlog",
+    siteDesc: String(
+      layoutProps?.siteDesc || layoutProps?.description || "",
+    ).trim(),
+    baseUrl: layoutProps?.baseUrl,
+    siteLogo: String(layoutProps?.logo || "").trim(),
+    author: String(authorCardProps?.author || "").trim(),
+    authorDesc: String(authorCardProps?.desc || "").trim(),
+    authorLogo: String(authorCardProps?.logo || "").trim(),
+    privateSite: layoutProps?.privateSite === "true",
+  };
+};
+
 export interface SeoMetadataOverrides {
   title?: string;
   description?: string;
@@ -264,8 +337,36 @@ export const buildSiteMetadata = (
   const canonical = overrides.pathname
     ? resolveAbsoluteUrl(overrides.pathname, origin) || overrides.pathname
     : undefined;
-  const noIndex =
-    siteInfo?.privateSite === "true" || Boolean(overrides.noIndex);
+  const isPrivateSite = siteInfo?.privateSite === "true";
+  const noIndex = isPrivateSite || Boolean(overrides.noIndex);
+  const rssEnabled =
+    !isPrivateSite &&
+    publicMeta?.rssEnabled === true &&
+    siteInfo?.showRSS === "true";
+  const alternateTypes: NonNullable<Metadata["alternates"]>["types"] | undefined =
+    rssEnabled
+      ? {
+          "application/rss+xml": [
+            {
+              url: resolveAbsoluteUrl("/feed.xml", origin) || "/feed.xml",
+              title: `${siteName} RSS Feed`,
+            },
+          ],
+          "application/atom+xml": [
+            {
+              url: resolveAbsoluteUrl("/atom.xml", origin) || "/atom.xml",
+              title: `${siteName} Atom Feed`,
+            },
+          ],
+        }
+      : undefined;
+  const alternates: Metadata["alternates"] =
+    canonical || alternateTypes
+      ? {
+          ...(canonical ? { canonical } : {}),
+          ...(alternateTypes ? { types: alternateTypes } : {}),
+        }
+      : undefined;
   const type = overrides.type || "website";
   const openGraphUrl = canonical || origin;
 
@@ -277,7 +378,7 @@ export const buildSiteMetadata = (
       icon: faviconHref,
       shortcut: faviconHref,
     },
-    alternates: canonical ? { canonical } : undefined,
+    alternates,
     robots: noIndex
       ? { index: false, follow: false }
       : { index: true, follow: true },
@@ -449,6 +550,24 @@ export const buildArticleJsonLd = (
   const { excerpt, coverImage } = resolveDiscoverablePostSeo(article, fallbackDesc, styleDigest);
   const resolvedImage = resolveAbsoluteUrl(coverImage, origin) || coverImage;
   const authorName = String(article.author || siteInfo?.author || "").trim();
+  const defaultLogo =
+    String(siteInfo?.siteLogo || siteInfo?.authorLogo || "").trim() ||
+    "/logo.svg";
+  const publisherLogo =
+    resolveAbsoluteUrl(defaultLogo, origin) || defaultLogo;
+  const publisher: Record<string, unknown> = {
+    "@type": "Organization",
+    name: siteName,
+  };
+  if (origin) {
+    publisher.url = origin;
+  }
+  if (publisherLogo) {
+    publisher.logo = {
+      "@type": "ImageObject",
+      url: publisherLogo,
+    };
+  }
 
   const payload: Record<string, unknown> = {
     "@context": "https://schema.org",
@@ -458,6 +577,7 @@ export const buildArticleJsonLd = (
     url,
     datePublished: article.createdAt || undefined,
     dateModified: article.updatedAt || article.createdAt || undefined,
+    publisher,
     mainEntityOfPage: {
       "@type": "WebPage",
       "@id": url,
@@ -476,6 +596,107 @@ export const buildArticleJsonLd = (
     payload.image = [resolvedImage];
   }
   return payload;
+};
+
+export const buildBreadcrumbJsonLd = (
+  siteContext: SeoSiteContext,
+  items: BreadcrumbJsonLdItem[],
+): Record<string, unknown> | null => {
+  const site = extractSeoSiteContext(siteContext);
+  if (site.privateSite || !Array.isArray(items) || items.length === 0) {
+    return null;
+  }
+  const origin = resolveSiteOrigin(site.baseUrl);
+  return {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: items.map((entry, index) => {
+      const resolvedUrl = entry.pathname
+        ? resolveAbsoluteUrl(entry.pathname, origin) || entry.pathname
+        : undefined;
+      return {
+        "@type": "ListItem",
+        position: index + 1,
+        name: entry.name,
+        ...(resolvedUrl ? { item: resolvedUrl } : {}),
+      };
+    }),
+  };
+};
+
+export const buildCollectionPageJsonLd = (
+  siteContext: SeoSiteContext,
+  options: CollectionPageJsonLdOptions,
+): Record<string, unknown> | null => {
+  const site = extractSeoSiteContext(siteContext);
+  if (site.privateSite) {
+    return null;
+  }
+  const origin = resolveSiteOrigin(site.baseUrl);
+  const url = resolveAbsoluteUrl(options.pathname, origin) || options.pathname;
+  const description =
+    String(options.description || site.siteDesc || site.siteName).trim() ||
+    site.siteName;
+  const payload: Record<string, unknown> = {
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: options.name,
+    description,
+    url,
+    isPartOf: {
+      "@type": "WebSite",
+      name: site.siteName,
+      url: origin || "/",
+    },
+  };
+  if (Array.isArray(options.items) && options.items.length > 0) {
+    payload.mainEntity = {
+      "@type": "ItemList",
+      itemListElement: options.items.map((item, index) => ({
+        "@type": "ListItem",
+        position: index + 1,
+        name: item.name,
+        url: resolveAbsoluteUrl(item.pathname, origin) || item.pathname,
+      })),
+    };
+  }
+  return payload;
+};
+
+export const buildProfilePageJsonLd = (
+  siteContext: SeoSiteContext,
+  options: ProfilePageJsonLdOptions = {},
+): Record<string, unknown> | null => {
+  const site = extractSeoSiteContext(siteContext);
+  if (site.privateSite) {
+    return null;
+  }
+  const origin = resolveSiteOrigin(site.baseUrl);
+  const pathname = options.pathname || "/about";
+  const url = resolveAbsoluteUrl(pathname, origin) || pathname;
+  const authorName = site.author || site.siteName;
+  const authorDesc =
+    String(options.description || site.authorDesc || site.siteDesc).trim() ||
+    undefined;
+  const rawAvatar = site.authorLogo || site.siteLogo || "/logo.svg";
+  const avatar = resolveAbsoluteUrl(rawAvatar, origin) || rawAvatar;
+
+  const mainEntity: Record<string, unknown> = {
+    "@type": "Person",
+    name: authorName,
+    ...(authorDesc ? { description: authorDesc } : {}),
+    ...(avatar ? { image: avatar } : {}),
+    ...(origin ? { url: origin } : {}),
+  };
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "ProfilePage",
+    name: options.name || `关于 - ${site.siteName}`,
+    url,
+    mainEntity,
+    ...(options.dateModified ? { dateModified: options.dateModified } : {}),
+  };
 };
 
 export const serializeJsonLd = (payload: Record<string, unknown>): string =>

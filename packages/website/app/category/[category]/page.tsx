@@ -1,7 +1,14 @@
 import type { Metadata } from 'next';
 import CategoryArchivePage, { getStaticPaths, getStaticProps } from '../../../page-modules/category/[category]';
+import JsonLdScripts, { resolveOptionalRequestNonce } from '../../../components/JsonLdScript';
 import { getPublicMeta } from '../../../api/getAllData';
-import { buildNamedPageMetadata, safeDecodeRouteParam } from '../../../utils/seoMetadata';
+import { getArticlePath } from '../../../utils/getArticlePath';
+import {
+  buildBreadcrumbJsonLd,
+  buildCollectionPageJsonLd,
+  buildNamedPageMetadata,
+  safeDecodeRouteParam,
+} from '../../../utils/seoMetadata';
 import { directoryPageHref, getDirectoryPage, toStaticParams } from '../../route-helpers';
 
 export const dynamicParams = true;
@@ -30,6 +37,32 @@ export async function generateMetadata({ params, searchParams }: CategoryRoutePr
 export default async function CategoryArchiveRoute({ params, searchParams }: CategoryRouteProps) {
   const [resolvedParams, query] = await Promise.all([params, searchParams]);
   const page = getDirectoryPage(query.page);
-  const { props } = await getStaticProps({ params: resolvedParams, page });
-  return <CategoryArchivePage {...props} />;
+  const [{ props }, nonce] = await Promise.all([
+    getStaticProps({ params: resolvedParams, page }),
+    resolveOptionalRequestNonce(),
+  ]);
+  const basePath = `/category/${encodeURIComponent(props.category)}`;
+  const siteContext = {
+    layoutProps: props.layoutProps,
+    authorCardProps: props.authorCardProps,
+  };
+  const collectionJsonLd = buildCollectionPageJsonLd(siteContext, {
+    name: `${props.category} - 分类`,
+    pathname: directoryPageHref(basePath, page),
+    items: (props.articles || []).map((article) => ({
+      name: article.title,
+      pathname: `/post/${getArticlePath(article)}`,
+    })),
+  });
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd(siteContext, [
+    { name: '首页', pathname: '/' },
+    { name: '分类', pathname: '/category' },
+    { name: props.category, pathname: basePath },
+  ]);
+  return (
+    <>
+      <JsonLdScripts payloads={[collectionJsonLd, breadcrumbJsonLd]} nonce={nonce} />
+      <CategoryArchivePage {...props} />
+    </>
+  );
 }

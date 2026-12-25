@@ -1,3 +1,5 @@
+"use client";
+
 // import "react-photo-view/dist/react-photo-view.css";
 // import { PhotoView } from "react-photo-view";
 import React from "react";

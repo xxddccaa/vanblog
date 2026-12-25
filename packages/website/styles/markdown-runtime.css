@@ -15,6 +15,19 @@ html .markdown-body .code-block-wrapper .code-toggle-btn[hidden] {
   display: none !important;
 }
 
+/* Preserve a visible keyboard focus ring for semantic code-block action buttons. */
+.markdown-body .code-block-wrapper :is(.code-copy-btn, .code-wrap-btn, .code-toggle-btn) {
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.markdown-body .code-block-wrapper :is(.code-copy-btn, .code-wrap-btn, .code-toggle-btn):focus-visible,
+html.dark .markdown-body .code-block-wrapper :is(.code-copy-btn, .code-wrap-btn, .code-toggle-btn):focus-visible,
+.dark .markdown-body .code-block-wrapper :is(.code-copy-btn, .code-wrap-btn, .code-toggle-btn):focus-visible {
+  outline: 2px solid var(--vb-color-accent, #2563eb) !important;
+  outline-offset: 1px;
+}
+
 /* 强制移除代码块中所有可能的下划线效果 */
 .markdown-body pre,
 .markdown-body pre *,

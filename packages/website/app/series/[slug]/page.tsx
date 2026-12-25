@@ -1,17 +1,21 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import SeriesDetailPage from '../../../page-components/series-detail';
+import JsonLdScripts, { resolveOptionalRequestNonce } from '../../../components/JsonLdScript';
 import { getPublicMeta } from '../../../api/getAllData';
+import { getArticlePath } from '../../../utils/getArticlePath';
 import { getSeriesDetailPageProps } from '../../../utils/getPageProps';
 import { getStyleThemeDigest } from '../../../utils/shareTheme';
 import {
+  buildBreadcrumbJsonLd,
+  buildCollectionPageJsonLd,
   buildNamedPageMetadata,
   buildOgVersionQuery,
   buildSiteMetadata,
   safeDecodeRouteParam,
   sanitizeExplicitCoverImageUrl,
 } from '../../../utils/seoMetadata';
-import { getDirectoryPage } from '../../route-helpers';
+import { directoryPageHref, getDirectoryPage } from '../../route-helpers';
 
 export const revalidate = 60;
 export const dynamicParams = true;
@@ -72,9 +76,36 @@ export default async function SeriesDetailRoute({ params, searchParams }: Series
   const [{ slug }, query] = await Promise.all([params, searchParams]);
   const decodedSlug = safeDecodeRouteParam(slug);
   const page = getDirectoryPage(query.page);
-  const props = await getSeriesDetailPageProps(decodedSlug, page);
+  const [props, nonce] = await Promise.all([
+    getSeriesDetailPageProps(decodedSlug, page),
+    resolveOptionalRequestNonce(),
+  ]);
   if (!props) {
     notFound();
   }
-  return <SeriesDetailPage {...props} />;
+  const basePath = `/series/${encodeURIComponent(props.series.slug)}`;
+  const siteContext = {
+    layoutProps: props.layoutProps,
+    authorCardProps: props.authorCardProps,
+  };
+  const collectionJsonLd = buildCollectionPageJsonLd(siteContext, {
+    name: `${props.series.title} - 专栏`,
+    pathname: directoryPageHref(basePath, page),
+    description: props.series.description || undefined,
+    items: (props.items || []).map((item) => ({
+      name: item.title,
+      pathname: `/post/${getArticlePath(item)}`,
+    })),
+  });
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd(siteContext, [
+    { name: '首页', pathname: '/' },
+    { name: '专栏', pathname: '/series' },
+    { name: props.series.title, pathname: basePath },
+  ]);
+  return (
+    <>
+      <JsonLdScripts payloads={[collectionJsonLd, breadcrumbJsonLd]} nonce={nonce} />
+      <SeriesDetailPage {...props} />
+    </>
+  );
 }

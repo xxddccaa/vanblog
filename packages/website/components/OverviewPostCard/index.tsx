@@ -1,5 +1,3 @@
-'use client';
-
 import React from 'react';
 import dayjs from 'dayjs';
 import Link from '../Link';
@@ -9,17 +7,6 @@ import TopPinIcon from '../TopPinIcon';
 import RenderedMarkdown from '../RenderedMarkdown';
 
 export type OverviewPostCardVariant = 'default' | 'compact' | 'featured';
-
-function handleCardClick(event: React.MouseEvent<HTMLDivElement>) {
-  if (typeof window !== 'undefined' && window.getSelection()?.toString()) {
-    return;
-  }
-  const target = event.target as HTMLElement | null;
-  if (target?.closest('a, button, input, textarea, select, pre, code')) {
-    return;
-  }
-  event.currentTarget.querySelector<HTMLAnchorElement>('.post-card-title a[href]')?.click();
-}
 
 export default function OverviewPostCard(props: {
   id: number | string;
@@ -54,8 +41,7 @@ export default function OverviewPostCard(props: {
         <div
           id="post-card"
           style={{ position: 'relative' }}
-          className="overflow-hidden post-card vb-surface-card card-shadow transition-colors"
-          onClick={handleCardClick}
+          className="vb-stretched-card overflow-hidden post-card vb-surface-card card-shadow transition-colors"
         >
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
             <h2 className="post-card-title min-w-0 flex-1 text-left flex items-baseline gap-2">
@@ -68,7 +54,7 @@ export default function OverviewPostCard(props: {
                 href={`/post/${props.id}`}
                 target={getTarget(props.openArticleLinksInNewWindow)}
                 title={props.title}
-                className="font-vb-heading text-[17px] font-semibold leading-snug text-vb-ink transition-colors hover:text-vb-accent break-words"
+                className="vb-stretched-link font-vb-heading text-[17px] font-semibold leading-snug text-vb-ink transition-colors hover:text-vb-accent break-words"
               >
                 {props.title}
               </Link>
@@ -80,7 +66,7 @@ export default function OverviewPostCard(props: {
                   key={`category-${category}`}
                   href={`/category/${encodeQuerystring(category)}`}
                   target={getTarget(props.openArticleLinksInNewWindow)}
-                  className="text-vb-accent transition-colors hover:text-vb-accent-hover"
+                  className="relative z-10 text-vb-accent transition-colors hover:text-vb-accent-hover"
                 >
                   #{category}
                 </Link>
@@ -116,8 +102,7 @@ export default function OverviewPostCard(props: {
         id="post-card"
         data-vb-pinned={!isFeatured && props.top !== 0 ? 'true' : undefined}
         data-vb-featured={isFeatured ? 'true' : undefined}
-        className="overflow-hidden post-card vb-surface-card card-shadow h-full flex flex-col justify-between"
-        onClick={handleCardClick}
+        className="vb-stretched-card overflow-hidden post-card vb-surface-card card-shadow h-full flex flex-col justify-between"
       >
         {!isFeatured && props.top !== 0 ? <TopPinIcon /> : null}
         <div>
@@ -134,13 +119,13 @@ export default function OverviewPostCard(props: {
               href={`/post/${props.id}`}
               target={getTarget(props.openArticleLinksInNewWindow)}
               title={props.title}
-              className={`ua ua-link block break-words font-vb-heading font-semibold tracking-tight text-vb-ink transition-colors hover:text-vb-accent ${
+              className={`vb-stretched-link block break-words font-vb-heading font-semibold tracking-tight text-vb-ink transition-colors hover:text-vb-accent ${
                 isFeatured
                   ? 'text-lg leading-snug md:text-[20px]'
                   : 'text-[18px] leading-snug'
               }`}
             >
-              {props.title}
+              <span className="ua ua-link">{props.title}</span>
             </Link>
           </h2>
 
@@ -156,7 +141,7 @@ export default function OverviewPostCard(props: {
                       key={`category-${category}`}
                       href={`/category/${encodeQuerystring(category)}`}
                       target={getTarget(props.openArticleLinksInNewWindow)}
-                      className="cursor-pointer text-vb-accent transition hover:text-vb-accent-hover hover:font-medium"
+                      className="relative z-10 cursor-pointer text-vb-accent transition hover:text-vb-accent-hover hover:font-medium"
                     >
                       {category}
                     </Link>

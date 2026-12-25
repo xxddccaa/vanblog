@@ -3,8 +3,11 @@ import type { PublicMetaProp } from "../api/getAllData";
 import type { Article } from "../types/article";
 import {
   buildArticleJsonLd,
+  buildBreadcrumbJsonLd,
+  buildCollectionPageJsonLd,
   buildNamedPageMetadata,
   buildPostMetadata,
+  buildProfilePageJsonLd,
   buildSiteMetadata,
   buildWebsiteJsonLd,
   extractFirstPublicImage,
@@ -512,5 +515,283 @@ describe("nested archive route generateMetadata", () => {
 
     vi.doUnmock("../utils/getPageProps");
     vi.doUnmock("../api/getAllData");
+  });
+
+  it("adds publisher to article JSON-LD and emits RSS/Atom alternates only when RSS is enabled on public sites", () => {
+    const publicMeta = createPublicMeta();
+    const article = createArticle();
+
+    const articleJsonLd = buildArticleJsonLd(publicMeta, article);
+    expect(articleJsonLd).toMatchObject({
+      "@type": "BlogPosting",
+      publisher: {
+        "@type": "Organization",
+        name: "Acme Notes",
+        url: "https://blog.example.com",
+        logo: {
+          "@type": "ImageObject",
+          url: "https://blog.example.com/logo.svg",
+        },
+      },
+    });
+
+    const rssDisabledMeta = buildSiteMetadata(publicMeta, { pathname: "/" });
+    expect(rssDisabledMeta.alternates?.types).toBeUndefined();
+
+    const rssEnabledMeta = buildSiteMetadata(
+      {
+        ...createPublicMeta({ showRSS: "true" }),
+        rssEnabled: true,
+      },
+      { pathname: "/" },
+    );
+    expect(rssEnabledMeta.alternates?.types).toEqual({
+      "application/rss+xml": [
+        {
+          url: "https://blog.example.com/feed.xml",
+          title: "Acme Notes RSS Feed",
+        },
+      ],
+      "application/atom+xml": [
+        {
+          url: "https://blog.example.com/atom.xml",
+          title: "Acme Notes Atom Feed",
+        },
+      ],
+    });
+
+    const privateRssMeta = buildSiteMetadata(
+      {
+        ...createPublicMeta({ showRSS: "true", privateSite: "true" }),
+        rssEnabled: true,
+      },
+      { pathname: "/" },
+    );
+    expect(privateRssMeta.alternates?.types).toBeUndefined();
+  });
+
+  it("builds BreadcrumbList, CollectionPage, and ProfilePage JSON-LD and suppresses them in privateSite mode", () => {
+    const publicMeta = createPublicMeta();
+
+    const breadcrumb = buildBreadcrumbJsonLd(publicMeta, [
+      { name: "Home", pathname: "/" },
+      { name: "Engineering", pathname: "/category/Engineering" },
+    ]);
+    expect(breadcrumb).toEqual({
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Home",
+          item: "https://blog.example.com/",
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: "Engineering",
+          item: "https://blog.example.com/category/Engineering",
+        },
+      ],
+    });
+
+    const collection = buildCollectionPageJsonLd(publicMeta, {
+      name: "Engineering - Category",
+      pathname: "/category/Engineering",
+      items: [{ name: "SSR Guide", pathname: "/post/ssr-guide" }],
+    });
+    expect(collection).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      name: "Engineering - Category",
+      url: "https://blog.example.com/category/Engineering",
+      isPartOf: {
+        "@type": "WebSite",
+        name: "Acme Notes",
+        url: "https://blog.example.com",
+      },
+      mainEntity: {
+        "@type": "ItemList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "SSR Guide",
+            url: "https://blog.example.com/post/ssr-guide",
+          },
+        ],
+      },
+    });
+
+    const profile = buildProfilePageJsonLd(publicMeta, {
+      pathname: "/about",
+      dateModified: "2026-05-01T00:00:00.000Z",
+    });
+    expect(profile).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "ProfilePage",
+      url: "https://blog.example.com/about",
+      dateModified: "2026-05-01T00:00:00.000Z",
+      mainEntity: {
+        "@type": "Person",
+        name: "Alice",
+        description: "Systems writer",
+        image: "https://blog.example.com/logo.svg",
+        url: "https://blog.example.com",
+      },
+    });
+
+    const privateMeta = createPublicMeta({ privateSite: "true" });
+    expect(buildBreadcrumbJsonLd(privateMeta, [{ name: "Home", pathname: "/" }])).toBeNull();
+    expect(
+      buildCollectionPageJsonLd(privateMeta, { name: "Works", pathname: "/works" }),
+    ).toBeNull();
+    expect(buildProfilePageJsonLd(privateMeta)).toBeNull();
+  });
+
+  it("renders JSON-LD scripts on non-article routes (series, category, tag, about, works)", async () => {
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const React = await import("react");
+    const layoutProps = {
+      siteName: "Acme Notes",
+      siteDesc: "Engineering notes",
+      baseUrl: "https://blog.example.com",
+      logo: "/logo.svg",
+      privateSite: "false" as const,
+      openArticleLinksInNewWindow: "false" as const,
+    };
+    const authorCardProps = {
+      author: "Alice",
+      desc: "Systems writer",
+      logo: "/logo.svg",
+    };
+
+    vi.resetModules();
+    vi.doMock("../page-components/series-detail", () => ({
+      default: () => React.createElement("div", null, "series-detail"),
+    }));
+    vi.doMock("../page-modules/category/[category]", () => ({
+      default: () => React.createElement("div", null, "category-detail"),
+      getStaticPaths: vi.fn(async () => ({ paths: [] })),
+      getStaticProps: vi.fn(async () => ({
+        props: {
+          layoutProps,
+          authorCardProps,
+          category: "Engineering",
+          articles: [{ id: 1, title: "Post A", pathname: "post-a" }],
+          page: 1,
+          total: 1,
+          totalPages: 1,
+        },
+      })),
+    }));
+    vi.doMock("../page-modules/tag/[tag]", () => ({
+      default: () => React.createElement("div", null, "tag-detail"),
+      getStaticPaths: vi.fn(async () => ({ paths: [] })),
+      getStaticProps: vi.fn(async () => ({
+        props: {
+          layoutProps,
+          authorCardProps,
+          tag: "nextjs",
+          articles: [{ id: 2, title: "Post B", pathname: "post-b" }],
+          page: 1,
+          total: 1,
+          totalPages: 1,
+        },
+      })),
+    }));
+    vi.doMock("../page-modules/about", () => ({
+      default: () => React.createElement("div", null, "about-page"),
+      getStaticProps: vi.fn(async () => ({
+        props: {
+          layoutProps,
+          authorCardProps,
+          about: { updatedAt: "2026-05-01T00:00:00.000Z", content: "About" },
+        },
+      })),
+    }));
+    vi.doMock("../page-components/works", () => ({
+      default: () => React.createElement("div", null, "works-page"),
+    }));
+    vi.doMock("../utils/getPageProps", () => ({
+      getSeriesDetailPageProps: vi.fn(async () => ({
+        layoutProps,
+        authorCardProps,
+        series: {
+          id: 5,
+          slug: "distributed",
+          title: "Distributed Systems",
+          description: "Consensus notes",
+          publishedCount: 1,
+        },
+        items: [{ id: 3, title: "Raft", pathname: "raft" }],
+        total: 1,
+        page: 1,
+        pageSize: 20,
+      })),
+      getWorksPageProps: vi.fn(async () => ({
+        layoutProps,
+        authorCardProps,
+        items: [{ id: 4, title: "Shader Lab", pathname: "shader-lab" }],
+        total: 1,
+        page: 1,
+        pageSize: 18,
+      })),
+    }));
+
+    try {
+      const { default: SeriesDetailRoute } = await import("../app/series/[slug]/page");
+      const { default: CategoryRoute } = await import("../app/category/[category]/page");
+      const { default: TagRoute } = await import("../app/tag/[tag]/page");
+      const { default: AboutRoute } = await import("../app/(rich)/about/page");
+      const { default: WorksRoute } = await import("../app/works/page");
+
+      const seriesHtml = renderToStaticMarkup(
+        await SeriesDetailRoute({
+          params: Promise.resolve({ slug: "distributed" }),
+          searchParams: Promise.resolve({}),
+        }),
+      );
+      expect(seriesHtml).toContain('"@type":"CollectionPage"');
+      expect(seriesHtml).toContain('"@type":"BreadcrumbList"');
+      expect(seriesHtml).toContain("https://blog.example.com/series/distributed");
+
+      const categoryHtml = renderToStaticMarkup(
+        await CategoryRoute({
+          params: Promise.resolve({ category: "Engineering" }),
+          searchParams: Promise.resolve({}),
+        }),
+      );
+      expect(categoryHtml).toContain('"@type":"CollectionPage"');
+      expect(categoryHtml).toContain("https://blog.example.com/category/Engineering");
+
+      const tagHtml = renderToStaticMarkup(
+        await TagRoute({
+          params: Promise.resolve({ tag: "nextjs" }),
+          searchParams: Promise.resolve({}),
+        }),
+      );
+      expect(tagHtml).toContain('"@type":"CollectionPage"');
+      expect(tagHtml).toContain("https://blog.example.com/tag/nextjs");
+
+      const aboutHtml = renderToStaticMarkup(await AboutRoute());
+      expect(aboutHtml).toContain('"@type":"ProfilePage"');
+      expect(aboutHtml).toContain('"@type":"BreadcrumbList"');
+      expect(aboutHtml).toContain("https://blog.example.com/about");
+
+      const worksHtml = renderToStaticMarkup(
+        await WorksRoute({ searchParams: Promise.resolve({}) }),
+      );
+      expect(worksHtml).toContain('"@type":"CollectionPage"');
+      expect(worksHtml).toContain("https://blog.example.com/works");
+    } finally {
+      vi.doUnmock("../page-components/series-detail");
+      vi.doUnmock("../page-modules/category/[category]");
+      vi.doUnmock("../page-modules/tag/[tag]");
+      vi.doUnmock("../page-modules/about");
+      vi.doUnmock("../page-components/works");
+      vi.doUnmock("../utils/getPageProps");
+    }
   });
 });

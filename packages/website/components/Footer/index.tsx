@@ -32,6 +32,7 @@ export default function ({
           <a
             href={ipcHref}
             target="_blank"
+            rel="noopener noreferrer"
             className="hover:text-vb-accent hover:underline-offset-2 hover:underline transition"
           >
             {ipcNumber}
@@ -53,6 +54,7 @@ export default function ({
           <a
             href={gaBeianUrl}
             target="_blank"
+            rel="noopener noreferrer"
             className="hover:text-vb-accent hover:underline-offset-2 hover:underline transition"
           >
             {gaBeianNumber}

@@ -39,6 +39,11 @@
 
 .markdown-navigation .title-anchor {
   display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
   color: var(--vb-color-ink-muted, #64748b);
   transition: color 0.15s ease, background-color 0.15s ease;
   margin: 0.5em 0;
@@ -50,6 +55,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.markdown-navigation .title-anchor:focus-visible {
+  outline: 2px solid var(--vb-color-accent, #0369a1);
+  outline-offset: -2px;
 }
 
 .markdown-navigation .title-anchor:hover {

@@ -82,7 +82,7 @@ export default function (props: {
 
   const updateTocScrollbar = () => {
     const el = document.querySelector(
-      "#toc-container > div > div.markdown-navigation > div.active"
+      "#toc-container > div > div.markdown-navigation > .title-anchor.active"
     ) as HTMLElement;
 
     const container = document.querySelector("#toc-container");
@@ -120,7 +120,7 @@ export default function (props: {
 
   // 悬停时，仅当标题被省略号截断（scrollWidth > clientWidth）才浮出完整内容。
   // 移动端已换行显示全文，无需 tooltip。
-  const showTooltip = (e: React.MouseEvent<HTMLDivElement>, text: string) => {
+  const showTooltip = (e: React.SyntheticEvent<HTMLElement>, text: string) => {
     if (props.mobile) {
       return;
     }
@@ -156,32 +156,39 @@ export default function (props: {
     setTooltip(null);
   };
 
+  const scrollToHeading = (each: NavItem) => {
+    hideTooltip();
+    const el: any = getEl(each, items);
+
+    if (el) {
+      let to = el.offsetTop - props.headingOffset;
+      if (to <= 100) {
+        to = 0;
+      }
+      scrollTo(window, { top: to, easing: "ease-in-out", duration: 800 });
+    }
+  };
+
   const res = [];
   for (const each of items) {
+    const isActive = currIndex == each.index;
     const cls = `title-anchor title-level${each.level} ${
-      currIndex == each.index ? "active" : ""
+      isActive ? "active" : ""
     }`;
     res.push(
-      <div
+      <button
         key={each.index}
+        type="button"
         className={cls}
+        aria-current={isActive ? "location" : undefined}
         onMouseEnter={(e) => showTooltip(e, each.text)}
         onMouseLeave={hideTooltip}
-        onClick={() => {
-          hideTooltip();
-          const el: any = getEl(each, items);
-
-          if (el) {
-            let to = el.offsetTop - props.headingOffset;
-            if (to <= 100) {
-              to = 0;
-            }
-            scrollTo(window, { top: to, easing: "ease-in-out", duration: 800 });
-          }
-        }}
+        onFocus={(e) => showTooltip(e, each.text)}
+        onBlur={hideTooltip}
+        onClick={() => scrollToHeading(each)}
       >
         {each.text}
-      </div>
+      </button>
     );
   }
 
@@ -193,8 +200,10 @@ export default function (props: {
             目录
           </h2>
         ) : (
-          <div
-            className="mt-4 cursor-pointer text-center text-base font-medium text-vb-ink"
+          <button
+            type="button"
+            aria-label="目录，点击返回顶部"
+            className="mt-4 block w-full cursor-pointer border-0 bg-transparent text-center text-base font-medium text-vb-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
             onClick={() => {
               scrollTo(window, {
                 top: 0,
@@ -204,7 +213,7 @@ export default function (props: {
             }}
           >
             目录
-          </div>
+          </button>
         )}
 
         <div className="markdown-navigation" style={{ position: "relative" }}>

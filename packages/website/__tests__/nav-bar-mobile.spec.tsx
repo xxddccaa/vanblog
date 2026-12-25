@@ -43,4 +43,27 @@ describe("NavBarMobile", () => {
       customBurgerIcon: false,
     });
   });
+
+  it("sets rel='noopener noreferrer' on external and admin target='_blank' links", async () => {
+    const { default: NavBarMobile } = await import("../components/NavBarMobile");
+
+    const html = renderToStaticMarkup(
+      React.createElement(NavBarMobile, {
+        isOpen: true,
+        setIsOpen: vi.fn(),
+        showAdminButton: "true",
+        showFriends: "false",
+        menus: [
+          { id: 1, name: "Home", value: "/", level: 0 },
+          { id: 2, name: "GitHub", value: "https://github.com/example", level: 0 },
+        ],
+      }),
+    );
+
+    const blankLinks = html.match(/<a\b[^>]*target="_blank"[^>]*>/g) || [];
+    expect(blankLinks.length).toBeGreaterThanOrEqual(2);
+    for (const tag of blankLinks) {
+      expect(tag).toContain('rel="noopener noreferrer"');
+    }
+  });
 });

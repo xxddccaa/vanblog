@@ -300,4 +300,34 @@ describe("layout head sync", () => {
       root.unmount();
     });
   });
+
+  it("keeps pages bfcache-eligible by never registering window.onbeforeunload", async () => {
+    window.onbeforeunload = null;
+    window.sessionStorage.clear();
+    const { default: Layout } = await import("../components/Layout");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(
+        React.createElement(
+          Layout,
+          {
+            title: "Home",
+            sideBar: null,
+            option: createLayoutOption(),
+          } as any,
+          React.createElement("main", null, "bfcache-check"),
+        ),
+      );
+    });
+
+    expect(window.onbeforeunload).toBeNull();
+    expect(window.sessionStorage.getItem("saidHello")).toBe("true");
+
+    await act(async () => {
+      root.unmount();
+    });
+  });
 });

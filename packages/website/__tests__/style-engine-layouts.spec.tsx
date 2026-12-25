@@ -190,6 +190,9 @@ describe('style-engine website layout variants and visitor switcher', () => {
     expect(magazineHtml).toContain('md:grid-cols-2');
     expect(magazineHtml).toContain('md:col-span-2');
     expect(magazineHtml).toContain('置顶聚焦');
+    expect(magazineHtml).toContain('vb-stretched-card');
+    expect(magazineHtml).toContain('vb-stretched-link');
+    expect(magazineHtml).toContain('relative z-10');
   });
 
   it('renders Toc sidebar in with-toc mode and hides it in focus post mode', async () => {

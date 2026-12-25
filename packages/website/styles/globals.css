@@ -486,6 +486,36 @@ html[data-vb-elevation="flat"] .vb-surface-card-subtle {
   max-width: 100%;
 }
 
+/* Pure-CSS stretched link so cards stay clickable without a client click handler. */
+.vb-stretched-card {
+  position: relative;
+}
+
+.vb-stretched-link {
+  position: static;
+}
+
+.vb-stretched-link::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.vb-stretched-link:focus-visible {
+  outline: 2px solid var(--vb-color-accent);
+  outline-offset: 2px;
+  border-radius: var(--vb-radius-sm, 4px);
+}
+
+.vb-stretched-card .post-card-sub-title a,
+.vb-stretched-card .vb-embedded-markdown a,
+.vb-stretched-card .vb-embedded-markdown button,
+.vb-stretched-card .vb-embedded-markdown pre {
+  position: relative;
+  z-index: 2;
+}
+
 /* System accessibility fallbacks matching desktop HIG conventions. */
 @media (prefers-reduced-transparency: reduce) {
   html[data-vb-navbar-style] #nav,

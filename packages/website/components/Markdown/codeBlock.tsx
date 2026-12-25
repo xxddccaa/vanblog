@@ -112,6 +112,7 @@ const setWrapButtonState = (wrapBtn: HTMLElement, isWrapped: boolean) => {
   const label = isWrapped ? "取消自动换行" : "自动换行";
   wrapBtn.title = label;
   wrapBtn.setAttribute("aria-label", label);
+  wrapBtn.setAttribute("aria-pressed", String(isWrapped));
 };
 
 const setToggleButtonState = (toggleBtn: HTMLElement, isCollapsed: boolean) => {
@@ -119,6 +120,7 @@ const setToggleButtonState = (toggleBtn: HTMLElement, isCollapsed: boolean) => {
   const label = isCollapsed ? "展开代码" : "收起代码";
   toggleBtn.title = label;
   toggleBtn.setAttribute("aria-label", label);
+  toggleBtn.setAttribute("aria-expanded", String(!isCollapsed));
 };
 
 // FIXME: Addd Types
@@ -144,12 +146,11 @@ const codeBlockPlugin = () => (tree) => {
 
       const codeCopyBtn = {
         type: "element",
-        tagName: "div",
+        tagName: "button",
         properties: {
+          type: "button",
           class: "code-copy-btn",
           title: "复制代码",
-          role: "button",
-          tabIndex: "0",
           "aria-label": "复制代码",
         },
         children: [createIconNode("copy")],
@@ -157,26 +158,26 @@ const codeBlockPlugin = () => (tree) => {
 
       const codeWrapBtn = {
         type: "element",
-        tagName: "div",
+        tagName: "button",
         properties: {
+          type: "button",
           class: "code-wrap-btn code-wrap-enabled",
           title: "取消自动换行",
-          role: "button",
-          tabIndex: "0",
           "aria-label": "取消自动换行",
+          "aria-pressed": "true",
         },
         children: [createIconNode("wrap")],
       };
 
       const codeToggleBtn = {
         type: "element",
-        tagName: "div",
+        tagName: "button",
         properties: {
+          type: "button",
           class: "code-toggle-btn",
           title: "展开代码",
-          role: "button",
-          tabIndex: "0",
           "aria-label": "展开代码",
+          "aria-expanded": "false",
         },
         children: [createIconNode("toggle")],
       };
@@ -235,14 +236,22 @@ const codeBlockPlugin = () => (tree) => {
   });
 };
 
-const onClickCopyCode = (e: PointerEvent) => {
+const onKeyDownLegacyControl = (e: KeyboardEvent) => {
+  if (e.key !== "Enter" && e.key !== " ") {
+    return;
+  }
+  e.preventDefault();
+  (e.currentTarget as HTMLElement | null)?.click();
+};
+
+const onClickCopyCode = (e: Event) => {
   const copyBtn = (e.target as HTMLElement | null)?.closest(".code-copy-btn") as
     | HTMLElement
     | null;
-  const code = copyBtn
+  const codeEl = copyBtn
     ?.closest(".code-block-wrapper")
-    ?.querySelector("code")
-    ?.innerText;
+    ?.querySelector("code") as HTMLElement | null;
+  const code = codeEl?.innerText || codeEl?.textContent;
 
   if (!code) return;
 
@@ -252,7 +261,7 @@ const onClickCopyCode = (e: PointerEvent) => {
   });
 };
 
-const onClickToggleCode = (e: PointerEvent) => {
+const onClickToggleCode = (e: Event) => {
   const toggleBtn = (e.target as HTMLElement | null)?.closest(
     ".code-toggle-btn"
   ) as HTMLElement | null;
@@ -273,7 +282,7 @@ const onClickToggleCode = (e: PointerEvent) => {
   setToggleButtonState(toggleBtn, nextCollapsed);
 };
 
-const onClickToggleWrap = (e: PointerEvent) => {
+const onClickToggleWrap = (e: Event) => {
   const wrapBtn = (e.target as HTMLElement | null)?.closest(
     ".code-wrap-btn"
   ) as HTMLElement | null;
@@ -320,16 +329,33 @@ export const enhanceCodeBlocks = (markdownBody: HTMLElement, maxLines: number = 
     ) as HTMLElement;
     const codeElement = codeBlock.querySelector("code");
 
+    // Bind keydown only for cached legacy non-button controls so native <button> never double-fires.
+    const bindLegacyKeydown = (el: HTMLElement | null) => {
+      if (!el || el.tagName === "BUTTON") {
+        return;
+      }
+      el.removeEventListener("keydown", onKeyDownLegacyControl);
+      el.addEventListener("keydown", onKeyDownLegacyControl);
+    };
+
     copyBtn?.removeEventListener("click", onClickCopyCode);
     wrapBtn?.removeEventListener("click", onClickToggleWrap);
     toggleBtn?.removeEventListener("click", onClickToggleCode);
+    copyBtn?.removeEventListener("keydown", onKeyDownLegacyControl);
+    wrapBtn?.removeEventListener("keydown", onKeyDownLegacyControl);
+    toggleBtn?.removeEventListener("keydown", onKeyDownLegacyControl);
 
     copyBtn?.addEventListener("click", onClickCopyCode);
     wrapBtn?.addEventListener("click", onClickToggleWrap);
+    bindLegacyKeydown(copyBtn);
+    bindLegacyKeydown(wrapBtn);
     cleanups.push(() => {
       copyBtn?.removeEventListener("click", onClickCopyCode);
       wrapBtn?.removeEventListener("click", onClickToggleWrap);
       toggleBtn?.removeEventListener("click", onClickToggleCode);
+      copyBtn?.removeEventListener("keydown", onKeyDownLegacyControl);
+      wrapBtn?.removeEventListener("keydown", onKeyDownLegacyControl);
+      toggleBtn?.removeEventListener("keydown", onKeyDownLegacyControl);
     });
 
     if (wrapBtn) {
@@ -351,6 +377,7 @@ export const enhanceCodeBlocks = (markdownBody: HTMLElement, maxLines: number = 
         toggleBtn.hidden = false;
         toggleBtn.style.display = "inline-flex";
         toggleBtn.addEventListener("click", onClickToggleCode);
+        bindLegacyKeydown(toggleBtn);
       }
 
       if (codeContentWrapper) {

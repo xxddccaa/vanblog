@@ -1,8 +1,15 @@
 import type { Metadata } from "next";
 import WorksPage from "../../page-components/works";
+import JsonLdScripts, { resolveOptionalRequestNonce } from "../../components/JsonLdScript";
 import { getPublicMeta } from "../../api/getAllData";
+import { getArticlePath } from "../../utils/getArticlePath";
 import { getWorksPageProps } from "../../utils/getPageProps";
-import { buildNamedPageMetadata, buildSiteMetadata } from "../../utils/seoMetadata";
+import {
+  buildBreadcrumbJsonLd,
+  buildCollectionPageJsonLd,
+  buildNamedPageMetadata,
+  buildSiteMetadata,
+} from "../../utils/seoMetadata";
 
 export const revalidate = 60;
 
@@ -34,6 +41,30 @@ export default async function WorksRoute({ searchParams }: WorksRouteProps) {
   const page = Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
   const tag = pickParam(resolved.tag);
   const category = pickParam(resolved.category);
-  const props = await getWorksPageProps({ page, tag, category });
-  return <WorksPage {...props} />;
+  const [props, nonce] = await Promise.all([
+    getWorksPageProps({ page, tag, category }),
+    resolveOptionalRequestNonce(),
+  ]);
+  const siteContext = {
+    layoutProps: props.layoutProps,
+    authorCardProps: props.authorCardProps,
+  };
+  const collectionJsonLd = buildCollectionPageJsonLd(siteContext, {
+    name: "作品",
+    pathname: "/works",
+    items: (props.items || []).map((item) => ({
+      name: item.title,
+      pathname: `/post/${getArticlePath(item)}`,
+    })),
+  });
+  const breadcrumbJsonLd = buildBreadcrumbJsonLd(siteContext, [
+    { name: "首页", pathname: "/" },
+    { name: "作品", pathname: "/works" },
+  ]);
+  return (
+    <>
+      <JsonLdScripts payloads={[collectionJsonLd, breadcrumbJsonLd]} nonce={nonce} />
+      <WorksPage {...props} />
+    </>
+  );
 }
