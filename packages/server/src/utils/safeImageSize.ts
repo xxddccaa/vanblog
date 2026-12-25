@@ -79,7 +79,7 @@ export function detectSafeImageType(buffer: Buffer): string | null {
   return null;
 }
 
-const parseJpegDimensions = (buffer: Buffer) => {
+const parseJpegDimensions = (buffer: Buffer, maxPixels = MAX_IMAGE_PIXELS) => {
   let offset = 2;
   const startOfFrameMarkers = new Set([
     0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce,
@@ -109,6 +109,7 @@ const parseJpegDimensions = (buffer: Buffer) => {
         buffer.readUInt16BE(offset + 5),
         buffer.readUInt16BE(offset + 3),
         'jpg',
+        maxPixels,
       );
     }
     offset += segmentLength;
@@ -119,7 +120,7 @@ const parseJpegDimensions = (buffer: Buffer) => {
 const readUInt24LE = (buffer: Buffer, offset: number) =>
   buffer[offset] | (buffer[offset + 1] << 8) | (buffer[offset + 2] << 16);
 
-const parseWebpDimensions = (buffer: Buffer) => {
+const parseWebpDimensions = (buffer: Buffer, maxPixels = MAX_IMAGE_PIXELS) => {
   if (buffer.length < 16) throw new Error('invalid webp structure');
   const chunkType = buffer.subarray(12, 16).toString('ascii');
   if (chunkType === 'VP8X') {
@@ -128,6 +129,7 @@ const parseWebpDimensions = (buffer: Buffer) => {
       readUInt24LE(buffer, 24) + 1,
       readUInt24LE(buffer, 27) + 1,
       'webp',
+      maxPixels,
     );
   }
   if (chunkType === 'VP8L') {
@@ -135,7 +137,12 @@ const parseWebpDimensions = (buffer: Buffer) => {
       throw new Error('invalid webp lossless structure');
     }
     const bits = buffer.readUInt32LE(21);
-    return assertDimensions((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1, 'webp');
+    return assertDimensions(
+      (bits & 0x3fff) + 1,
+      ((bits >>> 14) & 0x3fff) + 1,
+      'webp',
+      maxPixels,
+    );
   }
   if (chunkType === 'VP8 ') {
     if (buffer.length < 30) throw new Error('invalid webp lossy structure');
@@ -146,6 +153,7 @@ const parseWebpDimensions = (buffer: Buffer) => {
       buffer.readUInt16LE(26) & 0x3fff,
       buffer.readUInt16LE(28) & 0x3fff,
       'webp',
+      maxPixels,
     );
   }
   throw new Error('unsupported webp chunk');
@@ -158,7 +166,6 @@ export function safeImageSize(buffer: Buffer, options: SafeImageSizeOptions = {}
     throw new Error('unsupported or unsafe image signature');
   }
 
-  let dims: SafeImageDimensions;
   switch (magicType) {
     case 'png':
       if (
@@ -167,19 +174,14 @@ export function safeImageSize(buffer: Buffer, options: SafeImageSizeOptions = {}
       ) {
         throw new Error('invalid png structure');
       }
-      dims = assertDimensions(buffer.readUInt32BE(16), buffer.readUInt32BE(20), 'png', maxPixels);
-      return dims;
+      return assertDimensions(buffer.readUInt32BE(16), buffer.readUInt32BE(20), 'png', maxPixels);
     case 'jpg':
-      dims = parseJpegDimensions(buffer);
-      assertImagePixelLimit(dims, maxPixels);
-      return dims;
+      return parseJpegDimensions(buffer, maxPixels);
     case 'gif':
       if (buffer.length < 10) throw new Error('invalid gif structure');
       return assertDimensions(buffer.readUInt16LE(6), buffer.readUInt16LE(8), 'gif', maxPixels);
     case 'webp':
-      dims = parseWebpDimensions(buffer);
-      assertImagePixelLimit(dims, maxPixels);
-      return dims;
+      return parseWebpDimensions(buffer, maxPixels);
     case 'bmp': {
       if (buffer.length < 26) throw new Error('invalid bmp structure');
       const dibHeaderSize = buffer.readUInt32LE(14);

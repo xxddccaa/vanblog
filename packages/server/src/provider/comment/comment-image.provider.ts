@@ -13,7 +13,11 @@ import path from 'path';
 import { config } from 'src/config';
 import { COMMENT_IMAGE_DIR, COMMENT_LIMITS, CommentImageResult } from 'src/types/comment.dto';
 import { isGifFrameInsideCanvas, readFirstGifFrame } from './gifFrame';
-import { detectSafeImageType, safeImageSize } from 'src/utils/safeImageSize';
+import {
+  detectSafeImageType,
+  ImagePixelLimitError,
+  safeImageSize,
+} from 'src/utils/safeImageSize';
 import { WebpEncodeError, WebpEncoder, encodeWebpAsync } from './webpAsync';
 import { commentError } from './comment-request.service';
 
@@ -137,18 +141,18 @@ export class CommentImageProvider {
     if (!type || !ACCEPTED_TYPES.has(type)) {
       throw invalidImage('Only PNG, JPEG, WebP and GIF images are accepted');
     }
-    let size: { width: number; height: number };
-    try {
-      size = safeImageSize(buffer);
-    } catch {
-      throw invalidImage('The image could not be read');
-    }
     const maxPixels =
       type === 'gif'
         ? Math.min(COMMENT_GIF_MAX_PIXELS, COMMENT_LIMITS.imageMaxPixels)
         : COMMENT_LIMITS.imageMaxPixels;
-    if (size.width * size.height > maxPixels) {
-      throw imageTooLarge('The image has too many pixels');
+    let size: { width: number; height: number };
+    try {
+      size = safeImageSize(buffer, { maxPixels });
+    } catch (error) {
+      if (error instanceof ImagePixelLimitError) {
+        throw imageTooLarge('The image has too many pixels');
+      }
+      throw invalidImage('The image could not be read');
     }
     if (type === 'gif') {
       // The decoder iterates over the first frame's own size, which the canvas

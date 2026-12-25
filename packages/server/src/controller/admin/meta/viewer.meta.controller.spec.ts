@@ -51,6 +51,7 @@ describe('ViewerMetaController', () => {
     });
     expect(metaProvider.update).toHaveBeenCalledWith({ viewer: 101, visited: 44 });
     expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledTimes(1);
+    expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledWith([]);
     expect(isrProvider.activeUrl).toHaveBeenCalledWith('/', false);
     expect(isrProvider.activeUrl).toHaveBeenCalledWith('/about', false);
     expect(isrProvider.activeUrl).toHaveBeenCalledWith('/timeline', false);
@@ -82,6 +83,7 @@ describe('ViewerMetaController', () => {
     expect(articleProvider.updateById).toHaveBeenCalledWith(7, { viewer: 99, visited: 66 });
     expect(visitProvider.rewriteToday).toHaveBeenCalledWith('/post/7', 99, 66);
     expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledTimes(1);
+    expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledWith();
     expect(isrProvider.activeUrl).toHaveBeenCalledWith('/', false);
     expect(isrProvider.activeUrl).toHaveBeenCalledWith('/about', false);
     expect(isrProvider.activeUrl).toHaveBeenCalledWith('/timeline', false);

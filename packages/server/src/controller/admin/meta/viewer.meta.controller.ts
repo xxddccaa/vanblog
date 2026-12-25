@@ -48,9 +48,13 @@ export class ViewerMetaController {
     }
   }
 
-  private async refreshViewerFacingPages() {
+  private async refreshViewerFacingPages(articleKeys?: Array<string | number>) {
     this.statsBufferProvider?.invalidateSiteBaseCache();
-    await this.publicDataCacheProvider.clearViewerData();
+    if (Array.isArray(articleKeys)) {
+      await this.publicDataCacheProvider.clearViewerData(articleKeys);
+    } else {
+      await this.publicDataCacheProvider.clearViewerData();
+    }
     this.isrProvider.activeUrl('/', false);
     this.isrProvider.activeUrl('/about', false);
     this.isrProvider.activeUrl('/timeline', false);
@@ -93,7 +97,7 @@ export class ViewerMetaController {
       viewer: this.normalizeNonNegativeInt(updateDto.viewer),
       visited: this.normalizeNonNegativeInt(updateDto.visited),
     });
-    await this.refreshViewerFacingPages();
+    await this.refreshViewerFacingPages([]);
     
     return {
       statusCode: 200,

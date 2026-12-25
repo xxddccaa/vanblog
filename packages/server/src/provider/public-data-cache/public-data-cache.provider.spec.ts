@@ -110,10 +110,24 @@ describe('PublicDataCacheProvider', () => {
 
     cacheProvider.del.mockClear();
     cacheProvider.delPattern.mockClear();
+    await provider.clearViewerData([]);
+    expect(cacheProvider.del).toHaveBeenCalledTimes(1);
+    expect(cacheProvider.del).toHaveBeenCalledWith('public:meta');
+    expect(cacheProvider.del).not.toHaveBeenCalledWith('public:site-stats');
+    expect(cacheProvider.delPattern).not.toHaveBeenCalledWith('public:article:engagement:*');
+    expect(cacheProvider.delPattern).not.toHaveBeenCalledWith('public:article:fragments:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('analysis:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('welcome:insights:*');
+
+    cacheProvider.del.mockClear();
+    cacheProvider.delPattern.mockClear();
     await provider.clearViewerData();
     expect(cacheProvider.del).toHaveBeenCalledTimes(1);
     expect(cacheProvider.del).toHaveBeenCalledWith('public:meta');
-    expect(cacheProvider.delPattern).not.toHaveBeenCalledWith('public:article:engagement:*');
+    expect(cacheProvider.del).not.toHaveBeenCalledWith('public:site-stats');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:article:engagement:*');
     expect(cacheProvider.delPattern).not.toHaveBeenCalledWith('public:article:fragments:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('analysis:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('welcome:insights:*');
   });
 });

@@ -40,7 +40,23 @@ const createController = () => {
       { name: 'Internal', path: '/acmecore-runbook' },
     ]),
   };
-  const cacheProvider = { get: jest.fn().mockResolvedValue(null), set: jest.fn() };
+  const cacheProvider = {
+    get: jest.fn().mockResolvedValue(null),
+    set: jest.fn(),
+    getOrSet: jest.fn().mockImplementation(
+      async (key: string, ttlSeconds: number | undefined, loader: () => Promise<any>) => {
+        const cached = await cacheProvider.get(key);
+        if (cached !== null && cached !== undefined) {
+          return cached;
+        }
+        const value = await loader();
+        if (value !== null && value !== undefined) {
+          await cacheProvider.set(key, value, ttlSeconds);
+        }
+        return value;
+      },
+    ),
+  };
   const res = { setHeader: jest.fn(), getHeader: jest.fn() };
   const controller = new PublicController(
     articleProvider as any,

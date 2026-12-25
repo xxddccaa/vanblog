@@ -576,7 +576,10 @@ export class StatsBufferProvider implements OnModuleDestroy {
             .filter(
               (item) =>
                 item.entry.pathname.startsWith('/post/') &&
-                (item.entry.viewerDelta > 0 || item.entry.visitedDelta > 0),
+                (item.entry.viewerDelta > 0 ||
+                  item.entry.visitedDelta > 0 ||
+                  item.entry.visitOnlyViewerDelta > 0 ||
+                  item.entry.visitOnlyVisitedDelta > 0),
             )
             .map((item) => item.entry.pathname.slice('/post/'.length).trim())
             .filter(Boolean),

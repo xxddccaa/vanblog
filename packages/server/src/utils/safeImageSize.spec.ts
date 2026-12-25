@@ -82,5 +82,55 @@ describe('safeImageSize', () => {
     expect(() => safeImageSize(midPng, { maxPixels: MAX_WATERMARK_PIXELS })).toThrow(
       ImagePixelLimitError,
     );
+
+    const makeJpeg = (width: number, height: number) => {
+      const buf = Buffer.alloc(16);
+      buf[0] = 0xff;
+      buf[1] = 0xd8;
+      buf[2] = 0xff;
+      buf[3] = 0xc0;
+      buf.writeUInt16BE(7, 4);
+      buf[6] = 8;
+      buf.writeUInt16BE(height, 7);
+      buf.writeUInt16BE(width, 9);
+      return buf;
+    };
+    const makeWebpVp8x = (width: number, height: number) => {
+      const buf = Buffer.alloc(30);
+      Buffer.from('RIFF').copy(buf);
+      Buffer.from('WEBP').copy(buf, 8);
+      Buffer.from('VP8X').copy(buf, 12);
+      const w = width - 1;
+      const h = height - 1;
+      buf[24] = w & 0xff;
+      buf[25] = (w >> 8) & 0xff;
+      buf[26] = (w >> 16) & 0xff;
+      buf[27] = h & 0xff;
+      buf[28] = (h >> 8) & 0xff;
+      buf[29] = (h >> 16) & 0xff;
+      return buf;
+    };
+
+    const bigJpeg = makeJpeg(8000, 6000);
+    expect(() => safeImageSize(bigJpeg)).toThrow(ImagePixelLimitError);
+    expect(safeImageSize(bigJpeg, { maxPixels: Infinity })).toEqual({
+      width: 8000,
+      height: 6000,
+      type: 'jpg',
+    });
+    expect(() => safeImageSize(makeJpeg(1000, 1000), { maxPixels: 500_000 })).toThrow(
+      ImagePixelLimitError,
+    );
+
+    const bigWebp = makeWebpVp8x(8000, 6000);
+    expect(() => safeImageSize(bigWebp)).toThrow(ImagePixelLimitError);
+    expect(safeImageSize(bigWebp, { maxPixels: 50_000_000 })).toEqual({
+      width: 8000,
+      height: 6000,
+      type: 'webp',
+    });
+    expect(() => safeImageSize(makeWebpVp8x(1000, 1000), { maxPixels: 500_000 })).toThrow(
+      ImagePixelLimitError,
+    );
   });
 });

@@ -156,7 +156,7 @@ describe('StatsBufferProvider', () => {
   });
 
   it('requeues only visit deltas when article update already succeeded and avoids double decode', async () => {
-    const { provider, articleProvider, visitProvider } = createDeps();
+    const { provider, articleProvider, visitProvider, publicDataCacheProvider } = createDeps();
     await provider.recordPageview(true, '/post/100%25-fast', true);
 
     visitProvider.addBatch.mockRejectedValueOnce(new Error('visit lock'));
@@ -180,6 +180,7 @@ describe('StatsBufferProvider', () => {
 
     articleProvider.updateViewerByPathname.mockClear();
     visitProvider.addBatch.mockClear();
+    publicDataCacheProvider.clearViewerData.mockClear();
     visitProvider.addBatch.mockResolvedValueOnce(undefined);
     await provider.flushViewers('retry');
 
@@ -192,6 +193,8 @@ describe('StatsBufferProvider', () => {
         visitedDelta: 1,
       }),
     );
+    expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledTimes(1);
+    expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledWith(['100%25-fast']);
   });
 
   it('deduplicates concurrent flushViewers calls into a single flight', async () => {

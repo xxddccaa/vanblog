@@ -64,18 +64,23 @@ export class PublicDataCacheProvider {
   }
 
   async clearViewerData(articleKeys?: Array<string | number>) {
-    const normalizedArticleKeys = Array.from(
-      new Set(
-        (articleKeys || [])
-          .map((item) => String(item ?? '').trim())
-          .filter(Boolean),
-      ),
-    );
+    const hasExplicitArticleKeys = Array.isArray(articleKeys);
+    const normalizedArticleKeys = hasExplicitArticleKeys
+      ? Array.from(
+          new Set(
+            articleKeys
+              .map((item) => String(item ?? '').trim())
+              .filter(Boolean),
+          ),
+        )
+      : [];
     await Promise.all([
       this.cacheProvider.del('public:meta'),
-      ...normalizedArticleKeys.map((key) =>
-        this.cacheProvider.del(`public:article:engagement:${key}`),
-      ),
+      ...(hasExplicitArticleKeys
+        ? normalizedArticleKeys.map((key) =>
+            this.cacheProvider.del(`public:article:engagement:${key}`),
+          )
+        : [this.cacheProvider.delPattern('public:article:engagement:*')]),
       this.cacheProvider.delPattern('analysis:*'),
       this.cacheProvider.delPattern('welcome:insights:*'),
     ]);
