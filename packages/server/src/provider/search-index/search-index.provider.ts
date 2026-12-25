@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import path from 'path';
 import { config } from 'src/config';
 import { StructuredDataService } from 'src/storage/structured-data.service';
@@ -68,12 +69,18 @@ export interface SearchExecutionOptions {
   limit?: number;
   type?: SearchSourceType;
   sourceTypes?: SearchSourceType[];
+  rateLimitKey?: string;
 }
 
 const EMBEDDING_BACKFILL_BATCH_SIZE = 16;
 const EMBEDDING_QUEUE_DEBOUNCE_MS = 1200;
 const EMBEDDING_MAX_ROUNDS_PER_PASS = 500;
 const EMBEDDING_CONTINUATION_DELAY_MS = 500;
+export const PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS = 60;
+export const PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS = 300;
+export const PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS = 60;
+export const PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT = 6;
+export const PUBLIC_SEMANTIC_EMBED_GLOBAL_LIMIT = 30;
 export const SEARCH_CHUNKER_RULES_VERSION = 'v2-html-sandbox-ast';
 const SEARCH_CHUNKER_RULES_SETTING_KEY = 'searchChunkerRulesVersion';
 
@@ -168,7 +175,152 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     await Promise.all([
       this.cacheProvider!.delPattern('public:article:related:*'),
       this.cacheProvider!.delPattern('public:article:fragments:*'),
-    ]).catch(() => undefined);
+      this.cacheProvider!.delPattern('search:public:result:*'),
+    ]).catch((error: any) => {
+      this.logger.warn(`Failed to invalidate search caches: ${error?.message || error}`);
+    });
+  }
+
+  private async invalidatePublicSearchResultCache(): Promise<void> {
+    if (typeof (this.cacheProvider as any)?.delPattern !== 'function') {
+      return;
+    }
+    await this.cacheProvider!.delPattern('search:public:result:*').catch((error: any) => {
+      this.logger.warn(`Failed to invalidate public search result cache: ${error?.message || error}`);
+    });
+  }
+
+  private normalizeCacheQuery(text: string): string {
+    return String(text || '')
+      .trim()
+      .replace(/\s+/g, ' ');
+  }
+
+  private isValidEmbeddingVector(vector: unknown): vector is number[] {
+    return (
+      Array.isArray(vector) &&
+      vector.length > 0 &&
+      vector.every((item) => typeof item === 'number' && Number.isFinite(item))
+    );
+  }
+
+  private buildPublicQueryVectorCacheKey(normalizedQuery: string, setting: SearchSetting): string {
+    const profile =
+      this.buildEmbeddingProfile(setting) ||
+      `${String(setting?.model || '').trim()}|${Number(setting?.dimensions || SEARCH_DEFAULT_DIMENSIONS)}`;
+    const digest = createHash('sha256')
+      .update(`${profile}\0${normalizedQuery}`)
+      .digest('hex')
+      .slice(0, 32);
+    return `search:public:qvec:${digest}`;
+  }
+
+  private buildPublicSearchResultCacheKey(params: {
+    query: string;
+    mode: SearchMode;
+    limit: number;
+    sourceTypes?: SearchSourceType[];
+    embeddingProfile: string | null;
+    maskVersion: string;
+  }): string {
+    const types = Array.isArray(params.sourceTypes) ? [...params.sourceTypes].sort().join(',') : '';
+    const digest = createHash('sha256')
+      .update(
+        `${params.embeddingProfile || ''}\0${params.maskVersion}\0${params.mode}\0${params.limit}\0${types}\0${params.query}`,
+      )
+      .digest('hex')
+      .slice(0, 32);
+    return `search:public:result:${digest}`;
+  }
+
+  private async readCachedPublicSearchPayload(key: string): Promise<SearchResponsePayload | null> {
+    if (!this.cacheProvider) {
+      return null;
+    }
+    try {
+      const cached = await this.cacheProvider.get(key);
+      if (
+        cached &&
+        typeof cached === 'object' &&
+        Array.isArray((cached as SearchResponsePayload).data) &&
+        typeof (cached as SearchResponsePayload).total === 'number' &&
+        ((cached as SearchResponsePayload).mode === 'hybrid' ||
+          (cached as SearchResponsePayload).mode === 'keyword')
+      ) {
+        return cached as SearchResponsePayload;
+      }
+    } catch (error: any) {
+      this.logger.warn(`Failed to read cached public search payload: ${error?.message || error}`);
+    }
+    return null;
+  }
+
+  private async readCachedQueryVector(key: string): Promise<number[] | null> {
+    if (!this.cacheProvider) {
+      return null;
+    }
+    try {
+      const cached = await this.cacheProvider.get(key);
+      if (this.isValidEmbeddingVector(cached)) {
+        return cached;
+      }
+    } catch (error: any) {
+      this.logger.warn(`Failed to read cached public query vector: ${error?.message || error}`);
+    }
+    return null;
+  }
+
+  private async writeCacheSafely(key: string, value: unknown, ttlSeconds: number): Promise<void> {
+    if (!this.cacheProvider) {
+      return;
+    }
+    try {
+      await this.cacheProvider.set(key, value, ttlSeconds);
+    } catch (error: any) {
+      this.logger.warn(`Failed to write search cache entry (${key}): ${error?.message || error}`);
+    }
+  }
+
+  private async consumePublicSemanticEmbedBudget(rateLimitKey?: string): Promise<boolean> {
+    if (typeof this.cacheProvider?.incrementWithTtl !== 'function') {
+      return true;
+    }
+    try {
+      const normalizedIdentity = String(rateLimitKey || 'anonymous').trim() || 'anonymous';
+      const clientDigest = createHash('sha256')
+        .update(normalizedIdentity)
+        .digest('hex')
+        .slice(0, 32);
+      const clientCount = await this.cacheProvider.incrementWithTtl(
+        `search:public:embed:client:${clientDigest}`,
+        PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS,
+      );
+      if (clientCount > PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT) {
+        this.logger.warn(
+          `Public semantic embedding per-client limit exceeded: count=${clientCount} limit=${PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT}`,
+        );
+        return false;
+      }
+
+      const globalCount = await this.cacheProvider.incrementWithTtl(
+        'search:public:embed:global',
+        PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS,
+      );
+      if (globalCount > PUBLIC_SEMANTIC_EMBED_GLOBAL_LIMIT) {
+        this.logger.warn(
+          `Public semantic embedding global limit exceeded: count=${globalCount} limit=${PUBLIC_SEMANTIC_EMBED_GLOBAL_LIMIT}`,
+        );
+        return false;
+      }
+
+      return true;
+    } catch (error: any) {
+      // Fail closed on semantic budget errors so external paid calls cannot bypass throttling.
+      this.logger.warn(
+        `Public semantic embedding budget check failed; degrading to keyword search: ${error?.message || error}`,
+      );
+      return false;
+    }
   }
 
   private async runPerSourceExclusive(sourceKey: string, task: () => Promise<void>): Promise<void> {
@@ -671,6 +823,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         } else {
           await this.structuredDataService!.deleteSearchChunks('moment', idStr, 'public');
         }
+        await this.invalidatePublicSearchResultCache();
         this.scheduleEmbeddingBackfill(reason || `sync moment ${idStr}`);
         return;
       }
@@ -726,6 +879,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     });
     if (sourceType === 'article') {
       await this.invalidateRelatedArticlesCache();
+    } else if (sourceType === 'moment') {
+      await this.invalidatePublicSearchResultCache();
     }
   }
 
@@ -929,6 +1084,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   async invalidateEmbeddingsForModelChange(): Promise<void> {
     if (typeof this.structuredDataService?.invalidateSearchChunkEmbeddings === 'function') {
       await this.structuredDataService.invalidateSearchChunkEmbeddings();
+    }
+    if (typeof (this.cacheProvider as any)?.delPattern === 'function') {
+      await this.cacheProvider!.delPattern('search:public:qvec:*').catch((error: any) => {
+        this.logger.warn(`Failed to invalidate public query vector cache: ${error?.message || error}`);
+      });
     }
     await this.invalidateRelatedArticlesCache();
   }
@@ -1554,13 +1714,73 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     const shouldAttemptSemantic =
       requestedMode !== 'keyword' && semanticConfigured && pgvectorAvailable;
 
+    const normalizedQuery = this.normalizeCacheQuery(rawQuery);
+    const embeddingProfile = this.buildEmbeddingProfile(setting);
+    const resolvedSourceTypes = options.type
+      ? [options.type]
+      : Array.isArray(options.sourceTypes) && options.sourceTypes.length > 0
+        ? options.sourceTypes
+        : visibility === 'public'
+          ? (['article', 'moment'] as SearchSourceType[])
+          : undefined;
+
+    let publicResultCacheKey: string | null = null;
+    if (visibility === 'public' && shouldAttemptSemantic && this.cacheProvider) {
+      publicResultCacheKey = this.buildPublicSearchResultCacheKey({
+        query: normalizedQuery,
+        mode: requestedMode,
+        limit,
+        sourceTypes: resolvedSourceTypes,
+        embeddingProfile,
+        maskVersion: masker.active ? String(masker.version || 'active') : 'nomask',
+      });
+      const cachedPayload = await this.readCachedPublicSearchPayload(publicResultCacheKey);
+      if (cachedPayload) {
+        return cachedPayload;
+      }
+    }
+
     let queryVector: number[] | null = null;
     let degraded = false;
 
     if (shouldAttemptSemantic) {
-      const queryResult = await this.searchEmbeddingService!.embedQuery(rawQuery, setting);
-      queryVector = queryResult.vector;
-      degraded = queryResult.degraded;
+      const qvecCacheKey =
+        visibility === 'public' && this.cacheProvider
+          ? this.buildPublicQueryVectorCacheKey(normalizedQuery, setting)
+          : null;
+
+      if (qvecCacheKey) {
+        queryVector = await this.readCachedQueryVector(qvecCacheKey);
+      }
+
+      if (!queryVector) {
+        const allowExternalEmbed =
+          visibility !== 'public' ||
+          (await this.consumePublicSemanticEmbedBudget(options.rateLimitKey));
+        if (!allowExternalEmbed) {
+          degraded = true;
+        } else {
+          try {
+            const queryResult = await this.searchEmbeddingService!.embedQuery(rawQuery, setting);
+            queryVector = queryResult?.vector ?? null;
+            degraded = Boolean(queryResult?.degraded);
+          } catch (error: any) {
+            this.logger.warn(
+              `Query embedding failed unexpectedly; degrading to keyword search: ${error?.message || error}`,
+            );
+            queryVector = null;
+            degraded = true;
+          }
+
+          if (qvecCacheKey && !degraded && this.isValidEmbeddingVector(queryVector)) {
+            await this.writeCacheSafely(
+              qvecCacheKey,
+              queryVector,
+              PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS,
+            );
+          }
+        }
+      }
     }
 
     const effectiveMode: 'keyword' | 'hybrid' =
@@ -1575,14 +1795,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       tsQueryInput,
       queryVector,
       dimensions: setting.dimensions,
-      embeddingProfile: this.buildEmbeddingProfile(setting),
-      sourceTypes: options.type
-        ? [options.type]
-        : Array.isArray(options.sourceTypes) && options.sourceTypes.length > 0
-          ? options.sourceTypes
-          : visibility === 'public'
-            ? (['article', 'moment'] as SearchSourceType[])
-            : undefined,
+      embeddingProfile,
+      sourceTypes: resolvedSourceTypes,
       limit,
     };
 
@@ -1631,7 +1845,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       }
       return result;
     });
-    return {
+    const responsePayload: SearchResponsePayload = {
       total: data.length,
       data,
       mode: activeEffectiveMode,
@@ -1639,6 +1853,16 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       pgvectorAvailable,
       ...(degraded ? { degraded: true } : {}),
     };
+
+    if (publicResultCacheKey && !degraded) {
+      await this.writeCacheSafely(
+        publicResultCacheKey,
+        responsePayload,
+        PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS,
+      );
+    }
+
+    return responsePayload;
   }
 
   async searchPublic(options: SearchExecutionOptions): Promise<SearchResponsePayload> {

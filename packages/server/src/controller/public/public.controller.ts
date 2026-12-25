@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -11,6 +12,7 @@ import {
   Query,
   Req,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Request, Response } from 'express';
@@ -44,6 +46,177 @@ import { SearchIndexProvider } from 'src/provider/search-index/search-index.prov
 import { StatsBufferProvider } from 'src/provider/stats-buffer/stats-buffer.provider';
 import { SearchMode } from 'src/types/search.dto';
 import { sanitizeArticleSummary, sanitizePublicImageUrl } from 'src/utils/publicArticlePolicy';
+import { RateLimit, RateLimitGuard, RateLimitRule } from 'src/provider/rate-limit';
+
+export const PUBLIC_ADMIN_TOKEN_MAX_LENGTH = 2048;
+export const PUBLIC_ARTICLE_ID_MAX_LENGTH = 256;
+export const PUBLIC_SEARCH_QUERY_MAX_LENGTH = 200;
+
+const ALLOWED_PUBLIC_SEARCH_MODES = new Set<SearchMode>(['auto', 'keyword', 'hybrid']);
+
+export function isHybridSearchRequest(req: Request): boolean {
+  const rawMode = req?.query?.mode;
+  const mode = typeof rawMode === 'string' ? rawMode.trim().toLowerCase() : '';
+  return mode === 'hybrid';
+}
+
+export const PUBLIC_VERIFY_ADMIN_TOKEN_RATE_LIMITS: RateLimitRule[] = [
+  {
+    scope: 'public-verify-admin-token:burst',
+    limit: 5,
+    windowSeconds: 60,
+    message: 'Too many token verification attempts, please try again later',
+  },
+  {
+    scope: 'public-verify-admin-token:sustained',
+    limit: 20,
+    windowSeconds: 600,
+    message: 'Too many token verification attempts, please try again later',
+  },
+];
+
+export const PUBLIC_ARTICLE_ADMIN_RATE_LIMITS: RateLimitRule[] = [
+  {
+    scope: 'public-article-admin:burst',
+    limit: 10,
+    windowSeconds: 60,
+    message: 'Too many admin preview requests, please try again later',
+  },
+  {
+    scope: 'public-article-admin:sustained',
+    limit: 40,
+    windowSeconds: 600,
+    message: 'Too many admin preview requests, please try again later',
+  },
+];
+
+export const PUBLIC_SEARCH_RATE_LIMITS: RateLimitRule[] = [
+  {
+    scope: 'public-search:burst',
+    limit: 20,
+    windowSeconds: 10,
+    message: 'Too many search requests, please try again shortly',
+  },
+  {
+    scope: 'public-search:sustained',
+    limit: 60,
+    windowSeconds: 60,
+    message: 'Too many search requests, please try again later',
+  },
+  {
+    scope: 'public-search-semantic:burst',
+    limit: 6,
+    windowSeconds: 60,
+    when: isHybridSearchRequest,
+    message: 'Too many semantic search requests, please try again later',
+  },
+  {
+    scope: 'public-search-semantic:sustained',
+    limit: 30,
+    windowSeconds: 600,
+    when: isHybridSearchRequest,
+    message: 'Too many semantic search requests, please try again later',
+  },
+];
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validateAdminTokenPayload(body: unknown): string {
+  if (!isPlainRecord(body)) {
+    throw new BadRequestException('Request body must be a JSON object');
+  }
+  const rawToken = body.token;
+  if (typeof rawToken !== 'string') {
+    throw new BadRequestException('Token must be a string');
+  }
+  const token = rawToken.trim();
+  if (!token || token.length > PUBLIC_ADMIN_TOKEN_MAX_LENGTH || token.includes('\0')) {
+    throw new BadRequestException(
+      `Token must be a non-empty string within ${PUBLIC_ADMIN_TOKEN_MAX_LENGTH} characters`,
+    );
+  }
+  return token;
+}
+
+function validatePublicArticleIdentifier(id: unknown): number | string {
+  if (typeof id === 'number') {
+    if (!Number.isFinite(id)) {
+      throw new BadRequestException('Invalid article identifier');
+    }
+    return id;
+  }
+  if (typeof id !== 'string') {
+    throw new BadRequestException('Invalid article identifier');
+  }
+  const normalized = id.trim();
+  if (!normalized || normalized.length > PUBLIC_ARTICLE_ID_MAX_LENGTH || normalized.includes('\0')) {
+    throw new BadRequestException(
+      `Article identifier must be within ${PUBLIC_ARTICLE_ID_MAX_LENGTH} characters`,
+    );
+  }
+  return normalized;
+}
+
+function validatePublicSearchQuery(
+  search: unknown,
+  mode: unknown,
+  limit: unknown,
+): { value: string; mode?: SearchMode; limit?: number } {
+  let normalizedValue = '';
+  if (search !== undefined) {
+    if (typeof search !== 'string') {
+      throw new BadRequestException('Search query must be a string');
+    }
+    if (search.length > PUBLIC_SEARCH_QUERY_MAX_LENGTH || search.includes('\0')) {
+      throw new BadRequestException(
+        `Search query must be within ${PUBLIC_SEARCH_QUERY_MAX_LENGTH} characters`,
+      );
+    }
+    normalizedValue = search;
+  }
+
+  let normalizedMode: SearchMode | undefined;
+  if (mode !== undefined && mode !== '') {
+    if (typeof mode !== 'string') {
+      throw new BadRequestException('Search mode must be a string');
+    }
+    const candidate = mode.trim().toLowerCase() as SearchMode;
+    if (!ALLOWED_PUBLIC_SEARCH_MODES.has(candidate)) {
+      throw new BadRequestException('Invalid search mode');
+    }
+    normalizedMode = candidate;
+  }
+
+  let normalizedLimit: number | undefined;
+  if (limit !== undefined && limit !== '') {
+    if (typeof limit === 'number') {
+      if (!Number.isInteger(limit) || limit <= 0) {
+        throw new BadRequestException('Search limit must be a positive integer');
+      }
+      normalizedLimit = limit;
+    } else if (typeof limit === 'string') {
+      const trimmed = limit.trim();
+      if (!/^\d{1,10}$/.test(trimmed)) {
+        throw new BadRequestException('Search limit must be a positive integer');
+      }
+      const parsed = parseInt(trimmed, 10);
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        throw new BadRequestException('Search limit must be a positive integer');
+      }
+      normalizedLimit = parsed;
+    } else {
+      throw new BadRequestException('Search limit must be a positive integer');
+    }
+  }
+
+  return {
+    value: normalizedValue,
+    mode: normalizedMode,
+    limit: normalizedLimit,
+  };
+}
 
 @ApiTags('public')
 @Controller('/api/public/')
@@ -554,12 +727,17 @@ export class PublicController {
   }
 
   @Post('/article/:id/admin')
+  @UseGuards(RateLimitGuard)
+  @RateLimit(PUBLIC_ARTICLE_ADMIN_RATE_LIMITS)
   async getArticleByIdOrPathnameWithAdminToken(
     @Param('id') id: number | string,
     @Body() body: { token: string },
   ) {
+    const validatedId = validatePublicArticleIdentifier(id);
+    const validatedToken = validateAdminTokenPayload(body);
+
     // 仅允许超管登录会话 token，避免长期 API Token 落到前台公开解锁链
-    const isValidToken = await this.tokenProvider.checkSuperAdminSessionToken(body?.token);
+    const isValidToken = await this.tokenProvider.checkSuperAdminSessionToken(validatedToken);
     if (!isValidToken) {
       return {
         statusCode: 401,
@@ -569,7 +747,7 @@ export class PublicController {
     }
 
     // 如果token有效，直接获取文章内容（使用admin视图）
-    const data = await this.articleProvider.getByIdOrPathname(id, 'admin');
+    const data = await this.articleProvider.getByIdOrPathname(validatedId, 'admin');
     if (data) {
       // 移除密码字段，使用类型断言处理mongoose文档
       const articleData = (data as any)?._doc || data;
@@ -586,8 +764,11 @@ export class PublicController {
   }
 
   @Post('/verify-admin-token')
+  @UseGuards(RateLimitGuard)
+  @RateLimit(PUBLIC_VERIFY_ADMIN_TOKEN_RATE_LIMITS)
   async verifyAdminToken(@Body() body: { token: string }) {
-    const isValidToken = await this.tokenProvider.checkSuperAdminSessionToken(body?.token);
+    const validatedToken = validateAdminTokenPayload(body);
+    const isValidToken = await this.tokenProvider.checkSuperAdminSessionToken(validatedToken);
     return {
       statusCode: isValidToken ? 200 : 401,
       data: { valid: isValidToken },
@@ -596,17 +777,25 @@ export class PublicController {
   }
 
   @Get('/search')
+  @UseGuards(RateLimitGuard)
+  @RateLimit(PUBLIC_SEARCH_RATE_LIMITS)
   async searchArticle(
     @Query('value') search: string,
     @Query('mode') mode?: SearchMode,
     @Query('limit') limit?: string,
+    @Req() req?: Request,
   ) {
+    const validated = validatePublicSearchQuery(search, mode, limit);
+
     if (this.searchIndexProvider) {
-      const parsedLimit = limit !== undefined ? this.normalizePositiveInt(limit, 20, 100) : 20;
+      const parsedLimit =
+        validated.limit !== undefined ? this.normalizePositiveInt(validated.limit, 20, 100) : 20;
+      const rateLimitKey = req ? getRateLimitBucket(getRequestIp(req)) : undefined;
       const payload = await this.searchIndexProvider.searchPublic({
-        value: search,
-        mode,
+        value: validated.value,
+        mode: validated.mode,
         limit: parsedLimit,
+        ...(rateLimitKey ? { rateLimitKey } : {}),
       });
       return {
         statusCode: 200,
@@ -615,7 +804,7 @@ export class PublicController {
     }
 
     const data = await this.articleProvider.searchByString(
-      search,
+      validated.value,
       false,
       await this.getPublicOutputOptions(),
     );

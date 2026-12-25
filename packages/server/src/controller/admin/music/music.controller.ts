@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -24,6 +25,8 @@ import { splitSafeUploadFileName } from 'src/utils/uploadFileName';
 import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
 
 const ALLOWED_AUDIO_EXTENSIONS = ['.mp3', '.wav', '.ogg', '.m4a', '.flac'];
+export const MUSIC_PLAYLIST_MAX_ITEMS = 500;
+export const MUSIC_PLAYLIST_ITEM_MAX_LENGTH = 512;
 const ALLOWED_M4A_BRANDS = new Set([
   'M4A ',
   'M4B ',
@@ -241,6 +244,56 @@ export class MusicController {
     };
   }
 
+  private validatePlaylistPayload(body: unknown): { playlist: string[]; currentIndex: number } {
+    if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+      throw new BadRequestException('Request body must be a JSON object');
+    }
+
+    const payload = body as Record<string, unknown>;
+    if (!Array.isArray(payload.playlist)) {
+      throw new BadRequestException('Playlist must be an array of strings');
+    }
+    if (payload.playlist.length > MUSIC_PLAYLIST_MAX_ITEMS) {
+      throw new BadRequestException(
+        `Playlist cannot exceed ${MUSIC_PLAYLIST_MAX_ITEMS} items`,
+      );
+    }
+
+    const playlist: string[] = [];
+    for (const item of payload.playlist) {
+      if (typeof item !== 'string') {
+        throw new BadRequestException('Each playlist entry must be a non-empty string');
+      }
+      const trimmed = item.trim();
+      if (!trimmed || item.length > MUSIC_PLAYLIST_ITEM_MAX_LENGTH || item.includes('\0')) {
+        throw new BadRequestException(
+          `Each playlist entry must be a non-empty string within ${MUSIC_PLAYLIST_ITEM_MAX_LENGTH} characters`,
+        );
+      }
+      playlist.push(trimmed);
+    }
+
+    let currentIndex = 0;
+    if (payload.currentIndex !== undefined && payload.currentIndex !== null) {
+      if (
+        typeof payload.currentIndex !== 'number' ||
+        !Number.isInteger(payload.currentIndex) ||
+        payload.currentIndex < 0
+      ) {
+        throw new BadRequestException('currentIndex must be a non-negative integer');
+      }
+      if (playlist.length === 0 && payload.currentIndex !== 0) {
+        throw new BadRequestException('currentIndex must be 0 when playlist is empty');
+      }
+      if (playlist.length > 0 && payload.currentIndex >= playlist.length) {
+        throw new BadRequestException('currentIndex is out of range for the provided playlist');
+      }
+      currentIndex = payload.currentIndex;
+    }
+
+    return { playlist, currentIndex };
+  }
+
   @Post('playlist/update')
   async updatePlaylist(@Body() body: { playlist: string[]; currentIndex?: number }) {
     if (config?.demo == true || config?.demo == 'true') {
@@ -250,11 +303,13 @@ export class MusicController {
       };
     }
 
+    const { playlist, currentIndex } = this.validatePlaylistPayload(body);
+
     const currentSetting = await this.settingProvider.getMusicSetting();
     const updatedSetting = {
       ...currentSetting,
-      currentPlaylist: body.playlist,
-      currentIndex: body.currentIndex || 0,
+      currentPlaylist: playlist,
+      currentIndex,
     };
 
     const res = await this.settingProvider.updateMusicSetting(updatedSetting);

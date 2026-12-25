@@ -64,6 +64,7 @@ import { LogProvider } from './provider/log/log.provider';
 import { LogController } from './controller/admin/log/log.controller';
 import { ISRProvider } from './provider/isr/isr.provider';
 import { CacheProvider } from './provider/cache/cache.provider';
+import { RateLimitGuard } from './provider/rate-limit';
 import { LoginGuard } from './provider/auth/login.guard';
 import { AccessGuard } from './provider/access/access.guard';
 import { CollaboratorController } from './controller/admin/collaborator/collaborator.controller';
@@ -281,6 +282,7 @@ import {
     LogProvider,
     ISRProvider,
     CacheProvider,
+    RateLimitGuard,
     LoginGuard,
     AccessGuard,
     ISRTask,
