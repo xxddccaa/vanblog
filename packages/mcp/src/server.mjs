@@ -1,6 +1,13 @@
 import readline from 'node:readline';
 import { listDocResources, readDocResource } from './resources.mjs';
-import { TOOL_DEFINITIONS, executeTool, filterToolsByScopes } from './tools.mjs';
+import {
+  TOOL_DEFINITIONS,
+  TOOL_REQUIRED_SCOPES,
+  executeTool,
+  filterToolsByScopes,
+  hasTool,
+  isToolAllowedForScopes,
+} from './tools.mjs';
 
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-03-26', '2024-11-05']);
@@ -24,27 +31,41 @@ export function createJsonRpcHandler({
   scopeProbeTimeoutMs = DEFAULT_SCOPE_PROBE_TIMEOUT_MS,
 } = {}) {
   let resolvedScopes = null;
+  let pendingScopeProbe = null;
+
+  const resolveTokenScopes = async () => {
+    if (!filterByTokenScopes || !client || typeof client.verifyToken !== 'function') {
+      return null;
+    }
+    if (resolvedScopes !== null) {
+      return resolvedScopes;
+    }
+    if (!pendingScopeProbe) {
+      pendingScopeProbe = (async () => {
+        try {
+          const info = await client.verifyToken({ timeoutMs: scopeProbeTimeoutMs });
+          if (Array.isArray(info?.scopes)) {
+            const validScopes = info.scopes.filter(
+              (scope) => typeof scope === 'string' && scope.trim().length > 0,
+            );
+            if (validScopes.length > 0) {
+              resolvedScopes = validScopes;
+            }
+          }
+        } catch {
+          return null;
+        } finally {
+          pendingScopeProbe = null;
+        }
+        return resolvedScopes;
+      })();
+    }
+    return pendingScopeProbe;
+  };
 
   const resolveToolsForList = async () => {
-    if (!filterByTokenScopes || !client || typeof client.verifyToken !== 'function') {
-      return TOOL_DEFINITIONS;
-    }
-    if (resolvedScopes === null) {
-      try {
-        const info = await client.verifyToken({ timeoutMs: scopeProbeTimeoutMs });
-        if (Array.isArray(info?.scopes)) {
-          const validScopes = info.scopes.filter(
-            (scope) => typeof scope === 'string' && scope.trim().length > 0,
-          );
-          if (validScopes.length > 0) {
-            resolvedScopes = validScopes;
-          }
-        }
-      } catch {
-        return TOOL_DEFINITIONS;
-      }
-    }
-    return resolvedScopes ? filterToolsByScopes(resolvedScopes) : TOOL_DEFINITIONS;
+    const scopes = await resolveTokenScopes();
+    return scopes ? filterToolsByScopes(scopes) : TOOL_DEFINITIONS;
   };
 
   return async (message) => {
@@ -165,6 +186,28 @@ export function createJsonRpcHandler({
         };
       }
       const toolArgs = rawArgs ?? {};
+      // Mirror tools/list scope filtering on tools/call as client-side defense in depth.
+      if (filterByTokenScopes && hasTool(toolName)) {
+        const requiredScope = TOOL_REQUIRED_SCOPES[toolName];
+        if (requiredScope !== null) {
+          const scopes = await resolveTokenScopes();
+          if (scopes && !isToolAllowedForScopes(toolName, scopes)) {
+            return {
+              jsonrpc: '2.0',
+              id: id ?? null,
+              result: {
+                isError: true,
+                content: [
+                  {
+                    type: 'text',
+                    text: `Tool "${toolName}" is not permitted for the current API token scope (requires "${requiredScope}", granted: ${scopes.join(', ')})`,
+                  },
+                ],
+              },
+            };
+          }
+        }
+      }
       try {
         const result = await executeTool(client, toolName, toolArgs);
         const text = JSON.stringify(result === undefined ? null : result, null, 2) ?? 'null';

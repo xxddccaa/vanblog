@@ -7,9 +7,18 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
-import { VanBlogClient } from '../src/client.mjs';
+import { MAX_UPLOAD_BYTES, VanBlogClient } from '../src/client.mjs';
 import { createJsonRpcHandler, startMcpStdioServer } from '../src/server.mjs';
-import { TOOL_DEFINITIONS, TOOL_REQUIRED_SCOPES, filterToolsByScopes } from '../src/tools.mjs';
+import {
+  ARTICLE_TOOLS,
+  COMMENTS_OPS_TOOLS,
+  DRAFTS_DOCS_TOOLS,
+  SITE_META_TOOLS,
+  TOOL_DEFINITIONS,
+  TOOL_REQUIRED_SCOPES,
+  filterToolsByScopes,
+  isToolAllowedForScopes,
+} from '../src/tools.mjs';
 
 const startMockServer = async (handler) => {
   const requests = [];
@@ -133,7 +142,12 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       res.end(
         JSON.stringify({
           statusCode: 200,
-          data: { valid: true, name: 'mcp', tokenType: 'api', scopes: ['content:read'] },
+          data: {
+            valid: true,
+            name: 'mcp',
+            tokenType: 'api',
+            scopes: ['content:read', 'content:write', 'comment:moderate'],
+          },
         }),
       );
       return;
@@ -330,7 +344,7 @@ test('MCP stdio server handles verify_token, create_article, publish_draft, and 
       valid: true,
       name: 'mcp',
       tokenType: 'api',
-      scopes: ['content:read'],
+      scopes: ['content:read', 'content:write', 'comment:moderate'],
     });
     assert.deepEqual(JSON.parse(parsed[1].result.content[0].text), {
       id: 42,
@@ -1289,9 +1303,13 @@ test('MCP tools support preview_public_mask, pipeline read/draft tools, and nav 
 test('MCP article and draft tools pass valid contentFormat and reject invalid enum values', async () => {
   const recordedRequests = [];
   const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      res.end(JSON.stringify({ statusCode: 200, data: { valid: true, scopes: ['admin:full'] } }));
+      return;
+    }
     const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
     recordedRequests.push({ method: req.method, path: url.pathname, body });
-    res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ statusCode: 200, data: { id: 77, ...(body || {}) } }));
   });
 
@@ -1372,6 +1390,11 @@ test('MCP article and draft tools pass valid contentFormat and reject invalid en
 test('MCP series tools manage series CRUD and atomic chapter bindings cleanly', async () => {
   const recordedRequests = [];
   const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      res.end(JSON.stringify({ statusCode: 200, data: { valid: true, scopes: ['admin:full'] } }));
+      return;
+    }
     const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
     recordedRequests.push({
       method: req.method,
@@ -1379,7 +1402,6 @@ test('MCP series tools manage series CRUD and atomic chapter bindings cleanly', 
       search: url.search,
       body,
     });
-    res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ statusCode: 200, data: { id: 12, ...(body || {}) } }));
   });
 
@@ -1430,7 +1452,7 @@ test('MCP series tools manage series CRUD and atomic chapter bindings cleanly', 
 
 test('MCP annotates all tools, isolates purge_comment confirmation, filters tools/list by scope, and exposes analytics and article taxonomy fields', async () => {
   // 1. Every tool must define valid MCP annotations and an explicit scope mapping.
-  assert.equal(TOOL_DEFINITIONS.length, 64);
+  assert.equal(TOOL_DEFINITIONS.length, 70);
   for (const tool of TOOL_DEFINITIONS) {
     assert.ok(tool.annotations && typeof tool.annotations === 'object', `${tool.name} missing annotations`);
     assert.equal(typeof tool.annotations.readOnlyHint, 'boolean', `${tool.name} readOnlyHint`);
@@ -1557,8 +1579,10 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
 
     const callRaw = (name, args) =>
       handle({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name, arguments: args } });
+    const callAllRaw = (name, args) =>
+      handleAll({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name, arguments: args } });
 
-    // Analytics tools query expected endpoints.
+    // Analytics tools query expected endpoints (permitted by granted analytics:read scope).
     await callRaw('get_blog_analytics', { tab: 'viewer', viewerDataNum: 10 });
     await callRaw('get_welcome_insights', { days: 14, limit: 8 });
     const analyticsReq = recordedRequests.find((r) => r.path === '/api/admin/analysis');
@@ -1566,23 +1590,33 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
     const insightsReq = recordedRequests.find((r) => r.path === '/api/admin/welcome/insights');
     assert.equal(insightsReq.search, '?days=14&limit=8');
 
+    // Scoped handle blocks out-of-scope tools/call client-side before sending backend requests.
+    const reqCountBeforeScopeBlock = recordedRequests.length;
+    const blockedCreate = await callRaw('create_article', {
+      title: 'Blocked',
+      category: 'Backend',
+    });
+    assert.equal(blockedCreate.result.isError, true);
+    assert.match(blockedCreate.result.content[0].text, /not permitted for the current API token scope/);
+    assert.equal(recordedRequests.length, reqCountBeforeScopeBlock);
+
     // Article tools normalize valid createdAt timestamps, forward categories, and reject invalid dates or draft categories.
-    await callRaw('create_article', {
+    await callAllRaw('create_article', {
       title: 'Backfilled Multi-Category Post',
       category: 'Backend',
       categories: ['Backend', 'PostgreSQL'],
       createdAt: '2025-05-01T18:00:00+08:00',
     });
-    await callRaw('update_article', {
+    await callAllRaw('update_article', {
       id: 42,
       categories: ['Backend', 'Architecture'],
     });
-    await callRaw('create_article', {
+    await callAllRaw('create_article', {
       title: 'Year 0001 Boundary Post',
       category: 'Backend',
       createdAt: '0001-01-01T00:00:00Z',
     });
-    await callRaw('create_article', {
+    await callAllRaw('create_article', {
       title: 'Year 0099 Boundary Post',
       category: 'Backend',
       createdAt: '0099-12-31T23:59:59Z',
@@ -1596,19 +1630,19 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
     assert.deepEqual(putArt.body.categories, ['Backend', 'Architecture']);
 
     const reqCountBeforeRejections = recordedRequests.length;
-    const badDateNonIso = await callRaw('create_article', {
+    const badDateNonIso = await callAllRaw('create_article', {
       title: 'Invalid Date',
       category: 'Backend',
       createdAt: 'not-a-date',
     });
     assert.equal(badDateNonIso.result.isError, true);
-    const badDateOverflow = await callRaw('create_article', {
+    const badDateOverflow = await callAllRaw('create_article', {
       title: 'Calendar Overflow',
       category: 'Backend',
       createdAt: '2025-02-30T10:00:00.000Z',
     });
     assert.equal(badDateOverflow.result.isError, true);
-    const rejectedDraftCategories = await callRaw('update_draft', {
+    const rejectedDraftCategories = await callAllRaw('update_draft', {
       id: 77,
       categories: ['Backend', 'Architecture'],
     });
@@ -1636,6 +1670,527 @@ test('MCP annotates all tools, isolates purge_comment confirmation, filters tool
     assert.notEqual(batchPurge.result.isError, true);
     const batchReq = recordedRequests.find((r) => r.path === '/api/admin/comment/batch');
     assert.deepEqual(batchReq.body, { action: 'purge', ids: [8, 9] });
+  } finally {
+    await mock.close();
+  }
+});
+
+
+test('uploadImage enforces VANBLOG_MCP_UPLOAD_ROOT via fs.realpath against path traversal and symlink escapes and enforces MAX_UPLOAD_BYTES', async () => {
+  assert.equal(MAX_UPLOAD_BYTES, 20 * 1024 * 1024);
+
+  const baseTemp = await fs.mkdtemp(path.join(os.tmpdir(), 'vanblog-mcp-upload-sec-'));
+  const allowedRoot = path.join(baseTemp, 'allowed');
+  const allowedRoot2 = path.join(baseTemp, 'allowed-extra');
+  const siblingPrefixDir = path.join(baseTemp, 'allowed2');
+  const outsideDir = path.join(baseTemp, 'outside');
+  const nestedAllowedDir = path.join(allowedRoot, 'nested');
+
+  await fs.mkdir(nestedAllowedDir, { recursive: true });
+  await fs.mkdir(allowedRoot2, { recursive: true });
+  await fs.mkdir(siblingPrefixDir, { recursive: true });
+  await fs.mkdir(outsideDir, { recursive: true });
+
+  const pngHeader = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]);
+  const validInRoot = path.join(allowedRoot, 'ok.png');
+  const validNested = path.join(nestedAllowedDir, 'deep.png');
+  const validDotDotName = path.join(allowedRoot, '..valid.png');
+  const validInRoot2 = path.join(allowedRoot2, 'second.png');
+  const validTargetInside = path.join(nestedAllowedDir, 'target.png');
+  const validSymlinkInside = path.join(allowedRoot, 'alias.png');
+  const secretTxtInside = path.join(allowedRoot, 'secret.txt');
+  const disguisedSymlinkInside = path.join(allowedRoot, 'disguised.png');
+  const dirWithPngExt = path.join(allowedRoot, 'folder.png');
+  const outsideImg = path.join(outsideDir, 'secret.png');
+  const siblingPrefixImg = path.join(siblingPrefixDir, 'sibling.png');
+  const symlinkEscapeFile = path.join(allowedRoot, 'escape.png');
+  const symlinkEscapeDir = path.join(allowedRoot, 'linked-outside');
+  const oversizedImg = path.join(allowedRoot, 'oversized.png');
+  const exactLimitImg = path.join(allowedRoot, 'exact.png');
+
+  await fs.writeFile(validInRoot, pngHeader);
+  await fs.writeFile(validNested, pngHeader);
+  await fs.writeFile(validDotDotName, pngHeader);
+  await fs.writeFile(validInRoot2, pngHeader);
+  await fs.writeFile(validTargetInside, pngHeader);
+  await fs.symlink(validTargetInside, validSymlinkInside);
+  await fs.writeFile(secretTxtInside, 'not-an-image');
+  await fs.symlink(secretTxtInside, disguisedSymlinkInside);
+  await fs.mkdir(dirWithPngExt);
+  await fs.writeFile(outsideImg, pngHeader);
+  await fs.writeFile(siblingPrefixImg, pngHeader);
+  await fs.symlink(outsideImg, symlinkEscapeFile);
+  await fs.symlink(outsideDir, symlinkEscapeDir);
+  await fs.writeFile(exactLimitImg, Buffer.alloc(64, 1));
+  await fs.writeFile(oversizedImg, Buffer.alloc(65, 1));
+
+  let uploadCalls = 0;
+  const mock = await startMockServer(async ({ res }) => {
+    uploadCalls += 1;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ statusCode: 200, data: { src: '/static/img/ok.webp', isNew: true } }));
+  });
+
+  const prevUploadRoot = process.env.VANBLOG_MCP_UPLOAD_ROOT;
+  const prevMcpMaxBytes = process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES;
+  const prevMaxBytes = process.env.MAX_UPLOAD_BYTES;
+
+  try {
+    // 1. Constructor uploadRoot & maxUploadBytes enforcement.
+    assert.throws(
+      () => new VanBlogClient({ baseUrl: mock.baseUrl, token: 'tok', maxUploadBytes: 0 }),
+      /maxUploadBytes must be a positive integer/,
+    );
+    assert.throws(
+      () => new VanBlogClient({ baseUrl: mock.baseUrl, token: 'tok', maxUploadBytes: -10 }),
+      /maxUploadBytes must be a positive integer/,
+    );
+
+    const client = new VanBlogClient({
+      baseUrl: mock.baseUrl,
+      token: 'tok',
+      uploadRoot: allowedRoot,
+      maxUploadBytes: 64,
+    });
+
+    // Allowed paths inside root (direct, nested, internal symlink, ..-prefixed filename, exact size boundary).
+    await client.uploadImage({ filePath: validInRoot });
+    await client.uploadImage({ filePath: validNested });
+    await client.uploadImage({ filePath: validSymlinkInside });
+    await client.uploadImage({ filePath: validDotDotName });
+    await client.uploadImage({ filePath: exactLimitImg });
+    assert.equal(uploadCalls, 5);
+
+    const callsBeforeRejections = uploadCalls;
+
+    // Out-of-root direct path, relative traversal, sibling prefix, nonexistent out-of-root path.
+    await assert.rejects(
+      () => client.uploadImage({ filePath: outsideImg }),
+      /outside allowed VANBLOG_MCP_UPLOAD_ROOT/,
+    );
+    await assert.rejects(
+      () => client.uploadImage({ filePath: path.join(allowedRoot, '..', 'outside', 'secret.png') }),
+      /outside allowed VANBLOG_MCP_UPLOAD_ROOT/,
+    );
+    await assert.rejects(
+      () => client.uploadImage({ filePath: siblingPrefixImg }),
+      /outside allowed VANBLOG_MCP_UPLOAD_ROOT/,
+    );
+    await assert.rejects(
+      () => client.uploadImage({ filePath: path.join(outsideDir, 'does-not-exist.png') }),
+      /outside allowed VANBLOG_MCP_UPLOAD_ROOT/,
+    );
+
+    // Symlink escape (file symlink & directory symlink).
+    await assert.rejects(
+      () => client.uploadImage({ filePath: symlinkEscapeFile }),
+      /outside allowed VANBLOG_MCP_UPLOAD_ROOT/,
+    );
+    await assert.rejects(
+      () => client.uploadImage({ filePath: path.join(symlinkEscapeDir, 'secret.png') }),
+      /outside allowed VANBLOG_MCP_UPLOAD_ROOT/,
+    );
+
+    // Symlink inside root pointing to non-image file and directory with image extension.
+    await assert.rejects(
+      () => client.uploadImage({ filePath: disguisedSymlinkInside }),
+      /Unsupported image extension/,
+    );
+    await assert.rejects(
+      () => client.uploadImage({ filePath: dirWithPngExt }),
+      /regular file/,
+    );
+
+    // Exceeds MAX_UPLOAD_BYTES (65 > 64).
+    await assert.rejects(
+      () => client.uploadImage({ filePath: oversizedImg }),
+      /exceeds MAX_UPLOAD_BYTES limit \(64 bytes\)/,
+    );
+
+    // Misconfigured uploadRoot (points to file instead of directory) fails closed.
+    const badRootClient = new VanBlogClient({
+      baseUrl: mock.baseUrl,
+      token: 'tok',
+      uploadRoot: validInRoot,
+    });
+    await assert.rejects(
+      () => badRootClient.uploadImage({ filePath: validInRoot }),
+      /is not a directory/,
+    );
+
+    assert.equal(uploadCalls, callsBeforeRejections);
+
+    // 2. Environment variable configuration (multi-root VANBLOG_MCP_UPLOAD_ROOT & VANBLOG_MCP_MAX_UPLOAD_BYTES).
+    process.env.VANBLOG_MCP_UPLOAD_ROOT = `${allowedRoot}${path.delimiter}${allowedRoot2}`;
+    process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES = '64';
+    const envClient = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'tok' });
+    await envClient.uploadImage({ filePath: validInRoot2 });
+    assert.equal(uploadCalls, callsBeforeRejections + 1);
+    await assert.rejects(
+      () => envClient.uploadImage({ filePath: outsideImg }),
+      /outside allowed VANBLOG_MCP_UPLOAD_ROOT/,
+    );
+    await assert.rejects(
+      () => envClient.uploadImage({ filePath: oversizedImg }),
+      /exceeds MAX_UPLOAD_BYTES limit \(64 bytes\)/,
+    );
+
+    process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES = 'not-a-number';
+    await assert.rejects(
+      () => envClient.uploadImage({ filePath: validInRoot }),
+      /MAX_UPLOAD_BYTES must be a positive integer/,
+    );
+  } finally {
+    if (prevUploadRoot === undefined) {
+      delete process.env.VANBLOG_MCP_UPLOAD_ROOT;
+    } else {
+      process.env.VANBLOG_MCP_UPLOAD_ROOT = prevUploadRoot;
+    }
+    if (prevMcpMaxBytes === undefined) {
+      delete process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES;
+    } else {
+      process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES = prevMcpMaxBytes;
+    }
+    if (prevMaxBytes === undefined) {
+      delete process.env.MAX_UPLOAD_BYTES;
+    } else {
+      process.env.MAX_UPLOAD_BYTES = prevMaxBytes;
+    }
+    await mock.close();
+    await fs.rm(baseTemp, { recursive: true, force: true });
+  }
+});
+
+test('server tools/call enforces client-side token scope interception consistent with tools/list', async () => {
+  let verifyCalls = 0;
+  let grantedScopes = ['content:read'];
+  const backendCalls = [];
+
+  const mock = await startMockServer(async ({ req, res, url }) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      verifyCalls += 1;
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { valid: true, tokenType: 'api', scopes: grantedScopes },
+        }),
+      );
+      return;
+    }
+    backendCalls.push(`${req.method} ${url.pathname}`);
+    res.end(JSON.stringify({ statusCode: 200, data: { ok: true } }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'scoped-tok' });
+    const handle = createJsonRpcHandler({ client });
+
+    // Call tools/call directly BEFORE calling tools/list: must probe once and block out-of-scope tools.
+    const blockedCreate = await handle({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'create_article', arguments: { title: 'Hi', category: 'Tech' } },
+    });
+    assert.equal(blockedCreate.result.isError, true);
+    assert.match(blockedCreate.result.content[0].text, /requires "content:write"/);
+
+    const blockedDeleteImg = await handle({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'delete_image', arguments: { sign: 'abc123' } },
+    });
+    assert.equal(blockedDeleteImg.result.isError, true);
+    assert.match(blockedDeleteImg.result.content[0].text, /requires "admin:full"/);
+
+    const blockedIsr = await handle({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: { name: 'trigger_isr', arguments: {} },
+    });
+    assert.equal(blockedIsr.result.isError, true);
+    assert.match(blockedIsr.result.content[0].text, /requires "admin:full"/);
+
+    // Zero non-verify backend requests were sent for blocked tools.
+    assert.deepEqual(backendCalls, []);
+    assert.equal(verifyCalls, 1);
+
+    // Permitted tools succeed and reuse the cached scope probe.
+    const okList = await handle({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: { name: 'list_articles', arguments: {} },
+    });
+    assert.notEqual(okList.result.isError, true);
+    assert.deepEqual(backendCalls, ['GET /api/admin/article']);
+    assert.equal(verifyCalls, 1);
+
+    // tools/list reuses the same cached probe and matches isToolAllowedForScopes 1-to-1.
+    const listRes = await handle({ jsonrpc: '2.0', id: 5, method: 'tools/list' });
+    assert.equal(verifyCalls, 1);
+    const listedSet = new Set(listRes.result.tools.map((t) => t.name));
+    for (const tool of TOOL_DEFINITIONS) {
+      assert.equal(
+        listedSet.has(tool.name),
+        isToolAllowedForScopes(tool.name, grantedScopes),
+        `Scope parity mismatch for tool "${tool.name}"`,
+      );
+    }
+
+    // verify_token is always allowed even without scope matching.
+    const okVerify = await handle({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: { name: 'verify_token', arguments: {} },
+    });
+    assert.notEqual(okVerify.result.isError, true);
+
+    // admin:full token permits admin-only tools such as delete_image and trigger_isr.
+    grantedScopes = ['admin:full'];
+    const adminHandle = createJsonRpcHandler({ client });
+    const adminList = await adminHandle({ jsonrpc: '2.0', id: 7, method: 'tools/list' });
+    assert.equal(adminList.result.tools.length, TOOL_DEFINITIONS.length);
+    const okIsr = await adminHandle({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: { name: 'trigger_isr', arguments: {} },
+    });
+    assert.notEqual(okIsr.result.isError, true);
+    assert.ok(backendCalls.includes('POST /api/admin/isr'));
+  } finally {
+    await mock.close();
+  }
+});
+
+test('update_article.createdAt enforces ISO validation and manage_links/manage_nav_tools reject dangerous URL protocols', async () => {
+  const recordedRequests = [];
+  const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      res.end(JSON.stringify({ statusCode: 200, data: { valid: true, scopes: ['admin:full'] } }));
+      return;
+    }
+    const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
+    recordedRequests.push({ method: req.method, path: url.pathname, body });
+    res.end(JSON.stringify({ statusCode: 200, data: { ok: true, ...(body || {}) } }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'sec-token' });
+    const handle = createJsonRpcHandler({ client });
+    const callRaw = (name, args) =>
+      handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+
+    // Valid update_article.createdAt normalizes timezone offset and preserves year 0001 boundary.
+    const validUpdate = await callRaw('update_article', {
+      id: 42,
+      createdAt: '2025-05-01T18:00:00+08:00',
+    });
+    assert.notEqual(validUpdate.result.isError, true);
+    const validBoundaryUpdate = await callRaw('update_article', {
+      id: 42,
+      createdAt: '0001-01-01T00:00:00Z',
+    });
+    assert.notEqual(validBoundaryUpdate.result.isError, true);
+    assert.equal(recordedRequests[0].body.createdAt, '2025-05-01T10:00:00.000Z');
+    assert.equal(recordedRequests[1].body.createdAt, '0001-01-01T00:00:00.000Z');
+
+    // Valid http(s) links and /static/ logos succeed.
+    assert.notEqual(
+      (
+        await callRaw('manage_links', {
+          action: 'upsert',
+          name: 'Blog',
+          url: 'https://example.com',
+          logo: '/static/img/logo.png',
+        })
+      ).result.isError,
+      true,
+    );
+    assert.notEqual(
+      (
+        await callRaw('manage_nav_tools', {
+          action: 'create',
+          name: 'Docs',
+          url: 'http://docs.example.com',
+          categoryId: 'cat-1',
+          logo: 'https://cdn.example.com/icon.png',
+        })
+      ).result.isError,
+      true,
+    );
+    assert.notEqual(
+      (
+        await callRaw('manage_nav_tools', {
+          action: 'update',
+          id: 'tool-1',
+          url: 'https://docs.example.com/v2',
+          logo: '',
+        })
+      ).result.isError,
+      true,
+    );
+
+    const callsBeforeInvalid = recordedRequests.length;
+
+    // Invalid update_article.createdAt values are rejected before hitting backend.
+    for (const badDate of [
+      'not-a-date',
+      '2025-05-01',
+      '2025-05-01T10:00:00',
+      '2025-02-30T10:00:00.000Z',
+      '2025-05-01T10:00:00+25:00',
+    ]) {
+      const res = await callRaw('update_article', { id: 42, createdAt: badDate });
+      assert.equal(res.result.isError, true, `Expected update_article to reject createdAt="${badDate}"`);
+    }
+
+    // Dangerous protocols rejected on manage_links and manage_nav_tools (url & logo).
+    const dangerousUrls = [
+      'javascript:alert(1)',
+      'JAVASCRIPT:alert(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'data:image/svg+xml,<svg onload=alert(1)>',
+      'vbscript:msgbox(1)',
+      'file:///etc/passwd',
+      'ftp://example.com/file',
+      '//evil.example.com',
+      'https://example.com/\nheader-inject',
+    ];
+
+    for (const badUrl of dangerousUrls) {
+      const linkRes = await callRaw('manage_links', {
+        action: 'upsert',
+        name: 'Bad',
+        url: badUrl,
+      });
+      assert.equal(linkRes.result.isError, true, `manage_links must reject url="${badUrl}"`);
+
+      const linkLogoRes = await callRaw('manage_links', {
+        action: 'upsert',
+        name: 'BadLogo',
+        url: 'https://example.com',
+        logo: badUrl,
+      });
+      assert.equal(linkLogoRes.result.isError, true, `manage_links must reject logo="${badUrl}"`);
+
+      const navCreateRes = await callRaw('manage_nav_tools', {
+        action: 'create',
+        name: 'BadNav',
+        url: badUrl,
+        categoryId: 'cat-1',
+      });
+      assert.equal(navCreateRes.result.isError, true, `manage_nav_tools create must reject url="${badUrl}"`);
+
+      const navUpdateRes = await callRaw('manage_nav_tools', {
+        action: 'update',
+        id: 'tool-1',
+        url: badUrl,
+      });
+      assert.equal(navUpdateRes.result.isError, true, `manage_nav_tools update must reject url="${badUrl}"`);
+
+      const navLogoRes = await callRaw('manage_nav_tools', {
+        action: 'update',
+        id: 'tool-1',
+        logo: badUrl,
+      });
+      assert.equal(navLogoRes.result.isError, true, `manage_nav_tools update must reject logo="${badUrl}"`);
+    }
+
+    assert.equal(recordedRequests.length, callsBeforeInvalid);
+  } finally {
+    await mock.close();
+  }
+});
+
+test('modular tools domains aggregate cleanly and expose delete_image, scan_article_images, get_site_info, trigger_isr, get_isr_setting, and get_search_index_status', async () => {
+  // Verify domain submodule split and backward-compatible aggregation.
+  assert.ok(ARTICLE_TOOLS.length > 0);
+  assert.ok(DRAFTS_DOCS_TOOLS.length > 0);
+  assert.ok(SITE_META_TOOLS.length > 0);
+  assert.ok(COMMENTS_OPS_TOOLS.length > 0);
+  assert.equal(
+    ARTICLE_TOOLS.length + DRAFTS_DOCS_TOOLS.length + SITE_META_TOOLS.length + COMMENTS_OPS_TOOLS.length,
+    TOOL_DEFINITIONS.length,
+  );
+  assert.equal(new Set(TOOL_DEFINITIONS.map((t) => t.name)).size, TOOL_DEFINITIONS.length);
+
+  const recordedRequests = [];
+  const mock = await startMockServer(async ({ req, res, url }) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      res.end(JSON.stringify({ statusCode: 200, data: { valid: true, scopes: ['admin:full'] } }));
+      return;
+    }
+    recordedRequests.push({ method: req.method, path: url.pathname });
+
+    if (req.method === 'DELETE' && url.pathname === '/api/admin/img/abc123') {
+      res.end(JSON.stringify({ statusCode: 200, data: { deletedCount: 1 } }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/img/scan') {
+      res.end(JSON.stringify({ statusCode: 200, data: { total: 5, errorLinks: [] } }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/meta/site') {
+      res.end(JSON.stringify({ statusCode: 200, data: { siteName: 'VanBlog', author: 'Admin' } }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/api/admin/isr') {
+      res.end(JSON.stringify({ statusCode: 200, data: 'triggered' }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/isr') {
+      res.end(JSON.stringify({ statusCode: 200, data: { mode: 'onDemand', delay: 0 } }));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/admin/search/status') {
+      res.end(JSON.stringify({ statusCode: 200, data: { pgvectorAvailable: true, totalChunks: 120 } }));
+      return;
+    }
+
+    res.statusCode = 404;
+    res.end(JSON.stringify({ statusCode: 404, message: `Unhandled ${req.method} ${url.pathname}` }));
+  });
+
+  try {
+    const client = new VanBlogClient({ baseUrl: mock.baseUrl, token: 'admin-token' });
+    const handle = createJsonRpcHandler({ client });
+    const callRaw = (name, args = {}) =>
+      handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    const call = async (name, args = {}) => {
+      const res = await callRaw(name, args);
+      assert.notEqual(res.result.isError, true, `${name} failed: ${res.result.content[0].text}`);
+      return JSON.parse(res.result.content[0].text);
+    };
+
+    assert.deepEqual(await call('delete_image', { sign: 'abc123' }), { deletedCount: 1 });
+    assert.deepEqual(await call('scan_article_images'), { total: 5, errorLinks: [] });
+    assert.deepEqual(await call('get_site_info'), { siteName: 'VanBlog', author: 'Admin' });
+    assert.equal(await call('trigger_isr'), 'triggered');
+    assert.deepEqual(await call('get_isr_setting'), { mode: 'onDemand', delay: 0 });
+    assert.deepEqual(await call('get_search_index_status'), {
+      pgvectorAvailable: true,
+      totalChunks: 120,
+    });
+
+    const countBeforeRejections = recordedRequests.length;
+    // delete_image blocks path traversal so /api/admin/img/all/delete can never be invoked.
+    for (const badSign of ['all/delete', '..', '../etc', '   ']) {
+      const res = await callRaw('delete_image', { sign: badSign });
+      assert.equal(res.result.isError, true, `delete_image must reject sign="${badSign}"`);
+    }
+    const extraIsrArg = await callRaw('trigger_isr', { force: true });
+    assert.equal(extraIsrArg.result.isError, true);
+    assert.match(extraIsrArg.result.content[0].text, /Unknown property "force"/);
+
+    assert.equal(recordedRequests.length, countBeforeRejections);
   } finally {
     await mock.close();
   }
