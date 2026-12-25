@@ -1,4 +1,5 @@
 import type { BytemdPlugin } from 'bytemd';
+import { sanitizeDiagramSvg } from './sanitize';
 
 export type MermaidThemeMode = 'light' | 'dark';
 
@@ -13,10 +14,21 @@ export function normalizeMermaidThemeMode(themeMode?: string): MermaidThemeMode 
 }
 
 export function getMermaidConfig(themeMode: MermaidThemeMode = 'light') {
+  // Disable HTML labels so Mermaid emits native SVG text instead of <foreignObject>, which sanitizeDiagramSvg strips.
+  const sharedSecurityConfig = {
+    startOnLoad: false,
+    securityLevel: 'strict' as const,
+    htmlLabels: false,
+    flowchart: {
+      htmlLabels: false,
+    },
+    fontFamily: MERMAID_FONT_FAMILY,
+  };
+
   if (themeMode === 'dark') {
     return {
-      startOnLoad: false,
-      theme: 'dark',
+      ...sharedSecurityConfig,
+      theme: 'dark' as const,
       themeVariables: {
         primaryColor: '#1e3a5f',
         primaryTextColor: '#e2e8f0',
@@ -33,13 +45,12 @@ export function getMermaidConfig(themeMode: MermaidThemeMode = 'light') {
         labelBoxBkgColor: '#1e293b',
         labelTextColor: '#e2e8f0',
       },
-      fontFamily: MERMAID_FONT_FAMILY,
     };
   }
 
   return {
-    startOnLoad: false,
-    theme: 'default',
+    ...sharedSecurityConfig,
+    theme: 'default' as const,
     themeVariables: {
       primaryColor: '#dbeafe',
       primaryTextColor: '#1e293b',
@@ -51,7 +62,6 @@ export function getMermaidConfig(themeMode: MermaidThemeMode = 'light') {
       noteTextColor: '#1e293b',
       noteBorderColor: '#f59e0b',
     },
-    fontFamily: MERMAID_FONT_FAMILY,
   };
 }
 
@@ -87,7 +97,7 @@ export const customMermaidPlugin = (
           const container = document.createElement('div');
           container.className = 'bytemd-mermaid';
           container.style.lineHeight = 'initial';
-          container.innerHTML = svg;
+          container.innerHTML = sanitizeDiagramSvg(svg);
           pre.replaceWith(container);
         } catch (error) {
           console.error('Admin mermaid render failed', error);

@@ -1,8 +1,17 @@
 import { getArticleById } from '@/services/van-blog/api';
 import { message } from 'antd';
+import DOMPurify from 'dompurify';
+import 'katex/dist/katex.css';
+import '../../style/code-dark.css';
+import '../../style/code-light.css';
+import '../../style/github-markdown.css';
+import { getMermaidConfig, type MermaidThemeMode } from '../Editor/mermaidTheme';
+import { sanitizeDiagramSvg } from '../Editor/sanitize';
 
 const PRINT_STYLES = `
+html, body { height: auto !important; overflow: visible !important; }
 @media print {
+  html, body { height: auto !important; overflow: visible !important; }
   body { margin: 0; padding: 20mm; }
   .markdown-body { max-width: 100%; padding: 0; }
   .vb-diagram-container { break-inside: avoid; }
@@ -12,6 +21,141 @@ const PRINT_STYLES = `
 }
 * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
 `;
+
+const EXPORT_SANITIZE_CONFIG = {
+  // Block <style> elements to prevent CSS injection while preserving inline style attributes needed by KaTeX.
+  FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'foreignObject'],
+};
+
+let exportMermaidSeq = 0;
+
+export function sanitizeExportHtml(html: string): string {
+  return DOMPurify.sanitize(html || '', EXPORT_SANITIZE_CONFIG);
+}
+
+function resolveSameOriginStylesheetHref(rawHref: string): string | null {
+  if (!rawHref) {
+    return null;
+  }
+
+  try {
+    const resolved = new URL(rawHref, window.location.href);
+    if (
+      (resolved.protocol === 'http:' || resolved.protocol === 'https:') &&
+      resolved.origin === window.location.origin
+    ) {
+      return resolved.href;
+    }
+  } catch (error) {
+    console.warn('Skipped invalid stylesheet href during export:', error);
+  }
+
+  return null;
+}
+
+function rewriteRootRelativeCssUrls(cssText: string): string {
+  const origin = window.location?.origin;
+  if (!origin || origin === 'null') {
+    return cssText;
+  }
+  // about:blank documents cannot resolve root-relative url(/...) assets without an explicit origin.
+  return cssText.replace(/url\(\s*(['"]?)(\/(?!\/)[^)'"]+)\1\s*\)/gi, `url($1${origin}$2$1)`);
+}
+
+export function collectLocalStylesheetMarkup(): string {
+  const chunks: string[] = [];
+  const seenHrefs = new Set<string>();
+
+  document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]').forEach((link) => {
+    const href = resolveSameOriginStylesheetHref(link.getAttribute('href') || link.href);
+    if (!href || seenHrefs.has(href)) {
+      return;
+    }
+    seenHrefs.add(href);
+    chunks.push(`<link rel="stylesheet" href="${escapeHtml(href)}">`);
+  });
+
+  document.querySelectorAll<HTMLStyleElement>('style').forEach((styleEl) => {
+    const rawCss = styleEl.textContent?.trim();
+    if (!rawCss) {
+      return;
+    }
+    const safeCss = rewriteRootRelativeCssUrls(rawCss).replace(/<\/style/gi, '<\\/style');
+    chunks.push(`<style>${safeCss}</style>`);
+  });
+
+  return chunks.join('\n  ');
+}
+
+export async function renderExportMermaidBlocks(
+  sanitizedHtml: string,
+  themeMode: MermaidThemeMode,
+): Promise<string> {
+  if (!sanitizedHtml.includes('language-mermaid')) {
+    return sanitizedHtml;
+  }
+
+  const container = document.createElement('div');
+  container.innerHTML = sanitizedHtml;
+
+  const blocks = Array.from(container.querySelectorAll<HTMLElement>('pre > code.language-mermaid'));
+  if (blocks.length === 0) {
+    return sanitizedHtml;
+  }
+
+  // Render Mermaid in the opener context using the locally bundled package so the popup needs no scripts.
+  const { default: mermaid } = await import('mermaid');
+  mermaid.initialize(getMermaidConfig(themeMode));
+
+  for (const block of blocks) {
+    const pre = block.parentElement;
+    const source = block.textContent?.trim();
+    if (!pre || !source) {
+      continue;
+    }
+
+    try {
+      const { svg } = await mermaid.render(
+        `vb-export-mermaid-${Date.now()}-${exportMermaidSeq++}`,
+        source,
+      );
+      const wrapper = document.createElement('div');
+      wrapper.className = 'bytemd-mermaid';
+      wrapper.innerHTML = sanitizeDiagramSvg(svg);
+      pre.replaceWith(wrapper);
+    } catch (error) {
+      console.warn('Mermaid render failed during export:', error);
+    }
+  }
+
+  return container.innerHTML;
+}
+
+export function buildExportDocumentHtml(options: {
+  title: string;
+  themeMode: MermaidThemeMode;
+  bodyHtml: string;
+  stylesheetMarkup?: string;
+}): string {
+  const safeTitle = escapeHtml(options.title);
+  const safeBodyHtml = sanitizeExportHtml(options.bodyHtml);
+  const stylesBlock = options.stylesheetMarkup ? `\n  ${options.stylesheetMarkup}` : '';
+
+  return `<!DOCTYPE html>
+<html class="${options.themeMode}">
+<head>
+  <meta charset="utf-8">
+  <title>${safeTitle} - PDF Export</title>${stylesBlock}
+  <style>${PRINT_STYLES}</style>
+</head>
+<body data-theme="${options.themeMode}">
+  <div class="markdown-body" id="article-content">
+    <h1>${safeTitle}</h1>
+    <div id="md-render-target">${safeBodyHtml}</div>
+  </div>
+</body>
+</html>`;
+}
 
 export async function exportArticlePdf(articleId: number) {
   try {
@@ -30,72 +174,34 @@ export async function exportArticlePdf(articleId: number) {
       return;
     }
 
-    const themeMode = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    const themeMode: MermaidThemeMode = document.documentElement.classList.contains('dark')
+      ? 'dark'
+      : 'light';
 
-    const githubMarkdownCss = await fetchCssText('/admin/github-markdown.css');
-    const codeCss = themeMode === 'dark'
-      ? await fetchCssText('/admin/code-dark.css').catch(() => '')
-      : await fetchCssText('/admin/code-light.css').catch(() => '');
-
-    printWindow.document.write(`<!DOCTYPE html>
-<html class="${themeMode}">
-<head>
-  <meta charset="utf-8">
-  <title>${escapeHtml(title)} - PDF Export</title>
-  <style>${githubMarkdownCss}</style>
-  <style>${codeCss}</style>
-  <style>${PRINT_STYLES}</style>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
-</head>
-<body data-theme="${themeMode}">
-  <div class="markdown-body" id="article-content">
-    <h1>${escapeHtml(title)}</h1>
-    <div id="md-render-target"></div>
-  </div>
-  <script type="module">
-    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs';
-    mermaid.initialize({ startOnLoad: false, theme: '${themeMode === 'dark' ? 'dark' : 'default'}' });
-
-    async function renderMermaidBlocks() {
-      const blocks = document.querySelectorAll('pre > code.language-mermaid');
-      for (const block of blocks) {
-        const source = block.textContent;
-        try {
-          const { svg } = await mermaid.render('mermaid-' + Math.random().toString(36).slice(2), source);
-          const div = document.createElement('div');
-          div.className = 'bytemd-mermaid';
-          div.innerHTML = svg;
-          block.parentElement.replaceWith(div);
-        } catch(e) { console.warn('Mermaid render failed:', e); }
-      }
-    }
-
-    await renderMermaidBlocks();
-    setTimeout(() => window.print(), 500);
-  <\/script>
-</body>
-</html>`);
-
-    // Render markdown content into the target
     const { renderMarkdownForExport } = await import('./renderForExport');
-    const html = renderMarkdownForExport(content);
-    const target = printWindow.document.getElementById('md-render-target');
-    if (target) {
-      target.innerHTML = html;
-    }
+    const sanitizedHtml = sanitizeExportHtml(renderMarkdownForExport(content));
+    const renderedBodyHtml = await renderExportMermaidBlocks(sanitizedHtml, themeMode);
+    const stylesheetMarkup = collectLocalStylesheetMarkup();
+    const documentHtml = buildExportDocumentHtml({
+      title,
+      themeMode,
+      bodyHtml: renderedBodyHtml,
+      stylesheetMarkup,
+    });
 
-    printWindow.document.close();
+    printWindow.document.open?.();
+    printWindow.document.write(documentHtml);
+    printWindow.document.close?.();
+
+    window.setTimeout(() => {
+      if (!printWindow.closed) {
+        printWindow.focus?.();
+        printWindow.print?.();
+      }
+    }, 500);
   } catch (error) {
     message.error('导出失败: ' + (error as Error).message);
   }
-}
-
-async function fetchCssText(url: string): Promise<string> {
-  try {
-    const res = await fetch(url);
-    if (res.ok) return res.text();
-  } catch {}
-  return '';
 }
 
 function escapeHtml(str: string): string {
