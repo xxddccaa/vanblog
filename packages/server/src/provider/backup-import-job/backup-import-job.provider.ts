@@ -47,6 +47,7 @@ export const BACKUP_IMPORT_HEARTBEAT_INTERVAL_MS = 30_000;
 export class BackupImportJobProvider implements OnModuleDestroy {
   private readonly logger = new Logger(BackupImportJobProvider.name);
   private readonly heartbeatTimers = new Map<string, ReturnType<typeof setInterval>>();
+  private readonly jobQueues = new Map<string, Promise<unknown>>();
 
   constructor(private readonly cacheProvider: CacheProvider) {}
 
@@ -55,6 +56,19 @@ export class BackupImportJobProvider implements OnModuleDestroy {
       clearInterval(timer);
     }
     this.heartbeatTimers.clear();
+  }
+
+  private runSerialized<T>(jobId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.jobQueues.get(jobId) ?? Promise.resolve();
+    const current = previous.catch(() => undefined).then(operation);
+    const tail = current.catch(() => undefined);
+    this.jobQueues.set(jobId, tail);
+    void tail.finally(() => {
+      if (this.jobQueues.get(jobId) === tail) {
+        this.jobQueues.delete(jobId);
+      }
+    });
+    return current;
   }
 
   private getJobKey(jobId: string) {
@@ -129,15 +143,23 @@ export class BackupImportJobProvider implements OnModuleDestroy {
     return true;
   }
 
-  private async saveJob(job: BackupImportJob, options: { renewLock?: boolean } = {}) {
+  private async saveJob(
+    job: BackupImportJob,
+    options: { renewLock?: boolean; shouldRenewLock?: () => boolean } = {},
+  ) {
     const nowIso = new Date().toISOString();
     job.progress = this.computeProgress(job.stages);
     job.updatedAt = nowIso;
-    if (options.renewLock) {
+    const canRenew = options.renewLock && (!options.shouldRenewLock || options.shouldRenewLock());
+    if (canRenew) {
       job.lastHeartbeatAt = nowIso;
     }
     await this.cacheProvider.set(this.getJobKey(job.id), job, BACKUP_IMPORT_JOB_TTL_SECONDS);
-    if (options.renewLock && (job.status === 'queued' || job.status === 'running')) {
+    if (
+      canRenew &&
+      (job.status === 'queued' || job.status === 'running') &&
+      (!options.shouldRenewLock || options.shouldRenewLock())
+    ) {
       await this.renewActiveLock(job.id);
     }
     return job;
@@ -200,12 +222,24 @@ export class BackupImportJobProvider implements OnModuleDestroy {
   }
 
   async heartbeat(jobId: string) {
-    const job = await this.getJob(jobId);
-    if (!job || (job.status !== 'queued' && job.status !== 'running')) {
-      this.stopHeartbeat(jobId);
-      return null;
-    }
-    return await this.saveJob(job, { renewLock: true });
+    return await this.runSerialized(jobId, async () => {
+      if (!this.heartbeatTimers.has(jobId)) {
+        return null;
+      }
+      const job = await this.getJob(jobId);
+      // Re-check timer membership after async reads so a concurrent stopHeartbeat skips stale writes.
+      if (!this.heartbeatTimers.has(jobId)) {
+        return null;
+      }
+      if (!job || (job.status !== 'queued' && job.status !== 'running')) {
+        this.stopHeartbeat(jobId);
+        return null;
+      }
+      return await this.saveJob(job, {
+        renewLock: true,
+        shouldRenewLock: () => this.heartbeatTimers.has(jobId),
+      });
+    });
   }
 
   async updateJobPlan(
@@ -241,8 +275,10 @@ export class BackupImportJobProvider implements OnModuleDestroy {
 
   async discardJob(jobId: string) {
     this.stopHeartbeat(jobId);
-    await this.cacheProvider.delIfValue(BACKUP_IMPORT_ACTIVE_JOB_KEY, jobId);
-    await this.cacheProvider.del(this.getJobKey(jobId));
+    await this.runSerialized(jobId, async () => {
+      await this.cacheProvider.delIfValue(BACKUP_IMPORT_ACTIVE_JOB_KEY, jobId);
+      await this.cacheProvider.del(this.getJobKey(jobId));
+    });
   }
 
   async getJob(jobId: string) {
@@ -266,7 +302,7 @@ export class BackupImportJobProvider implements OnModuleDestroy {
     return job;
   }
 
-  private async updateJob(
+  private async updateJobUnserialized(
     jobId: string,
     updater: (job: BackupImportJob) => BackupImportJob | void,
     options: { renewLock?: boolean } = {},
@@ -278,6 +314,16 @@ export class BackupImportJobProvider implements OnModuleDestroy {
     const next = updater(job) || job;
     await this.saveJob(next, options);
     return next;
+  }
+
+  private async updateJob(
+    jobId: string,
+    updater: (job: BackupImportJob) => BackupImportJob | void,
+    options: { renewLock?: boolean } = {},
+  ) {
+    return await this.runSerialized(jobId, async () => {
+      return await this.updateJobUnserialized(jobId, updater, options);
+    });
   }
 
   async markRunning(jobId: string, message = '开始后台导入') {
@@ -370,38 +416,42 @@ export class BackupImportJobProvider implements OnModuleDestroy {
 
   async completeJob(jobId: string, result?: Record<string, any>, message = '导入完成') {
     this.stopHeartbeat(jobId);
-    const job = await this.updateJob(jobId, (current) => {
-      if (current.status === 'completed' || current.status === 'failed') {
-        return current;
-      }
-      current.status = 'completed';
-      current.progress = 100;
-      current.message = message;
-      current.finishedAt = new Date().toISOString();
-      current.result = result;
-      current.currentStageDetail = undefined;
-      current.stages = current.stages.map((stage) => ({
-        ...stage,
-        status: stage.status === 'pending' ? 'skipped' : stage.status,
-        completed: stage.status === 'pending' ? stage.total : Math.max(stage.completed, stage.total),
-      }));
+    return await this.runSerialized(jobId, async () => {
+      const job = await this.updateJobUnserialized(jobId, (current) => {
+        if (current.status === 'completed' || current.status === 'failed') {
+          return current;
+        }
+        current.status = 'completed';
+        current.progress = 100;
+        current.message = message;
+        current.finishedAt = new Date().toISOString();
+        current.result = result;
+        current.currentStageDetail = undefined;
+        current.stages = current.stages.map((stage) => ({
+          ...stage,
+          status: stage.status === 'pending' ? 'skipped' : stage.status,
+          completed: stage.status === 'pending' ? stage.total : Math.max(stage.completed, stage.total),
+        }));
+      });
+      await this.cacheProvider.delIfValue(BACKUP_IMPORT_ACTIVE_JOB_KEY, jobId);
+      return job;
     });
-    await this.cacheProvider.delIfValue(BACKUP_IMPORT_ACTIVE_JOB_KEY, jobId);
-    return job;
   }
 
   async failJob(jobId: string, error: string) {
     this.stopHeartbeat(jobId);
-    const job = await this.updateJob(jobId, (current) => {
-      if (current.status === 'completed' || current.status === 'failed') {
-        return current;
-      }
-      current.status = 'failed';
-      current.message = `导入失败：${error}`;
-      current.error = error;
-      current.finishedAt = new Date().toISOString();
+    return await this.runSerialized(jobId, async () => {
+      const job = await this.updateJobUnserialized(jobId, (current) => {
+        if (current.status === 'completed' || current.status === 'failed') {
+          return current;
+        }
+        current.status = 'failed';
+        current.message = `导入失败：${error}`;
+        current.error = error;
+        current.finishedAt = new Date().toISOString();
+      });
+      await this.cacheProvider.delIfValue(BACKUP_IMPORT_ACTIVE_JOB_KEY, jobId);
+      return job;
     });
-    await this.cacheProvider.delIfValue(BACKUP_IMPORT_ACTIVE_JOB_KEY, jobId);
-    return job;
   }
 }

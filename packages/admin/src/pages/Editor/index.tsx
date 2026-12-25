@@ -68,6 +68,10 @@ interface FetchDataOptions {
   noMessage?: boolean;
   ignoreCache?: boolean;
   preserveUnsavedContent?: boolean;
+  preserveIfEditedSince?: {
+    content: string;
+    contentFormat: EditorContentFormat;
+  };
 }
 
 interface ConflictInfo {
@@ -246,6 +250,17 @@ export default function EditorPage() {
   const id = searchParams.get('id');
   const supportsHtmlFormat = type === 'article' || type === 'draft';
   const cacheKey = useMemo(() => `${type}-${id || '0'}`, [type, id]);
+  const activeTargetKeyRef = useRef(cacheKey);
+  const saveTargetSeqRef = useRef(0);
+
+  useEffect(() => {
+    activeTargetKeyRef.current = cacheKey;
+    saveTargetSeqRef.current += 1;
+    // Release the save lock when switching records so the newly opened document can save immediately.
+    isSavingRef.current = false;
+    setSaving(false);
+    setConflictInfo(null);
+  }, [cacheKey]);
 
   const normalizeContentFormat = useCallback(
     (fmt?: string): EditorContentFormat => (supportsHtmlFormat && fmt === 'html' ? 'html' : 'markdown'),
@@ -303,7 +318,12 @@ export default function EditorPage() {
         typeof optionsOrNoMessage === 'boolean'
           ? { noMessage: optionsOrNoMessage }
           : optionsOrNoMessage || {};
-      const { noMessage = false, ignoreCache = false, preserveUnsavedContent = false } = options;
+      const {
+        noMessage = false,
+        ignoreCache = false,
+        preserveUnsavedContent = false,
+        preserveIfEditedSince,
+      } = options;
 
       const requestSeq = ++fetchSeqRef.current;
       setLoading(true);
@@ -322,7 +342,14 @@ export default function EditorPage() {
           document.title = nextTitle;
           setCurrObj(data || {});
 
-          if (preserveUnsavedContent) {
+          // Re-check live refs after the fetch settles so edits typed mid-refresh are never overwritten.
+          const editedDuringRefresh =
+            Boolean(preserveIfEditedSince) &&
+            (valueRef.current !== preserveIfEditedSince!.content ||
+              (allowHtmlFormat &&
+                contentFormatRef.current !== preserveIfEditedSince!.contentFormat));
+
+          if (preserveUnsavedContent || editedDuringRefresh) {
             // Preserve in-memory unsaved edits after metadata updates using a real timestamp rather than +24h.
             persistDraftCacheNow(valueRef.current, contentFormatRef.current);
             return;
@@ -421,18 +448,42 @@ export default function EditorPage() {
       const forceOverwrite = Boolean(options?.forceOverwrite);
       const submittedValue = valueRef.current;
       const submittedFormat = contentFormatRef.current;
+      const saveTargetKey = cacheKey;
+      const saveSeq = ++saveTargetSeqRef.current;
+      const isSameTarget = () =>
+        editorMountedRef.current &&
+        activeTargetKeyRef.current === saveTargetKey &&
+        saveTargetSeqRef.current === saveSeq;
+      const hasEditsSinceSubmit = () =>
+        valueRef.current !== submittedValue ||
+        (supportsHtmlFormat && contentFormatRef.current !== submittedFormat);
       const syncAfterSave = async () => {
-        const hasNewEdits =
-          valueRef.current !== submittedValue ||
-          (supportsHtmlFormat && contentFormatRef.current !== submittedFormat);
-        if (hasNewEdits) {
+        if (!isSameTarget()) {
+          return true;
+        }
+        const editedBeforeRefresh = hasEditsSinceSubmit();
+        if (editedBeforeRefresh) {
           // Keep edits typed while the save request was in flight instead of overwriting them with the older response.
           persistDraftCacheNow(valueRef.current, contentFormatRef.current);
           await fetchData({ noMessage: true, ignoreCache: true, preserveUnsavedContent: true });
           return true;
         }
+        await fetchData({
+          noMessage: true,
+          ignoreCache: true,
+          preserveIfEditedSince: {
+            content: submittedValue,
+            contentFormat: submittedFormat,
+          },
+        });
+        if (!isSameTarget()) {
+          return true;
+        }
+        if (hasEditsSinceSubmit()) {
+          persistDraftCacheNow(valueRef.current, contentFormatRef.current);
+          return true;
+        }
         clearDraftCache();
-        await fetchData({ noMessage: true, ignoreCache: true });
         return false;
       };
 
@@ -450,6 +501,9 @@ export default function EditorPage() {
             payload.expectedUpdatedAt = currObj.updatedAt;
           }
           const res = await updateArticle(currObj?.id, payload);
+          if (!isSameTarget()) {
+            return;
+          }
           if (res?.statusCode === 409) {
             setConflictInfo({
               remoteUpdatedAt: res?.data?.updatedAt ? String(res.data.updatedAt) : null,
@@ -459,6 +513,9 @@ export default function EditorPage() {
           }
           ensureSuccess(res, '保存文章失败');
           hasNewEdits = await syncAfterSave();
+          if (!isSameTarget()) {
+            return;
+          }
           message.success('保存成功！');
         } else if (type === 'draft') {
           const payload: Record<string, any> = {
@@ -469,6 +526,9 @@ export default function EditorPage() {
             payload.expectedUpdatedAt = currObj.updatedAt;
           }
           const res = await updateDraft(currObj?.id, payload);
+          if (!isSameTarget()) {
+            return;
+          }
           if (res?.statusCode === 409) {
             setConflictInfo({
               remoteUpdatedAt: res?.data?.updatedAt ? String(res.data.updatedAt) : null,
@@ -478,24 +538,39 @@ export default function EditorPage() {
           }
           ensureSuccess(res, '保存草稿失败');
           hasNewEdits = await syncAfterSave();
+          if (!isSameTarget()) {
+            return;
+          }
           message.success('保存成功！');
         } else if (type === 'about') {
-          ensureSuccess(await updateAbout({ content: submittedValue }), '保存关于页失败');
+          const res = await updateAbout({ content: submittedValue });
+          if (!isSameTarget()) {
+            return;
+          }
+          ensureSuccess(res, '保存关于页失败');
           hasNewEdits = await syncAfterSave();
+          if (!isSameTarget()) {
+            return;
+          }
           message.success('保存成功！');
         } else if (type === 'moment') {
           if (currObj?.id) {
-            ensureSuccess(
-              await updateMoment(currObj.id, { content: submittedValue }),
-              '保存动态失败',
-            );
+            const res = await updateMoment(currObj.id, { content: submittedValue });
+            if (!isSameTarget()) {
+              return;
+            }
+            ensureSuccess(res, '保存动态失败');
             hasNewEdits = await syncAfterSave();
+            if (!isSameTarget()) {
+              return;
+            }
             message.success('保存成功！');
           } else {
-            const newMoment = ensureSuccess(
-              await createMoment({ content: submittedValue }),
-              '发布动态失败',
-            );
+            const res = await createMoment({ content: submittedValue });
+            if (!isSameTarget()) {
+              return;
+            }
+            const newMoment = ensureSuccess(res, '发布动态失败');
             hasNewEdits = valueRef.current !== submittedValue;
             if (hasNewEdits) {
               persistDraftCacheNow(valueRef.current, 'markdown');
@@ -508,27 +583,34 @@ export default function EditorPage() {
             history.replace(`/editor?type=moment&id=${newMoment.id}`);
           }
         } else if (type === 'document') {
-          ensureSuccess(
-            await updateDocument(currObj?.id, { content: submittedValue }),
-            '保存文档失败',
-          );
+          const res = await updateDocument(currObj?.id, { content: submittedValue });
+          if (!isSameTarget()) {
+            return;
+          }
+          ensureSuccess(res, '保存文档失败');
           hasNewEdits = await syncAfterSave();
+          if (!isSameTarget()) {
+            return;
+          }
           message.success('保存成功！');
         }
-        if (!hasNewEdits && editorConfig?.afterSave === 'goBack') {
+        if (isSameTarget() && !hasNewEdits && editorConfig?.afterSave === 'goBack') {
           history.go(-1);
         }
       } catch (error: any) {
-        message.error(error?.message || '保存失败！');
+        if (isSameTarget()) {
+          message.error(error?.message || '保存失败！');
+        }
       } finally {
-        isSavingRef.current = false;
-        if (editorMountedRef.current) {
+        if (isSameTarget()) {
+          isSavingRef.current = false;
           setSaving(false);
           setLoading(false);
         }
       }
     },
     [
+      cacheKey,
       clearDraftCache,
       currObj?.id,
       currObj?.updatedAt,

@@ -57,16 +57,19 @@ const mockState = {
   publishBeforeHook: undefined as undefined | (() => Promise<boolean | void>),
 };
 
+const historyMock = {
+  push: vi.fn(),
+  replace: vi.fn(),
+  go: vi.fn(),
+  listen: () => () => {},
+  block: () => () => {},
+};
+
 vi.mock('@umijs/max', () => ({
   __esModule: true,
   request: vi.fn(),
   useLocation: () => ({ search: mockState.search }),
-  history: {
-    push: vi.fn(),
-    replace: vi.fn(),
-    listen: () => () => {},
-    block: () => () => {},
-  },
+  history: historyMock,
   useModel: (namespace: string) => {
     if (namespace !== '@@initialState') {
       return {};
@@ -231,6 +234,9 @@ beforeEach(() => {
   mockState.updateDraftCalls = [];
   mockState.updateDraftResult = { statusCode: 200 };
   mockState.publishBeforeHook = undefined;
+  historyMock.push.mockClear();
+  historyMock.replace.mockClear();
+  historyMock.go.mockClear();
   storeAdminThemeConfig(DEFAULT_ADMIN_STYLE_CONFIG);
 
   vi.spyOn(message, 'error').mockImplementation(((content: any) => {
@@ -1057,5 +1063,157 @@ describe('Editor draft cache, unsaved guard, hotkeys, export, and 409 conflict h
         value: originalRevokeObjectURL,
       });
     }
+  });
+
+  it('preserves edits typed during post-save refresh and skips afterSave goBack', async () => {
+    window.localStorage.setItem(
+      'editorConfig',
+      JSON.stringify({ afterSave: 'goBack', useLocalCache: 'open', sourceHover: 'open' }),
+    );
+    const refreshDeferred = createDeferred<any>();
+    let fetchCount = 0;
+    mockState.articleData = {
+      id: 101,
+      title: 'Post-Save Refresh Race',
+      content: '# Initial',
+      category: 'Tech',
+      tags: [],
+      updatedAt: '2026-12-25T10:00:00.000Z',
+    };
+    mockState.getArticleByIdImpl = () => {
+      fetchCount += 1;
+      if (fetchCount === 1) {
+        return Promise.resolve({ statusCode: 200, data: mockState.articleData });
+      }
+      return refreshDeferred.promise;
+    };
+
+    render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('# Initial');
+    });
+
+    fireEvent.change(input, { target: { value: '# Submitted V1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+
+    await waitFor(() => {
+      expect(fetchCount).toBe(2);
+    });
+
+    // User types new edits while the follow-up getArticleById refresh is still pending.
+    fireEvent.change(input, { target: { value: '# Submitted V1 + Typed During Refresh' } });
+
+    await act(async () => {
+      refreshDeferred.resolve({
+        statusCode: 200,
+        data: {
+          ...mockState.articleData,
+          content: '# Submitted V1',
+          updatedAt: '2026-12-25T10:02:00.000Z',
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect((screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+    expect(input.value).toBe('# Submitted V1 + Typed During Refresh');
+    expect(JSON.parse(window.localStorage.getItem('article-101')!).content).toBe(
+      '# Submitted V1 + Typed During Refresh',
+    );
+    expect(historyMock.go).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale 200 and 409 save completions after switching to another article', async () => {
+    window.localStorage.setItem(
+      'editorConfig',
+      JSON.stringify({ afterSave: 'goBack', useLocalCache: 'open', sourceHover: 'open' }),
+    );
+    const save101Deferred = createDeferred<any>();
+    const stale200Deferred = createDeferred<any>();
+    mockState.getArticleByIdImpl = async (id: any) => ({
+      statusCode: 200,
+      data: {
+        id: Number(id),
+        title: `Article ${id}`,
+        content: `# Content ${id}`,
+        category: 'Tech',
+        tags: [],
+        updatedAt: `2026-12-25T10:0${id === '101' ? '0' : '5'}:00.000Z`,
+      },
+    });
+    mockState.updateArticleImpl = (id: any) =>
+      String(id) === '101' ? save101Deferred.promise : stale200Deferred.promise;
+
+    const { rerender } = render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('# Content 101');
+    });
+
+    fireEvent.change(input, { target: { value: '# Dirty 101' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    expect(mockState.updateArticleCalls).toHaveLength(1);
+
+    // Switch to article 102 while article 101 save is still pending.
+    mockState.search = '?type=article&id=102';
+    rerender(<EditorPage />);
+    await waitFor(() => {
+      expect(input.value).toBe('# Content 102');
+    });
+
+    // Save button must be unlocked for article 102 immediately.
+    const saveButton = screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(false);
+
+    // Stale 409 from article 101 must not open a conflict dialog on article 102.
+    await act(async () => {
+      save101Deferred.resolve({
+        statusCode: 409,
+        message: 'Stale conflict',
+        data: { updatedAt: '2026-12-25T10:10:00.000Z' },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('检测到版本冲突')).toBeNull();
+    expect(input.value).toBe('# Content 102');
+    expect(historyMock.go).not.toHaveBeenCalled();
+
+    // Repeat with stale 200 completion while switching away from a pending save.
+    fireEvent.change(input, { target: { value: '# Dirty 102' } });
+    fireEvent.click(saveButton);
+    expect(mockState.updateArticleCalls).toHaveLength(2);
+
+    mockState.search = '?type=article&id=103';
+    rerender(<EditorPage />);
+    await waitFor(() => {
+      expect(input.value).toBe('# Content 103');
+    });
+    window.localStorage.setItem(
+      'article-103',
+      JSON.stringify({ content: '# Keep 103 Draft', contentFormat: 'markdown', time: Date.now() }),
+    );
+    const fetchesBeforeStaleResolve = mockState.getArticleByIdImpl;
+    const staleRefreshSpy = vi.fn(fetchesBeforeStaleResolve);
+    mockState.getArticleByIdImpl = staleRefreshSpy;
+
+    await act(async () => {
+      stale200Deferred.resolve({ statusCode: 200, data: { id: 102 } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(staleRefreshSpy).not.toHaveBeenCalled();
+    expect(input.value).toBe('# Content 103');
+    expect(JSON.parse(window.localStorage.getItem('article-103')!).content).toBe(
+      '# Keep 103 Draft',
+    );
+    expect(historyMock.go).not.toHaveBeenCalled();
   });
 });

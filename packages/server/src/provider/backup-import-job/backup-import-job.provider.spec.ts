@@ -227,4 +227,114 @@ describe('BackupImportJobProvider', () => {
     expect(await provider.getJob(created.job.id)).toBeNull();
     expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBeUndefined();
   });
+
+  it('prevents an in-flight heartbeat from overwriting a completed job or renewing its lock', async () => {
+    const { provider, cacheProvider, store } = createProvider();
+    const created = await provider.createJob([{ key: 'articles', label: '恢复文章', total: 2 }]);
+    expect(created.created).toBe(true);
+    await provider.markRunning(created.job.id, '导入中');
+
+    let releaseRead!: () => void;
+    const readStarted = new Promise<void>((resolve) => {
+      const originalGet = cacheProvider.get.getMockImplementation()!;
+      cacheProvider.get.mockImplementationOnce(async (key: string) => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseRead = done;
+        });
+        return originalGet(key);
+      });
+    });
+
+    const lockSetsBefore = cacheProvider.set.mock.calls.filter(
+      ([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY,
+    ).length;
+
+    const heartbeatPromise = provider.heartbeat(created.job.id);
+    await readStarted;
+
+    const completePromise = provider.completeJob(created.job.id, { imported: true }, '导入完成');
+    releaseRead();
+
+    await expect(heartbeatPromise).resolves.toBeNull();
+    await expect(completePromise).resolves.toMatchObject({ status: 'completed', progress: 100 });
+
+    const finalJob = await provider.getJob(created.job.id);
+    expect(finalJob?.status).toBe('completed');
+    expect(finalJob?.message).toBe('导入完成');
+    expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBeUndefined();
+    expect(
+      cacheProvider.set.mock.calls.filter(([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY).length,
+    ).toBe(lockSetsBefore);
+    expect((provider as any).jobQueues.size).toBe(0);
+  });
+
+  it('prevents an in-flight heartbeat from resurrecting a discarded job', async () => {
+    const { provider, cacheProvider, store } = createProvider();
+    const created = await provider.createJob([], { source: 'async-import' });
+    expect(created.created).toBe(true);
+
+    let releaseRead!: () => void;
+    const readStarted = new Promise<void>((resolve) => {
+      const originalGet = cacheProvider.get.getMockImplementation()!;
+      cacheProvider.get.mockImplementationOnce(async (key: string) => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseRead = done;
+        });
+        return originalGet(key);
+      });
+    });
+
+    const heartbeatPromise = provider.heartbeat(created.job.id);
+    await readStarted;
+
+    const discardPromise = provider.discardJob(created.job.id);
+    releaseRead();
+
+    await expect(heartbeatPromise).resolves.toBeNull();
+    await discardPromise;
+
+    expect(await provider.getJob(created.job.id)).toBeNull();
+    expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBeUndefined();
+    expect((provider as any).jobQueues.size).toBe(0);
+  });
+
+  it('serializes heartbeat with updateJobSummary so snapshot metadata is never clobbered', async () => {
+    const { provider, cacheProvider } = createProvider();
+    const created = await provider.createJob([{ key: 'articles', label: '恢复文章', total: 1 }], {
+      source: 'async-import',
+    });
+    expect(created.created).toBe(true);
+
+    let releaseRead!: () => void;
+    const readStarted = new Promise<void>((resolve) => {
+      const originalGet = cacheProvider.get.getMockImplementation()!;
+      cacheProvider.get.mockImplementationOnce(async (key: string) => {
+        resolve();
+        await new Promise<void>((done) => {
+          releaseRead = done;
+        });
+        return originalGet(key);
+      });
+    });
+
+    const heartbeatPromise = provider.heartbeat(created.job.id);
+    await readStarted;
+
+    const snapshot = { name: 'pre-restore-1.vbe', path: '/backups/pre-restore-1.vbe' };
+    const summaryPromise = provider.updateJobSummary(created.job.id, {
+      preRestoreSnapshot: snapshot,
+    });
+    releaseRead();
+
+    await Promise.all([heartbeatPromise, summaryPromise]);
+
+    const job = await provider.getJob(created.job.id);
+    expect(job?.summary).toEqual({
+      source: 'async-import',
+      preRestoreSnapshot: snapshot,
+    });
+    expect((provider as any).jobQueues.size).toBe(0);
+  });
 });
