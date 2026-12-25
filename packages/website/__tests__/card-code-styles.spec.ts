@@ -100,4 +100,12 @@ describe('post card styling', () => {
       for (const row of rows) expect(row).toContain('gap-x-2');
     }
   });
+
+  it('triggers the stretched-link title underline animation on anchor hover and focus-visible', () => {
+    expect(overview).toContain('vb-stretched-link');
+    expect(overview).toContain('ua ua-link');
+    expect(globals).toMatch(
+      /\.vb-stretched-link:hover\s+\.ua::before,\s*\.vb-stretched-link:focus-visible\s+\.ua::before\s*\{[^}]*width:\s*100%;[^}]*left:\s*0;[^}]*right:\s*0;/,
+    );
+  });
 });

@@ -508,6 +508,14 @@ html[data-vb-elevation="flat"] .vb-surface-card-subtle {
   border-radius: var(--vb-radius-sm, 4px);
 }
 
+/* Drive the title underline from the stretched anchor because ::after sits above span.ua. */
+.vb-stretched-link:hover .ua::before,
+.vb-stretched-link:focus-visible .ua::before {
+  width: 100%;
+  left: 0;
+  right: 0;
+}
+
 .vb-stretched-card .post-card-sub-title a,
 .vb-stretched-card .vb-embedded-markdown a,
 .vb-stretched-card .vb-embedded-markdown button,
