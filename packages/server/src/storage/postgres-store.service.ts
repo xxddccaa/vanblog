@@ -1,14 +1,19 @@
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import { Pool, PoolClient, PoolConfig, QueryResult } from 'pg';
 import { randomUUID } from 'crypto';
-import { config } from 'src/config';
-import { loadConfig } from 'src/utils/loadConfig';
+import {
+  config,
+  DEFAULT_DATABASE_CONNECTION_TIMEOUT_MILLIS,
+  DEFAULT_DATABASE_IDLE_TIMEOUT_MILLIS,
+  DEFAULT_DATABASE_POOL_MAX,
+  DEFAULT_DATABASE_STATEMENT_TIMEOUT,
+  loadDatabaseConnectionTimeoutMillis,
+  loadDatabaseIdleTimeoutMillis,
+  loadDatabasePoolMax,
+  loadDatabaseStatementTimeout,
+  parseBoundedInt,
+} from 'src/config';
 import { deepClone, isPlainObject } from './storage.utils';
-
-export const DEFAULT_PG_POOL_MAX = 10;
-export const DEFAULT_PG_IDLE_TIMEOUT_MS = 30_000;
-export const DEFAULT_PG_CONNECTION_TIMEOUT_MS = 10_000;
-export const DEFAULT_PG_STATEMENT_TIMEOUT_MS = 30_000;
 
 export interface PostgresPoolOverrides {
   connectionString?: string;
@@ -18,41 +23,27 @@ export interface PostgresPoolOverrides {
   statementTimeout?: number | string;
 }
 
-const parsePoolInt = (raw: unknown, fallback: number, min: number): number => {
-  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
-    return fallback;
-  }
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed < min) {
-    return fallback;
-  }
-  return Math.trunc(parsed);
-};
-
 export const buildPostgresPoolConfig = (overrides: PostgresPoolOverrides = {}): PoolConfig => {
-  const max = parsePoolInt(
-    overrides.max ?? loadConfig('database.poolMax', DEFAULT_PG_POOL_MAX),
-    DEFAULT_PG_POOL_MAX,
-    1,
-  );
-  const idleTimeoutMillis = parsePoolInt(
-    overrides.idleTimeoutMillis ??
-      loadConfig('database.idleTimeoutMillis', DEFAULT_PG_IDLE_TIMEOUT_MS),
-    DEFAULT_PG_IDLE_TIMEOUT_MS,
-    0,
-  );
-  const connectionTimeoutMillis = parsePoolInt(
-    overrides.connectionTimeoutMillis ??
-      loadConfig('database.connectionTimeoutMillis', DEFAULT_PG_CONNECTION_TIMEOUT_MS),
-    DEFAULT_PG_CONNECTION_TIMEOUT_MS,
-    0,
-  );
-  const statementTimeout = parsePoolInt(
-    overrides.statementTimeout ??
-      loadConfig('database.statementTimeout', DEFAULT_PG_STATEMENT_TIMEOUT_MS),
-    DEFAULT_PG_STATEMENT_TIMEOUT_MS,
-    0,
-  );
+  const max =
+    overrides.max !== undefined
+      ? parseBoundedInt(overrides.max, DEFAULT_DATABASE_POOL_MAX, 1)
+      : loadDatabasePoolMax();
+  const idleTimeoutMillis =
+    overrides.idleTimeoutMillis !== undefined
+      ? parseBoundedInt(overrides.idleTimeoutMillis, DEFAULT_DATABASE_IDLE_TIMEOUT_MILLIS, 0)
+      : loadDatabaseIdleTimeoutMillis();
+  const connectionTimeoutMillis =
+    overrides.connectionTimeoutMillis !== undefined
+      ? parseBoundedInt(
+          overrides.connectionTimeoutMillis,
+          DEFAULT_DATABASE_CONNECTION_TIMEOUT_MILLIS,
+          0,
+        )
+      : loadDatabaseConnectionTimeoutMillis();
+  const statementTimeout =
+    overrides.statementTimeout !== undefined
+      ? parseBoundedInt(overrides.statementTimeout, DEFAULT_DATABASE_STATEMENT_TIMEOUT, 0)
+      : loadDatabaseStatementTimeout();
 
   return {
     connectionString: overrides.connectionString ?? config.databaseUrl,

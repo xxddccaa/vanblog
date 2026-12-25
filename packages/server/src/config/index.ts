@@ -24,7 +24,7 @@ export const DEFAULT_DATABASE_IDLE_TIMEOUT_MILLIS = 30_000;
 export const DEFAULT_DATABASE_CONNECTION_TIMEOUT_MILLIS = 10_000;
 export const DEFAULT_DATABASE_STATEMENT_TIMEOUT = 30_000;
 
-const parseBoundedInt = (raw: unknown, fallback: number, min: number): number => {
+export const parseBoundedInt = (raw: unknown, fallback: number, min: number): number => {
   if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
     return fallback;
   }

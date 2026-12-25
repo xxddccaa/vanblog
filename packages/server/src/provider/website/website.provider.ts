@@ -190,6 +190,9 @@ export class WebsiteProvider implements OnApplicationShutdown {
     }
     if (this.isExternalControlMode()) {
       const loadEnvs = await this.loadEnv();
+      if (this.isShuttingDown) {
+        return;
+      }
       try {
         await this.postToExternalControl('/restart', {
           env: loadEnvs,

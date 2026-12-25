@@ -1,11 +1,13 @@
 import {
+  DEFAULT_DATABASE_CONNECTION_TIMEOUT_MILLIS,
+  DEFAULT_DATABASE_IDLE_TIMEOUT_MILLIS,
+  DEFAULT_DATABASE_POOL_MAX,
+  DEFAULT_DATABASE_STATEMENT_TIMEOUT,
+} from 'src/config';
+import {
   buildPostgresPoolConfig,
   compileStorageQueryPlan,
   compileStorageSortPlan,
-  DEFAULT_PG_CONNECTION_TIMEOUT_MS,
-  DEFAULT_PG_IDLE_TIMEOUT_MS,
-  DEFAULT_PG_POOL_MAX,
-  DEFAULT_PG_STATEMENT_TIMEOUT_MS,
 } from './postgres-store.service';
 
 describe('PostgresStoreService query plans', () => {
@@ -141,10 +143,10 @@ describe('buildPostgresPoolConfig', () => {
     const poolConfig = buildPostgresPoolConfig();
 
     expect(poolConfig).toMatchObject({
-      max: DEFAULT_PG_POOL_MAX,
-      idleTimeoutMillis: DEFAULT_PG_IDLE_TIMEOUT_MS,
-      connectionTimeoutMillis: DEFAULT_PG_CONNECTION_TIMEOUT_MS,
-      statement_timeout: DEFAULT_PG_STATEMENT_TIMEOUT_MS,
+      max: DEFAULT_DATABASE_POOL_MAX,
+      idleTimeoutMillis: DEFAULT_DATABASE_IDLE_TIMEOUT_MILLIS,
+      connectionTimeoutMillis: DEFAULT_DATABASE_CONNECTION_TIMEOUT_MILLIS,
+      statement_timeout: DEFAULT_DATABASE_STATEMENT_TIMEOUT,
     });
   });
 
@@ -171,8 +173,8 @@ describe('buildPostgresPoolConfig', () => {
 
     const poolConfig = buildPostgresPoolConfig();
 
-    expect(poolConfig.max).toBe(DEFAULT_PG_POOL_MAX);
-    expect(poolConfig.connectionTimeoutMillis).toBe(DEFAULT_PG_CONNECTION_TIMEOUT_MS);
+    expect(poolConfig.max).toBe(DEFAULT_DATABASE_POOL_MAX);
+    expect(poolConfig.connectionTimeoutMillis).toBe(DEFAULT_DATABASE_CONNECTION_TIMEOUT_MILLIS);
     expect(poolConfig).not.toHaveProperty('statement_timeout');
   });
 });

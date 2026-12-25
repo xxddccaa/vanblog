@@ -37,6 +37,7 @@ describe('CacheProvider', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    MockedRedis.mockReset();
     config.redisUrl = 'redis://127.0.0.1:6379';
   });
 
@@ -263,6 +264,88 @@ describe('CacheProvider', () => {
     expect(await provider.get('b')).toBe('second');
     expect(MockedRedis).toHaveBeenCalledTimes(2);
     expect((await provider.getStats()).backend).toBe('redis');
+  });
+
+  it('transitions to backoff and recovers when Redis closes during the connect settlement window', async () => {
+    let now = 400_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const racingClient = new FakeRedisClient();
+    let resolveConnect!: () => void;
+    racingClient.connect.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveConnect = resolve;
+        }),
+    );
+    const healthyClient = new FakeRedisClient();
+    healthyClient.get.mockResolvedValueOnce(JSON.stringify('recovered-after-race'));
+
+    MockedRedis.mockImplementationOnce(() => racingClient).mockImplementationOnce(
+      () => healthyClient,
+    );
+
+    const provider = createProvider();
+    (provider as any).redisReconnectBaseMs = 5_000;
+
+    // Start set() so getRedis() assigns this.redisConnectPromise and awaits connect().
+    const setPromise = provider.set('race-key', 'mem-fallback', 60);
+    expect((provider as any).redisConnectPromise).not.toBeNull();
+
+    // Simulate ready -> connect() resolve -> immediate close/end before finally clears redisConnectPromise.
+    racingClient.status = 'ready';
+    racingClient.emit('ready');
+    resolveConnect();
+    racingClient.status = 'end';
+    racingClient.emit('close');
+    racingClient.emit('end');
+    await setPromise;
+
+    // Must not keep the closed client; falls back to memory and schedules backoff.
+    expect(racingClient.set).not.toHaveBeenCalled();
+    expect(racingClient.disconnect).toHaveBeenCalledTimes(1);
+    expect((provider as any).redis).toBeNull();
+    expect((provider as any).redisReady).toBe(false);
+    expect((await provider.getStats()).backend).toBe('memory');
+    expect(await provider.get('race-key')).toBe('mem-fallback');
+    expect(MockedRedis).toHaveBeenCalledTimes(1);
+
+    // Once cooldown passes, reconnects cleanly to a fresh Redis client.
+    now += 6_000;
+    expect(await provider.get('after-race')).toBe('recovered-after-race');
+    expect(MockedRedis).toHaveBeenCalledTimes(2);
+    expect((await provider.getStats()).backend).toBe('redis');
+  });
+
+  it('evicts a stale closed Redis client on the getRedis fast path and schedules reconnect', async () => {
+    let now = 500_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const firstClient = new FakeRedisClient();
+    firstClient.get.mockResolvedValueOnce(JSON.stringify('initial'));
+    const secondClient = new FakeRedisClient();
+    secondClient.get.mockResolvedValueOnce(JSON.stringify('healed'));
+
+    MockedRedis.mockImplementationOnce(() => firstClient).mockImplementationOnce(
+      () => secondClient,
+    );
+
+    const provider = createProvider();
+    (provider as any).redisReconnectBaseMs = 5_000;
+
+    expect(await provider.get('first')).toBe('initial');
+
+    // Simulate status becoming end without triggering a close listener.
+    firstClient.status = 'end';
+    await provider.set('during-stale', 'local', 60);
+    expect(firstClient.set).not.toHaveBeenCalled();
+    expect(firstClient.disconnect).toHaveBeenCalledTimes(1);
+    expect((await provider.getStats()).backend).toBe('memory');
+    expect(await provider.get('during-stale')).toBe('local');
+
+    now += 6_000;
+    expect(await provider.get('second')).toBe('healed');
+    expect(MockedRedis).toHaveBeenCalledTimes(2);
   });
 
   it('falls back to force disconnect when Redis quit fails during shutdown', async () => {

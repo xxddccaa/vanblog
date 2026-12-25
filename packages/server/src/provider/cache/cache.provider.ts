@@ -39,6 +39,10 @@ export class CacheProvider implements OnApplicationShutdown {
     this.cleanupTimer.unref?.();
   }
 
+  private isRedisClientClosed(client: Redis): boolean {
+    return client.status === 'end' || client.status === 'close';
+  }
+
   private scheduleRedisReconnect(): number {
     this.redisFailureCount += 1;
     const backoffMs = Math.min(
@@ -60,6 +64,7 @@ export class CacheProvider implements OnApplicationShutdown {
     }
     this.redis = null;
     this.redisReady = false;
+    client.disconnect?.();
     this.scheduleRedisReconnect();
   }
 
@@ -75,7 +80,7 @@ export class CacheProvider implements OnApplicationShutdown {
       this.logger.warn(`Redis runtime error: ${error?.message || error}`);
     });
     client.on('ready', () => {
-      if (this.redis === client) {
+      if (this.redis === client && !this.isRedisClientClosed(client)) {
         this.redisReady = true;
         this.redisFailureCount = 0;
         this.redisRetryAfter = 0;
@@ -95,6 +100,14 @@ export class CacheProvider implements OnApplicationShutdown {
       return null;
     }
     if (this.redisReady && this.redis) {
+      if (this.isRedisClientClosed(this.redis)) {
+        const stale = this.redis;
+        this.redis = null;
+        this.redisReady = false;
+        stale.disconnect?.();
+        this.scheduleRedisReconnect();
+        return null;
+      }
       return this.redis;
     }
     if (this.redisRetryAfter > Date.now()) {
@@ -107,11 +120,20 @@ export class CacheProvider implements OnApplicationShutdown {
     let connectPromise = this.redisConnectPromise;
     if (!connectPromise) {
       connectPromise = client.connect().then(() => {
-        if (this.redis === client) {
-          this.redisReady = true;
-          this.redisFailureCount = 0;
-          this.redisRetryAfter = 0;
+        if (this.redis !== client) {
+          return;
         }
+        // Handle a disconnect that raced between ready and connect() settlement.
+        if (this.isRedisClientClosed(client)) {
+          this.redis = null;
+          this.redisReady = false;
+          client.disconnect?.();
+          this.scheduleRedisReconnect();
+          return;
+        }
+        this.redisReady = true;
+        this.redisFailureCount = 0;
+        this.redisRetryAfter = 0;
       });
       this.redisConnectPromise = connectPromise;
     }
@@ -133,7 +155,18 @@ export class CacheProvider implements OnApplicationShutdown {
         this.redisConnectPromise = null;
       }
     }
-    return this.redisReady && this.redis ? this.redis : null;
+    if (this.redisReady && this.redis) {
+      if (this.isRedisClientClosed(this.redis)) {
+        const stale = this.redis;
+        this.redis = null;
+        this.redisReady = false;
+        stale.disconnect?.();
+        this.scheduleRedisReconnect();
+        return null;
+      }
+      return this.redis;
+    }
+    return null;
   }
 
   private storeInMemory(key: string, value: any, ttlSeconds?: number) {

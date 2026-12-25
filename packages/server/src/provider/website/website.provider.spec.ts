@@ -258,6 +258,41 @@ describe('WebsiteProvider', () => {
     );
   });
 
+  it('skips external /restart sync if shutdown starts while loadEnv is in flight', async () => {
+    mockedAxios.post.mockResolvedValue({ status: 200, data: {} } as any);
+    process.env['VANBLOG_ISR_TOKEN'] = 'website-control-secret';
+
+    let resolveMeta!: (value: any) => void;
+    const provider = new WebsiteProvider(
+      {
+        getAll: jest.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveMeta = resolve;
+            }),
+        ),
+      } as any,
+      {
+        getISRSetting: jest.fn().mockResolvedValue({ mode: 'realTime' }),
+      } as any,
+    );
+
+    const runPromise = provider.run();
+    await provider.onApplicationShutdown();
+    resolveMeta({
+      siteInfo: { baseUrl: 'https://blog.example.com' },
+      socials: [],
+    });
+    await runPromise;
+
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    expect(mockedAxios.post).toHaveBeenCalledWith(
+      'http://website:3011/stop',
+      {},
+      expect.objectContaining({ timeout: 3000 }),
+    );
+  });
+
   it('stops local website child process on shutdown without respawning on exit', async () => {
     delete process.env['VANBLOG_WEBSITE_CONTROL_URL'];
 
