@@ -334,6 +334,7 @@ export class AppModule implements NestModule {
     consumer
       .apply(InitMiddleware)
       .exclude(
+        { path: '/api/health', method: RequestMethod.GET },
         { path: '/api/admin/init/check', method: RequestMethod.GET },
         { path: '/api/admin/init', method: RequestMethod.POST },
         { path: '/api/admin/init/upload', method: RequestMethod.POST },

@@ -8,6 +8,7 @@ import { PrivateSiteProvider } from './private-site.provider';
  */
 const OPEN_EXACT_PATHS = new Set([
   '/',
+  '/api/health',
   '/favicon.ico',
   '/api/public/site-info',
   '/api/public/private-site/access',

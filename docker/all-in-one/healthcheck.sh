@@ -13,7 +13,7 @@ WEBSITE_CONTROL_PORT="${WEBSITE_CONTROL_PORT:-3011}"
 
 pg_isready -h 127.0.0.1 -p "${POSTGRES_PORT}" -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" >/dev/null
 REDISCLI_AUTH="${REDIS_PASSWORD}" redis-cli -h 127.0.0.1 -p "${REDIS_PORT}" ping | grep -q PONG
-wget -q -O /dev/null http://127.0.0.1:3000/
+wget -q -O /dev/null http://127.0.0.1:3000/api/health
 wget -q -O /dev/null http://127.0.0.1:${WEBSITE_CONTROL_PORT}/health
 wget -q -O /dev/null http://127.0.0.1:3002/admin/
 wget -q -O /dev/null http://127.0.0.1/

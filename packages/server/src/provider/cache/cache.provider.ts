@@ -610,6 +610,26 @@ export class CacheProvider implements OnApplicationShutdown {
     }
   }
 
+  async ping(): Promise<boolean> {
+    const redis = await this.getRedis();
+    if (!redis) {
+      return false;
+    }
+    try {
+      const reply = await redis.ping();
+      return reply === 'PONG';
+    } catch (error) {
+      this.logger.warn(`Redis health check failed: ${error?.message || error}`);
+      if (this.redis === redis) {
+        this.redis = null;
+        this.redisReady = false;
+        redis.disconnect?.();
+        this.scheduleRedisReconnect();
+      }
+      return false;
+    }
+  }
+
   async getStats() {
     this.cleanup();
     const usingMemory =

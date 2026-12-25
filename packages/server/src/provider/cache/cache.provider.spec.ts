@@ -14,6 +14,7 @@ class FakeRedisClient extends EventEmitter {
   get = jest.fn();
   set = jest.fn();
   del = jest.fn();
+  ping = jest.fn(async () => 'PONG');
   quit = jest.fn(async () => {
     this.status = 'end';
     return 'OK';
@@ -360,5 +361,17 @@ describe('CacheProvider', () => {
 
     expect(client.quit).toHaveBeenCalledTimes(1);
     expect(client.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('pings Redis actively and transitions to backoff when ping fails', async () => {
+    const firstClient = new FakeRedisClient();
+    firstClient.ping.mockResolvedValueOnce('PONG').mockRejectedValueOnce(new Error('ECONNRESET'));
+    MockedRedis.mockImplementationOnce(() => firstClient);
+
+    const provider = createProvider();
+    expect(await provider.ping()).toBe(true);
+    expect(await provider.ping()).toBe(false);
+    expect(firstClient.disconnect).toHaveBeenCalledTimes(1);
+    expect((await provider.getStats()).backend).toBe('memory');
   });
 });

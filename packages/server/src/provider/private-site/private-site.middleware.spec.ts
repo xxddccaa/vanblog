@@ -96,6 +96,7 @@ describe('private site gate', () => {
   });
 
   it.each([
+    '/api/health',
     '/api/public/site-info',
     '/api/public/private-site/access',
     '/api/admin/auth/login',
