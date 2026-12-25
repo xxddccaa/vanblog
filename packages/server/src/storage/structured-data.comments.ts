@@ -1,5 +1,11 @@
 import { PostgresStoreService } from './postgres-store.service';
 import { asDate, normalizeNumericId } from './structured-data.mappers';
+import {
+  chunkArray,
+  runInStoreTransaction,
+  STRUCTURED_DATA_BATCH_SIZE,
+  STRUCTURED_DATA_PAIR_BATCH_SIZE,
+} from './structured-data.schema';
 
 export type RecordDeduper = <T>(
   records: T[],
@@ -130,37 +136,109 @@ export class StructuredDataCommentsRepository {
   }
 
   async replaceComments(comments: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_comments CASCADE');
-    for (const comment of this.dedupeRecords(comments, 'comment ids', (comment) =>
+    const prepared = this.dedupeRecords(comments, 'comment ids', (comment) =>
       String(normalizeNumericId(comment?.id) ?? ''),
-    )) {
-      if (!this.isStorableComment(comment)) {
-        continue;
+    )
+      .filter((comment) => this.isStorableComment(comment))
+      .map((comment) => this.toCommentRowParams(comment, normalizeNumericId(comment.id)!));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_comments CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_comments (${StructuredDataCommentsRepository.COMMENT_COLUMNS})
+            SELECT
+              u.id, u.target_type, u.target_id, u.parent_id, u.root_id, u.reply_to_nick,
+              u.nick, u.mail, u.link, u.content, u.status, u.is_admin, u.pinned, u.likes,
+              u.ip, u.ua, u.location, u.browser, u.os,
+              COALESCE(
+                (
+                  SELECT array_agg(elem ORDER BY ord)
+                  FROM jsonb_array_elements_text(u.images_json::jsonb) WITH ORDINALITY AS img(elem, ord)
+                ),
+                ARRAY[]::text[]
+              ),
+              u.created_at, u.updated_at, u.source_record_id
+            FROM unnest(
+              $1::bigint[], $2::text[], $3::text[], $4::bigint[], $5::bigint[], $6::text[],
+              $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::boolean[],
+              $13::boolean[], $14::integer[], $15::text[], $16::text[], $17::text[],
+              $18::text[], $19::text[], $20::text[], $21::timestamptz[], $22::timestamptz[], $23::text[]
+            ) AS u(
+              id, target_type, target_id, parent_id, root_id, reply_to_nick,
+              nick, mail, link, content, status, is_admin, pinned, likes,
+              ip, ua, location, browser, os, images_json, created_at, updated_at, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row[0]),
+            batch.map((row) => row[1]),
+            batch.map((row) => row[2]),
+            batch.map((row) => row[3]),
+            batch.map((row) => row[4]),
+            batch.map((row) => row[5]),
+            batch.map((row) => row[6]),
+            batch.map((row) => row[7]),
+            batch.map((row) => row[8]),
+            batch.map((row) => row[9]),
+            batch.map((row) => row[10]),
+            batch.map((row) => row[11]),
+            batch.map((row) => row[12]),
+            batch.map((row) => row[13]),
+            batch.map((row) => row[14]),
+            batch.map((row) => row[15]),
+            batch.map((row) => row[16]),
+            batch.map((row) => row[17]),
+            batch.map((row) => row[18]),
+            batch.map((row) => JSON.stringify(row[19])),
+            batch.map((row) => row[20]),
+            batch.map((row) => row[21]),
+            batch.map((row) => row[22]),
+          ],
+        );
       }
-      await this.store.query(
-        `INSERT INTO vanblog_comments (${StructuredDataCommentsRepository.COMMENT_COLUMNS})
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::text[],$21,$22,$23)`,
-        this.toCommentRowParams(comment, normalizeNumericId(comment.id)!),
-      );
-    }
+    });
   }
 
   async replaceCommentLikes(likes: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_comment_likes CASCADE');
-    for (const like of this.dedupeRecords(likes, 'comment likes', (like) => {
+    const prepared = this.dedupeRecords(likes, 'comment likes', (like) => {
       const commentId = this.normalizeOptionalCommentId(like?.commentId);
       return commentId === null || !like?.actorHash ? '' : `${commentId}:${like.actorHash}`;
-    })) {
-      const commentId = this.normalizeOptionalCommentId(like?.commentId);
-      if (commentId === null || !like?.actorHash) {
-        continue;
+    })
+      .map((like) => {
+        const commentId = this.normalizeOptionalCommentId(like?.commentId);
+        if (commentId === null || !like?.actorHash) {
+          return null;
+        }
+        return {
+          commentId,
+          actorHash: String(like.actorHash),
+          createdAt: asDate(like.createdAt),
+          sourceRecordId: like._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_comment_likes CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_PAIR_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_comment_likes (comment_id, actor_hash, created_at, source_record_id)
+            SELECT comment_id, actor_hash, created_at, source_record_id
+            FROM unnest($1::bigint[], $2::text[], $3::timestamptz[], $4::text[])
+              AS u(comment_id, actor_hash, created_at, source_record_id)
+          `,
+          [
+            batch.map((row) => row.commentId),
+            batch.map((row) => row.actorHash),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `INSERT INTO vanblog_comment_likes (comment_id, actor_hash, created_at, source_record_id)
-         VALUES ($1,$2,$3,$4)`,
-        [commentId, String(like.actorHash), asDate(like.createdAt), like._id || null],
-      );
-    }
+    });
   }
 
   async upsertComment(comment: any) {

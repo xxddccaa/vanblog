@@ -1,5 +1,9 @@
 import { config } from 'src/config';
 import type { BackupProviderDeps } from './backup-deps.types';
+import {
+  type PreparedImportPayload,
+  validatePreparedImportPayload,
+} from './backup-payload.helper';
 
 /** Handles pre-restore cleanup, full site wipe, admin account preservation, and meta restore. */
 export class BackupRestoreCleaner {
@@ -360,7 +364,11 @@ export class BackupRestoreCleaner {
     );
   }
 
-  async prepareForFullRestore(currentAdmin?: any) {
+  async prepareForFullRestore(currentAdmin?: any, prepared?: PreparedImportPayload) {
+    if (prepared !== undefined) {
+      // Re-validate before purging files or database records as a defense-in-depth guard.
+      validatePreparedImportPayload(prepared);
+    }
     if (this.deps.statsBufferProvider) {
       await this.deps.statsBufferProvider.clearAllBuffers();
     }

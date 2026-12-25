@@ -1,10 +1,13 @@
 import {
+  BackupPayloadValidationError,
   buildImportStages,
   buildImportSummary,
   normalizeBackupPayload,
   parseIncludeAnalyticsFlag,
   sanitizeRawCollectionsForBackup,
   throwIfImportFailures,
+  validatePreparedImportPayload,
+  validateRawBackupPayload,
 } from './backup-payload.helper';
 
 describe('backup-payload.helper', () => {
@@ -182,5 +185,56 @@ describe('backup-payload.helper', () => {
     expect(buildImportStages(preparedWithReactions).map((s) => s.key)).toContain(
       'articleReactions',
     );
+  });
+
+  it('rejects malformed raw and prepared backup payloads with BackupPayloadValidationError', () => {
+    expect(() => validateRawBackupPayload(null)).toThrow(BackupPayloadValidationError);
+    expect(() => validateRawBackupPayload([])).toThrow(BackupPayloadValidationError);
+    expect(() => validateRawBackupPayload({ unrelated: true })).toThrow(
+      BackupPayloadValidationError,
+    );
+    expect(() =>
+      validateRawBackupPayload({ backupInfo: { version: '4.1.0' }, articles: 'bad' }),
+    ).toThrow(BackupPayloadValidationError);
+    expect(() =>
+      validateRawBackupPayload({ rawCollections: { articles: 'not-array' } }),
+    ).toThrow(BackupPayloadValidationError);
+
+    expect(() =>
+      validatePreparedImportPayload({
+        backupVersion: '4.1.0',
+        currentAdmin: null,
+        canRestoreProtectedData: false,
+        includeAnalytics: false,
+        meta: undefined,
+        user: undefined,
+        users: [],
+        setting: undefined,
+        settings: [],
+        layoutSetting: undefined,
+        aiTaggingConfig: undefined,
+        categories: [],
+        tags: [],
+        articles: [{ id: 1, content: 'missing title' }],
+        drafts: [],
+        viewer: [],
+        visit: [],
+        staticItems: [],
+        moments: [],
+        customPages: [],
+        pipelines: [],
+        tokens: [],
+        navTools: [],
+        navCategories: [],
+        icons: [],
+        documents: [],
+        mindMaps: [],
+        comments: [],
+        commentLikes: [],
+        series: [],
+        seriesItems: [],
+        articleReactions: [],
+      }),
+    ).toThrow(/articles\[0\]\.title/);
   });
 });

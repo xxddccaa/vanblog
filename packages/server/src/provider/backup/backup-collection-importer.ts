@@ -13,6 +13,19 @@ export class BackupCollectionImporter {
   constructor(private readonly deps: BackupProviderDeps) {}
 
   async importCategoriesWithRebuild(categories: any[]) {
+    if (!categories?.length) {
+      return 0;
+    }
+
+    const existingCategoryMap = new Map<string, any>();
+    const allCategories = (await this.deps.categoryProvider.getAllCategories(true)) as any[];
+    for (const item of allCategories || []) {
+      const name = typeof item === 'string' ? item : item?.name;
+      if (name) {
+        existingCategoryMap.set(name, item);
+      }
+    }
+
     let successCount = 0;
     const failures: string[] = [];
     for (const category of categories) {
@@ -22,7 +35,7 @@ export class BackupCollectionImporter {
 
         if (typeof category === 'string') {
           categoryName = category;
-        } else if (typeof category === 'object' && category.name) {
+        } else if (typeof category === 'object' && category?.name) {
           categoryName = category.name;
           categoryData = category;
         } else {
@@ -37,8 +50,7 @@ export class BackupCollectionImporter {
           continue;
         }
 
-        const allCategories = (await this.deps.categoryProvider.getAllCategories(true)) as any[];
-        const existingCategory = allCategories.find((c: any) => c.name === categoryName);
+        const existingCategory = existingCategoryMap.get(categoryName);
 
         if (existingCategory) {
           await this.deps.categoryProvider.updateCategoryByName(categoryName, {
@@ -53,6 +65,11 @@ export class BackupCollectionImporter {
               password: categoryData.password,
             });
           }
+          existingCategoryMap.set(categoryName, {
+            name: categoryName,
+            private: categoryData.private,
+            password: categoryData.password,
+          });
         }
         successCount++;
       } catch (error) {
@@ -193,12 +210,23 @@ export class BackupCollectionImporter {
   }
 
   async importNavCategoriesEnhanced(navCategories: any[]) {
+    if (!navCategories?.length) {
+      return 0;
+    }
+
+    const existingCategoryMap = new Map<string, any>();
+    const allCategories = await this.deps.navCategoryProvider.getAllCategories();
+    for (const existing of allCategories || []) {
+      if (existing?.name) {
+        existingCategoryMap.set(existing.name, existing);
+      }
+    }
+
     let successCount = 0;
     const failures: string[] = [];
     for (const category of navCategories) {
       try {
-        const allCategories = await this.deps.navCategoryProvider.getAllCategories();
-        const existing = allCategories.find((c) => c.name === category.name);
+        const existing = existingCategoryMap.get(category.name);
 
         if (existing) {
           await this.deps.navCategoryProvider.updateCategory(existing._id, {
@@ -206,11 +234,14 @@ export class BackupCollectionImporter {
             updatedAt: new Date(),
           });
         } else {
-          await this.deps.navCategoryProvider.createCategory({
+          const created = await this.deps.navCategoryProvider.createCategory({
             ...category,
             createdAt: category.createdAt || new Date(),
             updatedAt: category.updatedAt || new Date(),
           });
+          if (created && created._id && category?.name) {
+            existingCategoryMap.set(category.name, created);
+          }
         }
         successCount++;
       } catch (error) {
@@ -223,13 +254,33 @@ export class BackupCollectionImporter {
   }
 
   async importNavToolsEnhanced(navTools: any[]) {
+    if (!navTools?.length) {
+      return 0;
+    }
+
+    const [allCategories, allTools] = await Promise.all([
+      this.deps.navCategoryProvider.getAllCategories(),
+      this.deps.navToolProvider.getAllTools(),
+    ]);
+    const categoryByName = new Map<string, any>();
+    for (const category of allCategories || []) {
+      if (category?.name) {
+        categoryByName.set(category.name, category);
+      }
+    }
+    const toolByName = new Map<string, any>();
+    for (const existingTool of allTools || []) {
+      if (existingTool?.name) {
+        toolByName.set(existingTool.name, existingTool);
+      }
+    }
+
     let successCount = 0;
     const failures: string[] = [];
     for (const tool of navTools) {
       try {
         // Resolve categoryId by categoryName because record IDs are recreated on import.
-        const allCategories = await this.deps.navCategoryProvider.getAllCategories();
-        const category = allCategories.find((c) => c.name === tool.categoryName);
+        const category = categoryByName.get(tool.categoryName);
 
         if (!category) {
           this.deps.logger.warn(`导航工具 ${tool.name} 的分类 ${tool.categoryName} 不存在，跳过导入`);
@@ -237,8 +288,7 @@ export class BackupCollectionImporter {
           continue;
         }
 
-        const allTools = await this.deps.navToolProvider.getAllTools();
-        const existing = allTools.find((t) => t.name === tool.name);
+        const existing = toolByName.get(tool.name);
 
         const toolData = {
           ...tool,
@@ -249,10 +299,13 @@ export class BackupCollectionImporter {
         if (existing) {
           await this.deps.navToolProvider.updateTool(existing._id, toolData);
         } else {
-          await this.deps.navToolProvider.createTool({
+          const created = await this.deps.navToolProvider.createTool({
             ...toolData,
             createdAt: tool.createdAt || new Date(),
           });
+          if (created && created._id && tool?.name) {
+            toolByName.set(tool.name, created);
+          }
         }
         successCount++;
       } catch (error) {

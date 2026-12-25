@@ -141,4 +141,80 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
     expect(res.importedIds.has(201)).toBe(true);
     expect(res.importedIds.has(202)).toBe(true);
   });
+
+  it('preloads categories once outside the loop instead of N+1 queries', async () => {
+    const categoryProvider: any = {
+      getAllCategories: jest.fn().mockResolvedValue([{ name: 'Existing' }]),
+      addOne: jest.fn().mockResolvedValue(undefined),
+      updateCategoryByName: jest.fn().mockResolvedValue(undefined),
+    };
+    const importer = new BackupCollectionImporter({
+      logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
+      categoryProvider,
+    } as any);
+
+    const count = await importer.importCategoriesWithRebuild([
+      { name: 'Existing', private: true, password: 'secret' },
+      { name: 'NewOne', private: false },
+      'NewTwo',
+      { name: 'NewOne', private: true, password: 'pw' },
+    ]);
+
+    expect(count).toBe(4);
+    expect(categoryProvider.getAllCategories).toHaveBeenCalledTimes(1);
+    expect(categoryProvider.getAllCategories).toHaveBeenCalledWith(true);
+    expect(categoryProvider.addOne).toHaveBeenCalledTimes(2);
+    expect(categoryProvider.addOne).toHaveBeenCalledWith('NewOne');
+    expect(categoryProvider.addOne).toHaveBeenCalledWith('NewTwo');
+    expect(categoryProvider.updateCategoryByName).toHaveBeenCalledTimes(2);
+  });
+
+  it('preloads nav categories and tools once outside the loop to eliminate N+1 queries', async () => {
+    const navCategoryProvider: any = {
+      getAllCategories: jest.fn().mockResolvedValue([{ _id: 'cat-1', name: 'Dev' }]),
+      createCategory: jest.fn(async (dto: any) => ({ _id: `new-${dto.name}`, ...dto })),
+      updateCategory: jest.fn().mockResolvedValue(undefined),
+    };
+    const navToolProvider: any = {
+      getAllTools: jest.fn().mockResolvedValue([{ _id: 'tool-1', name: 'GitHub' }]),
+      createTool: jest.fn(async (dto: any) => ({ _id: `new-${dto.name}`, ...dto })),
+      updateTool: jest.fn().mockResolvedValue(undefined),
+    };
+    const importer = new BackupCollectionImporter({
+      logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
+      navCategoryProvider,
+      navToolProvider,
+    } as any);
+
+    const catCount = await importer.importNavCategoriesEnhanced([
+      { name: 'Dev', sort: 1 },
+      { name: 'Docs', sort: 2 },
+      { name: 'Docs', sort: 3 },
+    ]);
+    expect(catCount).toBe(3);
+    expect(navCategoryProvider.getAllCategories).toHaveBeenCalledTimes(1);
+    expect(navCategoryProvider.createCategory).toHaveBeenCalledTimes(1);
+    expect(navCategoryProvider.updateCategory).toHaveBeenCalledTimes(2);
+
+    navCategoryProvider.getAllCategories.mockClear();
+    navCategoryProvider.getAllCategories.mockResolvedValue([
+      { _id: 'cat-1', name: 'Dev' },
+      { _id: 'cat-2', name: 'Docs' },
+    ]);
+
+    const toolCount = await importer.importNavToolsEnhanced([
+      { name: 'GitHub', url: 'https://github.com', categoryName: 'Dev' },
+      { name: 'MDN', url: 'https://developer.mozilla.org', categoryName: 'Docs' },
+      { name: 'MDN', url: 'https://developer.mozilla.org/en-US/', categoryName: 'Docs' },
+    ]);
+    expect(toolCount).toBe(3);
+    expect(navCategoryProvider.getAllCategories).toHaveBeenCalledTimes(1);
+    expect(navToolProvider.getAllTools).toHaveBeenCalledTimes(1);
+    expect(navToolProvider.createTool).toHaveBeenCalledTimes(1);
+    expect(navToolProvider.updateTool).toHaveBeenCalledTimes(2);
+    expect(navToolProvider.updateTool).toHaveBeenLastCalledWith(
+      'new-MDN',
+      expect.objectContaining({ categoryId: 'cat-2' }),
+    );
+  });
 });

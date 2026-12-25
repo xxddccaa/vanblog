@@ -2,7 +2,12 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { ContentFormat } from 'src/types/content-format';
 import { PostgresStoreService } from './postgres-store.service';
 import { SearchArticleOption } from 'src/types/article.dto';
-import { NUMERIC_ID_SEQUENCES, ensureStructuredDataSchema } from './structured-data.schema';
+import {
+  NUMERIC_ID_SEQUENCES,
+  ensureStructuredDataSchema,
+  runInStoreTransaction,
+  type QueryExecutor,
+} from './structured-data.schema';
 import { StructuredDataArticlesRepository } from './structured-data.articles';
 import { StructuredDataCommentsRepository } from './structured-data.comments';
 import { StructuredDataContentRepository } from './structured-data.content';
@@ -51,7 +56,7 @@ export class StructuredDataService implements OnModuleInit {
       () => this.nextArticleRevisionId(),
       (queueKey, task) => this.runExclusive(queueKey, task),
       (articleId, tags) => this.replaceArticleTags(articleId, tags),
-      () => this.rebuildTagAggregates(),
+      (query) => this.rebuildTagAggregates(query),
       (pathname) => this.safeDecodePathnameSegment(pathname),
     );
     this.commentsRepo = new StructuredDataCommentsRepository(this.store, dedupe);
@@ -449,11 +454,13 @@ export class StructuredDataService implements OnModuleInit {
       'TRUNCATE TABLE vanblog_article_reactions',
     ];
 
-    for (const sql of cleanupSql) {
-      await this.store.query(sql);
-    }
+    await runInStoreTransaction(this.store, async (query) => {
+      for (const sql of cleanupSql) {
+        await query(sql);
+      }
 
-    await this.deleteUsersExcept(keepUserIds);
+      await this.systemRepo.deleteUsersExcept(keepUserIds, query);
+    });
   }
 
 
@@ -673,8 +680,8 @@ export class StructuredDataService implements OnModuleInit {
     return await this.articlesRepo.replaceArticleTags(articleId, tags);
   }
 
-  private async rebuildTagAggregates() {
-    return await this.articlesRepo.rebuildTagAggregates();
+  private async rebuildTagAggregates(query?: QueryExecutor) {
+    return await this.articlesRepo.rebuildTagAggregates(query);
   }
 
   private async replaceCategories(categories: any[]) {

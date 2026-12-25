@@ -6,6 +6,7 @@ import {
   getBackupEncryptionSecret,
   isEncryptedBackup,
   parseBackupBuffer,
+  writeEncryptedBackupEntries,
   writeEncryptedBackupFile,
 } from './backupCrypto';
 
@@ -32,11 +33,28 @@ describe('backup encryption', () => {
     expect(isEncryptedBackup(encrypted)).toBe(true);
     expect(encrypted.toString('utf8')).not.toContain('sensitive-password-hash');
     expect(encrypted.toString('utf8')).not.toContain('sensitive-api-key');
-    expect(parseBackupBuffer(encrypted, secret)).toEqual({
+    expect(await parseBackupBuffer(encrypted, secret)).toEqual({
       users: payload.users,
       aiTaggingConfig: payload.aiTaggingConfig,
       documents: payload.documents,
       invalidNumber: null,
+    });
+  });
+
+  it('streams top-level entries with full .vbe wire compatibility', async () => {
+    const entries = async function* (): AsyncGenerator<readonly [string, any]> {
+      yield ['articles', [{ id: 1, title: 'Streamed' }]];
+      yield ['skipped', undefined];
+      yield ['backupInfo', { version: '4.1.0' }];
+    };
+
+    await writeEncryptedBackupEntries(target, entries(), secret);
+    const encrypted = await readFile(target);
+
+    expect(isEncryptedBackup(encrypted)).toBe(true);
+    expect(await parseBackupBuffer(encrypted, secret)).toEqual({
+      articles: [{ id: 1, title: 'Streamed' }],
+      backupInfo: { version: '4.1.0' },
     });
   });
 
@@ -45,16 +63,22 @@ describe('backup encryption', () => {
     const encrypted = await readFile(target);
     encrypted[encrypted.length - 20] ^= 1;
 
-    expect(() => decryptBackupBuffer(encrypted, secret)).toThrow(
+    await expect(decryptBackupBuffer(encrypted, secret)).rejects.toThrow(
       '备份解密失败：密钥错误或文件已损坏',
     );
   });
 
-  it('continues to accept legacy plaintext JSON backups', () => {
+  it('continues to accept legacy plaintext JSON backups', async () => {
     const legacy = Buffer.from(JSON.stringify({ backupInfo: { version: '4.0.0' } }));
-    expect(parseBackupBuffer(legacy)).toEqual({
+    expect(await parseBackupBuffer(legacy)).toEqual({
       backupInfo: { version: '4.0.0' },
     });
+  });
+
+  it('never uses blocking scryptSync in backupCrypto source', async () => {
+    const source = await readFile(join(__dirname, 'backupCrypto.ts'), 'utf8');
+    expect(source).not.toContain('scryptSync');
+    expect(source).toContain('scrypt(');
   });
 
   it('never derives the backup key from database or Waline secrets', () => {
@@ -100,7 +124,7 @@ describe('backup encryption', () => {
         process.env.VANBLOG_SHARED_SECRET,
       );
 
-      expect(parseBackupBuffer(await readFile(target))).toEqual({
+      expect(await parseBackupBuffer(await readFile(target))).toEqual({
         backupInfo: { version: 'renamed-shared-secret' },
       });
     } finally {
@@ -152,7 +176,7 @@ describe('backup encryption', () => {
         process.env.WALINE_JWT_TOKEN,
       );
 
-      expect(parseBackupBuffer(await readFile(target))).toEqual({
+      expect(await parseBackupBuffer(await readFile(target))).toEqual({
         backupInfo: { version: 'legacy-key' },
       });
     } finally {

@@ -1,9 +1,13 @@
 import { Response } from 'express';
 import * as fs from 'fs';
+import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import dayjs from 'dayjs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import { writeEncryptedBackupFile } from 'src/utils/backupCrypto';
+import {
+  getBackupEncryptionSecret,
+  writeEncryptedBackupEntries,
+} from 'src/utils/backupCrypto';
 import {
   sanitizeRawCollectionsForBackup,
   sanitizeTokensForBackup,
@@ -18,121 +22,194 @@ export class BackupExporter {
     let temporaryDirectory: string | undefined;
     try {
       this.deps.logger.log('开始导出完整站点 JSON...');
+      const secret = getBackupEncryptionSecret();
       if (this.deps.statsBufferProvider) {
         await this.deps.statsBufferProvider.flushAll('backup-export');
       }
 
-      const [
-        articles,
-        categories,
-        tags,
-        meta,
-        drafts,
-        user,
-        users,
-        viewer,
-        visit,
-        staticSetting,
-        allSettings,
-        staticItems,
-        moments,
-        customPages,
-        pipelines,
-        tokens,
-        navTools,
-        navCategories,
-        icons,
-        layoutSetting,
-        aiTaggingConfig,
-        documents,
-        mindMaps,
-        rawCollections,
-        seriesExport,
-        articleReactions,
-      ] = await Promise.all([
-        this.deps.articleProvider.getAll('admin', true),
-        this.deps.categoryProvider.getAllCategories(true),
-        this.deps.tagProvider.getAllTagRecords(),
-        this.deps.metaProvider.getAll(),
-        this.deps.draftProvider.getAll(),
-        this.deps.userProvider.getUser(),
-        this.deps.userProvider.getAllUsers(),
-        this.deps.viewerProvider.getAll(),
-        this.deps.visitProvider.getAll(),
-        this.deps.settingProvider.getStaticSetting(),
-        this.deps.settingProvider.exportAllSettings(),
-        this.deps.staticProvider.exportAll(),
-        this.deps.momentProvider
+      const name = `vanblog-backup-${dayjs().format('YYYY-MM-DD-HHmmss')}.vbe`;
+      temporaryDirectory = await mkdtemp(path.join(tmpdir(), 'vanblog-backup-'));
+      await chmod(temporaryDirectory, 0o700);
+      const temporaryFile = path.join(temporaryDirectory, name);
+
+      const counts: Record<string, number> = {
+        articles: 0,
+        drafts: 0,
+        moments: 0,
+        categories: 0,
+        tags: 0,
+        customPages: 0,
+        pipelines: 0,
+        tokens: 0,
+        navTools: 0,
+        navCategories: 0,
+        icons: 0,
+        staticItems: 0,
+        settings: 0,
+        users: 0,
+        layoutSetting: 0,
+        aiTaggingConfig: 0,
+        documents: 0,
+        mindMaps: 0,
+        series: 0,
+        seriesItems: 0,
+        articleReactions: 0,
+        comments: 0,
+        commentLikes: 0,
+      };
+      let localStaticArtifactCount = 0;
+      let customPageFolderArtifactCount = 0;
+      let rawCollectionCounts: Record<string, number> = {};
+
+      const deps = this.deps;
+      // Stream collections sequentially so typed datasets and rawCollections never coexist in heap.
+      const streamEntries = async function* (): AsyncGenerator<readonly [string, any]> {
+        const articles = await deps.articleProvider.getAll('admin', true);
+        counts.articles = articles?.length || 0;
+        yield ['articles', articles];
+
+        const tags = await deps.tagProvider.getAllTagRecords();
+        counts.tags = tags?.length || 0;
+        yield ['tags', tags];
+
+        const meta = await deps.metaProvider.getAll();
+        yield ['meta', meta];
+
+        const drafts = await deps.draftProvider.getAll();
+        counts.drafts = drafts?.length || 0;
+        yield ['drafts', drafts];
+
+        const categories = await deps.categoryProvider.getAllCategories(true);
+        counts.categories = categories?.length || 0;
+        yield ['categories', categories];
+
+        const [user, users] = await Promise.all([
+          deps.userProvider.getUser(),
+          deps.userProvider.getAllUsers(),
+        ]);
+        counts.users = users?.length || 0;
+        yield ['user', user];
+        yield ['users', users];
+
+        const viewer = await deps.viewerProvider.getAll();
+        yield ['viewer', viewer];
+
+        const visit = await deps.visitProvider.getAll();
+        yield ['visit', visit];
+
+        const staticItems = await deps.staticProvider.exportAll();
+        counts.staticItems = staticItems?.length || 0;
+        for (const item of staticItems || []) {
+          if ((item as any)?.storageType === 'local') {
+            localStaticArtifactCount += 1;
+          }
+        }
+        yield ['static', staticItems];
+
+        const [staticSetting, allSettings] = await Promise.all([
+          deps.settingProvider.getStaticSetting(),
+          deps.settingProvider.exportAllSettings(),
+        ]);
+        counts.settings = allSettings?.length || 0;
+        yield ['setting', { static: staticSetting }];
+        yield ['settings', allSettings];
+
+        const moments = await deps.momentProvider
           .getByOption({ page: 1, pageSize: -1 }, false)
-          .then((result) => result.moments),
-        this.deps.customPageProvider.getAll(true),
-        this.deps.pipelineProvider.getAll(),
-        this.deps.tokenProvider.getAllTokens(),
-        this.deps.navToolProvider.getAllTools(),
-        this.deps.navCategoryProvider.getAllCategories(),
-        this.deps.iconProvider.getAllIcons(),
-        this.deps.settingProvider.getLayoutSetting(),
-        this.deps.aiTaggingProvider.getConfig(),
-        this.deps.documentProvider
+          .then((result) => result.moments);
+        counts.moments = moments?.length || 0;
+        yield ['moments', moments];
+
+        const customPages = await deps.customPageProvider.getAll(true);
+        counts.customPages = customPages?.length || 0;
+        for (const page of customPages || []) {
+          if ((page as any)?.type === 'folder') {
+            customPageFolderArtifactCount += 1;
+          }
+        }
+        yield ['customPages', customPages];
+
+        const pipelines = await deps.pipelineProvider.getAll();
+        counts.pipelines = pipelines?.length || 0;
+        yield ['pipelines', pipelines];
+
+        const tokens = await deps.tokenProvider.getAllTokens();
+        const safeTokens = sanitizeTokensForBackup(tokens);
+        counts.tokens = safeTokens?.length || 0;
+        yield ['tokens', safeTokens];
+
+        const [navTools, navCategories, icons] = await Promise.all([
+          deps.navToolProvider.getAllTools(),
+          deps.navCategoryProvider.getAllCategories(),
+          deps.iconProvider.getAllIcons(),
+        ]);
+        counts.navTools = navTools?.length || 0;
+        counts.navCategories = navCategories?.length || 0;
+        counts.icons = icons?.length || 0;
+        yield ['navTools', navTools];
+        yield ['navCategories', navCategories];
+        yield ['icons', icons];
+
+        const [layoutSetting, aiTaggingConfig] = await Promise.all([
+          deps.settingProvider.getLayoutSetting(),
+          deps.aiTaggingProvider.getConfig(),
+        ]);
+        counts.layoutSetting = layoutSetting ? 1 : 0;
+        counts.aiTaggingConfig = aiTaggingConfig ? 1 : 0;
+        yield ['layoutSetting', layoutSetting];
+        yield ['aiTaggingConfig', aiTaggingConfig];
+
+        const documents = await deps.documentProvider
           .getByOption({ page: 1, pageSize: -1 })
-          .then((result) => result.documents),
-        this.deps.mindMapProvider.getAllForBackup(),
-        this.deps.mongoBackupProvider.exportAllCollections(),
-        typeof this.deps.structuredDataService?.exportAllSeriesForBackup === 'function'
-          ? this.deps.structuredDataService.exportAllSeriesForBackup()
-          : Promise.resolve({ series: [], seriesItems: [] }),
-        typeof this.deps.structuredDataService?.exportAllReactionsForBackup === 'function'
-          ? this.deps.structuredDataService.exportAllReactionsForBackup()
-          : Promise.resolve([]),
-      ]);
+          .then((result) => result.documents);
+        counts.documents = documents?.length || 0;
+        yield ['documents', documents];
 
-      const safeTokens = sanitizeTokensForBackup(tokens);
-      const safeRawCollections = sanitizeRawCollectionsForBackup(rawCollections);
-      const rawCollectionCounts = Object.fromEntries(
-        Object.entries(safeRawCollections).map(([name, docs]) => [
-          name,
-          Array.isArray(docs) ? docs.length : 0,
-        ]),
-      );
-      const localStaticArtifactCount = (staticItems || []).filter(
-        (item: any) => item?.storageType === 'local',
-      ).length;
-      const customPageFolderArtifactCount = (customPages || []).filter(
-        (page: any) => page?.type === 'folder',
-      ).length;
-      const hasUnembeddedArtifacts =
-        localStaticArtifactCount > 0 || customPageFolderArtifactCount > 0;
+        const mindMaps = await deps.mindMapProvider.getAllForBackup();
+        counts.mindMaps = mindMaps?.length || 0;
+        yield ['mindMaps', mindMaps];
 
-      const data = {
-        articles,
-        tags,
-        meta,
-        drafts,
-        categories,
-        user,
-        users,
-        viewer,
-        visit,
-        static: staticItems,
-        setting: { static: staticSetting },
-        settings: allSettings,
-        moments,
-        customPages,
-        pipelines,
-        tokens: safeTokens,
-        navTools,
-        navCategories,
-        icons,
-        layoutSetting,
-        aiTaggingConfig,
-        documents,
-        mindMaps,
-        series: seriesExport?.series || [],
-        seriesItems: seriesExport?.seriesItems || [],
-        articleReactions: Array.isArray(articleReactions) ? articleReactions : [],
-        rawCollections: safeRawCollections,
-        mongoCollections: safeRawCollections,
-        backupInfo: {
+        const seriesExport =
+          typeof deps.structuredDataService?.exportAllSeriesForBackup === 'function'
+            ? await deps.structuredDataService.exportAllSeriesForBackup()
+            : { series: [], seriesItems: [] };
+        const series = seriesExport?.series || [];
+        const seriesItems = seriesExport?.seriesItems || [];
+        counts.series = series.length;
+        counts.seriesItems = seriesItems.length;
+        yield ['series', series];
+        yield ['seriesItems', seriesItems];
+
+        const rawReactions =
+          typeof deps.structuredDataService?.exportAllReactionsForBackup === 'function'
+            ? await deps.structuredDataService.exportAllReactionsForBackup()
+            : [];
+        const articleReactions = Array.isArray(rawReactions) ? rawReactions : [];
+        counts.articleReactions = articleReactions.length;
+        yield ['articleReactions', articleReactions];
+
+        const rawCollections = await deps.mongoBackupProvider.exportAllCollections();
+        const safeRawCollections = sanitizeRawCollectionsForBackup(rawCollections);
+        rawCollectionCounts = Object.fromEntries(
+          Object.entries(safeRawCollections).map(([collectionName, docs]) => [
+            collectionName,
+            Array.isArray(docs) ? docs.length : 0,
+          ]),
+        );
+        counts.comments = rawCollectionCounts.comments || 0;
+        counts.commentLikes = rawCollectionCounts.comment_likes || 0;
+        yield ['rawCollections', safeRawCollections];
+        yield ['mongoCollections', safeRawCollections];
+
+        const hasUnembeddedArtifacts =
+          localStaticArtifactCount > 0 || customPageFolderArtifactCount > 0;
+        if (hasUnembeddedArtifacts) {
+          deps.logger.warn(
+            `检测到未内嵌到 JSON 备份中的本地文件资产：static=${localStaticArtifactCount}, customPageFolders=${customPageFolderArtifactCount}`,
+          );
+        }
+
+        const backupInfo = {
           version: '4.1.0',
           formatVersion: '4.1.0',
           timestamp: new Date().toISOString(),
@@ -169,31 +246,7 @@ export class BackupExporter {
             'rawCollections',
             'mongoCollections',
           ],
-          counts: {
-            articles: articles?.length || 0,
-            drafts: drafts?.length || 0,
-            moments: moments?.length || 0,
-            categories: categories?.length || 0,
-            tags: tags?.length || 0,
-            customPages: customPages?.length || 0,
-            pipelines: pipelines?.length || 0,
-            tokens: safeTokens?.length || 0,
-            navTools: navTools?.length || 0,
-            navCategories: navCategories?.length || 0,
-            icons: icons?.length || 0,
-            staticItems: staticItems?.length || 0,
-            settings: allSettings?.length || 0,
-            users: users?.length || 0,
-            layoutSetting: layoutSetting ? 1 : 0,
-            aiTaggingConfig: aiTaggingConfig ? 1 : 0,
-            documents: documents?.length || 0,
-            mindMaps: mindMaps?.length || 0,
-            series: seriesExport?.series?.length || 0,
-            seriesItems: seriesExport?.seriesItems?.length || 0,
-            articleReactions: Array.isArray(articleReactions) ? articleReactions.length : 0,
-            comments: rawCollectionCounts.comments || 0,
-            commentLikes: rawCollectionCounts.comment_likes || 0,
-          },
+          counts,
           rawCollectionCounts,
           mongoCollectionCounts: rawCollectionCounts,
           legacyFields: ['mongoCollections'],
@@ -212,24 +265,16 @@ export class BackupExporter {
                   '当前 JSON 备份不会内嵌本地静态文件和 folder 型自定义页面的实际文件内容；恢复时只会导入数据库记录。',
               }
             : undefined,
-        },
+        };
+        yield ['backupInfo', backupInfo];
       };
 
-      if (hasUnembeddedArtifacts) {
-        this.deps.logger.warn(
-          `检测到未内嵌到 JSON 备份中的本地文件资产：static=${localStaticArtifactCount}, customPageFolders=${customPageFolderArtifactCount}`,
-        );
-      }
+      await writeEncryptedBackupEntries(temporaryFile, streamEntries(), secret);
 
       this.deps.logger.log(
-        `数据导出完成，共包含 ${Object.keys(data.backupInfo.counts).length} 种数据类型`,
+        `数据导出完成，共包含 ${Object.keys(counts).length} 种数据类型`,
       );
 
-      const name = `vanblog-backup-${dayjs().format('YYYY-MM-DD-HHmmss')}.vbe`;
-      temporaryDirectory = fs.mkdtempSync(path.join(tmpdir(), 'vanblog-backup-'));
-      fs.chmodSync(temporaryDirectory, 0o700);
-      const temporaryFile = path.join(temporaryDirectory, name);
-      await writeEncryptedBackupFile(temporaryFile, data);
       res.download(temporaryFile, (err) => {
         fs.rmSync(temporaryDirectory!, { recursive: true, force: true });
         if (!err) {
@@ -240,7 +285,7 @@ export class BackupExporter {
       });
     } catch (error) {
       if (temporaryDirectory) {
-        fs.rmSync(temporaryDirectory, { recursive: true, force: true });
+        await rm(temporaryDirectory, { recursive: true, force: true }).catch(() => undefined);
       }
       this.deps.logger.error('导出数据时发生错误', error.stack);
       res.status(500).json({

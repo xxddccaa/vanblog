@@ -11,6 +11,13 @@ import {
   mapTokenRow,
 } from './structured-data.mappers';
 import type { RecordDeduper } from './structured-data.comments';
+import {
+  chunkArray,
+  runInStoreTransaction,
+  STRUCTURED_DATA_BATCH_SIZE,
+  STRUCTURED_DATA_PAIR_BATCH_SIZE,
+  type QueryExecutor,
+} from './structured-data.schema';
 
 export class StructuredDataSystemRepository {
   constructor(
@@ -20,36 +27,63 @@ export class StructuredDataSystemRepository {
   ) {}
 
   async replaceUsers(users: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_users RESTART IDENTITY CASCADE');
-    for (const user of this.dedupeRecords(users, '用户 ID', (user) =>
+    const prepared = this.dedupeRecords(users, '用户 ID', (user) =>
       String(normalizeNumericId(user?.id) ?? ''),
-    )) {
-      if (user?.id === undefined || !user?.name) {
-        continue;
+    )
+      .map((user) => {
+        if (user?.id === undefined || !user?.name) {
+          return null;
+        }
+        const userId = normalizeNumericId(user.id);
+        if (userId === null) {
+          return null;
+        }
+        return {
+          id: userId,
+          name: user.name,
+          password: user.password || '',
+          createdAt: asDate(user.createdAt),
+          userType: user.type || 'admin',
+          nickname: user.nickname || null,
+          permissionsJson: JSON.stringify(user.permissions || null),
+          salt: user.salt || '',
+          sourceRecordId: user._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_users RESTART IDENTITY CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_users (
+              id, name, password, created_at, user_type, nickname, permissions, salt, source_record_id
+            )
+            SELECT
+              u.id, u.name, u.password, u.created_at, u.user_type, u.nickname,
+              u.permissions_json::jsonb, u.salt, u.source_record_id
+            FROM unnest(
+              $1::bigint[], $2::text[], $3::text[], $4::timestamptz[], $5::text[],
+              $6::text[], $7::text[], $8::text[], $9::text[]
+            ) AS u(
+              id, name, password, created_at, user_type, nickname, permissions_json, salt, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.name),
+            batch.map((row) => row.password),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.userType),
+            batch.map((row) => row.nickname),
+            batch.map((row) => row.permissionsJson),
+            batch.map((row) => row.salt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      const userId = normalizeNumericId(user.id);
-      if (userId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_users (
-            id, name, password, created_at, user_type, nickname, permissions, salt, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
-        `,
-        [
-          userId,
-          user.name,
-          user.password || '',
-          asDate(user.createdAt),
-          user.type || 'admin',
-          user.nickname || null,
-          JSON.stringify(user.permissions || null),
-          user.salt || '',
-          user._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -88,12 +122,13 @@ export class StructuredDataSystemRepository {
   }
 
 
-  async deleteUsersExcept(keepIds: number[] = []) {
+  async deleteUsersExcept(keepIds: number[] = [], query?: QueryExecutor) {
+    const exec: QueryExecutor = query ?? ((sql, params) => this.store.query(sql, params));
     if (!keepIds.length) {
-      await this.store.query('TRUNCATE TABLE vanblog_users CASCADE');
+      await exec('TRUNCATE TABLE vanblog_users CASCADE');
       return;
     }
-    await this.store.query('DELETE FROM vanblog_users WHERE id != ALL($1::bigint[])', [keepIds]);
+    await exec('DELETE FROM vanblog_users WHERE id != ALL($1::bigint[])', [keepIds]);
   }
 
 
@@ -167,26 +202,40 @@ export class StructuredDataSystemRepository {
 
 
   async replaceSettings(settings: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_settings CASCADE');
-    for (const setting of this.dedupeRecords(settings, '设置类型', (setting) => setting?.type)) {
-      if (!setting?.type) {
-        continue;
+    const prepared = this.dedupeRecords(settings, '设置类型', (setting) => setting?.type)
+      .filter((setting) => Boolean(setting?.type))
+      .map((setting) => ({
+        settingType: setting.type,
+        settingValueJson: JSON.stringify(setting.value ?? null),
+        createdAt: asDate(setting.createdAt),
+        updatedAt: asDate(setting.updatedAt),
+        sourceRecordId: setting._id || null,
+      }));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_settings CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_settings (
+              setting_type, setting_value, created_at, updated_at, source_record_id
+            )
+            SELECT
+              u.setting_type, u.setting_value_json::jsonb, u.created_at, u.updated_at, u.source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::timestamptz[], $4::timestamptz[], $5::text[]
+            ) AS u(setting_type, setting_value_json, created_at, updated_at, source_record_id)
+          `,
+          [
+            batch.map((row) => row.settingType),
+            batch.map((row) => row.settingValueJson),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_settings (
-            setting_type, setting_value, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2::jsonb,$3,$4,$5)
-        `,
-        [
-          setting.type,
-          JSON.stringify(setting.value ?? null),
-          asDate(setting.createdAt),
-          asDate(setting.updatedAt),
-          setting._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -239,37 +288,39 @@ export class StructuredDataSystemRepository {
 
 
   async replaceMeta(metaRecords: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_meta CASCADE');
     const meta = Array.isArray(metaRecords) && metaRecords.length ? metaRecords[0] : null;
-    if (!meta) {
-      return;
-    }
-    await this.store.query(
-      `
-        INSERT INTO vanblog_meta (
-          singleton_key, links, socials, menus, rewards, about, site_info,
-          viewer, visited, categories, total_word_count, created_at, updated_at, source_record_id
-        ) VALUES (
-          'default', $1::jsonb, $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb,
-          $7, $8, $9::jsonb, $10, $11, $12, $13
-        )
-      `,
-      [
-        JSON.stringify(meta.links || []),
-        JSON.stringify(meta.socials || []),
-        JSON.stringify(meta.menus || []),
-        JSON.stringify(meta.rewards || []),
-        JSON.stringify(meta.about || {}),
-        JSON.stringify(meta.siteInfo || {}),
-        meta.viewer || 0,
-        meta.visited || 0,
-        JSON.stringify(meta.categories || []),
-        meta.totalWordCount || 0,
-        asDate(meta.createdAt),
-        asDate(meta.updatedAt),
-        meta._id || null,
-      ],
-    );
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_meta CASCADE');
+      if (!meta) {
+        return;
+      }
+      await query(
+        `
+          INSERT INTO vanblog_meta (
+            singleton_key, links, socials, menus, rewards, about, site_info,
+            viewer, visited, categories, total_word_count, created_at, updated_at, source_record_id
+          ) VALUES (
+            'default', $1::jsonb, $2::jsonb, $3::jsonb, $4::jsonb, $5::jsonb, $6::jsonb,
+            $7, $8, $9::jsonb, $10, $11, $12, $13
+          )
+        `,
+        [
+          JSON.stringify(meta.links || []),
+          JSON.stringify(meta.socials || []),
+          JSON.stringify(meta.menus || []),
+          JSON.stringify(meta.rewards || []),
+          JSON.stringify(meta.about || {}),
+          JSON.stringify(meta.siteInfo || {}),
+          meta.viewer || 0,
+          meta.visited || 0,
+          JSON.stringify(meta.categories || []),
+          meta.totalWordCount || 0,
+          asDate(meta.createdAt),
+          asDate(meta.updatedAt),
+          meta._id || null,
+        ],
+      );
+    });
   }
 
 
@@ -355,26 +406,39 @@ export class StructuredDataSystemRepository {
 
 
   async replaceViewers(viewers: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_viewers CASCADE');
-    for (const viewer of this.dedupeRecords(viewers, '浏览统计日期', (viewer) => viewer?.date)) {
-      if (!viewer?.date) {
-        continue;
+    const prepared = this.dedupeRecords(viewers, '浏览统计日期', (viewer) => viewer?.date)
+      .filter((viewer) => Boolean(viewer?.date))
+      .map((viewer) => ({
+        date: viewer.date,
+        viewer: viewer.viewer || 0,
+        visited: viewer.visited || 0,
+        createdAt: asDate(viewer.createdAt),
+        sourceRecordId: viewer._id || null,
+      }));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_viewers CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_PAIR_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_viewers (
+              date, viewer, visited, created_at, source_record_id
+            )
+            SELECT date, viewer, visited, created_at, source_record_id
+            FROM unnest(
+              $1::text[], $2::integer[], $3::integer[], $4::timestamptz[], $5::text[]
+            ) AS u(date, viewer, visited, created_at, source_record_id)
+          `,
+          [
+            batch.map((row) => row.date),
+            batch.map((row) => row.viewer),
+            batch.map((row) => row.visited),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_viewers (
-            date, viewer, visited, created_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5)
-        `,
-        [
-          viewer.date,
-          viewer.viewer || 0,
-          viewer.visited || 0,
-          asDate(viewer.createdAt),
-          viewer._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -445,30 +509,47 @@ export class StructuredDataSystemRepository {
 
 
   async replaceVisits(visits: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_visits CASCADE');
-    for (const visit of this.dedupeRecords(visits, '访问统计键', (visit) =>
+    const prepared = this.dedupeRecords(visits, '访问统计键', (visit) =>
       visit?.date && visit?.pathname ? `${visit.date}::${visit.pathname}` : '',
-    )) {
-      if (!visit?.date || !visit?.pathname) {
-        continue;
+    )
+      .filter((visit) => Boolean(visit?.date && visit?.pathname))
+      .map((visit) => ({
+        date: visit.date,
+        pathname: visit.pathname,
+        viewer: visit.viewer || 0,
+        visited: visit.visited || 0,
+        lastVisitedTime: visit.lastVisitedTime ? asDate(visit.lastVisitedTime) : null,
+        createdAt: asDate(visit.createdAt),
+        sourceRecordId: visit._id || null,
+      }));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_visits CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_PAIR_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_visits (
+              date, pathname, viewer, visited, last_visited_time, created_at, source_record_id
+            )
+            SELECT
+              date, pathname, viewer, visited, last_visited_time, created_at, source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::integer[], $4::integer[],
+              $5::timestamptz[], $6::timestamptz[], $7::text[]
+            ) AS u(date, pathname, viewer, visited, last_visited_time, created_at, source_record_id)
+          `,
+          [
+            batch.map((row) => row.date),
+            batch.map((row) => row.pathname),
+            batch.map((row) => row.viewer),
+            batch.map((row) => row.visited),
+            batch.map((row) => row.lastVisitedTime),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_visits (
-            date, pathname, viewer, visited, last_visited_time, created_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        `,
-        [
-          visit.date,
-          visit.pathname,
-          visit.viewer || 0,
-          visit.visited || 0,
-          visit.lastVisitedTime ? asDate(visit.lastVisitedTime) : null,
-          asDate(visit.createdAt),
-          visit._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -557,40 +638,78 @@ export class StructuredDataSystemRepository {
 
 
   async replacePipelines(pipelines: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_pipelines CASCADE');
-    for (const pipeline of this.dedupeRecords(pipelines, '流水线 ID', (pipeline) =>
+    const prepared = this.dedupeRecords(pipelines, '流水线 ID', (pipeline) =>
       String(normalizeNumericId(pipeline?.id) ?? ''),
-    )) {
-      if (pipeline?.id === undefined || !pipeline?.name || !pipeline?.eventName) {
-        continue;
+    )
+      .map((pipeline) => {
+        if (pipeline?.id === undefined || !pipeline?.name || !pipeline?.eventName) {
+          return null;
+        }
+        const pipelineId = normalizeNumericId(pipeline.id);
+        if (pipelineId === null) {
+          return null;
+        }
+        return {
+          id: pipelineId,
+          name: pipeline.name,
+          eventType: pipeline.eventType || null,
+          description: pipeline.description || null,
+          enabled: Boolean(pipeline.enabled),
+          depsJson: JSON.stringify((pipeline.deps || []).filter(Boolean)),
+          eventName: pipeline.eventName,
+          script: pipeline.script || '',
+          deleted: Boolean(pipeline.deleted),
+          createdAt: asDate(pipeline.createdAt),
+          updatedAt: asDate(pipeline.updatedAt),
+          sourceRecordId: pipeline._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_pipelines CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_pipelines (
+              id, name, event_type, description, enabled, deps, event_name,
+              script, deleted, created_at, updated_at, source_record_id
+            )
+            SELECT
+              u.id, u.name, u.event_type, u.description, u.enabled,
+              COALESCE(
+                (
+                  SELECT array_agg(elem ORDER BY ord)
+                  FROM jsonb_array_elements_text(u.deps_json::jsonb) WITH ORDINALITY AS d(elem, ord)
+                ),
+                ARRAY[]::text[]
+              ),
+              u.event_name, u.script, u.deleted, u.created_at, u.updated_at, u.source_record_id
+            FROM unnest(
+              $1::bigint[], $2::text[], $3::text[], $4::text[], $5::boolean[], $6::text[],
+              $7::text[], $8::text[], $9::boolean[], $10::timestamptz[], $11::timestamptz[], $12::text[]
+            ) AS u(
+              id, name, event_type, description, enabled, deps_json,
+              event_name, script, deleted, created_at, updated_at, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.name),
+            batch.map((row) => row.eventType),
+            batch.map((row) => row.description),
+            batch.map((row) => row.enabled),
+            batch.map((row) => row.depsJson),
+            batch.map((row) => row.eventName),
+            batch.map((row) => row.script),
+            batch.map((row) => row.deleted),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      const pipelineId = normalizeNumericId(pipeline.id);
-      if (pipelineId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_pipelines (
-            id, name, event_type, description, enabled, deps, event_name,
-            script, deleted, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11,$12)
-        `,
-        [
-          pipelineId,
-          pipeline.name,
-          pipeline.eventType || null,
-          pipeline.description || null,
-          Boolean(pipeline.enabled),
-          (pipeline.deps || []).filter(Boolean),
-          pipeline.eventName,
-          pipeline.script || '',
-          Boolean(pipeline.deleted),
-          asDate(pipeline.createdAt),
-          asDate(pipeline.updatedAt),
-          pipeline._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -703,39 +822,61 @@ export class StructuredDataSystemRepository {
 
 
   async replaceTokens(tokens: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_tokens CASCADE');
-    for (const token of this.dedupeRecords(tokens, 'Token', (token) => token?.token)) {
-      if (!token?.token) {
-        continue;
+    const prepared = this.dedupeRecords(tokens, 'Token', (token) => token?.token)
+      .filter((token) => Boolean(token?.token))
+      .map((token) => ({
+        token: token.token,
+        userId: token.userId || 0,
+        name: token.name || null,
+        expiresIn: token.expiresIn || 0,
+        createdAt: asDate(token.createdAt),
+        disabled: Boolean(token.disabled),
+        scopesJson: Array.isArray(token.scopes) ? JSON.stringify(token.scopes) : null,
+        lastUsedAt: token.lastUsedAt ? asDate(token.lastUsedAt) : null,
+        sourceRecordId: token._id || null,
+      }));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_tokens CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_tokens (
+              token, user_id, name, expires_in, created_at, disabled, scopes, last_used_at, source_record_id
+            )
+            SELECT
+              u.token, u.user_id, u.name, u.expires_in, u.created_at, u.disabled,
+              u.scopes_json::jsonb, u.last_used_at, u.source_record_id
+            FROM unnest(
+              $1::text[], $2::bigint[], $3::text[], $4::bigint[], $5::timestamptz[],
+              $6::boolean[], $7::text[], $8::timestamptz[], $9::text[]
+            ) AS u(
+              token, user_id, name, expires_in, created_at, disabled, scopes_json, last_used_at, source_record_id
+            )
+            ON CONFLICT (token) DO UPDATE SET
+              user_id = EXCLUDED.user_id,
+              name = EXCLUDED.name,
+              expires_in = EXCLUDED.expires_in,
+              created_at = EXCLUDED.created_at,
+              disabled = EXCLUDED.disabled,
+              scopes = EXCLUDED.scopes,
+              last_used_at = EXCLUDED.last_used_at,
+              source_record_id = EXCLUDED.source_record_id
+          `,
+          [
+            batch.map((row) => row.token),
+            batch.map((row) => row.userId),
+            batch.map((row) => row.name),
+            batch.map((row) => row.expiresIn),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.disabled),
+            batch.map((row) => row.scopesJson),
+            batch.map((row) => row.lastUsedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_tokens (
-            token, user_id, name, expires_in, created_at, disabled, scopes, last_used_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-          ON CONFLICT (token) DO UPDATE SET
-            user_id = EXCLUDED.user_id,
-            name = EXCLUDED.name,
-            expires_in = EXCLUDED.expires_in,
-            created_at = EXCLUDED.created_at,
-            disabled = EXCLUDED.disabled,
-            scopes = EXCLUDED.scopes,
-            last_used_at = EXCLUDED.last_used_at,
-            source_record_id = EXCLUDED.source_record_id
-        `,
-        [
-          token.token,
-          token.userId || 0,
-          token.name || null,
-          token.expiresIn || 0,
-          asDate(token.createdAt),
-          Boolean(token.disabled),
-          Array.isArray(token.scopes) ? JSON.stringify(token.scopes) : null,
-          token.lastUsedAt ? asDate(token.lastUsedAt) : null,
-          token._id || null,
-        ],
-      );
-    }
+    });
   }
 
 

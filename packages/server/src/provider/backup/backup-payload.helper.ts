@@ -58,7 +58,15 @@ export function sanitizeArray(items: any[] | undefined, useRemoveId = true) {
   if (!items?.length) {
     return [];
   }
-  return useRemoveId ? removeID(items) : items.map((item) => ({ ...item }));
+  if (!useRemoveId) {
+    return items.map((item) => (isPlainRecord(item) ? { ...item } : item));
+  }
+  return items.map((item) => {
+    if (!isPlainRecord(item)) {
+      return item;
+    }
+    return removeID([item])[0];
+  });
 }
 
 export function shouldReportProgress(processed: number, total: number) {
@@ -375,4 +383,368 @@ export function findSettingValue(settings: any[] | undefined, type: string) {
   }
   const item = settings.find((setting) => setting?.type === type);
   return item?.value;
+}
+
+export class BackupPayloadValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BackupPayloadValidationError';
+  }
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, any> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isNonEmptyString = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim().length > 0;
+
+const RECOGNIZED_BACKUP_ROOT_KEYS = new Set([
+  'backupInfo',
+  'rawCollections',
+  'mongoCollections',
+  'articles',
+  'drafts',
+  'categories',
+  'tags',
+  'meta',
+  'user',
+  'users',
+  'setting',
+  'settings',
+  'layoutSetting',
+  'aiTaggingConfig',
+  'viewer',
+  'visit',
+  'static',
+  'moments',
+  'customPages',
+  'pipelines',
+  'tokens',
+  'navTools',
+  'navCategories',
+  'icons',
+  'documents',
+  'mindMaps',
+  'comments',
+  'commentLikes',
+  'series',
+  'seriesItems',
+  'articleReactions',
+]);
+
+const RAW_OBJECT_FIELDS = [
+  'meta',
+  'user',
+  'setting',
+  'layoutSetting',
+  'aiTaggingConfig',
+] as const;
+
+const RAW_ARRAY_FIELDS = [
+  'users',
+  'settings',
+  'categories',
+  'tags',
+  'articles',
+  'drafts',
+  'viewer',
+  'visit',
+  'static',
+  'moments',
+  'customPages',
+  'pipelines',
+  'tokens',
+  'navTools',
+  'navCategories',
+  'icons',
+  'documents',
+  'mindMaps',
+  'comments',
+  'commentLikes',
+  'series',
+  'seriesItems',
+  'articleReactions',
+] as const;
+
+export function validateRawBackupPayload(rawData: unknown): Record<string, any> {
+  if (!isPlainRecord(rawData)) {
+    throw new BackupPayloadValidationError('Invalid backup payload: root must be a JSON object');
+  }
+
+  const hasRecognizedKey = Object.keys(rawData).some((key) => RECOGNIZED_BACKUP_ROOT_KEYS.has(key));
+  if (!hasRecognizedKey) {
+    throw new BackupPayloadValidationError(
+      'Invalid backup payload: missing recognized VanBlog backup fields',
+    );
+  }
+
+  if (rawData.backupInfo !== undefined && rawData.backupInfo !== null) {
+    if (!isPlainRecord(rawData.backupInfo)) {
+      throw new BackupPayloadValidationError('Invalid backup payload: backupInfo must be an object');
+    }
+    if (
+      rawData.backupInfo.version !== undefined &&
+      rawData.backupInfo.version !== null &&
+      !isNonEmptyString(rawData.backupInfo.version)
+    ) {
+      throw new BackupPayloadValidationError(
+        'Invalid backup payload: backupInfo.version must be a non-empty string',
+      );
+    }
+  }
+
+  for (const containerKey of ['rawCollections', 'mongoCollections'] as const) {
+    const container = rawData[containerKey];
+    if (container === undefined || container === null) {
+      continue;
+    }
+    if (!isPlainRecord(container)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: ${containerKey} must be an object`,
+      );
+    }
+    for (const [collectionName, docs] of Object.entries(container)) {
+      if (docs !== undefined && docs !== null && !Array.isArray(docs)) {
+        throw new BackupPayloadValidationError(
+          `Invalid backup payload: ${containerKey}.${collectionName} must be an array`,
+        );
+      }
+    }
+  }
+
+  for (const field of RAW_OBJECT_FIELDS) {
+    const value = rawData[field];
+    if (value !== undefined && value !== null && !isPlainRecord(value)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: ${field} must be an object`,
+      );
+    }
+  }
+
+  for (const field of RAW_ARRAY_FIELDS) {
+    const value = rawData[field];
+    if (value !== undefined && value !== null && !Array.isArray(value)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: ${field} must be an array`,
+      );
+    }
+  }
+
+  return rawData;
+}
+
+const assertObjectItems = (
+  items: unknown,
+  fieldName: string,
+  validateItem?: (item: Record<string, any>, index: number) => void,
+) => {
+  if (!Array.isArray(items)) {
+    throw new BackupPayloadValidationError(
+      `Invalid backup payload: ${fieldName} must be an array`,
+    );
+  }
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (!isPlainRecord(item)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: ${fieldName}[${index}] must be an object`,
+      );
+    }
+    validateItem?.(item, index);
+  }
+};
+
+export function validatePreparedImportPayload(prepared: PreparedImportPayload): void {
+  if (!isPlainRecord(prepared)) {
+    throw new BackupPayloadValidationError('Invalid backup payload: prepared data must be an object');
+  }
+
+  for (const field of RAW_OBJECT_FIELDS) {
+    const value = (prepared as Record<string, any>)[field];
+    if (value !== undefined && value !== null && !isPlainRecord(value)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: ${field} must be an object`,
+      );
+    }
+  }
+
+  if (!Array.isArray(prepared.categories)) {
+    throw new BackupPayloadValidationError('Invalid backup payload: categories must be an array');
+  }
+  for (let index = 0; index < prepared.categories.length; index += 1) {
+    const category = prepared.categories[index];
+    const valid =
+      isNonEmptyString(category) || (isPlainRecord(category) && isNonEmptyString(category.name));
+    if (!valid) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: categories[${index}] must be a non-empty string or object with name`,
+      );
+    }
+  }
+
+  if (!Array.isArray(prepared.tags)) {
+    throw new BackupPayloadValidationError('Invalid backup payload: tags must be an array');
+  }
+  for (let index = 0; index < prepared.tags.length; index += 1) {
+    const tag = prepared.tags[index];
+    if (!isNonEmptyString(tag) && !isPlainRecord(tag)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: tags[${index}] must be a non-empty string or object`,
+      );
+    }
+  }
+
+  assertObjectItems(prepared.users, 'users', (user, index) => {
+    if (!isNonEmptyString(user.name)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: users[${index}].name must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.settings, 'settings', (setting, index) => {
+    if (!isNonEmptyString(setting.type)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: settings[${index}].type must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.articles, 'articles', (article, index) => {
+    if (!isNonEmptyString(article.title)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: articles[${index}].title must be a non-empty string`,
+      );
+    }
+    if (article.id !== undefined && article.id !== null && !Number.isFinite(Number(article.id))) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: articles[${index}].id must be a finite number`,
+      );
+    }
+    if (article.content !== undefined && article.content !== null && typeof article.content !== 'string') {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: articles[${index}].content must be a string`,
+      );
+    }
+    if (article.tags !== undefined && article.tags !== null && !Array.isArray(article.tags)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: articles[${index}].tags must be an array`,
+      );
+    }
+    if (
+      article.categories !== undefined &&
+      article.categories !== null &&
+      !Array.isArray(article.categories)
+    ) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: articles[${index}].categories must be an array`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.drafts, 'drafts', (draft, index) => {
+    if (!isNonEmptyString(draft.title)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: drafts[${index}].title must be a non-empty string`,
+      );
+    }
+    if (draft.content !== undefined && draft.content !== null && typeof draft.content !== 'string') {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: drafts[${index}].content must be a string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.moments, 'moments', (moment, index) => {
+    if (typeof moment.content !== 'string') {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: moments[${index}].content must be a string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.customPages, 'customPages', (page, index) => {
+    if (!isNonEmptyString(page.path)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: customPages[${index}].path must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.navCategories, 'navCategories', (category, index) => {
+    if (!isNonEmptyString(category.name)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: navCategories[${index}].name must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.navTools, 'navTools', (tool, index) => {
+    if (!isNonEmptyString(tool.name)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: navTools[${index}].name must be a non-empty string`,
+      );
+    }
+    if (tool.url !== undefined && tool.url !== null && typeof tool.url !== 'string') {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: navTools[${index}].url must be a string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.icons, 'icons', (icon, index) => {
+    if (!isNonEmptyString(icon.name)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: icons[${index}].name must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.pipelines, 'pipelines', (pipeline, index) => {
+    if (!isNonEmptyString(pipeline.name)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: pipelines[${index}].name must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.staticItems, 'static', (item, index) => {
+    if (!isNonEmptyString(item.sign)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: static[${index}].sign must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.documents, 'documents', (doc, index) => {
+    if (!isNonEmptyString(doc.title)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: documents[${index}].title must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.mindMaps, 'mindMaps', (mindMap, index) => {
+    if (!isNonEmptyString(mindMap.title)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: mindMaps[${index}].title must be a non-empty string`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.series, 'series', (series, index) => {
+    if (!isNonEmptyString(series.slug) || !isNonEmptyString(series.title)) {
+      throw new BackupPayloadValidationError(
+        `Invalid backup payload: series[${index}] must include non-empty slug and title`,
+      );
+    }
+  });
+
+  assertObjectItems(prepared.viewer, 'viewer');
+  assertObjectItems(prepared.visit, 'visit');
+  assertObjectItems(prepared.tokens, 'tokens');
+  assertObjectItems(prepared.comments, 'comments');
+  assertObjectItems(prepared.commentLikes, 'commentLikes');
+  assertObjectItems(prepared.seriesItems, 'seriesItems');
+  assertObjectItems(prepared.articleReactions, 'articleReactions');
 }

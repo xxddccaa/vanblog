@@ -22,6 +22,11 @@ import {
   getMindMapSearchVectorSql,
 } from './structured-data.sql';
 import type { RecordDeduper } from './structured-data.comments';
+import {
+  chunkArray,
+  runInStoreTransaction,
+  STRUCTURED_DATA_BATCH_SIZE,
+} from './structured-data.schema';
 
 export class StructuredDataContentRepository {
   constructor(
@@ -31,54 +36,109 @@ export class StructuredDataContentRepository {
   ) {}
 
   async replaceDrafts(drafts: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_drafts CASCADE');
-    for (const draft of this.dedupeRecords(drafts, '草稿 ID', (draft) =>
+    const prepared = this.dedupeRecords(drafts, '草稿 ID', (draft) =>
       String(normalizeNumericId(draft?.id) ?? ''),
-    )) {
-      if (draft?.id === undefined || !draft?.title) {
-        continue;
-      }
-      const draftId = normalizeNumericId(draft.id);
-      if (draftId === null) {
-        continue;
-      }
-      const scheduledAtValue = draft.scheduledAt ? asDate(draft.scheduledAt) : null;
-      const scheduledOptionsValue = draft.scheduledOptions
-        ? JSON.stringify(draft.scheduledOptions)
-        : null;
-      const contentFormat = normalizeContentFormat(draft.contentFormat);
-      const searchContent = extractSearchableMarkdownContent(draft.content, contentFormat);
-      const coverImage = sanitizePublicImageUrl(draft.coverImage);
-      const summary = sanitizeArticleSummary(draft.summary);
-      await this.store.query(
-        `
-          INSERT INTO vanblog_drafts (
-            id, title, content, content_format, search_content, tags, author, category, deleted,
-            scheduled_at, scheduled_options, schedule_error,
-            created_at, updated_at, source_record_id, cover_image, summary
-          ) VALUES ($1,$2,$3,$4,$5,$6::text[],$7,$8,$9,$10,$11::jsonb,$12,$13,$14,$15,$16,$17)
-        `,
-        [
-          draftId,
-          draft.title,
-          draft.content || '',
+    )
+      .map((draft) => {
+        if (draft?.id === undefined || !draft?.title) {
+          return null;
+        }
+        const draftId = normalizeNumericId(draft.id);
+        if (draftId === null) {
+          return null;
+        }
+        const contentFormat = normalizeContentFormat(draft.contentFormat);
+        return {
+          id: draftId,
+          title: draft.title,
+          content: draft.content || '',
           contentFormat,
-          searchContent,
-          (draft.tags || []).filter(Boolean),
-          draft.author || null,
-          draft.category || null,
-          Boolean(draft.deleted),
-          scheduledAtValue,
-          scheduledOptionsValue,
-          draft.scheduleError || null,
-          asDate(draft.createdAt),
-          asDate(draft.updatedAt),
-          draft._id || null,
-          coverImage,
-          summary,
-        ],
-      );
-    }
+          searchContent: extractSearchableMarkdownContent(draft.content, contentFormat),
+          tagsJson: JSON.stringify((draft.tags || []).filter(Boolean)),
+          author: draft.author || null,
+          category: draft.category || null,
+          deleted: Boolean(draft.deleted),
+          scheduledAt: draft.scheduledAt ? asDate(draft.scheduledAt) : null,
+          scheduledOptionsJson: draft.scheduledOptions
+            ? JSON.stringify(draft.scheduledOptions)
+            : null,
+          scheduleError: draft.scheduleError || null,
+          createdAt: asDate(draft.createdAt),
+          updatedAt: asDate(draft.updatedAt),
+          sourceRecordId: draft._id || null,
+          coverImage: sanitizePublicImageUrl(draft.coverImage),
+          summary: sanitizeArticleSummary(draft.summary),
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_drafts CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_drafts (
+              id, title, content, content_format, search_content, tags, author, category, deleted,
+              scheduled_at, scheduled_options, schedule_error,
+              created_at, updated_at, source_record_id, cover_image, summary
+            )
+            SELECT
+              u.id,
+              u.title,
+              u.content,
+              u.content_format,
+              u.search_content,
+              COALESCE(
+                (
+                  SELECT array_agg(elem ORDER BY ord)
+                  FROM jsonb_array_elements_text(u.tags_json::jsonb) WITH ORDINALITY AS t(elem, ord)
+                ),
+                ARRAY[]::text[]
+              ),
+              u.author,
+              u.category,
+              u.deleted,
+              u.scheduled_at,
+              u.scheduled_options_json::jsonb,
+              u.schedule_error,
+              u.created_at,
+              u.updated_at,
+              u.source_record_id,
+              u.cover_image,
+              u.summary
+            FROM unnest(
+              $1::bigint[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+              $7::text[], $8::text[], $9::boolean[], $10::timestamptz[], $11::text[],
+              $12::text[], $13::timestamptz[], $14::timestamptz[], $15::text[],
+              $16::text[], $17::text[]
+            ) AS u(
+              id, title, content, content_format, search_content, tags_json,
+              author, category, deleted, scheduled_at, scheduled_options_json,
+              schedule_error, created_at, updated_at, source_record_id, cover_image, summary
+            )
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.title),
+            batch.map((row) => row.content),
+            batch.map((row) => row.contentFormat),
+            batch.map((row) => row.searchContent),
+            batch.map((row) => row.tagsJson),
+            batch.map((row) => row.author),
+            batch.map((row) => row.category),
+            batch.map((row) => row.deleted),
+            batch.map((row) => row.scheduledAt),
+            batch.map((row) => row.scheduledOptionsJson),
+            batch.map((row) => row.scheduleError),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+            batch.map((row) => row.coverImage),
+            batch.map((row) => row.summary),
+          ],
+        );
+      }
+    });
   }
 
 
@@ -357,41 +417,74 @@ export class StructuredDataContentRepository {
 
 
   async replaceDocuments(documents: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_documents CASCADE');
-    for (const document of this.dedupeRecords(documents, '文档 ID', (document) =>
+    const prepared = this.dedupeRecords(documents, '文档 ID', (document) =>
       String(normalizeNumericId(document?.id) ?? ''),
-    )) {
-      if (document?.id === undefined || !document?.title) {
-        continue;
+    )
+      .map((document) => {
+        if (document?.id === undefined || !document?.title) {
+          return null;
+        }
+        const documentId = normalizeNumericId(document.id);
+        if (documentId === null) {
+          return null;
+        }
+        return {
+          id: documentId,
+          title: document.title,
+          content: document.content || '',
+          author: document.author || null,
+          parentId: document.parent_id ?? null,
+          libraryId: document.library_id ?? null,
+          documentType: document.type || 'document',
+          pathJson: JSON.stringify(document.path || []),
+          sortOrder: document.sort_order || 0,
+          deleted: Boolean(document.deleted),
+          createdAt: asDate(document.createdAt),
+          updatedAt: asDate(document.updatedAt),
+          sourceRecordId: document._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_documents CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_documents (
+              id, title, content, author, parent_id, library_id, document_type,
+              path, sort_order, deleted, created_at, updated_at, source_record_id
+            )
+            SELECT
+              u.id, u.title, u.content, u.author, u.parent_id, u.library_id, u.document_type,
+              u.path_json::jsonb, u.sort_order, u.deleted, u.created_at, u.updated_at, u.source_record_id
+            FROM unnest(
+              $1::bigint[], $2::text[], $3::text[], $4::text[], $5::bigint[], $6::bigint[],
+              $7::text[], $8::text[], $9::integer[], $10::boolean[],
+              $11::timestamptz[], $12::timestamptz[], $13::text[]
+            ) AS u(
+              id, title, content, author, parent_id, library_id, document_type,
+              path_json, sort_order, deleted, created_at, updated_at, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.title),
+            batch.map((row) => row.content),
+            batch.map((row) => row.author),
+            batch.map((row) => row.parentId),
+            batch.map((row) => row.libraryId),
+            batch.map((row) => row.documentType),
+            batch.map((row) => row.pathJson),
+            batch.map((row) => row.sortOrder),
+            batch.map((row) => row.deleted),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      const documentId = normalizeNumericId(document.id);
-      if (documentId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_documents (
-            id, title, content, author, parent_id, library_id, document_type,
-            path, sort_order, deleted, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13)
-        `,
-        [
-          documentId,
-          document.title,
-          document.content || '',
-          document.author || null,
-          document.parent_id ?? null,
-          document.library_id ?? null,
-          document.type || 'document',
-          JSON.stringify(document.path || []),
-          document.sort_order || 0,
-          Boolean(document.deleted),
-          asDate(document.createdAt),
-          asDate(document.updatedAt),
-          document._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -661,33 +754,52 @@ export class StructuredDataContentRepository {
 
 
   async replaceMoments(moments: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_moments CASCADE');
-    for (const moment of this.dedupeRecords(moments, '动态 ID', (moment) =>
+    const prepared = this.dedupeRecords(moments, '动态 ID', (moment) =>
       String(normalizeNumericId(moment?.id) ?? ''),
-    )) {
-      if (moment?.id === undefined || !moment?.content) {
-        continue;
+    )
+      .map((moment) => {
+        if (moment?.id === undefined || !moment?.content) {
+          return null;
+        }
+        const momentId = normalizeNumericId(moment.id);
+        if (momentId === null) {
+          return null;
+        }
+        return {
+          id: momentId,
+          content: moment.content,
+          deleted: Boolean(moment.deleted),
+          createdAt: asDate(moment.createdAt),
+          updatedAt: asDate(moment.updatedAt),
+          sourceRecordId: moment._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_moments CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_moments (
+              id, content, deleted, created_at, updated_at, source_record_id
+            )
+            SELECT id, content, deleted, created_at, updated_at, source_record_id
+            FROM unnest(
+              $1::bigint[], $2::text[], $3::boolean[], $4::timestamptz[], $5::timestamptz[], $6::text[]
+            ) AS u(id, content, deleted, created_at, updated_at, source_record_id)
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.content),
+            batch.map((row) => row.deleted),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      const momentId = normalizeNumericId(moment.id);
-      if (momentId === null) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_moments (
-            id, content, deleted, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6)
-        `,
-        [
-          momentId,
-          moment.content,
-          Boolean(moment.deleted),
-          asDate(moment.createdAt),
-          asDate(moment.updatedAt),
-          moment._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -827,35 +939,64 @@ export class StructuredDataContentRepository {
 
 
   async replaceMindMaps(mindMaps: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_mindmaps CASCADE');
-    for (const mindMap of this.dedupeRecords(mindMaps, '脑图 ID', (mindMap) =>
+    const prepared = this.dedupeRecords(mindMaps, '脑图 ID', (mindMap) =>
       String(mindMap?._id || mindMap?.id || ''),
-    )) {
-      const id = String(mindMap?._id || mindMap?.id || '');
-      if (!id || !mindMap?.title) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_mindmaps (
-            id, title, content, author, description, viewer, deleted,
-            created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        `,
-        [
+    )
+      .map((mindMap) => {
+        const id = String(mindMap?._id || mindMap?.id || '');
+        if (!id || !mindMap?.title) {
+          return null;
+        }
+        return {
           id,
-          mindMap.title,
-          mindMap.content || '',
-          mindMap.author || null,
-          mindMap.description || '',
-          mindMap.viewer || 0,
-          Boolean(mindMap.deleted),
-          asDate(mindMap.createdAt),
-          asDate(mindMap.updatedAt),
-          mindMap._id || null,
-        ],
-      );
-    }
+          title: mindMap.title,
+          content: mindMap.content || '',
+          author: mindMap.author || null,
+          description: mindMap.description || '',
+          viewer: mindMap.viewer || 0,
+          deleted: Boolean(mindMap.deleted),
+          createdAt: asDate(mindMap.createdAt),
+          updatedAt: asDate(mindMap.updatedAt),
+          sourceRecordId: mindMap._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_mindmaps CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_mindmaps (
+              id, title, content, author, description, viewer, deleted,
+              created_at, updated_at, source_record_id
+            )
+            SELECT
+              id, title, content, author, description, viewer, deleted,
+              created_at, updated_at, source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::text[], $4::text[], $5::text[],
+              $6::integer[], $7::boolean[], $8::timestamptz[], $9::timestamptz[], $10::text[]
+            ) AS u(
+              id, title, content, author, description, viewer, deleted,
+              created_at, updated_at, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.title),
+            batch.map((row) => row.content),
+            batch.map((row) => row.author),
+            batch.map((row) => row.description),
+            batch.map((row) => row.viewer),
+            batch.map((row) => row.deleted),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
+      }
+    });
   }
 
 

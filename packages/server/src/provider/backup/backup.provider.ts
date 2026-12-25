@@ -30,6 +30,7 @@ import { CommentProvider } from 'src/provider/comment/comment.provider';
 import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { parseBackupBuffer } from 'src/utils/backupCrypto';
 import {
+  BackupPayloadValidationError,
   PreparedImportPayload,
   StructuredImportCollection,
   buildImportStages,
@@ -40,6 +41,8 @@ import {
   parseIncludeAnalyticsFlag,
   sanitizeArray,
   shouldReportProgress,
+  validatePreparedImportPayload,
+  validateRawBackupPayload,
 } from './backup-payload.helper';
 import type { BackupProviderDeps } from './backup-deps.types';
 import { BackupExporter } from './backup-exporter';
@@ -131,19 +134,29 @@ export class BackupProvider {
     }
   }
 
+  private isClientBackupError(error: unknown): boolean {
+    if (error instanceof BackupPayloadValidationError || error instanceof SyntaxError) {
+      return true;
+    }
+    const message = String((error as any)?.message || '');
+    return (
+      message.includes('加密备份文件格式不完整') ||
+      message.includes('备份解密失败')
+    );
+  }
+
   private async prepareImportPayload(
     file: Express.Multer.File,
     includeAnalytics = false,
   ): Promise<PreparedImportPayload> {
-    const data = normalizeBackupPayload(parseBackupBuffer(file.buffer));
-    const currentAdmin = await this.userProvider.getUser();
-    const canRestoreProtectedData = await this.restoreCleaner.canRestoreProtectedData();
+    const rawData = validateRawBackupPayload(await parseBackupBuffer(file.buffer));
+    const data = normalizeBackupPayload(rawData);
     const backupVersion = data.backupInfo?.version || '1.0.0';
 
     const prepared: PreparedImportPayload = {
       backupVersion,
-      currentAdmin: cloneAdminSnapshot(currentAdmin),
-      canRestoreProtectedData,
+      currentAdmin: undefined,
+      canRestoreProtectedData: false,
       includeAnalytics,
       meta: data.meta ? { ...data.meta } : undefined,
       user: data.user ? { ...data.user } : undefined,
@@ -153,9 +166,15 @@ export class BackupProvider {
       layoutSetting: data.layoutSetting,
       aiTaggingConfig: data.aiTaggingConfig,
       categories: Array.isArray(data.categories)
-        ? data.categories.map((item: any) => ({ ...item }))
+        ? data.categories.map((item: any) =>
+            item && typeof item === 'object' && !Array.isArray(item) ? { ...item } : item,
+          )
         : [],
-      tags: Array.isArray(data.tags) ? data.tags.map((item: any) => ({ ...item })) : [],
+      tags: Array.isArray(data.tags)
+        ? data.tags.map((item: any) =>
+            item && typeof item === 'object' && !Array.isArray(item) ? { ...item } : item,
+          )
+        : [],
       articles: sanitizeArray(data.articles),
       drafts: sanitizeArray(data.drafts),
       viewer: includeAnalytics ? sanitizeArray(data.viewer) : [],
@@ -171,6 +190,9 @@ export class BackupProvider {
       documents: sanitizeArray(data.documents),
       mindMaps: Array.isArray(data.mindMaps)
         ? data.mindMaps.map((item: any) => {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+              return item;
+            }
             const payload = { ...item };
             delete payload.__v;
             return payload;
@@ -201,6 +223,15 @@ export class BackupProvider {
       delete prepared.meta._id;
       delete prepared.meta.__v;
     }
+
+    // Validate full payload structure before querying target state or mutating anything.
+    validatePreparedImportPayload(prepared);
+
+    const currentAdmin = await this.userProvider.getUser();
+    const canRestoreProtectedData = await this.restoreCleaner.canRestoreProtectedData();
+    prepared.currentAdmin = cloneAdminSnapshot(currentAdmin);
+    prepared.canRestoreProtectedData = canRestoreProtectedData;
+
     if (Array.isArray(data?.tokens) && data.tokens.length > 0) {
       this.logger.warn('检测到备份文件包含 Token，出于安全原因已忽略这些凭证数据');
     }
@@ -264,9 +295,10 @@ export class BackupProvider {
         },
       };
     } catch (error) {
+      const statusCode = this.isClientBackupError(error) ? 400 : 500;
       this.logger.error('导入数据时发生错误', error.stack);
       return {
-        statusCode: 500,
+        statusCode,
         message: '导入失败：' + error.message,
       };
     }
@@ -287,8 +319,23 @@ export class BackupProvider {
   }
 
   async importAllSync(file: Express.Multer.File, includeAnalytics = false) {
-    const prepared = await this.prepareImportPayload(file, includeAnalytics);
-    return await this.executeImport(prepared);
+    if (!file?.buffer?.length) {
+      return {
+        statusCode: 400,
+        message: '未检测到备份文件内容',
+      };
+    }
+    try {
+      const prepared = await this.prepareImportPayload(file, includeAnalytics);
+      return await this.executeImport(prepared);
+    } catch (error) {
+      const statusCode = this.isClientBackupError(error) ? 400 : 500;
+      this.logger.error('导入数据时发生错误', error.stack);
+      return {
+        statusCode,
+        message: '导入失败：' + error.message,
+      };
+    }
   }
 
   private async executeImport(prepared: PreparedImportPayload, jobId?: string) {
@@ -356,9 +403,11 @@ export class BackupProvider {
           : '检测到目标站点已有数据，先清空现有站点数据，仅保留当前登录名与密码后再恢复',
       );
 
+      validatePreparedImportPayload(prepared);
+
       if (!prepared.canRestoreProtectedData) {
         await startStage('cleanupExisting', '正在清理旧站点数据');
-        await this.restoreCleaner.prepareForFullRestore(prepared.currentAdmin);
+        await this.restoreCleaner.prepareForFullRestore(prepared.currentAdmin, prepared);
         await completeStage('cleanupExisting', '旧站点数据清理完成');
       }
 
@@ -745,12 +794,13 @@ export class BackupProvider {
       }
       return result;
     } catch (error) {
+      const statusCode = this.isClientBackupError(error) ? 400 : 500;
       this.logger.error('导入数据时发生错误', error.stack);
       if (jobId) {
         await this.backupImportJobProvider.failJob(jobId, error.message);
       }
       return {
-        statusCode: 500,
+        statusCode,
         message: '导入失败：' + error.message,
       };
     }

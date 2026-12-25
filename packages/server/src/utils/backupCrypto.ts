@@ -2,7 +2,7 @@ import {
   createCipheriv,
   createDecipheriv,
   randomBytes,
-  scryptSync,
+  scrypt,
 } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { chmod, rename, rm } from 'node:fs/promises';
@@ -14,12 +14,26 @@ const SALT_LENGTH = 16;
 const IV_LENGTH = 12;
 const AUTH_TAG_LENGTH = 16;
 
-const deriveKey = (secret: string, salt: Buffer) =>
-  scryptSync(secret, salt, 32, {
-    N: 16384,
-    r: 8,
-    p: 1,
-    maxmem: 64 * 1024 * 1024,
+const deriveKey = (secret: string, salt: Buffer): Promise<Buffer> =>
+  new Promise((resolve, reject) => {
+    scrypt(
+      secret,
+      salt,
+      32,
+      {
+        N: 16384,
+        r: 8,
+        p: 1,
+        maxmem: 64 * 1024 * 1024,
+      },
+      (error, derivedKey) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(derivedKey);
+      },
+    );
   });
 
 export const getBackupEncryptionSecret = () => {
@@ -113,10 +127,40 @@ const serializeJsonValue = function* (
   }
 };
 
-const encryptedBackupChunks = function* (payload: any, secret: string): Generator<Buffer> {
+const serializeJsonEntries = async function* (
+  entries: AsyncIterable<readonly [string, any]> | Iterable<readonly [string, any]>,
+): AsyncGenerator<string> {
+  yield '{';
+  let emitted = 0;
+  for await (const [key, value] of entries) {
+    if (
+      value === undefined ||
+      typeof value === 'function' ||
+      typeof value === 'symbol'
+    ) {
+      continue;
+    }
+    if (emitted > 0) {
+      yield ',';
+    }
+    yield JSON.stringify(key);
+    yield ':';
+    for (const chunk of serializeJsonValue(value)) {
+      yield chunk;
+    }
+    emitted += 1;
+  }
+  yield '}';
+};
+
+const encryptedBackupChunks = async function* (
+  payload: any,
+  secret: string,
+): AsyncGenerator<Buffer> {
   const salt = randomBytes(SALT_LENGTH);
   const iv = randomBytes(IV_LENGTH);
-  const cipher = createCipheriv('aes-256-gcm', deriveKey(secret, salt), iv, {
+  const key = await deriveKey(secret, salt);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, {
     authTagLength: AUTH_TAG_LENGTH,
   });
 
@@ -136,11 +180,41 @@ const encryptedBackupChunks = function* (payload: any, secret: string): Generato
   yield cipher.getAuthTag();
 };
 
+const encryptedBackupEntryChunks = async function* (
+  entries: AsyncIterable<readonly [string, any]> | Iterable<readonly [string, any]>,
+  secret: string,
+): AsyncGenerator<Buffer> {
+  const salt = randomBytes(SALT_LENGTH);
+  const iv = randomBytes(IV_LENGTH);
+  const key = await deriveKey(secret, salt);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, {
+    authTagLength: AUTH_TAG_LENGTH,
+  });
+
+  yield BACKUP_MAGIC;
+  yield salt;
+  yield iv;
+  for await (const chunk of serializeJsonEntries(entries)) {
+    const encrypted = cipher.update(chunk, 'utf8');
+    if (encrypted.length > 0) {
+      yield encrypted;
+    }
+  }
+  const final = cipher.final();
+  if (final.length > 0) {
+    yield final;
+  }
+  yield cipher.getAuthTag();
+};
+
 export const isEncryptedBackup = (buffer: Buffer) =>
   buffer.length >= BACKUP_MAGIC.length &&
   buffer.subarray(0, BACKUP_MAGIC.length).equals(BACKUP_MAGIC);
 
-export const decryptBackupBuffer = (buffer: Buffer, secret?: string) => {
+export const decryptBackupBuffer = async (
+  buffer: Buffer,
+  secret?: string,
+): Promise<Buffer> => {
   if (!isEncryptedBackup(buffer)) {
     return buffer;
   }
@@ -178,13 +252,11 @@ export const decryptBackupBuffer = (buffer: Buffer, secret?: string) => {
   const ciphertext = buffer.subarray(offset, buffer.length - AUTH_TAG_LENGTH);
 
   for (const decryptionSecret of decryptionSecrets) {
+    const key = await deriveKey(decryptionSecret, salt);
     try {
-      const decipher = createDecipheriv(
-        'aes-256-gcm',
-        deriveKey(decryptionSecret, salt),
-        iv,
-        { authTagLength: AUTH_TAG_LENGTH },
-      );
+      const decipher = createDecipheriv('aes-256-gcm', key, iv, {
+        authTagLength: AUTH_TAG_LENGTH,
+      });
       decipher.setAuthTag(authTag);
       return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     } catch {
@@ -194,18 +266,17 @@ export const decryptBackupBuffer = (buffer: Buffer, secret?: string) => {
   throw new Error('备份解密失败：密钥错误或文件已损坏');
 };
 
-export const parseBackupBuffer = (buffer: Buffer, secret?: string) =>
-  JSON.parse(decryptBackupBuffer(buffer, secret).toString('utf8'));
+export const parseBackupBuffer = async (buffer: Buffer, secret?: string) =>
+  JSON.parse((await decryptBackupBuffer(buffer, secret)).toString('utf8'));
 
-export const writeEncryptedBackupFile = async (
+const writeEncryptedBackupStream = async (
   targetPath: string,
-  payload: any,
-  secret = getBackupEncryptionSecret(),
+  source: AsyncGenerator<Buffer>,
 ) => {
   const temporaryPath = `${targetPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
     await pipeline(
-      Readable.from(encryptedBackupChunks(payload, secret)),
+      Readable.from(source),
       createWriteStream(temporaryPath, {
         flags: 'wx',
         mode: 0o600,
@@ -218,4 +289,26 @@ export const writeEncryptedBackupFile = async (
     await rm(temporaryPath, { force: true }).catch(() => undefined);
     throw error;
   }
+};
+
+export const writeEncryptedBackupFile = async (
+  targetPath: string,
+  payload: any,
+  secret = getBackupEncryptionSecret(),
+) => {
+  await writeEncryptedBackupStream(
+    targetPath,
+    encryptedBackupChunks(payload, secret),
+  );
+};
+
+export const writeEncryptedBackupEntries = async (
+  targetPath: string,
+  entries: AsyncIterable<readonly [string, any]> | Iterable<readonly [string, any]>,
+  secret = getBackupEncryptionSecret(),
+) => {
+  await writeEncryptedBackupStream(
+    targetPath,
+    encryptedBackupEntryChunks(entries, secret),
+  );
 };

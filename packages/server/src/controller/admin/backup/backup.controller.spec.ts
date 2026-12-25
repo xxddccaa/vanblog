@@ -377,7 +377,7 @@ describe('BackupController import mode', () => {
     const exportedPath = download.mock.calls[0][0] as string;
     const encryptedBackup = fs.readFileSync(exportedPath);
     expect(encryptedBackup.toString('utf8')).not.toContain('api-token');
-    const exportedJson = parseBackupBuffer(encryptedBackup);
+    const exportedJson = await parseBackupBuffer(encryptedBackup);
 
     expect(categoryProvider.getAllCategories).toHaveBeenCalledWith(true);
     expect(tagProvider.getAllTagRecords).toHaveBeenCalled();
@@ -1041,5 +1041,147 @@ describe('BackupController import mode', () => {
         files: 1,
       }),
     );
+  });
+
+  it('rejects malformed backup payloads before clearing database records or deleting persisted files', async () => {
+    const {
+      controller,
+      articleProvider,
+      userProvider,
+      customPageProvider,
+      staticProvider,
+      structuredDataService,
+      backupImportJobProvider,
+      commentProvider,
+    } = createController({
+      articleProvider: {
+        getTotalNum: jest.fn().mockResolvedValue(3),
+      },
+      customPageProvider: {
+        getAll: jest.fn().mockResolvedValue([{ path: '/landing', type: 'folder' }]),
+      },
+      staticProvider: {
+        exportAll: jest.fn().mockResolvedValue([{ sign: 'img-1', storageType: 'local' }]),
+      },
+    });
+
+    const malformedCases = [
+      Buffer.from('not-valid-json{{{'),
+      Buffer.from(JSON.stringify({ unrelated: 'payload' })),
+      Buffer.from(JSON.stringify({ backupInfo: { version: '4.1.0' }, articles: 'corrupted' })),
+      Buffer.from(
+        JSON.stringify({
+          backupInfo: { version: '4.1.0' },
+          articles: [{ id: 1, content: 'missing title' }],
+        }),
+      ),
+      Buffer.from(
+        JSON.stringify({
+          backupInfo: { version: '4.1.0' },
+          articles: [null],
+        }),
+      ),
+      Buffer.from(
+        JSON.stringify({
+          backupInfo: { version: '4.1.0' },
+          categories: [{ private: true }],
+        }),
+      ),
+    ];
+
+    for (const buffer of malformedCases) {
+      const asyncResult = await controller.importAll({ buffer } as any, {});
+      expect(asyncResult.statusCode).toBe(400);
+
+      const syncResult = await controller.importAllSync({ buffer } as any);
+      expect(syncResult.statusCode).toBe(400);
+    }
+
+    expect(backupImportJobProvider.createJob).not.toHaveBeenCalled();
+    expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
+    expect(userProvider.userModel.deleteMany).not.toHaveBeenCalled();
+    expect(customPageProvider.customPageModal.deleteMany).not.toHaveBeenCalled();
+    expect(staticProvider.deleteCustomPage).not.toHaveBeenCalled();
+    expect(staticProvider.deleteOneBySign).not.toHaveBeenCalled();
+    expect(staticProvider.staticModel.deleteMany).not.toHaveBeenCalled();
+    expect(commentProvider.deleteAllRecords).not.toHaveBeenCalled();
+    expect(structuredDataService.clearStructuredDataForRestore).not.toHaveBeenCalled();
+  });
+
+  it('guards prepareForFullRestore directly against malformed prepared payloads', async () => {
+    const {
+      controller,
+      articleProvider,
+      staticProvider,
+      structuredDataService,
+    } = createController({
+      customPageProvider: {
+        getAll: jest.fn().mockResolvedValue([{ path: '/landing', type: 'folder' }]),
+      },
+      staticProvider: {
+        exportAll: jest.fn().mockResolvedValue([{ sign: 'img-1', storageType: 'local' }]),
+      },
+    });
+    const cleaner = (controller as any).backupProvider.restoreCleaner;
+
+    await expect(
+      cleaner.prepareForFullRestore({ id: 0 }, { articles: [{ id: 1 }] } as any),
+    ).rejects.toThrow(/Invalid backup payload/);
+
+    expect(staticProvider.deleteCustomPage).not.toHaveBeenCalled();
+    expect(staticProvider.deleteOneBySign).not.toHaveBeenCalled();
+    expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
+    expect(structuredDataService.clearStructuredDataForRestore).not.toHaveBeenCalled();
+  });
+
+  it('streams typed collections before loading rawCollections during backup export', async () => {
+    const fetchOrder: string[] = [];
+    let downloadCallback: (() => void) | undefined;
+    const download = jest.fn((_name, cb) => {
+      downloadCallback = cb;
+    });
+
+    const { controller } = createController({
+      articleProvider: {
+        getAll: jest.fn(async () => {
+          fetchOrder.push('articles');
+          return [{ id: 1, title: 'Streamed Post', content: 'hello' }];
+        }),
+      },
+      draftProvider: {
+        getAll: jest.fn(async () => {
+          fetchOrder.push('drafts');
+          return [{ id: 2, title: 'Streamed Draft', content: 'wip' }];
+        }),
+      },
+      mongoBackupProvider: {
+        exportAllCollections: jest.fn(async () => {
+          fetchOrder.push('rawCollections');
+          return {
+            articles: [{ id: 1, title: 'Streamed Post', content: 'hello' }],
+            tokens: [{ token: 'should-strip' }],
+          };
+        }),
+      },
+    });
+
+    await controller.getAll({ download } as any);
+
+    expect(fetchOrder.indexOf('articles')).toBeGreaterThanOrEqual(0);
+    expect(fetchOrder.indexOf('drafts')).toBeGreaterThan(fetchOrder.indexOf('articles'));
+    expect(fetchOrder.indexOf('rawCollections')).toBeGreaterThan(fetchOrder.indexOf('drafts'));
+
+    const exportedPath = download.mock.calls[0][0] as string;
+    const exportedJson = await parseBackupBuffer(fs.readFileSync(exportedPath));
+    expect(exportedJson.articles).toEqual([{ id: 1, title: 'Streamed Post', content: 'hello' }]);
+    expect(exportedJson.rawCollections).toEqual({
+      articles: [{ id: 1, title: 'Streamed Post', content: 'hello' }],
+      tokens: [],
+    });
+    expect(exportedJson.mongoCollections).toEqual(exportedJson.rawCollections);
+    expect(exportedJson.backupInfo.counts.articles).toBe(1);
+    expect(exportedJson.backupInfo.counts.drafts).toBe(1);
+
+    downloadCallback?.();
   });
 });

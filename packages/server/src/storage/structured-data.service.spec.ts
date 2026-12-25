@@ -260,16 +260,23 @@ describe('StructuredDataService', () => {
     for (const sql of articleWrites) {
       expect(sql).toContain('categories_text, search_vector');
       expect(sql).toContain('search_content');
-      expect(sql).toContain(`array_to_string($5::text[], ' ')`);
-      expect(sql).toContain(`setweight(to_tsvector('simple', COALESCE($2, '')), 'A')`);
-      expect(sql).toContain(
-        `setweight(to_tsvector('simple', COALESCE(CASE WHEN $20::text = 'html' THEN '' ELSE $21 END, '')), 'D')`,
-      );
       expect(sql).toContain('content_format');
     }
+    expect(articleWrites[0]).toContain(`array_to_string($5::text[], ' ')`);
+    expect(articleWrites[0]).toContain(`setweight(to_tsvector('simple', COALESCE($2, '')), 'A')`);
+    expect(articleWrites[0]).toContain(
+      `setweight(to_tsvector('simple', COALESCE(CASE WHEN $20::text = 'html' THEN '' ELSE $21 END, '')), 'D')`,
+    );
     expect(articleWrites[0]).toContain('categories_text = EXCLUDED.categories_text');
     expect(articleWrites[0]).toContain('search_vector = EXCLUDED.search_vector');
     expect(articleWrites[0]).toContain('search_content = EXCLUDED.search_content');
+
+    expect(articleWrites[1]).toContain('FROM unnest(');
+    expect(articleWrites[1]).toContain(`array_to_string(categories, ' ')`);
+    expect(articleWrites[1]).toContain(`setweight(to_tsvector('simple', COALESCE(title, '')), 'A')`);
+    expect(articleWrites[1]).toContain(
+      `setweight(to_tsvector('simple', COALESCE(CASE WHEN content_format = 'html' THEN '' ELSE search_content END, '')), 'D')`,
+    );
   });
 
   it('excludes blockquote html-preview source from search_content and search queries for articles and drafts', async () => {
@@ -738,24 +745,25 @@ describe('StructuredDataService', () => {
     );
     expect(insertCall).toBeDefined();
     expect(String(insertCall![0])).toContain('scheduled_at, scheduled_options, schedule_error');
+    expect(String(insertCall![0])).toContain('FROM unnest(');
     expect(insertCall![1]).toEqual([
-      14,
-      'Scheduled rebuild draft',
-      'Body',
-      'markdown',
-      'Body',
-      ['sched'],
-      null,
-      'Engineering',
-      false,
-      '2026-12-25T10:00:00.000Z',
-      JSON.stringify({ pathname: 'christmas-post', hidden: true, private: false }),
-      'previous collision',
-      '2026-12-01T00:00:00.000Z',
-      '2026-12-02T00:00:00.000Z',
-      null,
-      null,
-      null,
+      [14],
+      ['Scheduled rebuild draft'],
+      ['Body'],
+      ['markdown'],
+      ['Body'],
+      [JSON.stringify(['sched'])],
+      [null],
+      ['Engineering'],
+      [false],
+      ['2026-12-25T10:00:00.000Z'],
+      [JSON.stringify({ pathname: 'christmas-post', hidden: true, private: false })],
+      ['previous collision'],
+      ['2026-12-01T00:00:00.000Z'],
+      ['2026-12-02T00:00:00.000Z'],
+      [null],
+      [null],
+      [null],
     ]);
   });
 
@@ -896,5 +904,164 @@ describe('StructuredDataService', () => {
     expect(timelineSql).toContain('category_private');
     expect(timelineSql).toContain('a.cover_image');
     expect(timelineSql).toContain('a.summary');
+  });
+
+  it('records one-time backfill migrations in vanblog_schema_migrations and skips them on second init', async () => {
+    const appliedMigrations = new Set<string>();
+    const executedSql: string[] = [];
+
+    const executeQuery = async (sql: string, params: any[] = []) => {
+      const normalizedSql = String(sql);
+      executedSql.push(normalizedSql);
+      if (normalizedSql.includes('SELECT name FROM vanblog_schema_migrations WHERE name = $1')) {
+        return { rows: appliedMigrations.has(params[0]) ? [{ name: params[0] }] : [] };
+      }
+      if (normalizedSql.includes('SELECT name FROM vanblog_schema_migrations')) {
+        return { rows: Array.from(appliedMigrations).map((name) => ({ name })) };
+      }
+      if (normalizedSql.includes('INSERT INTO vanblog_schema_migrations')) {
+        appliedMigrations.add(String(params[0]));
+        return { rows: [] };
+      }
+      return { rows: [] };
+    };
+
+    const store = {
+      query: jest.fn(executeQuery),
+      withTransaction: jest.fn(async (callback: any) => await callback(executeQuery)),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await service.ensureSchema();
+    expect(appliedMigrations.size).toBe(4);
+    expect(executedSql.some((sql) => sql.includes('CREATE TABLE IF NOT EXISTS vanblog_schema_migrations'))).toBe(
+      true,
+    );
+    expect(executedSql.some((sql) => sql.includes("ILIKE '%html-preview%'"))).toBe(true);
+    expect(executedSql.some((sql) => sql.includes('UPDATE vanblog_articles'))).toBe(true);
+    expect(executedSql.some((sql) => sql.includes('UPDATE vanblog_drafts'))).toBe(true);
+
+    executedSql.length = 0;
+    store.query.mockClear();
+    store.withTransaction.mockClear();
+
+    await service.ensureSchema();
+    expect(store.withTransaction).not.toHaveBeenCalled();
+    expect(executedSql.some((sql) => sql.includes("ILIKE '%html-preview%'"))).toBe(false);
+    expect(executedSql.some((sql) => sql.includes('UPDATE vanblog_articles'))).toBe(false);
+    expect(executedSql.some((sql) => sql.includes('UPDATE vanblog_drafts'))).toBe(false);
+    expect(executedSql.some((sql) => sql.includes('INSERT INTO vanblog_schema_migrations'))).toBe(
+      false,
+    );
+  });
+
+  it('batches replaceArticles inside a single transaction and rolls back old rows on mid-way failure', async () => {
+    const committedState = {
+      articles: [{ id: 1, title: 'Existing Article' }],
+      articleTags: [{ articleId: 1, tagName: 'legacy' }],
+      tags: [{ name: 'legacy', count: 1 }],
+    };
+    let txEvents: string[] = [];
+    let failOnTagInsert = false;
+
+    const createTransactionalStore = () => ({
+      query: jest.fn(async () => {
+        throw new Error('replaceArticles must not issue out-of-transaction queries');
+      }),
+      withTransaction: jest.fn(async (callback: any) => {
+        txEvents.push('BEGIN');
+        const workingState = {
+          articles: [...committedState.articles],
+          articleTags: [...committedState.articleTags],
+          tags: [...committedState.tags],
+        };
+        const txQuery = jest.fn(async (sql: string, params: any[] = []) => {
+          const text = String(sql);
+          if (text.includes('TRUNCATE TABLE vanblog_article_tags')) {
+            workingState.articleTags = [];
+          } else if (text.includes('TRUNCATE TABLE vanblog_articles')) {
+            workingState.articles = [];
+          } else if (text.includes('INSERT INTO vanblog_articles')) {
+            const ids: number[] = params[0];
+            const titles: string[] = params[1];
+            for (let index = 0; index < ids.length; index += 1) {
+              workingState.articles.push({ id: ids[index], title: titles[index] });
+            }
+          } else if (text.includes('INSERT INTO vanblog_article_tags')) {
+            if (failOnTagInsert) {
+              throw new Error('simulated mid-refresh failure');
+            }
+            const articleIds: number[] = params[0];
+            const tagNames: string[] = params[1];
+            for (let index = 0; index < articleIds.length; index += 1) {
+              workingState.articleTags.push({
+                articleId: articleIds[index],
+                tagName: tagNames[index],
+              });
+            }
+          } else if (text.includes('TRUNCATE TABLE vanblog_tags')) {
+            workingState.tags = [];
+          } else if (text.includes('INSERT INTO vanblog_tags')) {
+            const counts = new Map<string, number>();
+            for (const pair of workingState.articleTags) {
+              counts.set(pair.tagName, (counts.get(pair.tagName) || 0) + 1);
+            }
+            workingState.tags = Array.from(counts.entries()).map(([name, count]) => ({
+              name,
+              count,
+            }));
+          }
+          return { rows: [] };
+        });
+
+        try {
+          const result = await callback(txQuery);
+          committedState.articles = workingState.articles;
+          committedState.articleTags = workingState.articleTags;
+          committedState.tags = workingState.tags;
+          txEvents.push('COMMIT');
+          return result;
+        } catch (error) {
+          txEvents.push('ROLLBACK');
+          throw error;
+        }
+      }),
+    });
+
+    const store = createTransactionalStore();
+    const service = new StructuredDataService(store as any);
+
+    failOnTagInsert = true;
+    await expect(
+      (service as any).replaceArticles([
+        { id: 10, title: 'New Post 1', categories: ['Tech'], tags: ['node'] },
+        { id: 11, title: 'New Post 2', categories: ['Tech', 'DB'], tags: ['pg'] },
+      ]),
+    ).rejects.toThrow('simulated mid-refresh failure');
+
+    expect(txEvents).toEqual(['BEGIN', 'ROLLBACK']);
+    expect(committedState.articles).toEqual([{ id: 1, title: 'Existing Article' }]);
+    expect(committedState.articleTags).toEqual([{ articleId: 1, tagName: 'legacy' }]);
+    expect(committedState.tags).toEqual([{ name: 'legacy', count: 1 }]);
+    expect(store.query).not.toHaveBeenCalled();
+
+    txEvents = [];
+    failOnTagInsert = false;
+    await (service as any).replaceArticles([
+      { id: 10, title: 'New Post 1', categories: ['Tech'], tags: ['node', 'ts'] },
+      { id: 11, title: 'New Post 2', categories: ['Tech', 'DB'], tags: ['pg'] },
+    ]);
+
+    expect(txEvents).toEqual(['BEGIN', 'COMMIT']);
+    expect(committedState.articles).toEqual([
+      { id: 10, title: 'New Post 1' },
+      { id: 11, title: 'New Post 2' },
+    ]);
+    expect(committedState.articleTags).toHaveLength(3);
+    expect(committedState.tags).toEqual([
+      { name: 'node', count: 1 },
+      { name: 'ts', count: 1 },
+      { name: 'pg', count: 1 },
+    ]);
   });
 });

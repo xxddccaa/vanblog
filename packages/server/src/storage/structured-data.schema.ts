@@ -3,6 +3,86 @@ import { getArticleSearchVectorValueSql } from './structured-data.sql';
 import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
 import { SEARCH_DEFAULT_DIMENSIONS, SEARCH_DIMENSION_MAX, SEARCH_DIMENSION_MIN } from 'src/types/search.dto';
 
+export type QueryExecutor = <R = any>(
+  sql: string,
+  params?: any[],
+) => Promise<{ rows: R[]; rowCount?: number | null }>;
+
+export const STRUCTURED_DATA_BATCH_SIZE = 500;
+export const STRUCTURED_DATA_PAIR_BATCH_SIZE = 2000;
+
+export function chunkArray<T>(items: T[], size: number): T[][] {
+  if (!items.length) {
+    return [];
+  }
+  const chunkSize = Math.max(1, Math.trunc(size));
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += chunkSize) {
+    chunks.push(items.slice(index, index + chunkSize));
+  }
+  return chunks;
+}
+
+export async function runInStoreTransaction<T>(
+  store: PostgresStoreService,
+  callback: (query: QueryExecutor) => Promise<T>,
+): Promise<T> {
+  if (typeof store.withTransaction === 'function') {
+    return await store.withTransaction(callback);
+  }
+  return await callback((sql, params = []) => store.query(sql, params));
+}
+
+export const SCHEMA_BACKFILL_MIGRATIONS = [
+  '20260401_backfill_article_categories',
+  '20260402_backfill_article_search_content',
+  '20260403_backfill_draft_search_content',
+  '20260404_backfill_article_search_vector',
+] as const;
+
+type SchemaBackfillMigrationName = (typeof SCHEMA_BACKFILL_MIGRATIONS)[number];
+
+async function runOneTimeMigration(
+  store: PostgresStoreService,
+  appliedMigrations: Set<string>,
+  name: SchemaBackfillMigrationName,
+  migrate: (query: QueryExecutor) => Promise<void>,
+) {
+  if (appliedMigrations.has(name)) {
+    return;
+  }
+
+  const execute = async (query: QueryExecutor, checkLock: boolean) => {
+    if (checkLock) {
+      // Serialize concurrent container startups so the backfill executes once per migration.
+      await query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `vanblog_schema_migration:${name}`,
+      ]);
+      const existing = await query<{ name: string }>(
+        'SELECT name FROM vanblog_schema_migrations WHERE name = $1 LIMIT 1',
+        [name],
+      );
+      if (existing.rows?.length) {
+        return;
+      }
+    }
+    await migrate(query);
+    await query(
+      'INSERT INTO vanblog_schema_migrations (name) VALUES ($1) ON CONFLICT (name) DO NOTHING',
+      [name],
+    );
+  };
+
+  if (typeof store.withTransaction === 'function') {
+    await store.withTransaction(async (txQuery) => {
+      await execute(txQuery, true);
+    });
+  } else {
+    await execute((sql, params = []) => store.query(sql, params), false);
+  }
+  appliedMigrations.add(name);
+}
+
 export const NUMERIC_ID_SEQUENCES = [
   { name: 'vanblog_users_id_seq', table: 'vanblog_users', column: 'id' },
   { name: 'vanblog_articles_id_seq', table: 'vanblog_articles', column: 'id' },
@@ -661,56 +741,118 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
   await store.query(
     `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS metadata_version INTEGER NOT NULL DEFAULT 1`,
   );
-  await store.query(
-    `UPDATE vanblog_articles SET categories = ARRAY[category]::text[] WHERE category IS NOT NULL AND category <> '' AND cardinality(categories) = 0`,
-  );
-  await store.query(
-    `UPDATE vanblog_articles SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
-  );
-  await store.query(
-    `UPDATE vanblog_articles SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
-  );
-  const previewArticles = await store.query<{
-    id: number | string;
-    content: string;
-    content_format: string;
-    search_content: string;
-  }>(
-    `SELECT id, content, content_format, search_content FROM vanblog_articles WHERE content_format <> 'html' AND content ILIKE '%html-preview%'`,
-  );
-  for (const row of previewArticles.rows || []) {
-    const nextSearchContent = extractSearchableMarkdownContent(row.content, row.content_format);
-    if (nextSearchContent !== row.search_content) {
-      await store.query(`UPDATE vanblog_articles SET search_content = $2 WHERE id = $1`, [
-        row.id,
-        nextSearchContent,
-      ]);
-    }
-  }
-  await store.query(
-    `UPDATE vanblog_drafts SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
-  );
-  await store.query(
-    `UPDATE vanblog_drafts SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
-  );
-  const previewDrafts = await store.query<{
-    id: number | string;
-    content: string;
-    content_format: string;
-    search_content: string;
-  }>(
-    `SELECT id, content, content_format, search_content FROM vanblog_drafts WHERE content_format <> 'html' AND content ILIKE '%html-preview%'`,
-  );
-  for (const row of previewDrafts.rows || []) {
-    const nextSearchContent = extractSearchableMarkdownContent(row.content, row.content_format);
-    if (nextSearchContent !== row.search_content) {
-      await store.query(`UPDATE vanblog_drafts SET search_content = $2 WHERE id = $1`, [
-        row.id,
-        nextSearchContent,
-      ]);
-    }
-  }
   await store.query(`
+      CREATE TABLE IF NOT EXISTS vanblog_schema_migrations (
+        name TEXT PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+  const appliedMigrationsResult = await store.query<{ name: string }>(
+    'SELECT name FROM vanblog_schema_migrations',
+  );
+  const appliedMigrations = new Set<string>(
+    (appliedMigrationsResult?.rows || [])
+      .map((row) => String(row?.name || '').trim())
+      .filter(Boolean),
+  );
+
+  await runOneTimeMigration(
+    store,
+    appliedMigrations,
+    '20260401_backfill_article_categories',
+    async (query) => {
+      await query(
+        `UPDATE vanblog_articles SET categories = ARRAY[category]::text[] WHERE category IS NOT NULL AND category <> '' AND cardinality(categories) = 0`,
+      );
+    },
+  );
+
+  await runOneTimeMigration(
+    store,
+    appliedMigrations,
+    '20260402_backfill_article_search_content',
+    async (query) => {
+      await query(
+        `UPDATE vanblog_articles SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
+      );
+      await query(
+        `UPDATE vanblog_articles SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
+      );
+      const previewArticles = await query<{
+        id: number | string;
+        content: string;
+        content_format: string;
+        search_content: string;
+      }>(
+        `SELECT id, content, content_format, search_content FROM vanblog_articles WHERE content_format <> 'html' AND content ILIKE '%html-preview%'`,
+      );
+      const updates: Array<{ id: number | string; searchContent: string }> = [];
+      for (const row of previewArticles.rows || []) {
+        const nextSearchContent = extractSearchableMarkdownContent(row.content, row.content_format);
+        if (nextSearchContent !== row.search_content) {
+          updates.push({ id: row.id, searchContent: nextSearchContent });
+        }
+      }
+      for (const batch of chunkArray(updates, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            UPDATE vanblog_articles AS a
+            SET search_content = u.search_content
+            FROM unnest($1::bigint[], $2::text[]) AS u(id, search_content)
+            WHERE a.id = u.id
+          `,
+          [batch.map((item) => item.id), batch.map((item) => item.searchContent)],
+        );
+      }
+    },
+  );
+
+  await runOneTimeMigration(
+    store,
+    appliedMigrations,
+    '20260403_backfill_draft_search_content',
+    async (query) => {
+      await query(
+        `UPDATE vanblog_drafts SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
+      );
+      await query(
+        `UPDATE vanblog_drafts SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
+      );
+      const previewDrafts = await query<{
+        id: number | string;
+        content: string;
+        content_format: string;
+        search_content: string;
+      }>(
+        `SELECT id, content, content_format, search_content FROM vanblog_drafts WHERE content_format <> 'html' AND content ILIKE '%html-preview%'`,
+      );
+      const updates: Array<{ id: number | string; searchContent: string }> = [];
+      for (const row of previewDrafts.rows || []) {
+        const nextSearchContent = extractSearchableMarkdownContent(row.content, row.content_format);
+        if (nextSearchContent !== row.search_content) {
+          updates.push({ id: row.id, searchContent: nextSearchContent });
+        }
+      }
+      for (const batch of chunkArray(updates, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            UPDATE vanblog_drafts AS d
+            SET search_content = u.search_content
+            FROM unnest($1::bigint[], $2::text[]) AS u(id, search_content)
+            WHERE d.id = u.id
+          `,
+          [batch.map((item) => item.id), batch.map((item) => item.searchContent)],
+        );
+      }
+    },
+  );
+
+  await runOneTimeMigration(
+    store,
+    appliedMigrations,
+    '20260404_backfill_article_search_vector',
+    async (query) => {
+      await query(`
       UPDATE vanblog_articles
       SET
         categories_text = array_to_string(categories, ' '),
@@ -731,6 +873,8 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
           content: "CASE WHEN content_format = 'html' THEN '' ELSE search_content END",
         })}
     `);
+    },
+  );
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_created_at ON vanblog_articles (created_at DESC)',
   );

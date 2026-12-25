@@ -13,6 +13,11 @@ import {
   getCustomPageSummarySelectSql,
 } from './structured-data.sql';
 import type { RecordDeduper } from './structured-data.comments';
+import {
+  chunkArray,
+  runInStoreTransaction,
+  STRUCTURED_DATA_BATCH_SIZE,
+} from './structured-data.schema';
 
 export class StructuredDataSiteRepository {
   constructor(
@@ -21,28 +26,44 @@ export class StructuredDataSiteRepository {
   ) {}
 
   async replaceCustomPages(customPages: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_custom_pages CASCADE');
-    for (const page of this.dedupeRecords(customPages, '自定义页面路径', (page) => page?.path)) {
-      if (!page?.path || !page?.name) {
-        continue;
+    const prepared = this.dedupeRecords(customPages, '自定义页面路径', (page) => page?.path)
+      .filter((page) => Boolean(page?.path && page?.name))
+      .map((page) => ({
+        path: page.path,
+        name: page.name,
+        pageType: page.type || 'file',
+        html: page.html || '',
+        createdAt: asDate(page.createdAt),
+        updatedAt: asDate(page.updatedAt),
+        sourceRecordId: page._id || null,
+      }));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_custom_pages CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_custom_pages (
+              path, name, page_type, html, created_at, updated_at, source_record_id
+            )
+            SELECT path, name, page_type, html, created_at, updated_at, source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::text[], $4::text[],
+              $5::timestamptz[], $6::timestamptz[], $7::text[]
+            ) AS u(path, name, page_type, html, created_at, updated_at, source_record_id)
+          `,
+          [
+            batch.map((row) => row.path),
+            batch.map((row) => row.name),
+            batch.map((row) => row.pageType),
+            batch.map((row) => row.html),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_custom_pages (
-            path, name, page_type, html, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7)
-        `,
-        [
-          page.path,
-          page.name,
-          page.type || 'file',
-          page.html || '',
-          asDate(page.createdAt),
-          asDate(page.updatedAt),
-          page._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -110,32 +131,54 @@ export class StructuredDataSiteRepository {
 
 
   async replaceNavCategories(categories: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_nav_categories CASCADE');
-    for (const category of this.dedupeRecords(categories, '导航分类 ID', (category) =>
+    const prepared = this.dedupeRecords(categories, '导航分类 ID', (category) =>
       String(category?._id || category?.id || ''),
-    )) {
-      const id = String(category?._id || category?.id || '');
-      if (!id || !category?.name) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_nav_categories (
-            id, name, description, sort_order, hide, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        `,
-        [
+    )
+      .map((category) => {
+        const id = String(category?._id || category?.id || '');
+        if (!id || !category?.name) {
+          return null;
+        }
+        return {
           id,
-          category.name,
-          category.description || null,
-          category.sort || 0,
-          Boolean(category.hide),
-          asDate(category.createdAt),
-          asDate(category.updatedAt),
-          category._id || null,
-        ],
-      );
-    }
+          name: category.name,
+          description: category.description || null,
+          sortOrder: category.sort || 0,
+          hide: Boolean(category.hide),
+          createdAt: asDate(category.createdAt),
+          updatedAt: asDate(category.updatedAt),
+          sourceRecordId: category._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_nav_categories CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_nav_categories (
+              id, name, description, sort_order, hide, created_at, updated_at, source_record_id
+            )
+            SELECT id, name, description, sort_order, hide, created_at, updated_at, source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::text[], $4::integer[], $5::boolean[],
+              $6::timestamptz[], $7::timestamptz[], $8::text[]
+            ) AS u(id, name, description, sort_order, hide, created_at, updated_at, source_record_id)
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.name),
+            batch.map((row) => row.description),
+            batch.map((row) => row.sortOrder),
+            batch.map((row) => row.hide),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
+      }
+    });
   }
 
 
@@ -283,38 +326,71 @@ export class StructuredDataSiteRepository {
 
 
   async replaceNavTools(tools: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_nav_tools CASCADE');
-    for (const tool of this.dedupeRecords(tools, '导航工具 ID', (tool) =>
+    const prepared = this.dedupeRecords(tools, '导航工具 ID', (tool) =>
       String(tool?._id || tool?.id || ''),
-    )) {
-      const id = String(tool?._id || tool?.id || '');
-      if (!id || !tool?.name || !tool?.url || !tool?.categoryId) {
-        continue;
-      }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_nav_tools (
-            id, name, url, logo, category_id, description, sort_order, hide,
-            use_custom_icon, custom_icon, created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-        `,
-        [
+    )
+      .map((tool) => {
+        const id = String(tool?._id || tool?.id || '');
+        if (!id || !tool?.name || !tool?.url || !tool?.categoryId) {
+          return null;
+        }
+        return {
           id,
-          tool.name,
-          tool.url,
-          tool.logo || null,
-          tool.categoryId,
-          tool.description || null,
-          tool.sort || 0,
-          Boolean(tool.hide),
-          Boolean(tool.useCustomIcon),
-          tool.customIcon || null,
-          asDate(tool.createdAt),
-          asDate(tool.updatedAt),
-          tool._id || null,
-        ],
-      );
-    }
+          name: tool.name,
+          url: tool.url,
+          logo: tool.logo || null,
+          categoryId: tool.categoryId,
+          description: tool.description || null,
+          sortOrder: tool.sort || 0,
+          hide: Boolean(tool.hide),
+          useCustomIcon: Boolean(tool.useCustomIcon),
+          customIcon: tool.customIcon || null,
+          createdAt: asDate(tool.createdAt),
+          updatedAt: asDate(tool.updatedAt),
+          sourceRecordId: tool._id || null,
+        };
+      })
+      .filter((row): row is NonNullable<typeof row> => row !== null);
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_nav_tools CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_nav_tools (
+              id, name, url, logo, category_id, description, sort_order, hide,
+              use_custom_icon, custom_icon, created_at, updated_at, source_record_id
+            )
+            SELECT
+              id, name, url, logo, category_id, description, sort_order, hide,
+              use_custom_icon, custom_icon, created_at, updated_at, source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[],
+              $7::integer[], $8::boolean[], $9::boolean[], $10::text[],
+              $11::timestamptz[], $12::timestamptz[], $13::text[]
+            ) AS u(
+              id, name, url, logo, category_id, description, sort_order, hide,
+              use_custom_icon, custom_icon, created_at, updated_at, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row.id),
+            batch.map((row) => row.name),
+            batch.map((row) => row.url),
+            batch.map((row) => row.logo),
+            batch.map((row) => row.categoryId),
+            batch.map((row) => row.description),
+            batch.map((row) => row.sortOrder),
+            batch.map((row) => row.hide),
+            batch.map((row) => row.useCustomIcon),
+            batch.map((row) => row.customIcon),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
+      }
+    });
   }
 
 
@@ -457,32 +533,56 @@ export class StructuredDataSiteRepository {
 
 
   async replaceIcons(icons: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_icons CASCADE');
-    for (const icon of this.dedupeRecords(icons, '图标名称', (icon) => icon?.name)) {
-      if (!icon?.name || !icon?.type || !icon?.iconUrl) {
-        continue;
+    const prepared = this.dedupeRecords(icons, '图标名称', (icon) => icon?.name)
+      .filter((icon) => Boolean(icon?.name && icon?.type && icon?.iconUrl))
+      .map((icon) => ({
+        name: icon.name,
+        iconType: icon.type,
+        usage: icon.usage || 'social',
+        iconUrl: icon.iconUrl,
+        iconUrlDark: icon.iconUrlDark || null,
+        presetIconType: icon.presetIconType || null,
+        description: icon.description || null,
+        createdAt: asDate(icon.createdAt),
+        updatedAt: asDate(icon.updatedAt),
+        sourceRecordId: icon._id || null,
+      }));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_icons CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_icons (
+              name, icon_type, usage, icon_url, icon_url_dark, preset_icon_type, description,
+              created_at, updated_at, source_record_id
+            )
+            SELECT
+              name, icon_type, usage, icon_url, icon_url_dark, preset_icon_type, description,
+              created_at, updated_at, source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::text[], $4::text[], $5::text[],
+              $6::text[], $7::text[], $8::timestamptz[], $9::timestamptz[], $10::text[]
+            ) AS u(
+              name, icon_type, usage, icon_url, icon_url_dark, preset_icon_type, description,
+              created_at, updated_at, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row.name),
+            batch.map((row) => row.iconType),
+            batch.map((row) => row.usage),
+            batch.map((row) => row.iconUrl),
+            batch.map((row) => row.iconUrlDark),
+            batch.map((row) => row.presetIconType),
+            batch.map((row) => row.description),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_icons (
-            name, icon_type, usage, icon_url, icon_url_dark, preset_icon_type, description,
-            created_at, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-        `,
-        [
-          icon.name,
-          icon.type,
-          icon.usage || 'social',
-          icon.iconUrl,
-          icon.iconUrlDark || null,
-          icon.presetIconType || null,
-          icon.description || null,
-          asDate(icon.createdAt),
-          asDate(icon.updatedAt),
-          icon._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
@@ -597,30 +697,53 @@ export class StructuredDataSiteRepository {
 
 
   async replaceStatics(items: any[]) {
-    await this.store.query('TRUNCATE TABLE vanblog_statics CASCADE');
-    for (const item of this.dedupeRecords(items, '静态资源 sign', (item) => item?.sign)) {
-      if (!item?.sign || !item?.realPath || !item?.name) {
-        continue;
+    const prepared = this.dedupeRecords(items, '静态资源 sign', (item) => item?.sign)
+      .filter((item) => Boolean(item?.sign && item?.realPath && item?.name))
+      .map((item) => ({
+        sign: item.sign,
+        staticType: item.staticType || 'img',
+        storageType: item.storageType || 'local',
+        fileType: item.fileType || null,
+        realPath: item.realPath,
+        metaJson: JSON.stringify(item.meta ?? null),
+        name: item.name,
+        updatedAt: asDate(item.updatedAt),
+        sourceRecordId: item._id || null,
+      }));
+
+    await runInStoreTransaction(this.store, async (query) => {
+      await query('TRUNCATE TABLE vanblog_statics CASCADE');
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_statics (
+              sign, static_type, storage_type, file_type, real_path, meta, name, updated_at, source_record_id
+            )
+            SELECT
+              u.sign, u.static_type, u.storage_type, u.file_type, u.real_path,
+              u.meta_json::jsonb, u.name, u.updated_at, u.source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::text[], $4::text[], $5::text[],
+              $6::text[], $7::text[], $8::timestamptz[], $9::text[]
+            ) AS u(
+              sign, static_type, storage_type, file_type, real_path,
+              meta_json, name, updated_at, source_record_id
+            )
+          `,
+          [
+            batch.map((row) => row.sign),
+            batch.map((row) => row.staticType),
+            batch.map((row) => row.storageType),
+            batch.map((row) => row.fileType),
+            batch.map((row) => row.realPath),
+            batch.map((row) => row.metaJson),
+            batch.map((row) => row.name),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
       }
-      await this.store.query(
-        `
-          INSERT INTO vanblog_statics (
-            sign, static_type, storage_type, file_type, real_path, meta, name, updated_at, source_record_id
-          ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)
-        `,
-        [
-          item.sign,
-          item.staticType || 'img',
-          item.storageType || 'local',
-          item.fileType || null,
-          item.realPath,
-          JSON.stringify(item.meta ?? null),
-          item.name,
-          asDate(item.updatedAt),
-          item._id || null,
-        ],
-      );
-    }
+    });
   }
 
 
