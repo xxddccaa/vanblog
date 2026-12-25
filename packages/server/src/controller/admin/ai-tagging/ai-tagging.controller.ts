@@ -1,4 +1,15 @@
-import { Controller, Get, Put, Post, Body, Param, UseGuards, Optional, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Logger,
+  Optional,
+  Param,
+  Post,
+  Put,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ApiToken } from 'src/provider/swagger/token';
@@ -22,7 +33,7 @@ export class AITaggingController {
 
   @Get('/config')
   async getConfig() {
-    const data = await this.aiTaggingProvider.getConfig();
+    const data = await this.aiTaggingProvider.getMaskedConfig();
     return {
       statusCode: 200,
       data,
@@ -37,7 +48,7 @@ export class AITaggingController {
         message: '演示站禁止修改此项！',
       };
     }
-    const data = await this.aiTaggingProvider.updateConfig(body);
+    const data = await this.aiTaggingProvider.updateAdminConfig(body);
     return {
       statusCode: 200,
       data,
@@ -76,19 +87,34 @@ export class AITaggingController {
         message: '演示站禁止修改此项！',
       };
     }
-    const articleId = parseInt(id, 10);
-    const data = await this.aiTaggingProvider.updateArticleTags(articleId, body.tags);
+    const trimmedId = String(id ?? '').trim();
+    if (!/^\d+$/.test(trimmedId)) {
+      throw new BadRequestException('Invalid article id');
+    }
+    const articleId = Number(trimmedId);
+    if (!Number.isSafeInteger(articleId) || articleId <= 0) {
+      throw new BadRequestException('Invalid article id');
+    }
+    if (!body || typeof body !== 'object' || !Array.isArray(body.tags)) {
+      throw new BadRequestException('tags must be an array of strings');
+    }
+    if (!body.tags.every((tag: unknown) => typeof tag === 'string')) {
+      throw new BadRequestException('tags must contain only strings');
+    }
+    const normalizedTags = body.tags
+      .map((tag: string) => tag.trim())
+      .filter((tag: string) => tag.length > 0);
+
+    const data = await this.aiTaggingProvider.updateArticleTags(articleId, normalizedTags);
     if (this.searchIndexProvider && Number.isFinite(articleId)) {
       void this.searchIndexProvider.syncSource('article', articleId, 'AI tagging updated').catch(() => undefined);
     }
-    
-    // 如果不是批量操作，则触发ISR
+
     if (!body.skipISR) {
       this.isrProvider.activeAll('AI打标更新文章触发增量渲染！');
+      this.refreshTagPagesAsync('AI标签更新');
     }
-    
-    this.refreshTagPagesAsync('AI标签更新');
-    
+
     return {
       statusCode: 200,
       data,

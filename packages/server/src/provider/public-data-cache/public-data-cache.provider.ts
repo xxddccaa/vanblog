@@ -10,6 +10,7 @@ export class PublicDataCacheProvider {
       this.cacheProvider.delPattern('public:*'),
       this.cacheProvider.delPattern('tag:*'),
       this.cacheProvider.delPattern('analysis:*'),
+      this.cacheProvider.delPattern('welcome:insights:*'),
     ]);
   }
 
@@ -26,6 +27,7 @@ export class PublicDataCacheProvider {
       this.cacheProvider.delPattern('public:article:related:*'),
       this.cacheProvider.delPattern('tag:*'),
       this.cacheProvider.delPattern('analysis:*'),
+      this.cacheProvider.delPattern('welcome:insights:*'),
     ]);
   }
 
@@ -55,6 +57,7 @@ export class PublicDataCacheProvider {
       this.cacheProvider.delPattern('public:article:engagement:*'),
       this.cacheProvider.delPattern('public:article:fragments:*'),
       this.cacheProvider.delPattern('analysis:*'),
+      this.cacheProvider.delPattern('welcome:insights:*'),
     ]);
   }
 }

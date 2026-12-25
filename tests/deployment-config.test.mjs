@@ -1181,12 +1181,36 @@ test('redis noise is reduced to warning level', () => {
   assert.match(allInOneEntrypoint, /loglevel \$\{REDIS_LOGLEVEL\}/);
   for (const file of [compose, composeImage, composeLatest]) {
     assert.match(file, /--loglevel['",\s]+warning/);
+    assert.match(file, /--maxmemory \$\{REDIS_MAXMEMORY:-256mb\} --maxmemory-policy allkeys-lru/);
   }
 });
 
 test('release env documents the new log-governance knobs', () => {
   assert.match(releaseEnv, /VAN_BLOG_LOG_LEVEL/);
   assert.match(releaseEnv, /REDIS_LOGLEVEL/);
+  assert.match(releaseEnv, /REDIS_MAXMEMORY/);
+});
+
+test('docker-compose.yml hardens every split service with no-new-privileges and pids_limit', () => {
+  const serviceBlocks = compose.split(/^services:\s*$/m)[1]?.split(/(?=^\s{2}[a-z]+:\s*$)/m) || [];
+  const byName = new Map();
+  for (const block of serviceBlocks) {
+    const match = block.match(/^\s{2}([a-z]+):\s*$/m);
+    if (match) {
+      byName.set(match[1], block);
+    }
+  }
+  for (const name of ['caddy', 'server', 'website', 'admin', 'postgres', 'redis']) {
+    const block = byName.get(name);
+    assert.ok(block, `docker-compose.yml must define service ${name}`);
+    assert.match(
+      block,
+      /security_opt:\s*\n\s+- no-new-privileges:true/,
+      `${name} must set no-new-privileges:true`,
+    );
+    const pidsMatch = block.match(/^\s{4}pids_limit:\s*(\d+)\s*$/m);
+    assert.ok(pidsMatch && Number(pidsMatch[1]) > 0, `${name} must set a positive pids_limit`);
+  }
 });
 
 
@@ -1377,11 +1401,14 @@ test('the shared secret is wired as VANBLOG_SHARED_SECRET with the legacy fallba
       `${label} should pass the shared secret to server and website`,
     );
   }
-  // The split dev stack keeps its old website default so an unchanged .env resolves the same.
-  assert.match(
-    compose,
-    /VANBLOG_SHARED_SECRET: \$\{VANBLOG_SHARED_SECRET:-\$\{WALINE_JWT_TOKEN:-vanblog-change-me\}\}/,
-  );
+  // Split compose files never carry the weak vanblog-change-me fallback placeholder.
+  for (const [label, content] of [
+    ['docker-compose.yml', compose],
+    ['deploy/docker-compose.image.yml', composeImage],
+    ['deploy/docker-compose.latest.yml', composeLatest],
+  ]) {
+    assert.doesNotMatch(content, /vanblog-change-me/, `${label} must not contain weak default secret`);
+  }
   // latest.yml never read WALINE_JWT_TOKEN from .env; it keeps relying on the persisted file.
   assert.equal(composeLatest.match(/VANBLOG_SHARED_SECRET: ""/g)?.length, 2);
   for (const content of [compose, composeImage, composeLatest]) {

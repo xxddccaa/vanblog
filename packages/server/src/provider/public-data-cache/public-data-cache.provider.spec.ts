@@ -13,6 +13,7 @@ describe('PublicDataCacheProvider', () => {
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('tag:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('analysis:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('welcome:insights:*');
   });
 
   it('clears article-derived caches precisely', async () => {
@@ -35,6 +36,7 @@ describe('PublicDataCacheProvider', () => {
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:article:related:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('tag:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('analysis:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('welcome:insights:*');
   });
 
   it('clears tag-derived summaries without touching unrelated public shells', async () => {
@@ -81,5 +83,6 @@ describe('PublicDataCacheProvider', () => {
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:article:engagement:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('public:article:fragments:*');
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('analysis:*');
+    expect(cacheProvider.delPattern).toHaveBeenCalledWith('welcome:insights:*');
   });
 });

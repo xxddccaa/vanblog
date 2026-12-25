@@ -1,10 +1,13 @@
 import fs from 'fs';
 import {
+  EMBEDDING_BACKFILL_MAX_RETRIES,
+  EMBEDDING_BACKFILL_RETRY_DELAYS_MS,
   PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS,
   PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS,
   PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT,
   SearchIndexProvider,
 } from './search-index.provider';
+import { buildQueryVectorCacheKey } from './search-embedding.service';
 import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { defaultPublicMaskSetting } from 'src/utils/publicMask';
 import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
@@ -846,6 +849,143 @@ describe('SearchIndexProvider', () => {
       expect(res.updated).toBe(1);
       expect(delPattern).toHaveBeenCalledWith('public:article:related:*');
       expect(delPattern).toHaveBeenCalledWith('public:article:fragments:*');
+      expect(delPattern).toHaveBeenCalledWith('search:public:result:*');
+    });
+
+    it('retries failed embedding backfill passes with bounded exponential backoff and clears pending timers on destroy', async () => {
+      jest.useFakeTimers();
+      try {
+        const { provider, structuredDataService, searchEmbeddingService } = createMockHarness({
+          structuredDataService: {
+            listPendingSearchEmbeddingChunks: jest.fn().mockResolvedValue([
+              {
+                id: 401,
+                visibility: 'public',
+                source_type: 'article',
+                source_id: '88',
+                title: 'Retry Post',
+                heading: null,
+                category: 'AI',
+                tags: [],
+                content_plain: 'Body',
+                content_hash: 'hash-401',
+              },
+            ]),
+            getSearchChunkStats: jest.fn().mockResolvedValue({
+              pgvectorAvailable: true,
+              vectorDimensions: 1024,
+              totalChunks: 1,
+              publicChunks: 1,
+              adminChunks: 0,
+              embeddedChunks: 0,
+              pendingEmbeddingChunks: 1,
+            }),
+          },
+          searchEmbeddingService: {
+            embedTexts: jest.fn().mockRejectedValue(new Error('429 Too Many Requests')),
+          },
+        });
+        const warnSpy = jest.spyOn((provider as any).logger, 'warn').mockImplementation(() => undefined);
+        const expectedDelays = [
+          ...EMBEDDING_BACKFILL_RETRY_DELAYS_MS,
+          EMBEDDING_BACKFILL_RETRY_DELAYS_MS[EMBEDDING_BACKFILL_RETRY_DELAYS_MS.length - 1],
+        ];
+        expect(expectedDelays).toHaveLength(EMBEDDING_BACKFILL_MAX_RETRIES);
+
+        const initial = await provider.runEmbeddingBackfillPass('retry-test');
+        expect(initial).toEqual({ updated: 0, remaining: 1 });
+        expect(jest.getTimerCount()).toBe(1);
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining(`retry 1/${EMBEDDING_BACKFILL_MAX_RETRIES} (retry-test) in ${expectedDelays[0]}ms`),
+        );
+
+        const flushMicrotasks = async () => {
+          for (let i = 0; i < 10; i++) {
+            await Promise.resolve();
+          }
+        };
+
+        for (let attempt = 1; attempt < EMBEDDING_BACKFILL_MAX_RETRIES; attempt++) {
+          jest.advanceTimersByTime(expectedDelays[attempt - 1]);
+          await flushMicrotasks();
+          expect(jest.getTimerCount()).toBe(1);
+          expect(warnSpy).toHaveBeenCalledWith(
+            expect.stringContaining(`retry ${attempt + 1}/${EMBEDDING_BACKFILL_MAX_RETRIES}`),
+          );
+        }
+
+        // The final retry fails and stops scheduling further timers after logging exhaustion.
+        jest.advanceTimersByTime(expectedDelays[EMBEDDING_BACKFILL_MAX_RETRIES - 1]);
+        await flushMicrotasks();
+        expect(jest.getTimerCount()).toBe(0);
+        expect(searchEmbeddingService.embedTexts).toHaveBeenCalledTimes(
+          EMBEDDING_BACKFILL_MAX_RETRIES + 1,
+        );
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining(`exhausted ${EMBEDDING_BACKFILL_MAX_RETRIES} retries`),
+        );
+
+        // Module destruction clears any pending retry timer immediately.
+        provider.scheduleEmbeddingBackfill('destroy-test');
+        expect(jest.getTimerCount()).toBe(1);
+        provider.onModuleDestroy();
+        expect(jest.getTimerCount()).toBe(0);
+        expect(structuredDataService.getSearchChunkStats).toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('shares the unified query vector cache prefix and skips duplicate writes inside SearchEmbeddingService', async () => {
+      const store = new Map<string, any>();
+      const setMock = jest.fn(async (key: string, value: any) => {
+        store.set(key, value);
+      });
+      const getMock = jest.fn(async (key: string) => store.get(key) ?? null);
+      const delPattern = jest.fn().mockResolvedValue(undefined);
+      const setting = {
+        semanticEnabled: true,
+        baseUrl: 'https://api.example.com/v1',
+        apiKey: 'secret',
+        model: 'BAAI/bge-m3',
+        dimensions: 1024,
+      };
+      const expectedKey = buildQueryVectorCacheKey('shared key query', setting);
+
+      const { provider, searchEmbeddingService } = createMockHarness({
+        settingProvider: {
+          getSearchSetting: jest.fn().mockResolvedValue(setting),
+        },
+        cacheProvider: {
+          get: getMock,
+          set: setMock,
+          delPattern,
+        },
+        structuredDataService: {
+          searchHybridChunks: jest.fn().mockResolvedValue([]),
+        },
+      });
+
+      await provider.searchPublic({
+        value: '  shared   key query ',
+        mode: 'hybrid',
+        limit: 5,
+      });
+
+      expect(searchEmbeddingService.embedQuery).toHaveBeenCalledWith(
+        'shared   key query',
+        setting,
+        { useCache: false },
+      );
+      expect(setMock).toHaveBeenCalledWith(
+        expectedKey,
+        [0.1, 0.2, 0.3],
+        PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS,
+      );
+      expect(Array.from(store.keys()).some((key) => key.startsWith('search:qvec:'))).toBe(false);
+
+      await provider.invalidateEmbeddingsForModelChange();
+      expect(delPattern).toHaveBeenCalledWith('search:public:qvec:*');
       expect(delPattern).toHaveBeenCalledWith('search:public:result:*');
     });
 

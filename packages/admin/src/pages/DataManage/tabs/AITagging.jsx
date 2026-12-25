@@ -36,6 +36,8 @@ const { Text } = Typography;
 const defaultConfig = {
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
+  hasApiKey: false,
+  apiKeyMasked: '',
   model: 'gpt-4o',
   temperature: 0.8,
   topP: 0.8,
@@ -60,9 +62,17 @@ const defaultConfig = {
   ]
 };
 
+const normalizeBaseUrlForCompare = (value) =>
+  String(value || '')
+    .trim()
+    .replace(/\/+$/, '');
+
 const normalizeConfig = (nextConfig) => ({
   ...defaultConfig,
   ...(nextConfig || {}),
+  apiKey: '',
+  hasApiKey: Boolean(nextConfig?.hasApiKey),
+  apiKeyMasked: typeof nextConfig?.apiKeyMasked === 'string' ? nextConfig.apiKeyMasked : '',
   conversations:
     nextConfig?.conversations?.length > 0 ? nextConfig.conversations : defaultConfig.conversations,
 });
@@ -163,9 +173,14 @@ export default function AITagging() {
   // 保存配置
   const handleSaveConfig = async (values) => {
     try {
-      const response = await updateAITaggingConfig(values);
+      const payload = { ...values };
+      delete payload.hasApiKey;
+      delete payload.apiKeyMasked;
+      payload.apiKey = typeof values.apiKey === 'string' ? values.apiKey.trim() : '';
+
+      const response = await updateAITaggingConfig(payload);
       assertSuccessResponse(response, '配置保存失败');
-      setConfig(normalizeConfig(values));
+      await fetchConfig();
       message.success('配置保存成功');
     } catch (error) {
       message.error(error.message || '配置保存失败');
@@ -498,7 +513,7 @@ export default function AITagging() {
           size="small"
           loading={generatingTags && selectedArticle?.id === record.id}
           onClick={() => handleGenerateTags(record)}
-          disabled={!config.apiKey}
+          disabled={!config.apiKey && !config.hasApiKey}
         >
           AI打标
         </Button>
@@ -556,8 +571,41 @@ export default function AITagging() {
               <ProFormText
                 name="apiKey"
                 label="API Key"
-                placeholder="sk-..."
-                rules={[{ required: true, message: '请输入API Key' }]}
+                dependencies={['baseUrl']}
+                placeholder={
+                  config.hasApiKey
+                    ? `已保存密钥（${config.apiKeyMasked || '****'}），留空保持不变`
+                    : 'sk-...'
+                }
+                extra={
+                  config.hasApiKey
+                    ? `已保存密钥：${config.apiKeyMasked || '****'}（同 Base URL 留空保持不变；修改 Base URL 需填写新密钥）`
+                    : undefined
+                }
+                fieldProps={{
+                  type: 'password',
+                  autoComplete: 'new-password',
+                }}
+                rules={[
+                  ({ getFieldValue }) => ({
+                    validator(_, value) {
+                      const trimmed = typeof value === 'string' ? value.trim() : '';
+                      const sameBaseUrl =
+                        normalizeBaseUrlForCompare(getFieldValue('baseUrl')) ===
+                        normalizeBaseUrlForCompare(config.baseUrl);
+                      if (trimmed || (config.hasApiKey && sameBaseUrl)) {
+                        return Promise.resolve();
+                      }
+                      return Promise.reject(
+                        new Error(
+                          config.hasApiKey && !sameBaseUrl
+                            ? '修改 Base URL 后请填写新的 API Key'
+                            : '请输入API Key',
+                        ),
+                      );
+                    },
+                  }),
+                ]}
               />
             </Col>
           </Row>
@@ -728,7 +776,7 @@ export default function AITagging() {
               icon={<RobotOutlined />}
               loading={batchGenerating}
               onClick={handleBatchGenerateTags}
-              disabled={!config.apiKey || batchGenerating}
+              disabled={(!config.apiKey && !config.hasApiKey) || batchGenerating}
             >
               {batchGenerating 
                 ? `批量打标中 (${batchProgress.current}/${batchProgress.total})` 

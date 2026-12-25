@@ -161,7 +161,7 @@ services:
       [
         'sh',
         '-c',
-        'exec redis-server --appendonly yes --loglevel warning --requirepass "$$REDIS_PASSWORD"',
+        'exec redis-server --appendonly yes --loglevel warning --maxmemory ${REDIS_MAXMEMORY:-256mb} --maxmemory-policy allkeys-lru --requirepass "$$REDIS_PASSWORD"',
       ]
     healthcheck:
       test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping']

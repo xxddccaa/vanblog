@@ -1,7 +1,10 @@
 import axios from 'axios';
 import { BadRequestException } from '@nestjs/common';
-import { createHash } from 'node:crypto';
-import { SearchEmbeddingService } from './search-embedding.service';
+import {
+  buildQueryVectorCacheKey,
+  QUERY_VECTOR_CACHE_PREFIX,
+  SearchEmbeddingService,
+} from './search-embedding.service';
 import { SearchSetting } from 'src/types/search.dto';
 
 jest.mock('axios');
@@ -111,11 +114,10 @@ describe('SearchEmbeddingService', () => {
     const first = await service.embedQuery('  pgvector   search ', baseSetting);
     const second = await service.embedQuery('pgvector search', baseSetting);
 
-    const expectedHash = createHash('sha256')
-      .update('https://api.example.com/v1:BAAI/bge-m3:4:pgvector search')
-      .digest('hex');
-    const expectedKey = `search:qvec:${expectedHash}`;
+    const expectedKey = buildQueryVectorCacheKey('pgvector search', baseSetting);
 
+    expect(expectedKey.startsWith(QUERY_VECTOR_CACHE_PREFIX)).toBe(true);
+    expect(expectedKey.startsWith('search:qvec:')).toBe(false);
     expect(first).toEqual({
       vector: [0.1, 0.2, 0.3, 0.4],
       cached: false,
@@ -155,6 +157,27 @@ describe('SearchEmbeddingService', () => {
       cached: false,
       degraded: true,
     });
+  });
+
+  it('skips internal cache reads and writes when useCache is false', async () => {
+    const cacheProvider = {
+      get: jest.fn(),
+      set: jest.fn(),
+    };
+    const service = new SearchEmbeddingService(cacheProvider as any);
+    mockedAxios.post.mockResolvedValueOnce({
+      data: { data: [{ index: 0, embedding: [0.2, 0.3, 0.4, 0.5] }] },
+    } as any);
+
+    const res = await service.embedQuery('bypass cache', baseSetting, { useCache: false });
+
+    expect(res).toEqual({
+      vector: [0.2, 0.3, 0.4, 0.5],
+      cached: false,
+      degraded: false,
+    });
+    expect(cacheProvider.get).not.toHaveBeenCalled();
+    expect(cacheProvider.set).not.toHaveBeenCalled();
   });
 
   it('tests connection and detects dimension mismatches cleanly', async () => {

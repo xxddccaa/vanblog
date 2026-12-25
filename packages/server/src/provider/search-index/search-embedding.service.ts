@@ -19,9 +19,39 @@ const QUERY_EMBEDDING_TIMEOUT_MS = 1500;
 const QUERY_EMBEDDING_CACHE_TTL_SECONDS = 86_400;
 const INDEX_EMBEDDING_TIMEOUT_MS = 15_000;
 
+export const QUERY_VECTOR_CACHE_PREFIX = 'search:public:qvec:';
+
+export function buildEmbeddingProfile(setting: SearchSetting): string | null {
+  const baseUrl = String(setting?.baseUrl || '')
+    .trim()
+    .replace(/\/+$/, '')
+    .toLowerCase();
+  const model = String(setting?.model || '').trim();
+  const dimensions = Number(setting?.dimensions || SEARCH_DEFAULT_DIMENSIONS);
+  if (!baseUrl || !model) {
+    return null;
+  }
+  return `${baseUrl}|${model}|${dimensions}`;
+}
+
+export function buildQueryVectorCacheKey(query: string, setting: SearchSetting): string {
+  const normalizedQuery = String(query || '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  const profile =
+    buildEmbeddingProfile(setting) ||
+    `${String(setting?.model || SEARCH_DEFAULT_MODEL).trim()}|${Number(setting?.dimensions || SEARCH_DEFAULT_DIMENSIONS)}`;
+  const digest = createHash('sha256')
+    .update(`${profile}\0${normalizedQuery}`)
+    .digest('hex')
+    .slice(0, 32);
+  return `${QUERY_VECTOR_CACHE_PREFIX}${digest}`;
+}
+
 export interface EmbedTextsOptions {
   timeoutMs?: number;
   signal?: AbortSignal;
+  useCache?: boolean;
 }
 
 @Injectable()
@@ -47,13 +77,7 @@ export class SearchEmbeddingService {
   }
 
   private buildQueryCacheKey(query: string, setting: SearchSetting): string {
-    const baseUrl = String(setting.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
-    const model = setting.model || SEARCH_DEFAULT_MODEL;
-    const dimensions = setting.dimensions || SEARCH_DEFAULT_DIMENSIONS;
-    const digest = createHash('sha256')
-      .update(`${baseUrl}:${model}:${dimensions}:${query}`)
-      .digest('hex');
-    return `search:qvec:${digest}`;
+    return buildQueryVectorCacheKey(query, setting);
   }
 
   private isValidEmbeddingVector(vector: unknown): vector is number[] {
@@ -216,9 +240,10 @@ export class SearchEmbeddingService {
       return { vector: null, cached: false, degraded: false };
     }
 
-    const cacheKey = this.buildQueryCacheKey(normalizedQuery, setting);
+    const useCache = options.useCache !== false && Boolean(this.cacheProvider);
+    const cacheKey = useCache ? this.buildQueryCacheKey(normalizedQuery, setting) : null;
     const expectedDimensions = Number(setting.dimensions || SEARCH_DEFAULT_DIMENSIONS);
-    if (this.cacheProvider) {
+    if (cacheKey && this.cacheProvider) {
       try {
         const cached = await this.cacheProvider.get(cacheKey);
         if (this.isValidEmbeddingVector(cached) && cached.length === expectedDimensions) {
@@ -235,7 +260,7 @@ export class SearchEmbeddingService {
         timeoutMs,
         signal: options.signal,
       });
-      if (this.cacheProvider) {
+      if (cacheKey && this.cacheProvider) {
         try {
           await this.cacheProvider.set(cacheKey, vector, QUERY_EMBEDDING_CACHE_TTL_SECONDS);
         } catch (error) {

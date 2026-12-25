@@ -314,4 +314,53 @@ describe('AccessGuard', () => {
       guard.validateRequest(createRequest('post-/api/admin/draft/:id/schedule', ['draft:update'])),
     ).resolves.toBe(false);
   });
+
+  it('restricts high-risk media scan and article maintenance routes to super admins and admin:full tokens', async () => {
+    const guard = new AccessGuard();
+    const highRiskRoutes = [
+      'post-/api/admin/img/scan',
+      'post-/api/admin/article/fix-negative-ids',
+      'post-/api/admin/article/cleanup-temp-ids',
+      'post-/api/admin/article/cleanup-duplicate-pathnames',
+      'post-/api/admin/article/reorder',
+    ];
+    const createApiReq = (key: string, scopes?: string[]) => {
+      const [method, ...pathParts] = key.split('-');
+      return {
+        route: {
+          path: pathParts.join('-'),
+          methods: { [method]: true },
+        },
+        user: {
+          id: 0,
+          tokenType: 'api',
+          scopes,
+        },
+      };
+    };
+
+    for (const routeKey of highRiskRoutes) {
+      const [method, ...pathParts] = routeKey.split('-');
+      const path = pathParts.join('-');
+
+      // Collaborators cannot invoke high-risk maintenance routes even with all permission.
+      await expect(guard.validateRequest(createRequest(routeKey, ['all']))).resolves.toBe(false);
+
+      // Scoped API tokens cannot invoke high-risk maintenance routes.
+      await expect(
+        guard.validateRequest(createApiReq(routeKey, ['content:read', 'content:write', 'media:upload'])),
+      ).resolves.toBe(false);
+
+      // Session super admin and admin:full API tokens remain allowed.
+      await expect(
+        guard.validateRequest({
+          route: { path, methods: { [method]: true } },
+          user: { id: 0 },
+        }),
+      ).resolves.toBe(true);
+      await expect(
+        guard.validateRequest(createApiReq(routeKey, ['admin:full'])),
+      ).resolves.toBe(true);
+    }
+  });
 });

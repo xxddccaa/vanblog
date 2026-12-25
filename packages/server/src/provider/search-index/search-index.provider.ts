@@ -34,7 +34,12 @@ import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { recordPublicMaskArtifact, writeFileAtomic } from '../public-mask/public-mask-artifacts';
 import { SettingProvider } from '../setting/setting.provider';
 import { buildChunkSnippet, buildSearchChunksForSource, extractMindMapText } from './search-chunker';
-import { SearchEmbeddingService } from './search-embedding.service';
+import {
+  buildEmbeddingProfile,
+  buildQueryVectorCacheKey,
+  QUERY_VECTOR_CACHE_PREFIX,
+  SearchEmbeddingService,
+} from './search-embedding.service';
 import { normalizeQueryForTsQuery } from './search-tokenizer';
 
 interface SearchIndexItem {
@@ -76,6 +81,8 @@ const EMBEDDING_BACKFILL_BATCH_SIZE = 16;
 const EMBEDDING_QUEUE_DEBOUNCE_MS = 1200;
 const EMBEDDING_MAX_ROUNDS_PER_PASS = 500;
 const EMBEDDING_CONTINUATION_DELAY_MS = 500;
+export const EMBEDDING_BACKFILL_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000] as const;
+export const EMBEDDING_BACKFILL_MAX_RETRIES = 5;
 export const PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS = 60;
 export const PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS = 300;
 export const PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS = 60;
@@ -90,6 +97,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private backfillTimer: NodeJS.Timeout | null = null;
   private backfillRunning = false;
+  private backfillRetryCount = 0;
+  private destroyed = false;
   private activeRebuildPromise: Promise<SearchReindexStatus> | null = null;
   private rebuildVersion = 0;
   private readonly sourceSyncChains = new Map<string, Promise<void>>();
@@ -156,16 +165,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   }
 
   private buildEmbeddingProfile(setting: SearchSetting): string | null {
-    const baseUrl = String(setting?.baseUrl || '')
-      .trim()
-      .replace(/\/+$/, '')
-      .toLowerCase();
-    const model = String(setting?.model || '').trim();
-    const dimensions = Number(setting?.dimensions || SEARCH_DEFAULT_DIMENSIONS);
-    if (!baseUrl || !model) {
-      return null;
-    }
-    return `${baseUrl}|${model}|${dimensions}`;
+    return buildEmbeddingProfile(setting);
   }
 
   async invalidateRelatedArticlesCache(): Promise<void> {
@@ -205,14 +205,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   }
 
   private buildPublicQueryVectorCacheKey(normalizedQuery: string, setting: SearchSetting): string {
-    const profile =
-      this.buildEmbeddingProfile(setting) ||
-      `${String(setting?.model || '').trim()}|${Number(setting?.dimensions || SEARCH_DEFAULT_DIMENSIONS)}`;
-    const digest = createHash('sha256')
-      .update(`${profile}\0${normalizedQuery}`)
-      .digest('hex')
-      .slice(0, 32);
-    return `search:public:qvec:${digest}`;
+    return buildQueryVectorCacheKey(normalizedQuery, setting);
   }
 
   private buildPublicSearchResultCacheKey(params: {
@@ -1047,9 +1040,16 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     return res;
   }
 
-  scheduleEmbeddingBackfill(reason = 'incremental', delayMs = EMBEDDING_QUEUE_DEBOUNCE_MS): void {
-    if (!this.structuredDataService || !this.searchEmbeddingService) {
+  scheduleEmbeddingBackfill(
+    reason = 'incremental',
+    delayMs = EMBEDDING_QUEUE_DEBOUNCE_MS,
+    preserveRetryCount = false,
+  ): void {
+    if (this.destroyed || !this.structuredDataService || !this.searchEmbeddingService) {
       return;
+    }
+    if (!preserveRetryCount) {
+      this.backfillRetryCount = 0;
     }
     if (this.backfillTimer) {
       clearTimeout(this.backfillTimer);
@@ -1086,7 +1086,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       await this.structuredDataService.invalidateSearchChunkEmbeddings();
     }
     if (typeof (this.cacheProvider as any)?.delPattern === 'function') {
-      await this.cacheProvider!.delPattern('search:public:qvec:*').catch((error: any) => {
+      await this.cacheProvider!.delPattern(`${QUERY_VECTOR_CACHE_PREFIX}*`).catch((error: any) => {
         this.logger.warn(`Failed to invalidate public query vector cache: ${error?.message || error}`);
       });
     }
@@ -1119,6 +1119,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     const embeddingProfile = this.buildEmbeddingProfile(setting) || undefined;
     this.backfillRunning = true;
     let totalUpdated = 0;
+    let hadError = false;
 
     try {
       for (let round = 0; round < EMBEDDING_MAX_ROUNDS_PER_PASS; round++) {
@@ -1200,23 +1201,57 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         }
       }
     } catch (error: any) {
+      hadError = true;
       this.logger.warn(`Embedding backfill (${reason}) paused due to error: ${error?.message || error}`);
     } finally {
       this.backfillRunning = false;
     }
 
-    const stats =
-      typeof this.structuredDataService.getSearchChunkStats === 'function'
-        ? await this.structuredDataService.getSearchChunkStats()
-        : null;
+    let stats: SearchChunkStats | null = null;
+    if (typeof this.structuredDataService.getSearchChunkStats === 'function') {
+      try {
+        stats = await this.structuredDataService.getSearchChunkStats();
+      } catch (error: any) {
+        this.logger.warn(`Failed to read search chunk stats after backfill: ${error?.message || error}`);
+      }
+    }
     const remaining = stats?.pendingEmbeddingChunks ?? 0;
 
-    // Self-schedule continuation only when batches actively advanced and chunks still remain.
     if (totalUpdated > 0) {
+      this.backfillRetryCount = 0;
       await this.invalidateRelatedArticlesCache();
+    } else if (remaining === 0 && !hadError) {
+      this.backfillRetryCount = 0;
     }
+
     if (remaining > 0 && totalUpdated > 0 && !options.trackReindexProgress) {
       this.scheduleEmbeddingBackfill(`${reason}-continue`, EMBEDDING_CONTINUATION_DELAY_MS);
+    } else if (
+      hadError &&
+      totalUpdated === 0 &&
+      remaining > 0 &&
+      !options.trackReindexProgress &&
+      !this.destroyed
+    ) {
+      if (this.backfillRetryCount < EMBEDDING_BACKFILL_MAX_RETRIES) {
+        const delayMs =
+          EMBEDDING_BACKFILL_RETRY_DELAYS_MS[
+            Math.min(this.backfillRetryCount, EMBEDDING_BACKFILL_RETRY_DELAYS_MS.length - 1)
+          ];
+        this.backfillRetryCount += 1;
+        this.logger.warn(
+          `Scheduling embedding backfill retry ${this.backfillRetryCount}/${EMBEDDING_BACKFILL_MAX_RETRIES} (${reason}) in ${delayMs}ms`,
+        );
+        this.scheduleEmbeddingBackfill(
+          `${reason}-retry-${this.backfillRetryCount}`,
+          delayMs,
+          true,
+        );
+      } else {
+        this.logger.warn(
+          `Embedding backfill (${reason}) exhausted ${EMBEDDING_BACKFILL_MAX_RETRIES} retries with ${remaining} pending chunks`,
+        );
+      }
     }
 
     return {
@@ -1258,6 +1293,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleDestroy() {
+    this.destroyed = true;
+    this.backfillRetryCount = 0;
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
@@ -1761,7 +1798,12 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           degraded = true;
         } else {
           try {
-            const queryResult = await this.searchEmbeddingService!.embedQuery(rawQuery, setting);
+            // Skip internal cache I/O when public search already checked and writes the shared key with its shorter TTL.
+            const queryResult = await this.searchEmbeddingService!.embedQuery(
+              rawQuery,
+              setting,
+              qvecCacheKey ? { useCache: false } : undefined,
+            );
             queryVector = queryResult?.vector ?? null;
             degraded = Boolean(queryResult?.degraded);
           } catch (error: any) {

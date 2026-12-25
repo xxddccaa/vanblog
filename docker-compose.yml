@@ -15,6 +15,9 @@ services:
       context: .
       dockerfile: docker/caddy.Dockerfile
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
     depends_on:
       server:
         condition: service_healthy
@@ -121,7 +124,7 @@ services:
       VAN_BLOG_REVALIDATE: 'false'
       VAN_BLOG_ALLOW_DOMAINS: ${VAN_BLOG_ALLOW_DOMAINS:-pic.mereith.com}
       VANBLOG_ISR_TOKEN: ${VANBLOG_ISR_TOKEN:-}
-      VANBLOG_SHARED_SECRET: ${VANBLOG_SHARED_SECRET:-${WALINE_JWT_TOKEN:-vanblog-change-me}}
+      VANBLOG_SHARED_SECRET: ${VANBLOG_SHARED_SECRET:-${WALINE_JWT_TOKEN:-}}
     expose:
       - '3001'
       - '3011'
@@ -140,6 +143,9 @@ services:
       context: .
       dockerfile: docker/admin.Dockerfile
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
     expose:
       - '3002'
     healthcheck:
@@ -157,6 +163,9 @@ services:
       args:
         ALPINE_MIRROR_HOST: ${ALPINE_MIRROR_HOST:-}
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
     environment:
       TZ: ${TZ:-Asia/Shanghai}
       POSTGRES_DB: ${POSTGRES_DB:-vanblog}
@@ -175,6 +184,9 @@ services:
     logging: *default-logging
     image: redis:7-alpine
     restart: always
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
     volumes:
@@ -183,7 +195,7 @@ services:
       [
         'sh',
         '-c',
-        'exec redis-server --appendonly yes --loglevel warning --requirepass "$$REDIS_PASSWORD"',
+        'exec redis-server --appendonly yes --loglevel warning --maxmemory ${REDIS_MAXMEMORY:-256mb} --maxmemory-policy allkeys-lru --requirepass "$$REDIS_PASSWORD"',
       ]
     healthcheck:
       test: ['CMD-SHELL', 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping']
