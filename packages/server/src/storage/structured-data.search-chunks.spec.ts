@@ -108,8 +108,14 @@ describe('StructuredDataSearchChunksRepository', () => {
     expect(sql).toContain('a.deleted = FALSE');
     expect(sql).toContain('a.hidden = FALSE');
     expect(sql).toContain('a.private_flag = FALSE');
+    expect(sql).toContain("NULLIF(BTRIM(COALESCE(a.password, '')), '') IS NULL");
     expect(sql).toContain('cat.private_flag = TRUE');
     expect(sql).toContain('vanblog_moments');
+    expect(sql).not.toContain('a.id::text = c.source_id');
+    expect(sql).not.toContain('m.id::text = c.source_id');
+    expect(sql).toContain("c.source_id ~ '^[0-9]{1,18}$'");
+    expect(sql).toContain('UNION ALL');
+    expect(sql).toContain('0.2::double precision AS branch_score');
     expect(sql).toContain("ESCAPE '\\'");
     expect(sql).toContain('FULL OUTER JOIN sem_ranked');
     expect(sql).toContain('sc.vec_distance <=');
@@ -158,6 +164,8 @@ describe('StructuredDataSearchChunksRepository', () => {
     expect(sql).toContain('SELECT NULL::bigint AS chunk_id, 0::double precision AS sem_score');
     expect(sql).toContain('c.source_type = ANY(');
     expect(sql).not.toContain('a.private_flag = FALSE');
+    expect(sql).not.toContain('d.id::text = c.source_id');
+    expect(sql).toContain('d.id = (CASE WHEN c.source_id ~');
     expect(params).toContainEqual(['article', 'document']);
   });
 
@@ -214,6 +222,7 @@ describe('StructuredDataSearchChunksRepository', () => {
     expect(vectorSql).toContain('a.deleted = FALSE');
     expect(vectorSql).toContain('a.hidden = FALSE');
     expect(vectorSql).toContain('a.private_flag = FALSE');
+    expect(vectorSql).toContain("NULLIF(BTRIM(COALESCE(a.password, '')), '') IS NULL");
     expect(vectorSql).toContain('cat.private_flag = TRUE');
     expect(vectorParams).toContain('[0.1,0.2,0.3]');
     expect(vectorParams).toContain('[0.4,0.5,0.6]');

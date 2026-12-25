@@ -13,6 +13,7 @@ import { getTarget } from "../Link/tools";
 import { acquireBodyScrollLock } from "../../utils/bodyScrollLock";
 
 const SEARCH_DEBOUNCE_MS = 180;
+const SEARCH_MAX_QUERY_LENGTH = 200;
 
 const MATCH_TYPE_LABELS: Record<SearchMatchType, string> = {
   keyword: "关键词",
@@ -54,6 +55,7 @@ export default function SearchCard(props: {
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
+  const isComposingRef = useRef(false);
 
   const cancelActiveSearch = useCallback(() => {
     if (debounceTimerRef.current !== null) {
@@ -68,6 +70,7 @@ export default function SearchCard(props: {
   }, []);
 
   const closeModal = useCallback(() => {
+    isComposingRef.current = false;
     cancelActiveSearch();
     setLoading(false);
     setSemanticExpanding(false);
@@ -85,6 +88,7 @@ export default function SearchCard(props: {
 
   useEffect(() => {
     if (!props.visible) {
+      isComposingRef.current = false;
       cancelActiveSearch();
       setLoading(false);
       setSemanticExpanding(false);
@@ -201,6 +205,12 @@ export default function SearchCard(props: {
         return;
       }
 
+      if (isComposingRef.current) {
+        setTyping(true);
+        setSearchError(false);
+        return;
+      }
+
       setTyping(true);
       setSearchError(false);
       debounceTimerRef.current = setTimeout(() => {
@@ -211,7 +221,21 @@ export default function SearchCard(props: {
     [cancelActiveSearch, runProgressiveSearch],
   );
 
+  const handleCompositionStart = useCallback(() => {
+    isComposingRef.current = true;
+    cancelActiveSearch();
+  }, [cancelActiveSearch]);
+
+  const handleCompositionEnd = useCallback(
+    (nextValue: string) => {
+      isComposingRef.current = false;
+      handleSearchChange(nextValue);
+    },
+    [handleSearchChange],
+  );
+
   const handleClear = useCallback(() => {
+    isComposingRef.current = false;
     cancelActiveSearch();
     setSearch("");
     setResults([]);
@@ -425,7 +449,10 @@ export default function SearchCard(props: {
           <input
             ref={inputRef}
             value={search}
+            maxLength={SEARCH_MAX_QUERY_LENGTH}
             onChange={(ev) => handleSearchChange(ev.currentTarget.value)}
+            onCompositionStart={handleCompositionStart}
+            onCompositionEnd={(ev) => handleCompositionEnd(ev.currentTarget.value)}
             placeholder="搜索内容"
             className="w-full ml-2 text-sm"
             style={{

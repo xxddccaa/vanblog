@@ -159,6 +159,29 @@ describe('SearchController', () => {
     expect(result.data.mode).toBe('hybrid');
   });
 
+  it('rejects non-string, null-byte, and oversized admin search queries', async () => {
+    const { controller, searchIndexProvider } = createController();
+
+    await expect(controller.searchAllContent(['a', 'b'] as any)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(controller.searchAllContent('foo\0bar')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(controller.searchAllContent('x'.repeat(201))).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(searchIndexProvider.searchAdmin).not.toHaveBeenCalled();
+
+    await controller.searchAllContent(undefined as any);
+    expect(searchIndexProvider.searchAdmin).toHaveBeenCalledWith({
+      value: '',
+      limit: 20,
+      mode: 'auto',
+      type: undefined,
+    });
+  });
+
   it('restricts scoped content:read API tokens to non-mindmap sources on /api/admin/search/all', async () => {
     const { controller, searchIndexProvider } = createController();
     const scopedReq = {

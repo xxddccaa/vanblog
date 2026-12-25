@@ -1,4 +1,75 @@
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const STRICT_HEX_6_RE = /^#[0-9a-f]{6}$/i;
+const STRICT_HEX_3_RE = /^#[0-9a-f]{3}$/i;
+const RGB_COLOR_RE =
+  /^rgba?\(\s*(?:25[0-5]|2[0-4]\d|1?\d{1,2})\s*,\s*(?:25[0-5]|2[0-4]\d|1?\d{1,2})\s*,\s*(?:25[0-5]|2[0-4]\d|1?\d{1,2})(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i;
+const HSL_COLOR_RE =
+  /^hsla?\(\s*(?:360|3[0-5]\d|[12]?\d{1,2})\s*,\s*(?:100|\d{1,2})%\s*,\s*(?:100|\d{1,2})%(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i;
+
+function sanitizeCssColor(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  if (HEX_COLOR_RE.test(trimmed) || RGB_COLOR_RE.test(trimmed) || HSL_COLOR_RE.test(trimmed)) {
+    return trimmed;
+  }
+  return fallback;
+}
+
+function sanitizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  const trimmed = value.trim();
+  if (STRICT_HEX_6_RE.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  if (STRICT_HEX_3_RE.test(trimmed)) {
+    const r = trimmed[1];
+    const g = trimmed[2];
+    const b = trimmed[3];
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
+
+function sanitizeNumber(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  options: { integer?: boolean } = {},
+): number {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+  const normalized = options.integer ? Math.trunc(parsed) : parsed;
+  return Math.min(max, Math.max(min, normalized));
+}
+
+function withHexAlpha(color: string, alphaHex: string): string {
+  if (STRICT_HEX_6_RE.test(color)) {
+    return `${color}${alphaHex}`;
+  }
+  if (STRICT_HEX_3_RE.test(color)) {
+    const expanded = sanitizeHexColor(color, '');
+    return expanded ? `${expanded}${alphaHex}` : color;
+  }
+  return color;
+}
+
 export function generateAnimationCode(animations: any): { css: string; script: string } {
+  if (!animations || typeof animations !== 'object') {
+    return { css: '', script: '' };
+  }
+
   let css = '';
   let script = '';
 
@@ -26,6 +97,9 @@ export function generateAnimationCode(animations: any): { css: string; script: s
 }
 
 function generateSnowflakeCSS(config: any): string {
+  const color = sanitizeCssColor(config?.color, '#ffffff');
+  const shadowSoft = withHexAlpha(color, '88');
+  const shadowOuter = withHexAlpha(color, '66');
   return `
 .snow-container {
   position: fixed;
@@ -42,16 +116,22 @@ function generateSnowflakeCSS(config: any): string {
   position: absolute;
   will-change: transform;
   user-select: none;
-  text-shadow: 0 0 6px ${config.color}88, 0 0 10px ${config.color}66;
+  text-shadow: 0 0 6px ${shadowSoft}, 0 0 10px ${shadowOuter};
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  color: ${config.color};
+  color: ${color};
 }
 `;
 }
 
 function generateSnowflakeJS(config: any): string {
+  const count = sanitizeNumber(config?.count, 50, 0, 500, { integer: true });
+  const size = sanitizeNumber(config?.size, 1, 0, 20);
+  const speed = sanitizeNumber(config?.speed, 1, 0, 50);
   return `
+(function() {
+  'use strict';
+
 const shouldDisableVanblogMotionEffects = () => {
   try {
     return Boolean(
@@ -71,7 +151,7 @@ class SnowflakeSystem {
   constructor() {
     this.snowflakes = [];
     this.snowflakeChars = ['❅', '❆', '✻', '✼', '*'];
-    this.snowflakeCount = ${config.count};
+    this.snowflakeCount = ${count};
     this.isRunning = false;
     this.lastUpdateTime = 0;
     this.init();
@@ -103,7 +183,7 @@ class SnowflakeSystem {
     const char = this.snowflakeChars[Math.floor(Math.random() * this.snowflakeChars.length)];
     element.textContent = char;
     
-    const size = ${config.size} * (0.5 + Math.random() * 0.5);
+    const size = ${size} * (0.5 + Math.random() * 0.5);
     element.style.fontSize = \`\${size}em\`;
     
     const opacity = 0.6 + Math.random() * 0.4;
@@ -129,7 +209,7 @@ class SnowflakeSystem {
       element: element,
       x: x,
       y: y,
-      speed: ${config.speed} * (0.5 + Math.random() * 1.5),
+      speed: ${speed} * (0.5 + Math.random() * 1.5),
       drift: (Math.random() - 0.5) * 0.8,
       size: size,
       zone: x < screenThird ? 0 : (x > screenThird * 2 ? 2 : 1)
@@ -148,7 +228,7 @@ class SnowflakeSystem {
     }
     
     snowflake.y = -50 - Math.random() * 100;
-    snowflake.speed = ${config.speed} * (0.5 + Math.random() * 1.5);
+    snowflake.speed = ${speed} * (0.5 + Math.random() * 1.5);
     snowflake.drift = (Math.random() - 0.5) * 0.8;
   }
 
@@ -237,10 +317,17 @@ class SnowflakeSystem {
 
 let snowSystem;
 
-if (typeof window !== 'undefined' && !shouldDisableVanblogMotionEffects()) {
-  window.addEventListener('DOMContentLoaded', () => {
-    snowSystem = new SnowflakeSystem();
-  });
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !shouldDisableVanblogMotionEffects()) {
+  const initSnowflake = () => {
+    if (!snowSystem) {
+      snowSystem = new SnowflakeSystem();
+    }
+  };
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', initSnowflake);
+  } else {
+    initSnowflake();
+  }
 
   let resizeTimeout;
   window.addEventListener('resize', () => {
@@ -256,14 +343,11 @@ if (typeof window !== 'undefined' && !shouldDisableVanblogMotionEffects()) {
     }
   });
 }
+})();
 `;
 }
 
-function generateParticlesCSS(config: any): string {
-  // 根据主题模式设置不同的默认颜色
-  const lightColor = config.color || '0,0,0';
-  const darkColor = config.darkColor || '255,255,255';
-
+function generateParticlesCSS(_config: any): string {
   return `
 .particles-container {
   position: fixed;
@@ -284,9 +368,13 @@ function generateParticlesCSS(config: any): string {
 }
 
 function generateParticlesJS(config: any): string {
+  const zIndex = sanitizeNumber(config?.zIndex, -1, -10000, 100000, { integer: true });
+  const opacity = sanitizeNumber(config?.opacity, 0.5, 0, 1);
+  const count = sanitizeNumber(config?.count, 99, 0, 500, { integer: true });
+
   // 颜色转换函数：十六进制转RGB
-  const hexToRgb = (hex: string): string => {
-    if (!hex) return '0,0,0';
+  const hexToRgb = (hex: unknown): string => {
+    if (!hex || typeof hex !== 'string') return '0,0,0';
 
     // 移除#号和空格
     let cleanHex = hex.replace(/[#\s]/g, '');
@@ -301,7 +389,6 @@ function generateParticlesJS(config: any): string {
 
     // 确保是6位十六进制
     if (cleanHex.length !== 6 || !/^[0-9A-Fa-f]{6}$/.test(cleanHex)) {
-      console.warn(`Invalid hex color: ${hex}, using default`);
       return '0,0,0';
     }
 
@@ -314,8 +401,8 @@ function generateParticlesJS(config: any): string {
   };
 
   // 转换颜色配置
-  const lightColor = hexToRgb(config.color || '#000000');
-  const darkColor = hexToRgb(config.darkColor || '#ffffff');
+  const lightColor = hexToRgb(config?.color || '#000000');
+  const darkColor = hexToRgb(config?.darkColor || '#ffffff');
 
   return `
 // Canvas-nest.js 粒子连线动画 - 修复版本
@@ -678,11 +765,11 @@ function generateParticlesJS(config: any): string {
       }
       
       const config = {
-        zIndex: ${config.zIndex || -1},
-        opacity: ${config.opacity || 0.5},
+        zIndex: ${zIndex},
+        opacity: ${opacity},
         color: getCurrentThemeColor(),
         pointColor: getCurrentThemeColor(),
-        count: ${config.count || 99}
+        count: ${count}
       };
       
       canvasNestInstance = new CanvasNest(document.body, config);
@@ -1101,6 +1188,7 @@ function generateHeartClickJS(config: any): string {
 }
 
 function generateMouseDragCSS(config: any): string {
+  const opacity = sanitizeNumber(config?.opacity, 0.8, 0, 1);
   return `
 .mouse-drag-canvas {
   position: fixed;
@@ -1110,13 +1198,23 @@ function generateMouseDragCSS(config: any): string {
   height: 100%;
   pointer-events: none;
   z-index: 1000;
-  opacity: ${config.opacity || 0.8};
+  opacity: ${opacity};
 }
 `;
 }
 
 function generateMouseDragJS(config: any): string {
+  const particleCount = sanitizeNumber(config?.particleCount, 30, 0, 500, { integer: true });
+  const particleSize = sanitizeNumber(config?.particleSize, 2, 0, 50);
+  const trailLength = sanitizeNumber(config?.trailLength, 20, 0, 200, { integer: true });
+  const speed = sanitizeNumber(config?.speed, 1, 0, 50);
+  const color = sanitizeHexColor(config?.color, '#e81111');
+  const darkColor = sanitizeHexColor(config?.darkColor, '#ffffff');
+  const intensity = sanitizeNumber(config?.intensity, 3, 0, 50);
   return `
+(function() {
+  'use strict';
+
 const shouldDisableVanblogMotionEffects = () => {
   try {
     return Boolean(
@@ -1146,13 +1244,13 @@ class MouseDragSystem {
     this.animationId = null;
     
          this.config = {
-       particleCount: ${config.particleCount || 30},
-       particleSize: ${config.particleSize || 2},
-       trailLength: ${config.trailLength || 20},
-       speed: ${config.speed || 1},
-       color: '${config.color || '#e81111'}',
-       darkColor: '${config.darkColor || '#ffffff'}',
-       intensity: ${config.intensity || 3}
+       particleCount: ${particleCount},
+       particleSize: ${particleSize},
+       trailLength: ${trailLength},
+       speed: ${speed},
+       color: '${color}',
+       darkColor: '${darkColor}',
+       intensity: ${intensity}
      };
     
     this.init();
@@ -1316,13 +1414,19 @@ class MouseDragSystem {
 }
 
 // 初始化鼠标拖动系统
-if (typeof window !== 'undefined' && !shouldDisableVanblogMotionEffects()) {
-  document.addEventListener('DOMContentLoaded', function() {
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !shouldDisableVanblogMotionEffects()) {
+  const initMouseDrag = function() {
     if (window.mouseDragSystem) {
       window.mouseDragSystem.destroy();
     }
     window.mouseDragSystem = new MouseDragSystem();
-  });
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initMouseDrag);
+  } else {
+    initMouseDrag();
   }
+}
+})();
 `;
 }

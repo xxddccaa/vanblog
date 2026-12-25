@@ -21,7 +21,7 @@ export const PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS = 300;
 export const PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS = 60;
 export const PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT = 6;
 export const PUBLIC_SEMANTIC_EMBED_GLOBAL_LIMIT = 30;
-export const SEARCH_CHUNKER_RULES_VERSION = 'v2-html-sandbox-ast';
+export const SEARCH_CHUNKER_RULES_VERSION = 'v3-exclude-password-articles';
 export const SEARCH_CHUNKER_RULES_SETTING_KEY = 'searchChunkerRulesVersion';
 
 export function createInitialReindexState(): SearchReindexStatus {

@@ -276,6 +276,8 @@ async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<bo
     'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_content_hash ON vanblog_search_chunks (content_hash)',
     'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_vector ON vanblog_search_chunks USING GIN (search_vector)',
     'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_title_trgm ON vanblog_search_chunks USING GIN (title gin_trgm_ops)',
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_heading_trgm ON vanblog_search_chunks USING GIN (heading gin_trgm_ops)',
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_content_trgm ON vanblog_search_chunks USING GIN (content_plain gin_trgm_ops)',
   ];
   for (const sql of chunkIndexes) {
     await store.query(sql);

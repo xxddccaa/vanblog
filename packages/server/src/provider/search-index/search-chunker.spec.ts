@@ -180,4 +180,33 @@ describe('search-chunker', () => {
     expect(combined).not.toContain('listLeakDom');
     expect(combined).not.toContain('listLeakValue');
   });
+
+  it('anchors snippet on the longest matching term, avoids splitting surrogate pairs, and cleans HTML entities and table separators', () => {
+    const markdown = [
+      '## Table Notes',
+      'Alpha&nbsp;&amp;&nbsp;Beta &#39;quoted&#39; &lt;tag&gt; &mdash; done',
+      '| Name | Value |',
+      '| :--- | ---: |',
+      '| Key | 42 |',
+    ].join('\n');
+    const sections = splitMarkdownSections(markdown);
+    expect(sections[0].body).toContain("Alpha & Beta 'quoted' <tag> — done");
+    expect(sections[0].body).toContain('| Name | Value |');
+    expect(sections[0].body).toContain('| Key | 42 |');
+    expect(sections[0].body).not.toContain('| :--- | ---: |');
+
+    const filler = 'x'.repeat(220);
+    const longContent = `中 ${filler} 分布式一致性算法实战详解 tail`;
+    const anchored = buildChunkSnippet(longContent, '中 分布式一致性算法', 80);
+    expect(anchored.snippet).toContain('分布式一致性算法');
+    expect(anchored.snippet.startsWith('...')).toBe(true);
+    expect(anchored.snippetSegments.some((seg) => seg.highlight && seg.text === '一致性')).toBe(
+      true,
+    );
+    expect(anchored.snippetSegments.some((seg) => seg.highlight && seg.text === '算法')).toBe(true);
+
+    const emojiText = `${'a'.repeat(10)}🚀🚀🚀${'b'.repeat(40)}`;
+    const sliced = buildChunkSnippet(emojiText, '', 11);
+    expect(sliced.snippet).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+  });
 });

@@ -1465,5 +1465,135 @@ describe('SearchIndexProvider', () => {
         );
       });
     });
+
+    it('short-circuits pure punctuation queries without calling paid embedding or chunk search', async () => {
+      const { provider, structuredDataService, searchEmbeddingService } = createMockHarness();
+
+      const res = await provider.searchPublic({ value: ' ... ！？ --- ', mode: 'hybrid' });
+
+      expect(res).toEqual({
+        total: 0,
+        data: [],
+        mode: 'keyword',
+        semanticEnabled: true,
+        pgvectorAvailable: true,
+      });
+      expect(searchEmbeddingService.embedQuery).not.toHaveBeenCalled();
+      expect(structuredDataService.searchHybridChunks).not.toHaveBeenCalled();
+    });
+
+    it('excludes password-protected articles from public chunks and prevents rebuild snapshots from overwriting concurrent mutations', async () => {
+      let resolveSnapshot!: (value: any[]) => void;
+      const snapshotPromise = new Promise<any[]>((resolve) => {
+        resolveSnapshot = resolve;
+      });
+      const replaceSearchChunks = jest.fn().mockResolvedValue(undefined);
+      const deleteSearchChunks = jest.fn().mockResolvedValue(undefined);
+      const deleteStaleSearchChunkSources = jest.fn().mockResolvedValue(undefined);
+
+      const { provider } = createMockHarness({
+        articleProvider: {
+          getAll: jest.fn().mockReturnValue(snapshotPromise),
+          getById: jest.fn().mockImplementation(async (id: number) => {
+            if (id === 1) {
+              return {
+                id: 1,
+                title: 'Fresh Edited Title',
+                category: 'Tech',
+                categories: ['Tech'],
+                content: 'Fresh body',
+                hidden: false,
+                private: false,
+                deleted: false,
+                createdAt: '2026-12-01T00:00:00.000Z',
+              };
+            }
+            if (id === 2) {
+              return {
+                id: 2,
+                title: 'Password Article',
+                category: 'Tech',
+                categories: ['Tech'],
+                password: 'secret',
+                content: 'Protected body',
+                hidden: false,
+                private: false,
+                deleted: false,
+                createdAt: '2026-12-01T00:00:00.000Z',
+              };
+            }
+            return null;
+          }),
+        },
+        structuredDataService: {
+          replaceSearchChunks,
+          deleteSearchChunks,
+          deleteStaleSearchChunkSources,
+        },
+      });
+
+      const rebuildPromise = provider.rebuildAll({ backfillEmbeddings: false });
+      await Promise.resolve();
+
+      // Mutate article 1 while rebuild is still waiting on its initial snapshot.
+      await provider.syncSource('article', 1);
+      await provider.syncSource('article', 2);
+
+      resolveSnapshot([
+        {
+          id: 1,
+          title: 'Stale Snapshot Title',
+          category: 'Tech',
+          categories: ['Tech'],
+          content: 'Stale body',
+          hidden: false,
+          private: false,
+          deleted: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 2,
+          title: 'Password Article',
+          category: 'Tech',
+          categories: ['Tech'],
+          password: 'secret',
+          content: 'Protected body',
+          hidden: false,
+          private: false,
+          deleted: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+        {
+          id: 3,
+          title: 'Public Snapshot Article',
+          category: 'Tech',
+          categories: ['Tech'],
+          content: 'Snapshot body',
+          hidden: false,
+          private: false,
+          deleted: false,
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ]);
+
+      const status = await rebuildPromise;
+      expect(status.phase).toBe('completed');
+
+      const article1Writes = replaceSearchChunks.mock.calls.filter(
+        ([, type, id]) => type === 'article' && id === '1',
+      );
+      expect(article1Writes.every((call) => call[3][0].title === 'Fresh Edited Title')).toBe(true);
+
+      const publicArticle2Writes = replaceSearchChunks.mock.calls.filter(
+        ([vis, type, id]) => vis === 'public' && type === 'article' && id === '2',
+      );
+      expect(publicArticle2Writes).toHaveLength(0);
+      expect(deleteSearchChunks).toHaveBeenCalledWith('article', '2', 'public');
+
+      const publicArticle3Writes = replaceSearchChunks.mock.calls.filter(
+        ([vis, type, id]) => vis === 'public' && type === 'article' && id === '3',
+      );
+      expect(publicArticle3Writes).toHaveLength(1);
+    });
   });
 });

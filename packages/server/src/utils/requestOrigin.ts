@@ -63,7 +63,12 @@ export function normalizeAuthority(
     if (parsed.port) {
       return null;
     }
-    const hostname = parsed.hostname.toLowerCase().replace(/\.+$/u, '');
+    const rawHostname = parsed.hostname.toLowerCase().replace(/\.+$/u, '');
+    if (!rawHostname) {
+      return null;
+    }
+    // Node's WHATWG URL.hostname keeps brackets around IPv6 literals; strip once before re-formatting.
+    const hostname = rawHostname.replace(/^\[|\]$/g, '');
     if (!hostname) {
       return null;
     }
@@ -149,8 +154,11 @@ export function assertSameOriginRequest(
     req?.secure === true || String(req?.protocol || '').toLowerCase() === 'https';
 
   const origin = readRequestHeader(req, 'origin');
+  if (origin.toLowerCase() === 'null') {
+    throw buildError('Cross-site requests are not allowed');
+  }
   const referer = readRequestHeader(req, 'referer');
-  const claimed = origin && origin !== 'null' ? origin : referer;
+  const claimed = origin || referer;
 
   if (!claimed) {
     if (fetchSite === 'same-origin') {

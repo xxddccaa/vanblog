@@ -75,6 +75,21 @@ describe('CommentRequestService', () => {
         { host: 'blog.example.com', origin: 'https://blog.example.com.evil.net' },
         { host: 'blog.example.com', referer: 'https://evil.example.net/x' },
         { host: 'blog.example.com', origin: 'null' },
+        {
+          host: 'blog.example.com',
+          origin: 'null',
+          referer: 'https://blog.example.com/post/1',
+        },
+        {
+          host: 'blog.example.com',
+          origin: 'null',
+          'sec-fetch-site': 'same-origin',
+        },
+        {
+          host: 'blog.example.com',
+          origin: 'NULL',
+          referer: 'https://blog.example.com/post/1',
+        },
         { host: 'blog.example.com', origin: 'javascript:alert(1)' },
         { host: 'blog.example.com' },
         {

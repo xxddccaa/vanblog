@@ -73,8 +73,11 @@ export class CommentRequestService {
       throw commentError(403, 'COMMENT_CROSS_SITE', 'A request host is required');
     }
     const origin = headerValue(req, 'origin');
+    if (origin.toLowerCase() === 'null') {
+      throw commentError(403, 'COMMENT_CROSS_SITE', 'Cross-site comment requests are not allowed');
+    }
     const referer = headerValue(req, 'referer');
-    const claimed = origin && origin !== 'null' ? origin : referer;
+    const claimed = origin || referer;
     if (!claimed) {
       if (fetchSite === 'same-origin') return;
       throw commentError(403, 'COMMENT_CROSS_SITE', 'The request origin could not be verified');

@@ -18,6 +18,15 @@ const EMBEDDING_MAX_INPUT_CHARS = 6000;
 const QUERY_EMBEDDING_TIMEOUT_MS = 1500;
 const QUERY_EMBEDDING_CACHE_TTL_SECONDS = 86_400;
 const INDEX_EMBEDDING_TIMEOUT_MS = 15_000;
+const TEST_CONNECTION_TIMEOUT_MS = 10_000;
+const QUERY_EMBED_FAILURE_THRESHOLD = 3;
+const QUERY_EMBED_CIRCUIT_OPEN_MS = 30_000;
+const QUERY_CIRCUIT_MAX_ENTRIES = 64;
+
+interface QueryCircuitState {
+  consecutiveFailures: number;
+  openUntilMs: number;
+}
 
 export const QUERY_VECTOR_CACHE_PREFIX = 'search:public:qvec:';
 
@@ -57,8 +66,48 @@ export interface EmbedTextsOptions {
 @Injectable()
 export class SearchEmbeddingService {
   private readonly logger = new Logger(SearchEmbeddingService.name);
+  private readonly queryCircuitStates = new Map<string, QueryCircuitState>();
 
   constructor(@Optional() private readonly cacheProvider?: CacheProvider) {}
+
+  private buildCircuitKey(setting: SearchSetting): string {
+    const profile =
+      buildEmbeddingProfile(setting) ||
+      `${String(setting?.baseUrl || '').trim().replace(/\/+$/, '').toLowerCase()}|${String(setting?.model || SEARCH_DEFAULT_MODEL).trim()}|${Number(setting?.dimensions || SEARCH_DEFAULT_DIMENSIONS)}`;
+    // Hash the API key so rotating credentials on the same endpoint isolates breaker state without retaining secrets.
+    const keyDigest = createHash('sha256')
+      .update(String(setting?.apiKey || '').trim())
+      .digest('hex')
+      .slice(0, 12);
+    return `${profile}|${keyDigest}`;
+  }
+
+  private isCircuitOpen(circuitKey: string, nowMs: number): boolean {
+    const state = this.queryCircuitStates.get(circuitKey);
+    return Boolean(state && state.openUntilMs > nowMs);
+  }
+
+  private recordCircuitFailure(circuitKey: string, nowMs: number): void {
+    const previous = this.queryCircuitStates.get(circuitKey);
+    const consecutiveFailures = (previous?.consecutiveFailures || 0) + 1;
+    const openUntilMs =
+      consecutiveFailures >= QUERY_EMBED_FAILURE_THRESHOLD
+        ? nowMs + QUERY_EMBED_CIRCUIT_OPEN_MS
+        : 0;
+    this.queryCircuitStates.set(circuitKey, { consecutiveFailures, openUntilMs });
+    if (this.queryCircuitStates.size > QUERY_CIRCUIT_MAX_ENTRIES) {
+      for (const [key, entry] of this.queryCircuitStates.entries()) {
+        if (key !== circuitKey && entry.openUntilMs <= nowMs) {
+          this.queryCircuitStates.delete(key);
+        }
+      }
+    }
+    if (openUntilMs > 0) {
+      this.logger.warn(
+        `Query embedding circuit opened for ${QUERY_EMBED_CIRCUIT_OPEN_MS}ms after ${consecutiveFailures} consecutive failures`,
+      );
+    }
+  }
 
   private normalizeQuery(text: string): string {
     return String(text || '')
@@ -254,12 +303,18 @@ export class SearchEmbeddingService {
       }
     }
 
+    const circuitKey = this.buildCircuitKey(setting);
+    if (this.isCircuitOpen(circuitKey, Date.now())) {
+      return { vector: null, cached: false, degraded: true };
+    }
+
     try {
       const timeoutMs = Math.max(200, Math.trunc(options.timeoutMs ?? QUERY_EMBEDDING_TIMEOUT_MS));
       const [vector] = await this.embedTexts([normalizedQuery], setting, {
         timeoutMs,
         signal: options.signal,
       });
+      this.queryCircuitStates.delete(circuitKey);
       if (cacheKey && this.cacheProvider) {
         try {
           await this.cacheProvider.set(cacheKey, vector, QUERY_EMBEDDING_CACHE_TTL_SECONDS);
@@ -269,6 +324,9 @@ export class SearchEmbeddingService {
       }
       return { vector, cached: false, degraded: false };
     } catch (error) {
+      if (!options.signal?.aborted) {
+        this.recordCircuitFailure(circuitKey, Date.now());
+      }
       this.logger.warn(
         `Query embedding degraded to keyword search: ${this.extractAxiosErrorMessage(error)}`,
       );
@@ -283,6 +341,8 @@ export class SearchEmbeddingService {
     const model = String(setting.model || SEARCH_DEFAULT_MODEL).trim() || SEARCH_DEFAULT_MODEL;
     const expectedDimensions = Number(setting.dimensions || SEARCH_DEFAULT_DIMENSIONS);
     const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TEST_CONNECTION_TIMEOUT_MS);
 
     try {
       const normalizedBaseUrl = normalizeAiRequestBaseUrl(setting.baseUrl);
@@ -302,7 +362,8 @@ export class SearchEmbeddingService {
         },
         {
           ...safeConfig,
-          timeout: 10_000,
+          timeout: TEST_CONNECTION_TIMEOUT_MS,
+          signal: controller.signal,
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${apiKey}`,
@@ -350,6 +411,8 @@ export class SearchEmbeddingService {
         pgvectorAvailable,
         message: this.extractAxiosErrorMessage(error),
       };
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

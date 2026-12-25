@@ -113,6 +113,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   private backfillRetryCount = 0;
   private destroyed = false;
   private activeRebuildPromise: Promise<SearchReindexStatus> | null = null;
+  private activeRebuildMutatedSources: Set<string> | null = null;
   private rebuildVersion = 0;
   private readonly sourceSyncChains = new Map<string, Promise<void>>();
   private reindexState: SearchReindexStatus = createInitialReindexState();
@@ -264,6 +265,26 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       );
       return false;
     }
+  }
+
+  private markSourceMutated(sourceKey: string): void {
+    // Track concurrent mutations synchronously before awaiting locks so rebuild snapshots never overwrite or prune them.
+    this.activeRebuildMutatedSources?.add(sourceKey);
+  }
+
+  private mergeMutatedSourceIds(
+    baseIds: string[],
+    mutatedSources: ReadonlySet<string>,
+    sourceType: SearchSourceType,
+  ): string[] {
+    const prefix = `${sourceType}:`;
+    const merged = new Set(baseIds);
+    for (const key of mutatedSources) {
+      if (key.startsWith(prefix)) {
+        merged.add(key.slice(prefix.length));
+      }
+    }
+    return Array.from(merged);
   }
 
   private async runPerSourceExclusive(sourceKey: string, task: () => Promise<void>): Promise<void> {
@@ -425,7 +446,9 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const idStr = String(sourceId);
-    await this.runPerSourceExclusive(`${sourceType}:${idStr}`, async () => {
+    const sourceKey = `${sourceType}:${idStr}`;
+    this.markSourceMutated(sourceKey);
+    await this.runPerSourceExclusive(sourceKey, async () => {
       const setting = await this.getSearchSetting();
       const embeddingProfile = this.buildEmbeddingProfile(setting);
       const item = await this.fetchSourceForSync(sourceType, sourceId);
@@ -543,7 +566,9 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       return;
     }
     const idStr = String(sourceId);
-    await this.runPerSourceExclusive(`${sourceType}:${idStr}`, async () => {
+    const sourceKey = `${sourceType}:${idStr}`;
+    this.markSourceMutated(sourceKey);
+    await this.runPerSourceExclusive(sourceKey, async () => {
       await this.structuredDataService!.deleteSearchChunks(sourceType, idStr);
     });
     if (sourceType === 'article') {
@@ -571,6 +596,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       for (const article of articles || []) {
         if (!article || article.deleted) continue;
         const idStr = String(article.id);
+        this.markSourceMutated(`article:${idStr}`);
         await this.runPerSourceExclusive(`article:${idStr}`, async () => {
           // Sync admin chunks too when category renames change article metadata.
           await this.structuredDataService!.replaceSearchChunks(
@@ -613,6 +639,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       for (const moment of momentsResult?.moments || []) {
         if (!moment || (moment as any).deleted) continue;
         const idStr = String(moment.id);
+        this.markSourceMutated(`moment:${idStr}`);
         await this.runPerSourceExclusive(`moment:${idStr}`, async () => {
           if (maskerState.ok) {
             publicMomentIds.push(idStr);
@@ -1037,21 +1064,26 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     options: { backfillEmbeddings?: boolean },
     runVersion: number,
   ): Promise<SearchReindexStatus> {
-    const setting = await this.getSearchSetting();
-    const embeddingProfile = this.buildEmbeddingProfile(setting);
-
-    this.reindexState = {
-      ...this.reindexState,
-      running: true,
-      phase: 'syncing_chunks',
-      totalSources: 0,
-      processedSources: 0,
-      dimensions: setting.dimensions || SEARCH_DEFAULT_DIMENSIONS,
-      semanticEnabled: Boolean(setting.semanticEnabled),
-      lastError: undefined,
-    };
+    // Register before any await so mutations arriving while settings or snapshots load are tracked.
+    const mutatedSources = new Set<string>();
+    this.activeRebuildMutatedSources = mutatedSources;
+    let setting: SearchSetting | undefined;
 
     try {
+      setting = await this.getSearchSetting();
+      const embeddingProfile = this.buildEmbeddingProfile(setting);
+
+      this.reindexState = {
+        ...this.reindexState,
+        running: true,
+        phase: 'syncing_chunks',
+        totalSources: 0,
+        processedSources: 0,
+        dimensions: setting.dimensions || SEARCH_DEFAULT_DIMENSIONS,
+        semanticEnabled: Boolean(setting.semanticEnabled),
+        lastError: undefined,
+      };
+
       if (!this.hasChunkStorage()) {
         await this.generateSearchIndexFn('search rebuild');
         this.reindexState = {
@@ -1099,133 +1131,175 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       const publicArticleIds: string[] = [];
       for (const article of activeArticles) {
         const idStr = String(article.id);
+        const sourceKey = `article:${idStr}`;
         adminArticleIds.push(idStr);
-        await this.structuredDataService!.replaceSearchChunks(
-          'admin',
-          'article',
-          idStr,
-          buildAdminArticleChunks(article),
-          embeddingProfile,
-        );
-        if (
-          maskerState.ok &&
-          categoryState.ok &&
-          isArticlePubliclyIndexable(article, categoryState.set)
-        ) {
-          publicArticleIds.push(idStr);
+        await this.runPerSourceExclusive(sourceKey, async () => {
+          if (mutatedSources.has(sourceKey)) {
+            return;
+          }
           await this.structuredDataService!.replaceSearchChunks(
-            'public',
+            'admin',
             'article',
             idStr,
-            buildMaskedPublicArticleChunks(
-              article,
-              maskerState.masker,
-              this.getMaskCachedCallback(),
-              this.getToPublicArticlePathCallback(),
-            ),
+            buildAdminArticleChunks(article),
             embeddingProfile,
           );
-        } else {
-          await this.structuredDataService!.deleteSearchChunks('article', idStr, 'public');
-        }
+          if (
+            maskerState.ok &&
+            categoryState.ok &&
+            isArticlePubliclyIndexable(article, categoryState.set)
+          ) {
+            publicArticleIds.push(idStr);
+            await this.structuredDataService!.replaceSearchChunks(
+              'public',
+              'article',
+              idStr,
+              buildMaskedPublicArticleChunks(
+                article,
+                maskerState.masker,
+                this.getMaskCachedCallback(),
+                this.getToPublicArticlePathCallback(),
+              ),
+              embeddingProfile,
+            );
+          } else {
+            await this.structuredDataService!.deleteSearchChunks('article', idStr, 'public');
+          }
+        });
         this.reindexState.processedSources += 1;
       }
       await this.structuredDataService!.deleteStaleSearchChunkSources(
         'admin',
         'article',
-        adminArticleIds,
+        this.mergeMutatedSourceIds(adminArticleIds, mutatedSources, 'article'),
       );
       await this.structuredDataService!.deleteStaleSearchChunkSources(
         'public',
         'article',
-        publicArticleIds,
+        this.mergeMutatedSourceIds(publicArticleIds, mutatedSources, 'article'),
       );
 
       const momentIds: string[] = [];
       const publicMomentIds: string[] = [];
       for (const moment of activeMoments) {
         const idStr = String(moment.id);
+        const sourceKey = `moment:${idStr}`;
         momentIds.push(idStr);
-        await this.structuredDataService!.replaceSearchChunks(
-          'admin',
-          'moment',
-          idStr,
-          buildMomentChunks('admin', moment, INACTIVE_PUBLIC_MASKER, this.getMaskCachedCallback()),
-          embeddingProfile,
-        );
-        if (maskerState.ok) {
-          publicMomentIds.push(idStr);
+        await this.runPerSourceExclusive(sourceKey, async () => {
+          if (mutatedSources.has(sourceKey)) {
+            return;
+          }
           await this.structuredDataService!.replaceSearchChunks(
-            'public',
+            'admin',
             'moment',
             idStr,
-            buildMomentChunks('public', moment, maskerState.masker, this.getMaskCachedCallback()),
+            buildMomentChunks('admin', moment, INACTIVE_PUBLIC_MASKER, this.getMaskCachedCallback()),
             embeddingProfile,
           );
-        } else {
-          await this.structuredDataService!.deleteSearchChunks('moment', idStr, 'public');
-        }
+          if (maskerState.ok) {
+            publicMomentIds.push(idStr);
+            await this.structuredDataService!.replaceSearchChunks(
+              'public',
+              'moment',
+              idStr,
+              buildMomentChunks('public', moment, maskerState.masker, this.getMaskCachedCallback()),
+              embeddingProfile,
+            );
+          } else {
+            await this.structuredDataService!.deleteSearchChunks('moment', idStr, 'public');
+          }
+        });
         this.reindexState.processedSources += 1;
       }
-      await this.structuredDataService!.deleteStaleSearchChunkSources('admin', 'moment', momentIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'admin',
+        'moment',
+        this.mergeMutatedSourceIds(momentIds, mutatedSources, 'moment'),
+      );
       await this.structuredDataService!.deleteStaleSearchChunkSources(
         'public',
         'moment',
-        publicMomentIds,
+        this.mergeMutatedSourceIds(publicMomentIds, mutatedSources, 'moment'),
       );
 
       const draftIds: string[] = [];
       for (const draft of activeDrafts) {
         const idStr = String(draft.id);
+        const sourceKey = `draft:${idStr}`;
         draftIds.push(idStr);
-        await this.structuredDataService!.replaceSearchChunks(
-          'admin',
-          'draft',
-          idStr,
-          buildDraftChunks(draft),
-          embeddingProfile,
-        );
+        await this.runPerSourceExclusive(sourceKey, async () => {
+          if (mutatedSources.has(sourceKey)) {
+            return;
+          }
+          await this.structuredDataService!.replaceSearchChunks(
+            'admin',
+            'draft',
+            idStr,
+            buildDraftChunks(draft),
+            embeddingProfile,
+          );
+        });
         this.reindexState.processedSources += 1;
       }
-      await this.structuredDataService!.deleteStaleSearchChunkSources('admin', 'draft', draftIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'admin',
+        'draft',
+        this.mergeMutatedSourceIds(draftIds, mutatedSources, 'draft'),
+      );
 
       const documentIds: string[] = [];
       for (const document of activeDocuments) {
         const idStr = String(document.id);
+        const sourceKey = `document:${idStr}`;
         documentIds.push(idStr);
-        await this.structuredDataService!.replaceSearchChunks(
-          'admin',
-          'document',
-          idStr,
-          buildDocumentChunks(document),
-          embeddingProfile,
-        );
+        await this.runPerSourceExclusive(sourceKey, async () => {
+          if (mutatedSources.has(sourceKey)) {
+            return;
+          }
+          await this.structuredDataService!.replaceSearchChunks(
+            'admin',
+            'document',
+            idStr,
+            buildDocumentChunks(document),
+            embeddingProfile,
+          );
+        });
         this.reindexState.processedSources += 1;
       }
       await this.structuredDataService!.deleteStaleSearchChunkSources(
         'admin',
         'document',
-        documentIds,
+        this.mergeMutatedSourceIds(documentIds, mutatedSources, 'document'),
       );
 
       const mindMapIds: string[] = [];
       for (const mindMap of activeMindMaps) {
         const idStr = String(mindMap._id || mindMap.id);
+        const sourceKey = `mindmap:${idStr}`;
         mindMapIds.push(idStr);
-        await this.structuredDataService!.replaceSearchChunks(
-          'admin',
-          'mindmap',
-          idStr,
-          buildMindMapChunks(mindMap),
-          embeddingProfile,
-        );
+        await this.runPerSourceExclusive(sourceKey, async () => {
+          if (mutatedSources.has(sourceKey)) {
+            return;
+          }
+          await this.structuredDataService!.replaceSearchChunks(
+            'admin',
+            'mindmap',
+            idStr,
+            buildMindMapChunks(mindMap),
+            embeddingProfile,
+          );
+        });
         this.reindexState.processedSources += 1;
       }
       await this.structuredDataService!.deleteStaleSearchChunkSources(
         'admin',
         'mindmap',
-        mindMapIds,
+        this.mergeMutatedSourceIds(mindMapIds, mutatedSources, 'mindmap'),
       );
+
+      if (this.activeRebuildMutatedSources === mutatedSources) {
+        this.activeRebuildMutatedSources = null;
+      }
 
       await this.refreshReindexSnapshotFromStats(setting);
 
@@ -1271,6 +1345,10 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         lastError: error?.message || 'Search rebuild failed',
       };
       return { ...this.reindexState };
+    } finally {
+      if (this.activeRebuildMutatedSources === mutatedSources) {
+        this.activeRebuildMutatedSources = null;
+      }
     }
   }
 
@@ -1289,6 +1367,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     options: SearchExecutionOptions,
   ): Promise<SearchResponsePayload> {
     const rawQuery = String(options.value || '').trim();
+    const tsQueryInput = normalizeQueryForTsQuery(rawQuery);
     const limit = clampSearchLimit(options.limit);
     const requestedMode = normalizeSearchMode(options.mode);
     const setting = await this.getSearchSetting();
@@ -1301,7 +1380,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         ? await this.publicMaskProvider.getMasker()
         : INACTIVE_PUBLIC_MASKER;
 
-    if (!rawQuery || (visibility === 'public' && masker.active && masker.hasHit(rawQuery))) {
+    if (
+      !rawQuery ||
+      !tsQueryInput ||
+      (visibility === 'public' && masker.active && masker.hasHit(rawQuery))
+    ) {
       const pgvectorAvailable =
         typeof this.structuredDataService?.isPgvectorAvailable === 'function'
           ? await this.structuredDataService.isPgvectorAvailable()
@@ -1310,7 +1393,10 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         total: 0,
         data: [],
         mode:
-          requestedMode !== 'keyword' && semanticConfigured && pgvectorAvailable
+          (!rawQuery || tsQueryInput) &&
+          requestedMode !== 'keyword' &&
+          semanticConfigured &&
+          pgvectorAvailable
             ? 'hybrid'
             : 'keyword',
         semanticEnabled: Boolean(setting.semanticEnabled),
@@ -1417,7 +1503,6 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         ? 'hybrid'
         : 'keyword';
 
-    const tsQueryInput = normalizeQueryForTsQuery(rawQuery);
     const searchOptions = {
       visibility,
       rawQuery,

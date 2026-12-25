@@ -47,6 +47,10 @@ describe('FontStyle XSS and CSS injection hardening', () => {
       '/static/font/a\nWenKai.woff2',
       '/static/font/a\u00a0WenKai.woff2',
       '/static/font/a{x}.woff2',
+      '/static/',
+      '/static/font/',
+      '/static/?v=1',
+      '/static/font/%20',
       'https://cdn.example.com/My Font.woff2',
       '/other/font.woff2',
       'https://user:pass@cdn.example.com/font.woff2',
@@ -148,8 +152,8 @@ describe('FontStyle XSS and CSS injection hardening', () => {
           family: 'RemoteFont',
           src: 'https://fonts.example.com/RemoteFont.woff2',
           format: 'woff2',
-          weight: '100 900',
-          style: 'italic',
+          weight: '1 1000',
+          style: 'oblique -10deg 20deg',
         },
       ],
     };
@@ -159,8 +163,31 @@ describe('FontStyle XSS and CSS injection hardening', () => {
     expect(html).toContain('url("/static/font/abc.MyFont.woff2")');
     expect(html).toContain('url("/static/font/abc123.LXGW WenKai.woff2")');
     expect(html).toContain('url("https://fonts.example.com/RemoteFont.woff2")');
-    expect(html).toContain('font-weight: 100 900');
+    expect(html).toContain('font-weight: 1 1000');
+    expect(html).toContain('font-style: oblique -10deg 20deg');
     expect(html).toContain('data-precedence="vanblog-font"');
     expect(html).toContain('data-href="vanblog-font-custom-body"');
+  });
+
+  it('strips empty comma segments from fontFamily and drops out-of-range oblique angles and inverted weights', () => {
+    const css = buildFontCss({
+      mode: 'custom',
+      scope: 'body',
+      fontFamily: 'Inter, , "PingFang SC", , sans-serif',
+      faces: [
+        {
+          family: 'AngleTest',
+          src: '/static/font/angle.woff2',
+          weight: '900 100',
+          style: 'oblique 999deg',
+          format: 'woff2',
+        },
+      ],
+    });
+
+    expect(css).toContain('font-family: Inter, "PingFang SC", sans-serif !important;');
+    expect(css).not.toContain(', ,');
+    expect(css).not.toContain('font-weight:');
+    expect(css).not.toContain('font-style:');
   });
 });

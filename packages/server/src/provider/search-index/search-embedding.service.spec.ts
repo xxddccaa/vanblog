@@ -217,4 +217,81 @@ describe('SearchEmbeddingService', () => {
       }),
     );
   });
+
+  it('opens a per-profile circuit breaker after 3 consecutive failures, isolates config changes, and resets on recovery', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2026-12-26T00:00:00.000Z'));
+      const service = new SearchEmbeddingService();
+
+      mockedAxios.post.mockRejectedValue(new Error('upstream timeout'));
+      for (let i = 0; i < 3; i += 1) {
+        await expect(service.embedQuery(`failing-${i}`, baseSetting)).resolves.toEqual({
+          vector: null,
+          cached: false,
+          degraded: true,
+        });
+      }
+      expect(mockedAxios.post).toHaveBeenCalledTimes(3);
+
+      // Circuit is open for the failing profile so follow-up queries degrade without hitting axios.
+      await expect(service.embedQuery('blocked-during-open', baseSetting)).resolves.toEqual({
+        vector: null,
+        cached: false,
+        degraded: true,
+      });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(3);
+
+      // Different config (endpoint or API key) stays isolated and can succeed immediately.
+      mockedAxios.post.mockResolvedValueOnce({
+        data: { data: [{ index: 0, embedding: [0.5, 0.4, 0.3, 0.2] }] },
+      } as any);
+      await expect(
+        service.embedQuery('rotated-key', { ...baseSetting, apiKey: 'rotated-key' }),
+      ).resolves.toEqual({
+        vector: [0.5, 0.4, 0.3, 0.2],
+        cached: false,
+        degraded: false,
+      });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(4);
+
+      // After the 30s cooldown, a successful probe closes and resets the breaker.
+      jest.advanceTimersByTime(30_001);
+      mockedAxios.post.mockResolvedValueOnce({
+        data: { data: [{ index: 0, embedding: [0.1, 0.2, 0.3, 0.4] }] },
+      } as any);
+      await expect(service.embedQuery('recovered', baseSetting)).resolves.toEqual({
+        vector: [0.1, 0.2, 0.3, 0.4],
+        cached: false,
+        degraded: false,
+      });
+      expect(mockedAxios.post).toHaveBeenCalledTimes(5);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('aborts testConnection via AbortController hard timeout when upstream stalls', async () => {
+    jest.useFakeTimers();
+    try {
+      const service = new SearchEmbeddingService();
+      mockedAxios.post.mockImplementationOnce((_url, _body, config: any) => {
+        return new Promise((_resolve, reject) => {
+          config.signal.addEventListener('abort', () => {
+            reject(new Error('aborted by hard timeout'));
+          });
+        });
+      });
+
+      const promise = service.testConnection(baseSetting, true);
+      jest.advanceTimersByTime(10_000);
+      const res = await promise;
+
+      expect(res.ok).toBe(false);
+      expect(res.message).toContain('aborted by hard timeout');
+      expect(mockedAxios.post.mock.calls[0][2]?.signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

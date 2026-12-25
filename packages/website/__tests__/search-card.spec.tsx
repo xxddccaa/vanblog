@@ -478,4 +478,47 @@ describe('SearchCard progressive hybrid search', () => {
     expect(signals[3].aborted).toBe(true);
     expect(setVisible).toHaveBeenCalledWith(false);
   });
+
+  it('sets maxLength=200 and suppresses search requests during Chinese IME composition', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse({
+        statusCode: 200,
+        data: {
+          total: 0,
+          mode: 'keyword',
+          semanticEnabled: false,
+          pgvectorAvailable: false,
+          data: [],
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { input } = await renderSearchCard();
+    expect(input.getAttribute('maxlength')).toBe('200');
+
+    await act(async () => {
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      setInputValue(input, 'zhong');
+      await vi.advanceTimersByTimeAsync(250);
+      setInputValue(input, 'zhongguo');
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      setInputValue(input, '中国');
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中国' }));
+      await vi.advanceTimersByTimeAsync(179);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      `/api/public/search?value=${encodeURIComponent('中国')}&mode=keyword`,
+    );
+  });
 });

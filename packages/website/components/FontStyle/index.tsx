@@ -64,9 +64,41 @@ function controlResetRule(scope: "body" | "site"): string {
 
 const DANGEROUS_CSS_PATTERN =
   /<\/style|javascript:|data:|vbscript:|expression\s*\(|@import|url\s*\(/i;
-const FONT_WEIGHT_PATTERN = /^(?:normal|bold|bolder|lighter|[1-9]\d{2}(?:\s+[1-9]\d{2})?)$/i;
+const FONT_WEIGHT_PATTERN =
+  /^(?:normal|bold|bolder|lighter|(?:1000|[1-9]\d{0,2})(?:\s+(?:1000|[1-9]\d{0,2}))?)$/i;
 const FONT_STYLE_PATTERN =
-  /^(?:normal|italic|oblique(?:\s+-?\d{1,3}deg(?:\s+-?\d{1,3}deg)?)?)$/i;
+  /^(?:normal|italic|oblique(?:\s+(-?\d{1,3})deg(?:\s+(-?\d{1,3})deg)?)?)$/i;
+
+function isValidFontWeight(value: string): boolean {
+  if (!FONT_WEIGHT_PATTERN.test(value)) {
+    return false;
+  }
+  const parts = value.split(/\s+/);
+  if (parts.length === 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+    return Number(parts[0]) <= Number(parts[1]);
+  }
+  return true;
+}
+
+function isValidFontStyle(value: string): boolean {
+  const match = value.match(FONT_STYLE_PATTERN);
+  if (!match) {
+    return false;
+  }
+  if (match[1] !== undefined) {
+    const first = Number(match[1]);
+    if (first < -90 || first > 90) {
+      return false;
+    }
+    if (match[2] !== undefined) {
+      const second = Number(match[2]);
+      if (second < -90 || second > 90 || first > second) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 const ALLOWED_FONT_FORMATS = new Set(["woff2", "woff", "truetype", "opentype"]);
 
 function hasOwn<T extends object>(record: T, key: string): boolean {
@@ -83,26 +115,26 @@ function escapeFontFamily(value: string): string {
 
 const FONT_FAMILY_STACK_PATTERN = /^[\p{L}\p{N} ,'"_.-]+$/u;
 
-function hasBalancedFamilyQuotes(stack: string): boolean {
+function parseNormalizedFamilyTokens(stack: string): string[] | null {
   const tokens = stack
     .split(",")
     .map((token) => token.trim())
     .filter(Boolean);
-  if (!tokens.length) return false;
+  if (!tokens.length) return null;
   for (const token of tokens) {
     const doubleQuoted = token.startsWith('"') && token.endsWith('"') && token.length >= 2;
     const singleQuoted = token.startsWith("'") && token.endsWith("'") && token.length >= 2;
     if (doubleQuoted) {
       const inner = token.slice(1, -1);
-      if (!inner.trim() || inner.includes('"') || inner.includes("'")) return false;
+      if (!inner.trim() || inner.includes('"') || inner.includes("'")) return null;
     } else if (singleQuoted) {
       const inner = token.slice(1, -1);
-      if (!inner.trim() || inner.includes("'") || inner.includes('"')) return false;
+      if (!inner.trim() || inner.includes("'") || inner.includes('"')) return null;
     } else if (token.includes('"') || token.includes("'")) {
-      return false;
+      return null;
     }
   }
-  return true;
+  return tokens;
 }
 
 function sanitizeFontFamilyStack(value: string): string {
@@ -117,12 +149,12 @@ function sanitizeFontFamilyStack(value: string): string {
     hasDangerousCss(cleaned) ||
     cleaned.includes("/*") ||
     cleaned.includes("*/") ||
-    !FONT_FAMILY_STACK_PATTERN.test(cleaned) ||
-    !hasBalancedFamilyQuotes(cleaned)
+    !FONT_FAMILY_STACK_PATTERN.test(cleaned)
   ) {
     return "";
   }
-  return cleaned;
+  const tokens = parseNormalizedFamilyTokens(cleaned);
+  return tokens ? tokens.join(", ") : "";
 }
 
 function sanitizeFontSrc(src: string): string {
@@ -143,6 +175,12 @@ function sanitizeFontSrc(src: string): string {
         /(?:^|\/)\.\.(?:\/|$|\?|#)/.test(decoded) ||
         /\\/.test(decoded)
       ) {
+        return "";
+      }
+      const pathOnly = decoded.split(/[?#]/, 1)[0];
+      const relativePath = pathOnly.slice("/static/".length);
+      const fileName = relativePath.slice(relativePath.lastIndexOf("/") + 1);
+      if (!relativePath.trim() || relativePath.endsWith("/") || !fileName.trim()) {
         return "";
       }
       return raw;
@@ -183,12 +221,12 @@ function buildFaceCss(face: {
   const format = ALLOWED_FONT_FORMATS.has(rawFormat) ? ` format("${rawFormat}")` : "";
   const rawWeight = face.weight ? escapeFontFamily(face.weight).trim() : "";
   const weight =
-    rawWeight && !hasDangerousCss(rawWeight) && FONT_WEIGHT_PATTERN.test(rawWeight)
+    rawWeight && !hasDangerousCss(rawWeight) && isValidFontWeight(rawWeight)
       ? `  font-weight: ${rawWeight};\n`
       : "";
   const rawStyle = face.style ? escapeFontFamily(face.style).trim() : "";
   const style =
-    rawStyle && !hasDangerousCss(rawStyle) && FONT_STYLE_PATTERN.test(rawStyle)
+    rawStyle && !hasDangerousCss(rawStyle) && isValidFontStyle(rawStyle)
       ? `  font-style: ${rawStyle};\n`
       : "";
   return `@font-face {

@@ -31,6 +31,10 @@ describe('search-index-chunks.helper', () => {
     expect(isArticlePubliclyIndexable({ id: 2, categories: ['Vault'] }, priv)).toBe(false);
     expect(isArticlePubliclyIndexable({ id: 3, hidden: true }, priv)).toBe(false);
     expect(isArticlePubliclyIndexable({ id: 4, private: true }, priv)).toBe(false);
+    expect(isArticlePubliclyIndexable({ id: 5, password: 'secret-password' }, priv)).toBe(false);
+    expect(isArticlePubliclyIndexable({ id: 6, password: '   ' }, priv)).toBe(true);
+    expect(isArticlePubliclyIndexable({ id: 7, hasPassword: true }, priv)).toBe(false);
+    expect(isArticlePubliclyIndexable({ id: 8, password: null, hasPassword: false }, priv)).toBe(true);
     expect(buildMomentTitle('  hello   world  ', 9)).toBe('hello world');
     expect(buildMomentTitle('', 9)).toBe('Moment 9');
   });

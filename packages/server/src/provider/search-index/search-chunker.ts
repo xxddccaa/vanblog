@@ -85,6 +85,63 @@ function extractHtmlPreviewTitleForSearch(meta: string): string {
     .trim();
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  mdash: '—',
+  ndash: '–',
+  hellip: '…',
+  copy: '©',
+  reg: '®',
+  trade: '™',
+};
+
+function decodeCommonHtmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (match, entity: string) => {
+    const lower = entity.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, lower)) {
+      return NAMED_HTML_ENTITIES[lower];
+    }
+    if (lower.startsWith('#x')) {
+      const codePoint = Number.parseInt(lower.slice(2), 16);
+      if (
+        Number.isInteger(codePoint) &&
+        codePoint >= 0x20 &&
+        codePoint <= 0x10ffff &&
+        !(codePoint >= 0xd800 && codePoint <= 0xdfff)
+      ) {
+        return String.fromCodePoint(codePoint);
+      }
+    } else if (lower.startsWith('#')) {
+      const codePoint = Number.parseInt(lower.slice(1), 10);
+      if (
+        Number.isInteger(codePoint) &&
+        codePoint >= 0x20 &&
+        codePoint <= 0x10ffff &&
+        !(codePoint >= 0xd800 && codePoint <= 0xdfff)
+      ) {
+        return String.fromCodePoint(codePoint);
+      }
+    }
+    return match;
+  });
+}
+
+function isMarkdownTableSeparatorLine(trimmedLine: string): boolean {
+  if (!trimmedLine.includes('|') || !trimmedLine.includes('-')) {
+    return false;
+  }
+  const stripped = trimmedLine.replace(/^\||\|$/g, '');
+  if (!stripped.trim()) {
+    return false;
+  }
+  return stripped.split('|').every((cell) => /^:?-+:?$/.test(cell.trim()));
+}
+
 function cleanSectionBody(lines: string[]): string {
   const cleanedLines: string[] = [];
   let activeFence: { markerChar: '`' | '~'; markerLength: number; skipBody: boolean } | null = null;
@@ -130,7 +187,11 @@ function cleanSectionBody(lines: string[]): string {
       .replace(/^\s{0,3}>\s?/, '')
       .replace(/^\s{0,3}(?:[-*+]\s+|\d+\.\s+)/, '');
 
-    const cleaned = cleanInlineMarkdownForSearch(withoutPrefix)
+    if (isMarkdownTableSeparatorLine(withoutPrefix.trim())) {
+      continue;
+    }
+
+    const cleaned = decodeCommonHtmlEntities(cleanInlineMarkdownForSearch(withoutPrefix))
       .replace(/(^|\s)#{1,6}\s+/g, '$1')
       .replace(/https?:\/\/[^\s)]+/g, (url) => {
         try {
@@ -462,6 +523,44 @@ function escapeRegExpLiteral(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+function clampSliceBoundsForSurrogates(
+  text: string,
+  rawStart: number,
+  rawEnd: number,
+): { start: number; end: number } {
+  let start = rawStart;
+  let end = rawEnd;
+  if (
+    start > 0 &&
+    start < text.length &&
+    isLowSurrogate(text.charCodeAt(start)) &&
+    isHighSurrogate(text.charCodeAt(start - 1))
+  ) {
+    start += 1;
+  }
+  if (
+    end > start &&
+    end < text.length &&
+    isHighSurrogate(text.charCodeAt(end - 1)) &&
+    isLowSurrogate(text.charCodeAt(end))
+  ) {
+    end -= 1;
+  }
+  if (
+    end === start &&
+    rawEnd > rawStart &&
+    start + 1 < text.length &&
+    isHighSurrogate(text.charCodeAt(start)) &&
+    isLowSurrogate(text.charCodeAt(start + 1))
+  ) {
+    end = start + 2;
+  }
+  return { start, end: Math.max(start, end) };
+}
+
 export function buildChunkSnippet(
   contentPlain: string,
   rawQuery: string,
@@ -485,24 +584,31 @@ export function buildChunkSnippet(
   ).sort((left, right) => right.length - left.length);
 
   const lowerCompact = compact.toLowerCase();
+  // Candidates are sorted longest-first, so stop once shorter terms cannot beat the best length found.
   let matchIndex = -1;
+  let matchedLength = -1;
   for (const term of highlightCandidates) {
+    if (matchedLength !== -1 && term.length < matchedLength) {
+      break;
+    }
     const idx = lowerCompact.indexOf(term.toLowerCase());
     if (idx !== -1 && (matchIndex === -1 || idx < matchIndex)) {
       matchIndex = idx;
+      matchedLength = term.length;
     }
   }
 
-  let start = 0;
-  let end = Math.min(compact.length, maxLength);
+  let rawStart = 0;
+  let rawEnd = Math.min(compact.length, maxLength);
   if (compact.length > maxLength && matchIndex !== -1) {
-    start = Math.max(0, matchIndex - Math.floor(maxLength * 0.35));
-    end = Math.min(compact.length, start + maxLength);
-    if (end - start < maxLength && start > 0) {
-      start = Math.max(0, end - maxLength);
+    rawStart = Math.max(0, matchIndex - Math.floor(maxLength * 0.35));
+    rawEnd = Math.min(compact.length, rawStart + maxLength);
+    if (rawEnd - rawStart < maxLength && rawStart > 0) {
+      rawStart = Math.max(0, rawEnd - maxLength);
     }
   }
 
+  const { start, end } = clampSliceBoundsForSurrogates(compact, rawStart, rawEnd);
   let excerpt = compact.slice(start, end).trim();
   if (start > 0) {
     excerpt = `...${excerpt}`;

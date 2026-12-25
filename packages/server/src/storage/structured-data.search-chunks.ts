@@ -526,44 +526,57 @@ export class StructuredDataSearchChunksRepository {
       typeFilterSql = `AND c.source_type = ANY(${typesParam}::text[])`;
     }
 
-    // Double-check live visibility so deleted/hidden/private items and subtrees
+    // Double-check live visibility so deleted/hidden/private/password-protected items
     // never leak even if incremental delete hooks are delayed.
     const visibilityJoinSql =
       visibility === 'public'
         ? `
           AND (
             c.source_type <> 'article'
-            OR EXISTS (
-              SELECT 1
-              FROM vanblog_articles a
-              WHERE a.id::text = c.source_id
-                AND a.deleted = FALSE
-                AND a.hidden = FALSE
-                AND a.private_flag = FALSE
-                AND NOT EXISTS (
-                  SELECT 1
-                  FROM vanblog_categories cat
-                  WHERE cat.private_flag = TRUE
-                    AND (cat.name = a.category OR cat.name = ANY(a.categories))
-                )
+            OR (
+              c.source_id ~ '^[0-9]{1,18}$'
+              AND EXISTS (
+                SELECT 1
+                FROM vanblog_articles a
+                WHERE a.id = (CASE WHEN c.source_id ~ '^[0-9]{1,18}$' THEN c.source_id::bigint END)
+                  AND a.deleted = FALSE
+                  AND a.hidden = FALSE
+                  AND a.private_flag = FALSE
+                  AND NULLIF(BTRIM(COALESCE(a.password, '')), '') IS NULL
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM vanblog_categories cat
+                    WHERE cat.private_flag = TRUE
+                      AND (cat.name = a.category OR cat.name = ANY(a.categories))
+                  )
+              )
             )
           )
           AND (
             c.source_type <> 'moment'
-            OR EXISTS (
-              SELECT 1
-              FROM vanblog_moments m
-              WHERE m.id::text = c.source_id
-                AND m.deleted = FALSE
+            OR (
+              c.source_id ~ '^[0-9]{1,18}$'
+              AND EXISTS (
+                SELECT 1
+                FROM vanblog_moments m
+                WHERE m.id = (CASE WHEN c.source_id ~ '^[0-9]{1,18}$' THEN c.source_id::bigint END)
+                  AND m.deleted = FALSE
+              )
             )
           )
         `
         : `
           AND (
-            (c.source_type = 'document' AND EXISTS (
-              SELECT 1 FROM vanblog_documents d WHERE d.id::text = c.source_id AND d.deleted = FALSE
-            ))
-            OR (c.source_type <> 'document')
+            c.source_type <> 'document'
+            OR (
+              c.source_id ~ '^[0-9]{1,18}$'
+              AND EXISTS (
+                SELECT 1
+                FROM vanblog_documents d
+                WHERE d.id = (CASE WHEN c.source_id ~ '^[0-9]{1,18}$' THEN c.source_id::bigint END)
+                  AND d.deleted = FALSE
+              )
+            )
           )
         `;
 
@@ -575,29 +588,93 @@ export class StructuredDataSearchChunksRepository {
             CASE WHEN ${tsParam} <> '' THEN websearch_to_tsquery('simple', ${tsParam}) ELSE NULL::tsquery END AS strict_q,
             CASE WHEN ${relaxedTsParam} <> '' THEN websearch_to_tsquery('simple', ${relaxedTsParam}) ELSE NULL::tsquery END AS relaxed_q
         ),
+        kw_candidates AS (
+          (
+            SELECT
+              c.id AS chunk_id,
+              (1.5 + ts_rank_cd(c.search_vector, q.strict_q))::double precision AS branch_score,
+              c.source_updated_at
+            FROM vanblog_search_chunks c
+            CROSS JOIN kw_query q
+            WHERE c.visibility = $1
+              AND q.strict_q IS NOT NULL
+              AND c.search_vector @@ q.strict_q
+              ${typeFilterSql}
+              ${visibilityJoinSql}
+            ORDER BY branch_score DESC, c.source_updated_at DESC
+            LIMIT ${candidateLimitParam}
+          )
+          UNION ALL
+          (
+            SELECT
+              c.id AS chunk_id,
+              (ts_rank_cd(c.search_vector, q.relaxed_q) * 0.5)::double precision AS branch_score,
+              c.source_updated_at
+            FROM vanblog_search_chunks c
+            CROSS JOIN kw_query q
+            WHERE c.visibility = $1
+              AND q.relaxed_q IS NOT NULL
+              AND c.search_vector @@ q.relaxed_q
+              ${typeFilterSql}
+              ${visibilityJoinSql}
+            ORDER BY branch_score DESC, c.source_updated_at DESC
+            LIMIT ${candidateLimitParam}
+          )
+          UNION ALL
+          (
+            SELECT
+              c.id AS chunk_id,
+              0.85::double precision AS branch_score,
+              c.source_updated_at
+            FROM vanblog_search_chunks c
+            WHERE c.visibility = $1
+              AND ${rawParam} <> ''
+              AND c.title ILIKE '%' || ${rawParam} || '%' ESCAPE '\\'
+              ${typeFilterSql}
+              ${visibilityJoinSql}
+            ORDER BY c.source_updated_at DESC
+            LIMIT ${candidateLimitParam}
+          )
+          UNION ALL
+          (
+            SELECT
+              c.id AS chunk_id,
+              0.45::double precision AS branch_score,
+              c.source_updated_at
+            FROM vanblog_search_chunks c
+            WHERE c.visibility = $1
+              AND ${rawParam} <> ''
+              AND c.heading IS NOT NULL
+              AND c.heading ILIKE '%' || ${rawParam} || '%' ESCAPE '\\'
+              ${typeFilterSql}
+              ${visibilityJoinSql}
+            ORDER BY c.source_updated_at DESC
+            LIMIT ${candidateLimitParam}
+          )
+          UNION ALL
+          (
+            SELECT
+              c.id AS chunk_id,
+              0.2::double precision AS branch_score,
+              c.source_updated_at
+            FROM vanblog_search_chunks c
+            WHERE c.visibility = $1
+              AND ${rawParam} <> ''
+              AND c.content_plain ILIKE '%' || ${rawParam} || '%' ESCAPE '\\'
+              ${typeFilterSql}
+              ${visibilityJoinSql}
+            ORDER BY c.source_updated_at DESC
+            LIMIT ${candidateLimitParam}
+          )
+        ),
         kw_raw AS (
           SELECT
-            c.id AS chunk_id,
-            (
-              COALESCE(CASE WHEN q.strict_q IS NOT NULL AND c.search_vector @@ q.strict_q THEN 1.5 + ts_rank_cd(c.search_vector, q.strict_q) ELSE 0 END, 0)
-              + COALESCE(CASE WHEN q.relaxed_q IS NOT NULL AND c.search_vector @@ q.relaxed_q THEN ts_rank_cd(c.search_vector, q.relaxed_q) * 0.5 ELSE 0 END, 0)
-              + CASE WHEN ${rawParam} <> '' AND c.title ILIKE '%' || ${rawParam} || '%' ESCAPE '\\' THEN 0.85 ELSE 0 END
-              + CASE WHEN ${rawParam} <> '' AND c.heading IS NOT NULL AND c.heading ILIKE '%' || ${rawParam} || '%' ESCAPE '\\' THEN 0.45 ELSE 0 END
-            ) AS kw_score,
-            c.source_updated_at
-          FROM vanblog_search_chunks c
-          CROSS JOIN kw_query q
-          WHERE c.visibility = $1
-            ${typeFilterSql}
-            ${visibilityJoinSql}
-            AND (
-              (q.strict_q IS NOT NULL AND c.search_vector @@ q.strict_q)
-              OR (q.relaxed_q IS NOT NULL AND c.search_vector @@ q.relaxed_q)
-              OR (${rawParam} <> '' AND c.title ILIKE '%' || ${rawParam} || '%' ESCAPE '\\')
-              OR (${rawParam} <> '' AND c.heading IS NOT NULL AND c.heading ILIKE '%' || ${rawParam} || '%' ESCAPE '\\')
-              OR (${rawParam} <> '' AND c.content_plain ILIKE '%' || ${rawParam} || '%' ESCAPE '\\')
-            )
-          ORDER BY kw_score DESC, c.source_updated_at DESC
+            chunk_id,
+            SUM(branch_score) AS kw_score,
+            MAX(source_updated_at) AS source_updated_at
+          FROM kw_candidates
+          GROUP BY chunk_id
+          ORDER BY kw_score DESC, source_updated_at DESC
           LIMIT ${candidateLimitParam}
         ),
         kw_ranked AS (
@@ -900,10 +977,11 @@ export class StructuredDataSearchChunksRepository {
                 AND EXISTS (
                   SELECT 1
                   FROM vanblog_articles a
-                  WHERE a.id = h.source_id::bigint
+                  WHERE a.id = (CASE WHEN h.source_id ~ '^[0-9]{1,18}$' THEN h.source_id::bigint END)
                     AND a.deleted = FALSE
                     AND a.hidden = FALSE
                     AND a.private_flag = FALSE
+                    AND NULLIF(BTRIM(COALESCE(a.password, '')), '') IS NULL
                     AND NOT EXISTS (
                       SELECT 1
                       FROM vanblog_categories cat

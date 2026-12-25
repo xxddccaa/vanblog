@@ -25,9 +25,41 @@ const DANGEROUS_CSS_PATTERN =
 const FORBIDDEN_CSS_CHARS = /[<>'"(){};\\]/u;
 const FONT_FAMILY_ITEM_PATTERN = /^[\p{L}\p{N} _.-]+$/u;
 const FONT_FAMILY_STACK_PATTERN = /^[\p{L}\p{N} ,'"_.-]+$/u;
-const FONT_WEIGHT_PATTERN = /^(?:normal|bold|bolder|lighter|[1-9]\d{2}(?:\s+[1-9]\d{2})?)$/i;
+const FONT_WEIGHT_PATTERN =
+  /^(?:normal|bold|bolder|lighter|(?:1000|[1-9]\d{0,2})(?:\s+(?:1000|[1-9]\d{0,2}))?)$/i;
 const FONT_STYLE_PATTERN =
-  /^(?:normal|italic|oblique(?:\s+-?\d{1,3}deg(?:\s+-?\d{1,3}deg)?)?)$/i;
+  /^(?:normal|italic|oblique(?:\s+(-?\d{1,3})deg(?:\s+(-?\d{1,3})deg)?)?)$/i;
+
+function isValidFontWeight(value: string): boolean {
+  if (!FONT_WEIGHT_PATTERN.test(value)) {
+    return false;
+  }
+  const parts = value.split(/\s+/);
+  if (parts.length === 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+    return Number(parts[0]) <= Number(parts[1]);
+  }
+  return true;
+}
+
+function isValidFontStyle(value: string): boolean {
+  const match = value.match(FONT_STYLE_PATTERN);
+  if (!match) {
+    return false;
+  }
+  if (match[1] !== undefined) {
+    const first = Number(match[1]);
+    if (first < -90 || first > 90) {
+      return false;
+    }
+    if (match[2] !== undefined) {
+      const second = Number(match[2]);
+      if (second < -90 || second > 90 || first > second) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 const invalid = (field: string, message: string) =>
   new BadRequestException({
@@ -65,6 +97,12 @@ function isSafeFontSrc(src: string): boolean {
       ) {
         return false;
       }
+      const pathOnly = decoded.split(/[?#]/, 1)[0];
+      const relativePath = pathOnly.slice('/static/'.length);
+      const fileName = relativePath.slice(relativePath.lastIndexOf('/') + 1);
+      if (!relativePath.trim() || relativePath.endsWith('/') || !fileName.trim()) {
+        return false;
+      }
       return true;
     } catch {
       return false;
@@ -91,26 +129,26 @@ function isSafeFontSrc(src: string): boolean {
   return false;
 }
 
-function hasBalancedFamilyQuotes(stack: string): boolean {
+function parseNormalizedFamilyTokens(stack: string): string[] | null {
   const tokens = stack
     .split(',')
     .map((token) => token.trim())
     .filter(Boolean);
-  if (!tokens.length) return false;
+  if (!tokens.length) return null;
   for (const token of tokens) {
     const doubleQuoted = token.startsWith('"') && token.endsWith('"') && token.length >= 2;
     const singleQuoted = token.startsWith("'") && token.endsWith("'") && token.length >= 2;
     if (doubleQuoted) {
       const inner = token.slice(1, -1);
-      if (!inner.trim() || inner.includes('"') || inner.includes("'")) return false;
+      if (!inner.trim() || inner.includes('"') || inner.includes("'")) return null;
     } else if (singleQuoted) {
       const inner = token.slice(1, -1);
-      if (!inner.trim() || inner.includes("'") || inner.includes('"')) return false;
+      if (!inner.trim() || inner.includes("'") || inner.includes('"')) return null;
     } else if (token.includes('"') || token.includes("'")) {
-      return false;
+      return null;
     }
   }
-  return true;
+  return tokens;
 }
 
 function normalizeFontFamilyStack(value: unknown, field = 'fontFamily'): string {
@@ -125,10 +163,14 @@ function normalizeFontFamilyStack(value: unknown, field = 'fontFamily'): string 
   if (hasDangerousCss(trimmed) || /[<>(){};\\]/u.test(trimmed)) {
     throw invalid(field, 'contains disallowed CSS or HTML characters');
   }
-  if (!FONT_FAMILY_STACK_PATTERN.test(trimmed) || !hasBalancedFamilyQuotes(trimmed)) {
+  if (!FONT_FAMILY_STACK_PATTERN.test(trimmed)) {
     throw invalid(field, 'contains invalid characters');
   }
-  return trimmed;
+  const tokens = parseNormalizedFamilyTokens(trimmed);
+  if (!tokens) {
+    throw invalid(field, 'contains invalid characters');
+  }
+  return tokens.join(', ');
 }
 
 function normalizeFontFace(raw: unknown, index: number): FontFace {
@@ -170,7 +212,7 @@ function normalizeFontFace(raw: unknown, index: number): FontFace {
       if (
         weight.length > MAX_FACE_DESCRIPTOR_LENGTH ||
         hasDangerousCss(weight) ||
-        !FONT_WEIGHT_PATTERN.test(weight)
+        !isValidFontWeight(weight)
       ) {
         throw invalid(`${prefix}.weight`, 'invalid font-weight value');
       }
@@ -187,7 +229,7 @@ function normalizeFontFace(raw: unknown, index: number): FontFace {
       if (
         style.length > MAX_FACE_DESCRIPTOR_LENGTH ||
         hasDangerousCss(style) ||
-        !FONT_STYLE_PATTERN.test(style)
+        !isValidFontStyle(style)
       ) {
         throw invalid(`${prefix}.style`, 'invalid font-style value');
       }

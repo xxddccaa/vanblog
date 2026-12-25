@@ -1,4 +1,15 @@
-import { Body, Controller, ForbiddenException, Get, Optional, Post, Query, Req, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Optional,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { config } from 'src/config';
@@ -10,6 +21,8 @@ import { ApiToken } from 'src/provider/swagger/token';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { SearchMode, SearchSourceType } from 'src/types/search.dto';
 import { applySearchSettingUpdate } from 'src/utils/searchSetting';
+
+export const ADMIN_SEARCH_QUERY_MAX_LENGTH = 200;
 
 @ApiTags('search')
 @UseGuards(...AdminGuard)
@@ -51,6 +64,19 @@ export class SearchController {
     @Query('type') type?: string,
     @Req() req?: Request,
   ) {
+    let normalizedSearch = '';
+    if (search !== undefined) {
+      if (typeof search !== 'string') {
+        throw new BadRequestException('Search query must be a string');
+      }
+      if (search.length > ADMIN_SEARCH_QUERY_MAX_LENGTH || search.includes('\0')) {
+        throw new BadRequestException(
+          `Search query must be within ${ADMIN_SEARCH_QUERY_MAX_LENGTH} characters`,
+        );
+      }
+      normalizedSearch = search;
+    }
+
     const size = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 100);
     const parsedType = this.parseSearchType(type);
     const user: any = (req as any)?.user;
@@ -74,7 +100,7 @@ export class SearchController {
     }
 
     const data = await this.searchIndexProvider.searchAdmin({
-      value: search,
+      value: normalizedSearch,
       limit: size,
       mode: this.parseSearchMode(mode),
       type: parsedType,

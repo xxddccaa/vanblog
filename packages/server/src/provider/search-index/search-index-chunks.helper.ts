@@ -64,7 +64,8 @@ export function isArticlePubliclyIndexable(
     return false;
   }
   const record = article as SourceRecord;
-  if (record.deleted || record.hidden || record.private) {
+  const hasPassword = Boolean(String(record.password || '').trim() || Boolean(record.hasPassword));
+  if (record.deleted || record.hidden || record.private || hasPassword) {
     return false;
   }
   const categories = getSearchArticleCategories(record);

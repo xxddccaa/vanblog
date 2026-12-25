@@ -1,5 +1,6 @@
 import type { PublicMasker } from 'src/utils/publicMask';
 import {
+  SEARCH_CHUNKER_RULES_VERSION,
   buildPublicSearchResultCacheKey,
   buildSemanticEmbedClientCacheKey,
   clampSearchLimit,
@@ -109,5 +110,6 @@ describe('search-index-scoring.helper', () => {
     );
     expect(maskPublicLegacySearchResult(legacy, 'secret', masker).title).toBe('[MASK] moment');
     expect(createInitialReindexState().phase).toBe('idle');
+    expect(SEARCH_CHUNKER_RULES_VERSION).toBe('v3-exclude-password-articles');
   });
 });
