@@ -1,27 +1,19 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 import path from 'path';
 import { config } from 'src/config';
-import { StructuredDataService } from 'src/storage/structured-data.service';
 import type { SearchHybridRow } from 'src/storage/structured-data.search-chunks';
+import { StructuredDataService } from 'src/storage/structured-data.service';
 import {
   defaultSearchSetting,
   SEARCH_DEFAULT_DIMENSIONS,
-  SEARCH_DEFAULT_LIMIT,
-  SEARCH_MAX_LIMIT,
   SearchChunkStats,
-  SearchMatchType,
   SearchMode,
   SearchReindexStatus,
   SearchResponsePayload,
-  SearchResultItem,
   SearchSetting,
   SearchSourceType,
   SearchVisibility,
 } from 'src/types/search.dto';
-import { buildArticlePreview } from 'src/utils/articlePreview';
-import { HTML_ARTICLE_PREVIEW_TEXT, normalizeContentFormat } from 'src/types/content-format';
-import { stripFencedBlocksWithMarkdownIt } from 'src/utils/htmlPreviewMarkdown';
 import { INACTIVE_PUBLIC_MASKER, type PublicMasker } from 'src/utils/publicMask';
 import { normalizeStoredSearchSetting } from 'src/utils/searchSetting';
 import { ArticleProvider } from '../article/article.provider';
@@ -30,43 +22,78 @@ import { DocumentProvider } from '../document/document.provider';
 import { DraftProvider } from '../draft/draft.provider';
 import { MindMapProvider } from '../mindmap/mindmap.provider';
 import { MomentProvider } from '../moment/moment.provider';
-import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { recordPublicMaskArtifact, writeFileAtomic } from '../public-mask/public-mask-artifacts';
+import { PublicMaskProvider } from '../public-mask/public-mask.provider';
 import { SettingProvider } from '../setting/setting.provider';
-import { buildChunkSnippet, buildSearchChunksForSource, extractMindMapText } from './search-chunker';
 import {
   buildEmbeddingProfile,
   buildQueryVectorCacheKey,
   QUERY_VECTOR_CACHE_PREFIX,
   SearchEmbeddingService,
 } from './search-embedding.service';
+import {
+  EMBEDDING_BACKFILL_BATCH_SIZE,
+  EMBEDDING_BACKFILL_MAX_RETRIES,
+  EMBEDDING_BACKFILL_RETRY_DELAYS_MS,
+  EMBEDDING_CONTINUATION_DELAY_MS,
+  EMBEDDING_MAX_ROUNDS_PER_PASS,
+  EMBEDDING_QUEUE_DEBOUNCE_MS,
+  assembleEmbeddingChunkUpdates,
+  buildEmbeddingInputText,
+  buildReindexSnapshotFromStats,
+  buildSearchStatusPayload,
+  decideNextBackfillAction,
+  groupPendingChunksByContentHash,
+} from './search-index-backfill.helper';
+import {
+  UnifiedSearchResult,
+  buildAdminArticleChunks,
+  buildDocumentChunks,
+  buildDraftChunks,
+  buildMaskedPublicArticleChunks,
+  buildMindMapChunks,
+  buildMomentChunks,
+  buildStaticSearchIndexItems,
+  filterActiveSearchSources,
+  getSearchArticleCategories,
+  isArticlePubliclyIndexable,
+  mergeLegacySearchResults,
+} from './search-index-chunks.helper';
+import {
+  PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS,
+  PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS,
+  PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT,
+  PUBLIC_SEMANTIC_EMBED_GLOBAL_LIMIT,
+  PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS,
+  SEARCH_CHUNKER_RULES_SETTING_KEY,
+  SEARCH_CHUNKER_RULES_VERSION,
+  buildPublicSearchResultCacheKey,
+  buildSemanticEmbedClientCacheKey,
+  clampSearchLimit,
+  createInitialReindexState,
+  isValidCachedSearchPayload,
+  isValidEmbeddingVector,
+  mapHybridRowToSearchResult,
+  mapUnifiedToSearchResultItem,
+  maskPublicHybridSearchResult,
+  maskPublicLegacySearchResult,
+  normalizeCacheQuery,
+  normalizeSearchMode,
+  resolveSearchSourceTypes,
+} from './search-index-scoring.helper';
 import { normalizeQueryForTsQuery } from './search-tokenizer';
 
-interface SearchIndexItem {
-  id: number;
-  pathname?: string;
-  title: string;
-  category: string;
-  categories?: string[];
-  tags: string[];
-  createdAt: string;
-  updatedAt: string;
-  preview: string;
-  searchText: string;
-}
-
-export interface UnifiedSearchResult {
-  type: SearchSourceType;
-  id: number | string;
-  pathname?: string;
-  title: string;
-  preview: string;
-  category?: string;
-  categories?: string[];
-  tags?: string[];
-  createdAt: string;
-  updatedAt: string;
-}
+export type { UnifiedSearchResult };
+export {
+  EMBEDDING_BACKFILL_MAX_RETRIES,
+  EMBEDDING_BACKFILL_RETRY_DELAYS_MS,
+  PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS,
+  PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS,
+  PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT,
+  PUBLIC_SEMANTIC_EMBED_GLOBAL_LIMIT,
+  PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS,
+  SEARCH_CHUNKER_RULES_VERSION,
+};
 
 export interface SearchExecutionOptions {
   value: string;
@@ -76,20 +103,6 @@ export interface SearchExecutionOptions {
   sourceTypes?: SearchSourceType[];
   rateLimitKey?: string;
 }
-
-const EMBEDDING_BACKFILL_BATCH_SIZE = 16;
-const EMBEDDING_QUEUE_DEBOUNCE_MS = 1200;
-const EMBEDDING_MAX_ROUNDS_PER_PASS = 500;
-const EMBEDDING_CONTINUATION_DELAY_MS = 500;
-export const EMBEDDING_BACKFILL_RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000] as const;
-export const EMBEDDING_BACKFILL_MAX_RETRIES = 5;
-export const PUBLIC_SEARCH_RESULT_CACHE_TTL_SECONDS = 60;
-export const PUBLIC_QUERY_VECTOR_CACHE_TTL_SECONDS = 300;
-export const PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS = 60;
-export const PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT = 6;
-export const PUBLIC_SEMANTIC_EMBED_GLOBAL_LIMIT = 30;
-export const SEARCH_CHUNKER_RULES_VERSION = 'v2-html-sandbox-ast';
-const SEARCH_CHUNKER_RULES_SETTING_KEY = 'searchChunkerRulesVersion';
 
 @Injectable()
 export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
@@ -102,21 +115,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   private activeRebuildPromise: Promise<SearchReindexStatus> | null = null;
   private rebuildVersion = 0;
   private readonly sourceSyncChains = new Map<string, Promise<void>>();
-
-  private reindexState: SearchReindexStatus = {
-    running: false,
-    phase: 'idle',
-    totalSources: 0,
-    processedSources: 0,
-    totalChunks: 0,
-    publicChunks: 0,
-    adminChunks: 0,
-    embeddedChunks: 0,
-    pendingChunks: 0,
-    dimensions: SEARCH_DEFAULT_DIMENSIONS,
-    pgvectorAvailable: false,
-    semanticEnabled: false,
-  };
+  private reindexState: SearchReindexStatus = createInitialReindexState();
 
   constructor(
     private readonly articleProvider: ArticleProvider,
@@ -149,23 +148,24 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     );
   }
 
-  private clampLimit(limit?: number): number {
-    const parsed = Number(limit);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-      return SEARCH_DEFAULT_LIMIT;
-    }
-    return Math.min(SEARCH_MAX_LIMIT, Math.trunc(parsed));
-  }
-
-  private normalizeSearchMode(mode?: string): SearchMode {
-    if (mode === 'keyword' || mode === 'hybrid' || mode === 'auto') {
-      return mode;
-    }
-    return 'auto';
-  }
-
   private buildEmbeddingProfile(setting: SearchSetting): string | null {
     return buildEmbeddingProfile(setting);
+  }
+
+  private getMaskCachedCallback() {
+    if (!this.publicMaskProvider) {
+      return undefined;
+    }
+    return (masker: PublicMasker, key: string, text: string) =>
+      this.publicMaskProvider!.maskCached(masker, key, text);
+  }
+
+  private getToPublicArticlePathCallback() {
+    if (!this.publicMaskProvider?.toPublicArticlePath) {
+      return undefined;
+    }
+    return (article: Record<string, unknown>, masker: PublicMasker) =>
+      this.publicMaskProvider!.toPublicArticlePath(article, masker);
   }
 
   async invalidateRelatedArticlesCache(): Promise<void> {
@@ -190,58 +190,13 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  private normalizeCacheQuery(text: string): string {
-    return String(text || '')
-      .trim()
-      .replace(/\s+/g, ' ');
-  }
-
-  private isValidEmbeddingVector(vector: unknown): vector is number[] {
-    return (
-      Array.isArray(vector) &&
-      vector.length > 0 &&
-      vector.every((item) => typeof item === 'number' && Number.isFinite(item))
-    );
-  }
-
-  private buildPublicQueryVectorCacheKey(normalizedQuery: string, setting: SearchSetting): string {
-    return buildQueryVectorCacheKey(normalizedQuery, setting);
-  }
-
-  private buildPublicSearchResultCacheKey(params: {
-    query: string;
-    mode: SearchMode;
-    limit: number;
-    sourceTypes?: SearchSourceType[];
-    embeddingProfile: string | null;
-    maskVersion: string;
-  }): string {
-    const types = Array.isArray(params.sourceTypes) ? [...params.sourceTypes].sort().join(',') : '';
-    const digest = createHash('sha256')
-      .update(
-        `${params.embeddingProfile || ''}\0${params.maskVersion}\0${params.mode}\0${params.limit}\0${types}\0${params.query}`,
-      )
-      .digest('hex')
-      .slice(0, 32);
-    return `search:public:result:${digest}`;
-  }
-
   private async readCachedPublicSearchPayload(key: string): Promise<SearchResponsePayload | null> {
     if (!this.cacheProvider) {
       return null;
     }
     try {
       const cached = await this.cacheProvider.get(key);
-      if (
-        cached &&
-        typeof cached === 'object' &&
-        Array.isArray((cached as SearchResponsePayload).data) &&
-        typeof (cached as SearchResponsePayload).total === 'number' &&
-        ((cached as SearchResponsePayload).mode === 'hybrid' ||
-          (cached as SearchResponsePayload).mode === 'keyword')
-      ) {
-        return cached as SearchResponsePayload;
-      }
+      return isValidCachedSearchPayload(cached) ? cached : null;
     } catch (error: any) {
       this.logger.warn(`Failed to read cached public search payload: ${error?.message || error}`);
     }
@@ -254,7 +209,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     }
     try {
       const cached = await this.cacheProvider.get(key);
-      if (this.isValidEmbeddingVector(cached)) {
+      if (isValidEmbeddingVector(cached)) {
         return cached;
       }
     } catch (error: any) {
@@ -279,13 +234,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       return true;
     }
     try {
-      const normalizedIdentity = String(rateLimitKey || 'anonymous').trim() || 'anonymous';
-      const clientDigest = createHash('sha256')
-        .update(normalizedIdentity)
-        .digest('hex')
-        .slice(0, 32);
       const clientCount = await this.cacheProvider.incrementWithTtl(
-        `search:public:embed:client:${clientDigest}`,
+        buildSemanticEmbedClientCacheKey(rateLimitKey),
         PUBLIC_SEMANTIC_EMBED_WINDOW_SECONDS,
       );
       if (clientCount > PUBLIC_SEMANTIC_EMBED_CLIENT_LIMIT) {
@@ -364,88 +314,6 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private getArticleCategories(article: any): string[] {
-    const source =
-      Array.isArray(article?.categories) && article.categories.length
-        ? article.categories
-        : article?.category
-          ? [article.category]
-          : [];
-    return Array.from(new Set(source.map((item: any) => String(item || '').trim()).filter(Boolean)));
-  }
-
-  private normalizeArticleResult(article: any): UnifiedSearchResult {
-    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
-    return {
-      type: 'article',
-      id: article.id,
-      pathname: article.pathname,
-      title: article.title,
-      preview: isHtml ? HTML_ARTICLE_PREVIEW_TEXT : buildArticlePreview(article.content || '', 280),
-      category: article.category,
-      categories: this.getArticleCategories(article),
-      tags: article.tags || [],
-      createdAt: new Date(article.createdAt).toISOString(),
-      updatedAt: new Date(article.updatedAt || article.createdAt).toISOString(),
-    };
-  }
-
-  private normalizeMomentResult(moment: any): UnifiedSearchResult {
-    const preview = buildArticlePreview(moment.content || '', 200);
-    return {
-      type: 'moment',
-      id: moment.id,
-      title: preview.slice(0, 48) || `Moment ${moment.id}`,
-      preview,
-      createdAt: new Date(moment.createdAt).toISOString(),
-      updatedAt: new Date(moment.updatedAt || moment.createdAt).toISOString(),
-    };
-  }
-
-  private normalizeDraftResult(draft: any): UnifiedSearchResult {
-    const isHtml = normalizeContentFormat(draft?.contentFormat) === 'html';
-    return {
-      type: 'draft',
-      id: draft.id,
-      title: draft.title,
-      preview: isHtml ? HTML_ARTICLE_PREVIEW_TEXT : buildArticlePreview(draft.content || '', 240),
-      category: draft.category,
-      tags: draft.tags || [],
-      createdAt: new Date(draft.createdAt).toISOString(),
-      updatedAt: new Date(draft.updatedAt || draft.createdAt).toISOString(),
-    };
-  }
-
-  private normalizeDocumentResult(document: any): UnifiedSearchResult {
-    return {
-      type: 'document',
-      id: document.id,
-      title: document.title,
-      preview: buildArticlePreview(document.content || '', 240),
-      category: document.type || 'document',
-      createdAt: new Date(document.createdAt).toISOString(),
-      updatedAt: new Date(document.updatedAt || document.createdAt).toISOString(),
-    };
-  }
-
-  private normalizeMindMapResult(mindMap: any): UnifiedSearchResult {
-    return {
-      type: 'mindmap',
-      id: mindMap._id || mindMap.id,
-      title: mindMap.title,
-      preview: buildArticlePreview(mindMap.description || mindMap.content || '', 220),
-      createdAt: new Date(mindMap.createdAt).toISOString(),
-      updatedAt: new Date(mindMap.updatedAt || mindMap.createdAt).toISOString(),
-    };
-  }
-
-  private buildMomentTitle(content: string, id: number | string): string {
-    const plain = buildArticlePreview(content || '', 48)
-      .replace(/\s+/g, ' ')
-      .trim();
-    return plain || `Moment ${id}`;
-  }
-
   private async getPrivateCategorySet(
     categoryNames?: string[],
     options: { failClosed?: boolean } = {},
@@ -456,7 +324,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     }
     try {
       let categories: any[] = [];
-      if (categoryNames && categoryNames.length > 0 && typeof this.structuredDataService.getCategoriesByNames === 'function') {
+      if (
+        categoryNames &&
+        categoryNames.length > 0 &&
+        typeof this.structuredDataService.getCategoriesByNames === 'function'
+      ) {
         categories = await this.structuredDataService.getCategoriesByNames(categoryNames);
       } else if (typeof this.structuredDataService.listCategories === 'function') {
         categories = await this.structuredDataService.listCategories();
@@ -471,165 +343,6 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(`Failed to load category privacy state: ${error?.message || error}`);
       return { set, ok: false };
     }
-  }
-
-  private isArticlePubliclyIndexable(article: any, privateCategorySet: Set<string>): boolean {
-    if (!article || article.deleted || article.hidden || article.private) {
-      return false;
-    }
-    const categories = this.getArticleCategories(article);
-    return !categories.some((name) => privateCategorySet.has(name));
-  }
-
-  private buildMaskedPublicArticleChunks(article: any, masker: PublicMasker) {
-    const maskText = (value: unknown) => (masker.active ? masker.mask(String(value ?? '')) : String(value ?? ''));
-    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
-    const rawContent = String(article?.content || '');
-    const sanitizedMarkdown = isHtml
-      ? ''
-      : stripFencedBlocksWithMarkdownIt(rawContent, {
-          onlyHtmlPreview: true,
-          keepPreviewTitle: true,
-        });
-    const maskedContent =
-      isHtml
-        ? ''
-        : masker.active && this.publicMaskProvider
-          ? this.publicMaskProvider.maskCached(
-              masker,
-              `article:${article.id}:${article.updatedAt || article.createdAt || ''}:search-sanitized`,
-              sanitizedMarkdown,
-            )
-          : maskText(sanitizedMarkdown);
-    const categories = this.getArticleCategories(article).map((item) => maskText(item));
-    const category = article?.category ? maskText(article.category) : categories[0] || null;
-    const tags = Array.isArray(article?.tags)
-      ? article.tags.map((item: any) => maskText(item)).filter(Boolean)
-      : [];
-    const rawPathname = article?.pathname ? String(article.pathname) : undefined;
-    const pathname =
-      rawPathname && !masker.hasHit(rawPathname)
-        ? this.publicMaskProvider?.toPublicArticlePath
-          ? this.publicMaskProvider.toPublicArticlePath(article, masker)
-          : rawPathname
-        : undefined;
-
-    return buildSearchChunksForSource({
-      visibility: 'public',
-      sourceType: 'article',
-      sourceId: String(article.id),
-      pathname,
-      title: maskText(article.title || ''),
-      category,
-      categories,
-      tags,
-      author: article?.author ? maskText(article.author) : null,
-      content: isHtml ? '' : maskedContent,
-      createdAt: article.createdAt,
-      updatedAt: article.updatedAt || article.createdAt,
-    });
-  }
-
-  private buildAdminArticleChunks(article: any) {
-    const categories = this.getArticleCategories(article);
-    const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
-    return buildSearchChunksForSource({
-      visibility: 'admin',
-      sourceType: 'article',
-      sourceId: String(article.id),
-      pathname: article?.pathname ? String(article.pathname) : undefined,
-      title: String(article.title || ''),
-      category: article?.category || categories[0] || null,
-      categories,
-      tags: Array.isArray(article?.tags) ? article.tags : [],
-      author: article?.author || null,
-      content: isHtml ? '' : String(article?.content || ''),
-      createdAt: article.createdAt,
-      updatedAt: article.updatedAt || article.createdAt,
-    });
-  }
-
-  private buildMomentChunks(visibility: SearchVisibility, moment: any, masker: PublicMasker) {
-    const rawContent = String(moment?.content || '');
-    const content =
-      visibility === 'public' && masker.active
-        ? this.publicMaskProvider
-          ? this.publicMaskProvider.maskCached(
-              masker,
-              `moment:${moment.id}:${moment.updatedAt || moment.createdAt || ''}`,
-              rawContent,
-            )
-          : masker.mask(rawContent)
-        : rawContent;
-
-    return buildSearchChunksForSource({
-      visibility,
-      sourceType: 'moment',
-      sourceId: String(moment.id),
-      pathname: null,
-      title: this.buildMomentTitle(content, moment.id),
-      category: null,
-      categories: [],
-      tags: [],
-      author: null,
-      content,
-      createdAt: moment.createdAt,
-      updatedAt: moment.updatedAt || moment.createdAt,
-    });
-  }
-
-  private buildDraftChunks(draft: any) {
-    const isHtml = normalizeContentFormat(draft?.contentFormat) === 'html';
-    return buildSearchChunksForSource({
-      visibility: 'admin',
-      sourceType: 'draft',
-      sourceId: String(draft.id),
-      pathname: null,
-      title: String(draft.title || ''),
-      category: draft.category || null,
-      categories: draft.category ? [draft.category] : [],
-      tags: Array.isArray(draft.tags) ? draft.tags : [],
-      author: draft.author || null,
-      content: isHtml ? '' : String(draft.content || ''),
-      createdAt: draft.createdAt,
-      updatedAt: draft.updatedAt || draft.createdAt,
-    });
-  }
-
-  private buildDocumentChunks(document: any) {
-    return buildSearchChunksForSource({
-      visibility: 'admin',
-      sourceType: 'document',
-      sourceId: String(document.id),
-      pathname: null,
-      title: String(document.title || ''),
-      category: document.type || 'document',
-      categories: document.type ? [document.type] : [],
-      tags: [],
-      author: document.author || null,
-      content: String(document.content || ''),
-      createdAt: document.createdAt,
-      updatedAt: document.updatedAt || document.createdAt,
-    });
-  }
-
-  private buildMindMapChunks(mindMap: any) {
-    const id = String(mindMap._id || mindMap.id);
-    const extracted = extractMindMapText(mindMap.description || '', mindMap.content || '');
-    return buildSearchChunksForSource({
-      visibility: 'admin',
-      sourceType: 'mindmap',
-      sourceId: id,
-      pathname: null,
-      title: String(mindMap.title || ''),
-      category: null,
-      categories: [],
-      tags: [],
-      author: mindMap.author || null,
-      content: extracted,
-      createdAt: mindMap.createdAt,
-      updatedAt: mindMap.updatedAt || mindMap.createdAt,
-    });
   }
 
   async generateSearchIndex(info?: string, delay?: number) {
@@ -648,55 +361,12 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     const masker = this.publicMaskProvider
       ? await this.publicMaskProvider.getMasker()
       : INACTIVE_PUBLIC_MASKER;
-    const mask = (value: unknown) => masker.mask(String(value ?? ''));
     const articles = await this.articleProvider.getPublicSearchIndexArticles();
-    const searchIndex: SearchIndexItem[] = articles.map((article) => {
-      // Mask before building the preview and lower-casing: a preview cut or a
-      // case change must never leave part of a masked term behind.
-      const isHtml = normalizeContentFormat(article?.contentFormat) === 'html';
-      const sanitizedMarkdown = isHtml
-        ? ''
-        : stripFencedBlocksWithMarkdownIt(article.content || '', {
-            onlyHtmlPreview: true,
-            keepPreviewTitle: true,
-          });
-      const content = isHtml
-        ? ''
-        : masker.active
-          ? this.publicMaskProvider.maskCached(
-              masker,
-              `article:${article.id}:${article.updatedAt || article.createdAt || ''}:search-sanitized`,
-              sanitizedMarkdown,
-            )
-          : sanitizedMarkdown;
-      const preview = isHtml ? HTML_ARTICLE_PREVIEW_TEXT : buildArticlePreview(content, 280);
-      const title = masker.active ? mask(article.title) : article.title;
-      const category = masker.active && article.category ? mask(article.category) : article.category;
-      const tags = (article.tags || []).map((tag: string) => (masker.active ? mask(tag) : tag));
-      const categories = this.getArticleCategories(article).map((item) =>
-        masker.active ? mask(item) : item,
-      );
-      const rawPathname = article?.pathname ? String(article.pathname) : undefined;
-      const pathname =
-        rawPathname && !masker.hasHit(rawPathname)
-          ? rawPathname
-          : undefined;
-
-      return {
-        id: article.id,
-        pathname,
-        title,
-        category,
-        categories,
-        tags,
-        createdAt: new Date(article.createdAt).toISOString(),
-        updatedAt: new Date(article.updatedAt || article.createdAt).toISOString(),
-        preview,
-        searchText: Array.from(new Set([title, ...categories, category, ...tags, preview].filter(Boolean)))
-          .join(' ')
-          .toLowerCase(),
-      };
-    });
+    const searchIndex = buildStaticSearchIndexItems(
+      articles,
+      masker,
+      this.getMaskCachedCallback(),
+    );
 
     writeFileAtomic(path.join(config.staticPath, 'search-index.json'), JSON.stringify(searchIndex));
     recordPublicMaskArtifact(config.staticPath, 'searchIndex', masker.version);
@@ -712,7 +382,10 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async fetchSourceForSync(sourceType: SearchSourceType, sourceId: number | string): Promise<any | null> {
+  private async fetchSourceForSync(
+    sourceType: SearchSourceType,
+    sourceId: number | string,
+  ): Promise<any | null> {
     try {
       if (sourceType === 'article') {
         const numericId = Number(sourceId);
@@ -763,26 +436,29 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       }
 
       if (sourceType === 'article') {
-        const adminChunks = this.buildAdminArticleChunks(item);
         await this.structuredDataService!.replaceSearchChunks(
           'admin',
           'article',
           idStr,
-          adminChunks,
+          buildAdminArticleChunks(item),
           embeddingProfile,
         );
 
-        const categories = this.getArticleCategories(item);
+        const categories = getSearchArticleCategories(item);
         const categoryState = await this.getPrivateCategorySet(categories, { failClosed: true });
-        if (categoryState.ok && this.isArticlePubliclyIndexable(item, categoryState.set)) {
+        if (categoryState.ok && isArticlePubliclyIndexable(item, categoryState.set)) {
           const maskerState = await this.getPublicMaskerState();
           if (maskerState.ok) {
-            const publicChunks = this.buildMaskedPublicArticleChunks(item, maskerState.masker);
             await this.structuredDataService!.replaceSearchChunks(
               'public',
               'article',
               idStr,
-              publicChunks,
+              buildMaskedPublicArticleChunks(
+                item,
+                maskerState.masker,
+                this.getMaskCachedCallback(),
+                this.getToPublicArticlePathCallback(),
+              ),
               embeddingProfile,
             );
           } else {
@@ -802,7 +478,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'moment',
           idStr,
-          this.buildMomentChunks('admin', item, INACTIVE_PUBLIC_MASKER),
+          buildMomentChunks('admin', item, INACTIVE_PUBLIC_MASKER, this.getMaskCachedCallback()),
           embeddingProfile,
         );
         if (maskerState.ok) {
@@ -810,7 +486,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
             'public',
             'moment',
             idStr,
-            this.buildMomentChunks('public', item, maskerState.masker),
+            buildMomentChunks('public', item, maskerState.masker, this.getMaskCachedCallback()),
             embeddingProfile,
           );
         } else {
@@ -826,7 +502,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'draft',
           idStr,
-          this.buildDraftChunks(item),
+          buildDraftChunks(item),
           embeddingProfile,
         );
         this.scheduleEmbeddingBackfill(reason || `sync draft ${idStr}`);
@@ -841,7 +517,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
             'admin',
             'document',
             idStr,
-            this.buildDocumentChunks(item),
+            buildDocumentChunks(item),
             embeddingProfile,
           );
           this.scheduleEmbeddingBackfill(reason || `sync document ${idStr}`);
@@ -854,7 +530,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'mindmap',
           idStr,
-          this.buildMindMapChunks(item),
+          buildMindMapChunks(item),
           embeddingProfile,
         );
         this.scheduleEmbeddingBackfill(reason || `sync mindmap ${idStr}`);
@@ -901,20 +577,25 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
             'admin',
             'article',
             idStr,
-            this.buildAdminArticleChunks(article),
+            buildAdminArticleChunks(article),
             embeddingProfile,
           );
           if (
             maskerState.ok &&
             categoryState.ok &&
-            this.isArticlePubliclyIndexable(article, categoryState.set)
+            isArticlePubliclyIndexable(article, categoryState.set)
           ) {
             publicArticleIds.push(idStr);
             await this.structuredDataService!.replaceSearchChunks(
               'public',
               'article',
               idStr,
-              this.buildMaskedPublicArticleChunks(article, maskerState.masker),
+              buildMaskedPublicArticleChunks(
+                article,
+                maskerState.masker,
+                this.getMaskCachedCallback(),
+                this.getToPublicArticlePathCallback(),
+              ),
               embeddingProfile,
             );
           } else {
@@ -922,7 +603,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           }
         });
       }
-      await this.structuredDataService!.deleteStaleSearchChunkSources('public', 'article', publicArticleIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'public',
+        'article',
+        publicArticleIds,
+      );
 
       const publicMomentIds: string[] = [];
       for (const moment of momentsResult?.moments || []) {
@@ -935,7 +620,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
               'public',
               'moment',
               idStr,
-              this.buildMomentChunks('public', moment, maskerState.masker),
+              buildMomentChunks('public', moment, maskerState.masker, this.getMaskCachedCallback()),
               embeddingProfile,
             );
           } else {
@@ -943,17 +628,26 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           }
         });
       }
-      await this.structuredDataService!.deleteStaleSearchChunkSources('public', 'moment', publicMomentIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'public',
+        'moment',
+        publicMomentIds,
+      );
 
       await this.invalidateRelatedArticlesCache();
       this.scheduleEmbeddingBackfill(reason);
     } catch (error: any) {
-      this.logger.warn(`Failed to refresh public search chunks (${reason}): ${error?.message || error}`);
+      this.logger.warn(
+        `Failed to refresh public search chunks (${reason}): ${error?.message || error}`,
+      );
     }
   }
 
   async syncAllSourcesIfEmpty(reason = 'startup'): Promise<boolean> {
-    if (!this.hasChunkStorage() || typeof this.structuredDataService?.getSearchChunkStats !== 'function') {
+    if (
+      !this.hasChunkStorage() ||
+      typeof this.structuredDataService?.getSearchChunkStats !== 'function'
+    ) {
       return false;
     }
     const stats = await this.structuredDataService.getSearchChunkStats();
@@ -1063,24 +757,6 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private buildEmbeddingInputText(row: {
-    title: string;
-    heading: string | null;
-    category: string | null;
-    tags: string[];
-    content_plain: string;
-  }): string {
-    return [
-      row.title,
-      row.heading || '',
-      row.category || '',
-      Array.isArray(row.tags) ? row.tags.join(' ') : '',
-      row.content_plain || '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }
-
   async invalidateEmbeddingsForModelChange(): Promise<void> {
     if (typeof this.structuredDataService?.invalidateSearchChunkEmbeddings === 'function') {
       await this.structuredDataService.invalidateSearchChunkEmbeddings();
@@ -1130,24 +806,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           break;
         }
 
-        const updates: Array<{
-          id: number;
-          contentHash: string;
-          vector: number[] | string;
-          profile?: string;
-        }> = [];
-        const hashToRow = new Map<string, (typeof pending)[number]>();
-        const rowsByHash = new Map<string, Array<(typeof pending)[number]>>();
-
-        for (const row of pending) {
-          const list = rowsByHash.get(row.content_hash) || [];
-          list.push(row);
-          rowsByHash.set(row.content_hash, list);
-          if (!hashToRow.has(row.content_hash)) {
-            hashToRow.set(row.content_hash, row);
-          }
-        }
-
+        const { hashToRow, rowsByHash } = groupPendingChunksByContentHash(pending);
         const toEmbedHashes: string[] = [];
         const reusableVectors = new Map<string, number[] | string>();
 
@@ -1166,26 +825,18 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         }
 
         if (toEmbedHashes.length > 0) {
-          const texts = toEmbedHashes.map((hash) => this.buildEmbeddingInputText(hashToRow.get(hash)!));
+          const texts = toEmbedHashes.map((hash) => buildEmbeddingInputText(hashToRow.get(hash)!));
           const vectors = await this.searchEmbeddingService.embedTexts(texts, setting);
           toEmbedHashes.forEach((hash, idx) => {
             reusableVectors.set(hash, vectors[idx]);
           });
         }
 
-        for (const [hash, rows] of rowsByHash.entries()) {
-          const vec = reusableVectors.get(hash);
-          if (!vec) continue;
-          for (const row of rows) {
-            updates.push({
-              id: row.id,
-              contentHash: row.content_hash,
-              vector: vec,
-              profile: embeddingProfile,
-            });
-          }
-        }
-
+        const updates = assembleEmbeddingChunkUpdates(
+          rowsByHash,
+          reusableVectors,
+          embeddingProfile,
+        );
         if (!updates.length) {
           break;
         }
@@ -1217,41 +868,34 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     }
     const remaining = stats?.pendingEmbeddingChunks ?? 0;
 
-    if (totalUpdated > 0) {
-      this.backfillRetryCount = 0;
-      await this.invalidateRelatedArticlesCache();
-    } else if (remaining === 0 && !hadError) {
-      this.backfillRetryCount = 0;
-    }
+    const decision = decideNextBackfillAction({
+      totalUpdated,
+      remaining,
+      hadError,
+      trackReindexProgress: options.trackReindexProgress,
+      destroyed: this.destroyed,
+      retryCount: this.backfillRetryCount,
+    });
+    this.backfillRetryCount = decision.nextRetryCount;
 
-    if (remaining > 0 && totalUpdated > 0 && !options.trackReindexProgress) {
+    if (decision.invalidateCache) {
+      await this.invalidateRelatedArticlesCache();
+    }
+    if (decision.action === 'continue') {
       this.scheduleEmbeddingBackfill(`${reason}-continue`, EMBEDDING_CONTINUATION_DELAY_MS);
-    } else if (
-      hadError &&
-      totalUpdated === 0 &&
-      remaining > 0 &&
-      !options.trackReindexProgress &&
-      !this.destroyed
-    ) {
-      if (this.backfillRetryCount < EMBEDDING_BACKFILL_MAX_RETRIES) {
-        const delayMs =
-          EMBEDDING_BACKFILL_RETRY_DELAYS_MS[
-            Math.min(this.backfillRetryCount, EMBEDDING_BACKFILL_RETRY_DELAYS_MS.length - 1)
-          ];
-        this.backfillRetryCount += 1;
-        this.logger.warn(
-          `Scheduling embedding backfill retry ${this.backfillRetryCount}/${EMBEDDING_BACKFILL_MAX_RETRIES} (${reason}) in ${delayMs}ms`,
-        );
-        this.scheduleEmbeddingBackfill(
-          `${reason}-retry-${this.backfillRetryCount}`,
-          delayMs,
-          true,
-        );
-      } else {
-        this.logger.warn(
-          `Embedding backfill (${reason}) exhausted ${EMBEDDING_BACKFILL_MAX_RETRIES} retries with ${remaining} pending chunks`,
-        );
-      }
+    } else if (decision.action === 'retry') {
+      this.logger.warn(
+        `Scheduling embedding backfill retry ${decision.nextRetryCount}/${EMBEDDING_BACKFILL_MAX_RETRIES} (${reason}) in ${decision.delayMs}ms`,
+      );
+      this.scheduleEmbeddingBackfill(
+        `${reason}-retry-${decision.nextRetryCount}`,
+        decision.delayMs,
+        true,
+      );
+    } else if (decision.action === 'exhausted') {
+      this.logger.warn(
+        `Embedding backfill (${reason}) exhausted ${EMBEDDING_BACKFILL_MAX_RETRIES} retries with ${remaining} pending chunks`,
+      );
     }
 
     return {
@@ -1278,17 +922,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Failed to read search chunk stats: ${error?.message || error}`);
       }
     }
-    this.reindexState = {
-      ...this.reindexState,
-      totalChunks: stats.totalChunks,
-      publicChunks: stats.publicChunks,
-      adminChunks: stats.adminChunks,
-      embeddedChunks: stats.embeddedChunks,
-      pendingChunks: stats.pendingEmbeddingChunks,
-      dimensions: stats.vectorDimensions || resolvedSetting.dimensions || SEARCH_DEFAULT_DIMENSIONS,
-      pgvectorAvailable: stats.pgvectorAvailable,
-      semanticEnabled: Boolean(resolvedSetting.semanticEnabled),
-    };
+    this.reindexState = buildReindexSnapshotFromStats(this.reindexState, stats, resolvedSetting);
     return this.reindexState;
   }
 
@@ -1444,21 +1078,22 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           this.getPublicMaskerState(),
         ]);
 
-      const activeArticles = (articles || []).filter((item: any) => item && !item.deleted);
-      const activeMoments = (momentsRes?.moments || []).filter((item: any) => item && !item.deleted);
-      const activeDrafts = (drafts || []).filter((item: any) => item && !item.deleted);
-      const activeDocuments = (documentsRes?.documents || []).filter(
-        (item: any) =>
-          item && !item.deleted && item.isSearchResult !== false && item.type !== 'library',
-      );
-      const activeMindMaps = (mindMaps || []).filter((item: any) => item && !item.deleted);
+      const {
+        activeArticles,
+        activeMoments,
+        activeDrafts,
+        activeDocuments,
+        activeMindMaps,
+        totalSources,
+      } = filterActiveSearchSources({
+        articles,
+        moments: momentsRes?.moments,
+        drafts,
+        documents: documentsRes?.documents,
+        mindMaps,
+      });
 
-      this.reindexState.totalSources =
-        activeArticles.length +
-        activeMoments.length +
-        activeDrafts.length +
-        activeDocuments.length +
-        activeMindMaps.length;
+      this.reindexState.totalSources = totalSources;
 
       const adminArticleIds: string[] = [];
       const publicArticleIds: string[] = [];
@@ -1469,20 +1104,25 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'article',
           idStr,
-          this.buildAdminArticleChunks(article),
+          buildAdminArticleChunks(article),
           embeddingProfile,
         );
         if (
           maskerState.ok &&
           categoryState.ok &&
-          this.isArticlePubliclyIndexable(article, categoryState.set)
+          isArticlePubliclyIndexable(article, categoryState.set)
         ) {
           publicArticleIds.push(idStr);
           await this.structuredDataService!.replaceSearchChunks(
             'public',
             'article',
             idStr,
-            this.buildMaskedPublicArticleChunks(article, maskerState.masker),
+            buildMaskedPublicArticleChunks(
+              article,
+              maskerState.masker,
+              this.getMaskCachedCallback(),
+              this.getToPublicArticlePathCallback(),
+            ),
             embeddingProfile,
           );
         } else {
@@ -1490,8 +1130,16 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         }
         this.reindexState.processedSources += 1;
       }
-      await this.structuredDataService!.deleteStaleSearchChunkSources('admin', 'article', adminArticleIds);
-      await this.structuredDataService!.deleteStaleSearchChunkSources('public', 'article', publicArticleIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'admin',
+        'article',
+        adminArticleIds,
+      );
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'public',
+        'article',
+        publicArticleIds,
+      );
 
       const momentIds: string[] = [];
       const publicMomentIds: string[] = [];
@@ -1502,7 +1150,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'moment',
           idStr,
-          this.buildMomentChunks('admin', moment, INACTIVE_PUBLIC_MASKER),
+          buildMomentChunks('admin', moment, INACTIVE_PUBLIC_MASKER, this.getMaskCachedCallback()),
           embeddingProfile,
         );
         if (maskerState.ok) {
@@ -1511,7 +1159,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
             'public',
             'moment',
             idStr,
-            this.buildMomentChunks('public', moment, maskerState.masker),
+            buildMomentChunks('public', moment, maskerState.masker, this.getMaskCachedCallback()),
             embeddingProfile,
           );
         } else {
@@ -1520,7 +1168,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         this.reindexState.processedSources += 1;
       }
       await this.structuredDataService!.deleteStaleSearchChunkSources('admin', 'moment', momentIds);
-      await this.structuredDataService!.deleteStaleSearchChunkSources('public', 'moment', publicMomentIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'public',
+        'moment',
+        publicMomentIds,
+      );
 
       const draftIds: string[] = [];
       for (const draft of activeDrafts) {
@@ -1530,7 +1182,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'draft',
           idStr,
-          this.buildDraftChunks(draft),
+          buildDraftChunks(draft),
           embeddingProfile,
         );
         this.reindexState.processedSources += 1;
@@ -1545,12 +1197,16 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'document',
           idStr,
-          this.buildDocumentChunks(document),
+          buildDocumentChunks(document),
           embeddingProfile,
         );
         this.reindexState.processedSources += 1;
       }
-      await this.structuredDataService!.deleteStaleSearchChunkSources('admin', 'document', documentIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'admin',
+        'document',
+        documentIds,
+      );
 
       const mindMapIds: string[] = [];
       for (const mindMap of activeMindMaps) {
@@ -1560,12 +1216,16 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           'admin',
           'mindmap',
           idStr,
-          this.buildMindMapChunks(mindMap),
+          buildMindMapChunks(mindMap),
           embeddingProfile,
         );
         this.reindexState.processedSources += 1;
       }
-      await this.structuredDataService!.deleteStaleSearchChunkSources('admin', 'mindmap', mindMapIds);
+      await this.structuredDataService!.deleteStaleSearchChunkSources(
+        'admin',
+        'mindmap',
+        mindMapIds,
+      );
 
       await this.refreshReindexSnapshotFromStats(setting);
 
@@ -1617,77 +1277,11 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
   async getStatus(): Promise<SearchReindexStatus & { stats: SearchChunkStats; reindex: SearchReindexStatus }> {
     const setting = await this.getSearchSetting();
     const reindex = { ...(await this.refreshReindexSnapshotFromStats(setting)) };
-    return {
-      ...reindex,
-      stats: {
-        pgvectorAvailable: reindex.pgvectorAvailable,
-        vectorDimensions: reindex.dimensions,
-        totalChunks: reindex.totalChunks,
-        publicChunks: reindex.publicChunks,
-        adminChunks: reindex.adminChunks,
-        embeddedChunks: reindex.embeddedChunks,
-        pendingEmbeddingChunks: reindex.pendingChunks,
-      },
-      reindex,
-    };
+    return buildSearchStatusPayload(reindex);
   }
 
   getReindexStatus(): SearchReindexStatus {
     return { ...this.reindexState };
-  }
-
-  private resolveMatchType(row: SearchHybridRow): SearchMatchType {
-    const hasKw = row.kw_rank !== null && row.kw_rank !== undefined;
-    const hasSem = row.sem_rank !== null && row.sem_rank !== undefined;
-    if (hasKw && hasSem) return 'hybrid';
-    if (hasSem) return 'semantic';
-    return 'keyword';
-  }
-
-  private mapHybridRowToResult(row: SearchHybridRow, rawQuery: string): SearchResultItem {
-    const numericId = /^\d+$/.test(String(row.source_id)) ? Number(row.source_id) : row.source_id;
-    const { snippet, snippetSegments } = buildChunkSnippet(row.content_plain || '', rawQuery);
-    const createdAt = new Date(row.source_created_at).toISOString();
-    const updatedAt = new Date(row.source_updated_at || row.source_created_at).toISOString();
-
-    return {
-      id: numericId,
-      type: row.source_type,
-      pathname: row.pathname || undefined,
-      title: row.title,
-      category: row.category || undefined,
-      categories: Array.isArray(row.categories) ? row.categories : [],
-      tags: Array.isArray(row.tags) ? row.tags : [],
-      createdAt,
-      updatedAt,
-      preview: snippet,
-      snippet,
-      snippetSegments,
-      heading: row.heading || undefined,
-      headingAnchor: row.heading_anchor || undefined,
-      matchType: this.resolveMatchType(row),
-      score: Number(row.rrf_score || 0),
-    };
-  }
-
-  private mapUnifiedToSearchResultItem(item: UnifiedSearchResult, rawQuery: string): SearchResultItem {
-    const { snippet, snippetSegments } = buildChunkSnippet(item.preview || item.title || '', rawQuery);
-    return {
-      id: item.id,
-      type: item.type,
-      pathname: item.pathname,
-      title: item.title,
-      category: item.category,
-      categories: item.categories || [],
-      tags: item.tags || [],
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      preview: snippet || item.preview,
-      snippet,
-      snippetSegments,
-      matchType: 'keyword',
-      score: 0,
-    };
   }
 
   private async executeHybridSearch(
@@ -1695,8 +1289,8 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     options: SearchExecutionOptions,
   ): Promise<SearchResponsePayload> {
     const rawQuery = String(options.value || '').trim();
-    const limit = this.clampLimit(options.limit);
-    const requestedMode = this.normalizeSearchMode(options.mode);
+    const limit = clampSearchLimit(options.limit);
+    const requestedMode = normalizeSearchMode(options.mode);
     const setting = await this.getSearchSetting();
     const semanticConfigured = Boolean(
       setting.semanticEnabled && setting.baseUrl && setting.apiKey && this.searchEmbeddingService,
@@ -1715,7 +1309,10 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       return {
         total: 0,
         data: [],
-        mode: requestedMode !== 'keyword' && semanticConfigured && pgvectorAvailable ? 'hybrid' : 'keyword',
+        mode:
+          requestedMode !== 'keyword' && semanticConfigured && pgvectorAvailable
+            ? 'hybrid'
+            : 'keyword',
         semanticEnabled: Boolean(setting.semanticEnabled),
         pgvectorAvailable,
       };
@@ -1729,14 +1326,10 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
           : undefined;
       const legacy = await this.searchContent(rawQuery, limit, visibility, allowedTypes);
       const items = legacy.slice(0, limit).map((item) => {
-        const mapped = this.mapUnifiedToSearchResultItem(item, rawQuery);
-        if (visibility === 'public' && masker.active) {
-          mapped.title = masker.mask(mapped.title);
-          mapped.snippet = masker.mask(mapped.snippet);
-          mapped.preview = masker.mask(mapped.preview || '');
-          mapped.snippetSegments = buildChunkSnippet(mapped.snippet, rawQuery).snippetSegments;
-        }
-        return mapped;
+        const mapped = mapUnifiedToSearchResultItem(item, rawQuery);
+        return visibility === 'public' && masker.active
+          ? maskPublicLegacySearchResult(mapped, rawQuery, masker)
+          : mapped;
       });
       return {
         total: items.length,
@@ -1751,19 +1344,13 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     const shouldAttemptSemantic =
       requestedMode !== 'keyword' && semanticConfigured && pgvectorAvailable;
 
-    const normalizedQuery = this.normalizeCacheQuery(rawQuery);
+    const normalizedQuery = normalizeCacheQuery(rawQuery);
     const embeddingProfile = this.buildEmbeddingProfile(setting);
-    const resolvedSourceTypes = options.type
-      ? [options.type]
-      : Array.isArray(options.sourceTypes) && options.sourceTypes.length > 0
-        ? options.sourceTypes
-        : visibility === 'public'
-          ? (['article', 'moment'] as SearchSourceType[])
-          : undefined;
+    const resolvedSourceTypes = resolveSearchSourceTypes(options, visibility);
 
     let publicResultCacheKey: string | null = null;
     if (visibility === 'public' && shouldAttemptSemantic && this.cacheProvider) {
-      publicResultCacheKey = this.buildPublicSearchResultCacheKey({
+      publicResultCacheKey = buildPublicSearchResultCacheKey({
         query: normalizedQuery,
         mode: requestedMode,
         limit,
@@ -1783,7 +1370,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
     if (shouldAttemptSemantic) {
       const qvecCacheKey =
         visibility === 'public' && this.cacheProvider
-          ? this.buildPublicQueryVectorCacheKey(normalizedQuery, setting)
+          ? buildQueryVectorCacheKey(normalizedQuery, setting)
           : null;
 
       if (qvecCacheKey) {
@@ -1814,7 +1401,7 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
             degraded = true;
           }
 
-          if (qvecCacheKey && !degraded && this.isValidEmbeddingVector(queryVector)) {
+          if (qvecCacheKey && !degraded && isValidEmbeddingVector(queryVector)) {
             await this.writeCacheSafely(
               qvecCacheKey,
               queryVector,
@@ -1864,28 +1451,10 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
       degraded && queryVector ? 'keyword' : effectiveMode;
 
     const data = rows.map((row) => {
-      const result = this.mapHybridRowToResult(row, rawQuery);
-      if (visibility === 'public' && masker.active) {
-        result.title = masker.mask(result.title);
-        if (result.category) {
-          result.category = masker.mask(result.category);
-        }
-        if (Array.isArray(result.categories)) {
-          result.categories = result.categories.map((cat) => masker.mask(cat));
-        }
-        if (Array.isArray(result.tags)) {
-          result.tags = result.tags.map((tag) => masker.mask(tag));
-        }
-        if (result.heading) {
-          result.heading = masker.mask(result.heading);
-        }
-        const maskedPlain = masker.mask(row.content_plain || '');
-        const maskedSnippet = buildChunkSnippet(maskedPlain, rawQuery);
-        result.snippet = maskedSnippet.snippet;
-        result.preview = maskedSnippet.snippet;
-        result.snippetSegments = maskedSnippet.snippetSegments;
-      }
-      return result;
+      const result = mapHybridRowToSearchResult(row, rawQuery);
+      return visibility === 'public' && masker.active
+        ? maskPublicHybridSearchResult(result, row.content_plain || '', rawQuery, masker)
+        : result;
     });
     const responsePayload: SearchResponsePayload = {
       total: data.length,
@@ -1943,17 +1512,6 @@ export class SearchIndexProvider implements OnModuleInit, OnModuleDestroy {
         : Promise.resolve([]),
     ]);
 
-    return [
-      ...articles.slice(0, limit).map((article) => this.normalizeArticleResult(article)),
-      ...moments.slice(0, limit).map((moment) => this.normalizeMomentResult(moment)),
-      ...drafts.slice(0, limit).map((draft) => this.normalizeDraftResult(draft)),
-      ...documents
-        .filter((document: any) => document?.isSearchResult !== false)
-        .slice(0, limit)
-        .map((document) => this.normalizeDocumentResult(document)),
-      ...mindMaps.slice(0, limit).map((mindMap) => this.normalizeMindMapResult(mindMap)),
-    ]
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-      .slice(0, limit);
+    return mergeLegacySearchResults({ articles, moments, drafts, documents, mindMaps }, limit);
   }
 }

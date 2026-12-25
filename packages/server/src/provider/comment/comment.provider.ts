@@ -13,12 +13,10 @@ import {
   AdminCommentList,
   AdminCommentStats,
   BatchCommentResult,
-  COMMENT_BATCH_ACTIONS,
   COMMENT_CLIENT_INFO,
   COMMENT_LIFECYCLE_HOOKS,
   COMMENT_LIMITS,
   COMMENT_SORTS,
-  COMMENT_STATUSES,
   CommentBatchAction,
   CommentClientInfo,
   CommentClientInfoResolver,
@@ -26,21 +24,18 @@ import {
   CommentLifecycleHooks,
   CommentLikeResult,
   CommentRecord,
-  CommentSetting,
   CommentSort,
   CommentStatus,
   CommentTarget,
-  CommentTargetKey,
   CommentTargetResolver,
   CreateCommentResult,
-  ModerationStatus,
   PublicComment,
   PublicCommentCounts,
   PublicCommentLiked,
   PublicCommentPage,
   ResolvedCommentTarget,
 } from 'src/types/comment.dto';
-import { toCacheTag } from 'src/utils/cacheTag';
+import { hashCommentActor } from 'src/utils/commentActor';
 import {
   decideCommentStatus,
   extractCommentImages,
@@ -56,9 +51,34 @@ import {
   parsePositiveInteger,
   splitCommentListParam,
 } from 'src/utils/commentInput';
-import { hashCommentActor } from 'src/utils/commentActor';
+import { sanitizeImportedComment, sanitizeImportedCommentLike } from './comment-backup.helper';
 import { NoopCommentLifecycleHooks } from './comment-hooks';
+import {
+  COMMENT_LIKES_ACTOR_KEY,
+  COMMENT_LIKES_DELTA_KEY,
+  COMMENT_PAGE_TARGET_INFO,
+  CommentTargetInfo,
+  MAX_PUBLIC_PAGE,
+  StoredComment,
+  buildCommentInvalidationPlan,
+  buildPublicCommentConfig,
+  collectBufferedActorFieldsForIds,
+  collectCandidateBufferedLikeIds,
+  isCommentRecord,
+  parseAdminCommentListQuery,
+  parseBufferedActorLikes,
+  parseBufferedLikeDeltas,
+  toAdminComment,
+  toCommentDate,
+  toPublicComment,
+  toStoredCommentRecord,
+  validateBatchCommentBody,
+  validateUpdateAdminBody,
+  withoutCommentStorageFields,
+} from './comment-mapper.helper';
 import { CommentRequestService, commentError } from './comment-request.service';
+
+export { COMMENT_LIKES_ACTOR_KEY, COMMENT_LIKES_DELTA_KEY, COMMENT_PAGE_TARGET_INFO };
 
 /** Who is writing, as established by the controller. */
 export interface CommentWriteContext {
@@ -69,8 +89,6 @@ export interface CommentWriteContext {
   /** Rate limit identity, see CommentRequestService.visitorKey. */
   visitorKey: string;
 }
-
-type StoredComment = CommentRecord & { _id?: string; parentExcerpt?: string };
 
 interface StatusChange {
   before: StoredComment;
@@ -84,41 +102,6 @@ interface StatusChange {
 type CommentTargetArticle = Awaited<
   ReturnType<StructuredDataService['getCommentTargetArticles']>
 >[number];
-
-interface TargetInfo {
-  target: ResolvedCommentTarget;
-  /** The article exists (or the target is a page). */
-  exists: boolean;
-  /** Open for public comments, ignoring the site-wide switch. */
-  available: boolean;
-  pathname?: string;
-}
-
-/** Titles are user-facing copy (notifications, admin list). */
-export const COMMENT_PAGE_TARGET_INFO: Record<string, { title: string; url: string }> = {
-  link: { title: '友情链接', url: '/link' },
-  about: { title: '关于', url: '/about' },
-};
-
-const MAX_PUBLIC_PAGE = 10_000;
-/** Sizes accepted by /api/public/article/:id/fragments, which caches one key per size. */
-const FRAGMENT_CACHE_SIZES = [1, 2, 3, 4, 5, 6, 7, 8];
-const MODERATION_STATUSES: ModerationStatus[] = ['approved', 'pending', 'spam'];
-export const COMMENT_LIKES_DELTA_KEY = 'stats:buffer:comment:likes:delta';
-export const COMMENT_LIKES_ACTOR_KEY = 'stats:buffer:comment:likes:actor';
-
-const isRecord = (value: unknown): value is Record<string, any> =>
-  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-
-const toIso = (value: unknown) => {
-  const date = value instanceof Date ? value : new Date(value as any);
-  return Number.isNaN(date.getTime()) ? new Date(0).toISOString() : date.toISOString();
-};
-
-const toDate = (value: unknown) => {
-  const date = value instanceof Date ? value : new Date(value as any);
-  return Number.isNaN(date.getTime()) ? new Date() : date;
-};
 
 /**
  * Core of the native comment system: target resolution, posting, threads,
@@ -157,23 +140,16 @@ export class CommentProvider implements CommentTargetResolver {
     this.clientInfo = clientInfo || null;
   }
 
-  // ---------------------------------------------------------------------------
-  // Targets
-  // ---------------------------------------------------------------------------
-
   private async getSiteInfo(): Promise<Record<string, any>> {
     return ((await this.metaProvider.getSiteInfo()) as any) || {};
   }
 
   private assertEnabled(siteInfo: Record<string, any>) {
-    // Off unless explicitly enabled, matching the website and the admin form,
-    // which both treat a never-saved switch as off.
     if (String(siteInfo?.enableComment) !== 'true') {
       throw commentError(403, 'COMMENT_DISABLED', 'Comments are disabled on this site');
     }
   }
 
-  /** Throws 403 COMMENT_DISABLED when the site-wide comment switch is off. */
   async assertCommentsEnabled() {
     this.assertEnabled(await this.getSiteInfo());
   }
@@ -182,12 +158,11 @@ export class CommentProvider implements CommentTargetResolver {
     return commentError(404, 'COMMENT_TARGET_UNAVAILABLE', 'This page does not accept comments');
   }
 
-  /** Title, URL and availability of each target, whether or not it is open. */
   private async describeTargets(
     targets: CommentTarget[],
     siteInfo?: Record<string, any>,
-  ): Promise<Map<string, TargetInfo>> {
-    const result = new Map<string, TargetInfo>();
+  ): Promise<Map<string, CommentTargetInfo>> {
+    const result = new Map<string, CommentTargetInfo>();
     const articleIds = [
       ...new Set(
         targets
@@ -265,104 +240,33 @@ export class CommentProvider implements CommentTargetResolver {
     return { type: comment.targetType, id: String(comment.targetId) };
   }
 
-  // ---------------------------------------------------------------------------
-  // Public reads
-  // ---------------------------------------------------------------------------
-
-  private publicConfig(setting: CommentSetting) {
-    return {
-      pageSize: setting.pageSize,
-      maxLength: setting.maxLength,
-      allowVisitorImage: setting.allowVisitorImage,
-      requireMail: setting.requireMail,
-    };
-  }
-
   private isLikeBufferingEnabled(): boolean {
     return typeof (this.cacheProvider as any)?.toggleCommentLikeState === 'function';
   }
 
   private async getBufferedLikeDeltas(): Promise<Map<number, number>> {
-    const map = new Map<number, number>();
     if (!this.isLikeBufferingEnabled() || typeof (this.cacheProvider as any)?.hgetall !== 'function') {
-      return map;
+      return new Map();
     }
     const raw = await this.cacheProvider.hgetall(COMMENT_LIKES_DELTA_KEY);
-    for (const [idStr, deltaStr] of Object.entries(raw || {})) {
-      const commentId = parsePositiveInteger(idStr);
-      const delta = Math.trunc(Number(deltaStr) || 0);
-      if (commentId !== null && delta !== 0) {
-        map.set(commentId, delta);
-      }
-    }
-    return map;
+    return parseBufferedLikeDeltas(raw);
   }
 
   private async getBufferedActorLikeMap(
     actorHash: string,
     ids: number[],
   ): Promise<Map<number, boolean>> {
-    const result = new Map<number, boolean>();
     if (
       !actorHash ||
       !ids.length ||
       !this.isLikeBufferingEnabled() ||
       typeof (this.cacheProvider as any)?.hmget !== 'function'
     ) {
-      return result;
+      return new Map();
     }
     const fields = ids.map((id) => `${id}:${actorHash}`);
     const values = await this.cacheProvider.hmget(COMMENT_LIKES_ACTOR_KEY, fields);
-    for (let index = 0; index < ids.length; index += 1) {
-      const raw = values[index];
-      if (typeof raw === 'string' && raw.length > 0) {
-        result.set(ids[index], raw.startsWith('1'));
-      }
-    }
-    return result;
-  }
-
-  /** Whitelisted public view; mail, IP and user agent never leave through here. */
-  private toPublicComment(
-    comment: StoredComment,
-    setting: CommentSetting,
-    likeDelta = 0,
-  ): PublicComment {
-    const base = {
-      id: Number(comment.id),
-      target: formatCommentTargetKey(comment.targetType, comment.targetId),
-      parentId: comment.parentId ?? null,
-      rootId: comment.rootId ?? null,
-      createdAt: toIso(comment.createdAt),
-    };
-    if (comment.status === 'deleted') {
-      return {
-        ...base,
-        replyToNick: null,
-        nick: '',
-        link: '',
-        isAdmin: false,
-        pinned: false,
-        content: '',
-        likes: 0,
-        deleted: true,
-      };
-    }
-    const result: PublicComment = {
-      ...base,
-      replyToNick: comment.replyToNick ?? null,
-      nick: comment.nick || '',
-      link: comment.link || '',
-      isAdmin: Boolean(comment.isAdmin),
-      pinned:
-        comment.rootId === null || comment.rootId === undefined ? Boolean(comment.pinned) : false,
-      content: comment.content || '',
-      likes: Math.max(0, Number(comment.likes || 0) + likeDelta),
-    };
-    if (setting.showLocation && comment.location) result.location = comment.location;
-    if (setting.showBrowser && comment.browser) result.browser = comment.browser;
-    if (setting.showOs && comment.os) result.os = comment.os;
-    return result;
+    return parseBufferedActorLikes(ids, values);
   }
 
   async waitForLikeIdle(): Promise<void> {
@@ -424,12 +328,12 @@ export class CommentProvider implements CommentTargetResolver {
     for (const reply of result.replies as StoredComment[]) {
       const list = repliesByRoot.get(Number(reply.rootId)) || [];
       const delta = likeDeltas.get(Number(reply.id)) || 0;
-      list.push(this.toPublicComment(reply, setting, delta));
+      list.push(toPublicComment(reply, setting, delta));
       repliesByRoot.set(Number(reply.rootId), list);
     }
     return {
       items: (result.roots as StoredComment[]).map((root) => ({
-        ...this.toPublicComment(root, setting, likeDeltas.get(Number(root.id)) || 0),
+        ...toPublicComment(root, setting, likeDeltas.get(Number(root.id)) || 0),
         replies: repliesByRoot.get(Number(root.id)) || [],
       })),
       total: result.total,
@@ -437,7 +341,7 @@ export class CommentProvider implements CommentTargetResolver {
       page,
       pageSize: setting.pageSize,
       sort,
-      config: this.publicConfig(setting),
+      config: buildPublicCommentConfig(setting),
       repliesTruncated: result.repliesTruncated,
     };
   }
@@ -465,7 +369,6 @@ export class CommentProvider implements CommentTargetResolver {
     return result;
   }
 
-  /** Visible comment count of an article for the engagement endpoints; never throws. */
   async countForArticle(articleId: number | string): Promise<number> {
     const id = parsePositiveInteger(typeof articleId === 'number' ? articleId : String(articleId));
     if (id === null) return 0;
@@ -481,10 +384,6 @@ export class CommentProvider implements CommentTargetResolver {
       return 0;
     }
   }
-
-  // ---------------------------------------------------------------------------
-  // Public writes
-  // ---------------------------------------------------------------------------
 
   private async runSerialized<T>(task: () => Promise<T>): Promise<T> {
     const run = this.writeQueue.then(task, task);
@@ -520,24 +419,9 @@ export class CommentProvider implements CommentTargetResolver {
       });
   }
 
-  private toRecord(stored: any): StoredComment {
-    const source = stored?.toObject ? stored.toObject() : stored;
-    return {
-      ...source,
-      id: Number(source.id),
-      parentId: source.parentId ?? null,
-      rootId: source.rootId ?? null,
-      replyToNick: source.replyToNick ?? null,
-      images: Array.isArray(source.images) ? source.images : [],
-      likes: Number(source.likes || 0),
-      createdAt: toDate(source.createdAt),
-      updatedAt: toDate(source.updatedAt),
-    };
-  }
-
   private async getStored(id: number): Promise<StoredComment | null> {
     const comment = await this.structuredDataService.getCommentById(id);
-    return comment ? this.toRecord(comment) : null;
+    return comment ? toStoredCommentRecord(comment) : null;
   }
 
   private async insertComment(record: Omit<CommentRecord, 'id'>): Promise<StoredComment> {
@@ -557,7 +441,6 @@ export class CommentProvider implements CommentTargetResolver {
     );
   }
 
-  /** The parent must be an approved, publicly visible comment of the same target. */
   private async loadReplyParent(parentId: number, target: CommentTarget) {
     const parent = await this.getStored(parentId);
     if (
@@ -580,7 +463,7 @@ export class CommentProvider implements CommentTargetResolver {
   async create(body: unknown, context: CommentWriteContext): Promise<CreateCommentResult> {
     const siteInfo = await this.getSiteInfo();
     this.assertEnabled(siteInfo);
-    if (!isRecord(body)) throw invalidCommentInput('Expected a JSON object');
+    if (!isCommentRecord(body)) throw invalidCommentInput('Expected a JSON object');
     const setting = await this.settingProvider.getCommentSetting();
     const admin = context.admin;
 
@@ -597,8 +480,7 @@ export class CommentProvider implements CommentTargetResolver {
     const target = await this.resolvePublicTarget(body.target, siteInfo);
 
     if (!admin) {
-      // Honeypot hits count against the visitor's own budget, so a bot sees the
-      // same 429 a person would, but they never use up the shared budgets.
+      // Honeypot hits count against the visitor's own budget, never the shared budgets.
       await this.requestService.consume('createPerVisitorShort', context.visitorKey);
       await this.requestService.consume('createPerVisitorDay', context.visitorKey);
       const honeypot = body.website;
@@ -625,8 +507,6 @@ export class CommentProvider implements CommentTargetResolver {
     let record: StoredComment;
     try {
       if (!admin) {
-        // Shared budgets are charged only once the request is known to be
-        // storable, so invalid parents or duplicates cannot drain them.
         await this.requestService.consume('createPerTargetHour', target.key);
         await this.requestService.consume('createGlobalHour', 'global');
       }
@@ -669,31 +549,29 @@ export class CommentProvider implements CommentTargetResolver {
       throw error;
     }
 
-    this.fireHook('afterCreate', this.withoutStorageFields(record), {
+    this.fireHook('afterCreate', withoutCommentStorageFields(record), {
       target,
-      parent: parent ? this.withoutStorageFields(parent) : null,
+      parent: parent ? withoutCommentStorageFields(parent) : null,
     });
     if (record.status === 'approved') {
       await this.invalidateTargets([target]);
     }
     return {
-      comment: this.toPublicComment(record, setting),
+      comment: toPublicComment(record, setting),
       status: record.status === 'approved' ? 'approved' : 'pending',
     };
   }
 
-  /** Honeypot hit: answer exactly like a held comment, but store nothing. */
   private async pretendCreated(
     target: ResolvedCommentTarget,
     input: { parent: StoredComment | null; nick: string; link: string; content: string },
-    setting: CommentSetting,
+    setting: Parameters<typeof toPublicComment>[1],
     context: CommentWriteContext,
   ): Promise<CreateCommentResult> {
     const id = await this.structuredDataService.nextCommentId();
     const now = new Date();
-    // Same visible metadata as a stored comment, so the trap cannot be told apart.
     const clientInfo = await this.inspectClient(context.ip, context.ua);
-    const comment = this.toPublicComment(
+    const comment = toPublicComment(
       {
         id,
         targetType: target.type,
@@ -721,15 +599,6 @@ export class CommentProvider implements CommentTargetResolver {
     return { comment, status: 'pending' };
   }
 
-  private withoutStorageFields(comment: StoredComment): CommentRecord {
-    const { _id, parentExcerpt, ...record } = comment as any;
-    return record;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Admin
-  // ---------------------------------------------------------------------------
-
   private notFound() {
     return commentError(404, 'COMMENT_NOT_FOUND', 'Comment not found');
   }
@@ -740,41 +609,6 @@ export class CommentProvider implements CommentTargetResolver {
     return id;
   }
 
-  private toAdminComment(
-    comment: StoredComment,
-    infos: Map<string, TargetInfo>,
-    likeDelta = 0,
-  ): AdminComment {
-    const key = formatCommentTargetKey(comment.targetType, comment.targetId);
-    const info = infos.get(key);
-    return {
-      id: Number(comment.id),
-      target: key,
-      targetTitle: info?.target.title || '',
-      targetUrl: info?.target.url || '',
-      targetAvailable: Boolean(info?.available),
-      parentId: comment.parentId ?? null,
-      rootId: comment.rootId ?? null,
-      replyToNick: comment.replyToNick ?? null,
-      ...(comment.parentExcerpt ? { parentExcerpt: comment.parentExcerpt } : {}),
-      nick: comment.nick || '',
-      mail: comment.mail || '',
-      link: comment.link || '',
-      content: comment.content || '',
-      status: comment.status,
-      isAdmin: Boolean(comment.isAdmin),
-      pinned: Boolean(comment.pinned),
-      likes: Math.max(0, Number(comment.likes || 0) + likeDelta),
-      ip: comment.ip || '',
-      ua: comment.ua || '',
-      location: comment.location || '',
-      browser: comment.browser || '',
-      os: comment.os || '',
-      createdAt: toIso(comment.createdAt),
-      updatedAt: toIso(comment.updatedAt),
-    };
-  }
-
   private async toAdminComments(comments: StoredComment[]): Promise<AdminComment[]> {
     const [infos, likeDeltas] = await this.runUnderLikeGate(() =>
       Promise.all([
@@ -783,7 +617,7 @@ export class CommentProvider implements CommentTargetResolver {
       ]),
     );
     return comments.map((comment) =>
-      this.toAdminComment(comment, infos, likeDeltas.get(Number(comment.id)) || 0),
+      toAdminComment(comment, infos, likeDeltas.get(Number(comment.id)) || 0),
     );
   }
 
@@ -793,27 +627,7 @@ export class CommentProvider implements CommentTargetResolver {
   }
 
   async listAdmin(query: Record<string, unknown> = {}): Promise<AdminCommentList> {
-    let status: CommentStatus | undefined;
-    if (query.status !== undefined && query.status !== '' && query.status !== 'all') {
-      if (!(COMMENT_STATUSES as readonly unknown[]).includes(query.status)) {
-        throw invalidCommentInput(`status must be one of ${COMMENT_STATUSES.join(', ')}`);
-      }
-      status = query.status as CommentStatus;
-    }
-    const search =
-      typeof query.search === 'string'
-        ? query.search.trim().slice(0, COMMENT_LIMITS.adminSearchMaxLength)
-        : '';
-    let target: CommentTarget | null = null;
-    if (query.target !== undefined && query.target !== '') {
-      target = parseCommentTargetKey(query.target);
-      if (!target) throw invalidCommentInput('Invalid comment target');
-    }
-    const page = Math.min(parsePositiveInteger(query.page) ?? 1, MAX_PUBLIC_PAGE);
-    const pageSize = Math.min(
-      parsePositiveInteger(query.pageSize) ?? COMMENT_LIMITS.adminPageSizeDefault,
-      COMMENT_LIMITS.adminPageSizeMax,
-    );
+    const { status, search, target, page, pageSize } = parseAdminCommentListQuery(query);
     const result = await this.structuredDataService.queryAdminComments({
       status,
       search,
@@ -823,7 +637,7 @@ export class CommentProvider implements CommentTargetResolver {
       pageSize,
     });
     return {
-      items: await this.toAdminComments(result.comments.map((comment) => this.toRecord(comment))),
+      items: await this.toAdminComments(result.comments.map((comment) => toStoredCommentRecord(comment))),
       total: result.total,
       page,
       pageSize,
@@ -844,11 +658,10 @@ export class CommentProvider implements CommentTargetResolver {
       spam,
       deleted,
       total: pending + approved + spam + deleted,
-      recent: await this.toAdminComments(recent.map((comment) => this.toRecord(comment))),
+      recent: await this.toAdminComments(recent.map((comment) => toStoredCommentRecord(comment))),
     };
   }
 
-  /** Writes fields directly to the structured comment table. Runs inside the write queue. */
   private async writeFields(
     id: number,
     fields: Partial<CommentRecord>,
@@ -857,16 +670,11 @@ export class CommentProvider implements CommentTargetResolver {
     const current = await this.getStored(id);
     if (!current) throw this.notFound();
     const update = touch ? { ...fields, updatedAt: new Date() } : fields;
-    const record = this.toRecord({ ...current, ...update });
+    const record = toStoredCommentRecord({ ...current, ...update });
     await this.structuredDataService.upsertComment(record);
     return record;
   }
 
-  /**
-   * Moves one comment to a new status. Approving a reply requires its direct
-   * parent to be approved or deleted; pending and spam cascade to every
-   * non-deleted descendant. Runs inside the write queue.
-   */
   private async applyStatus(current: StoredComment, next: CommentStatus): Promise<StatusChange> {
     if (current.status === next) {
       return { before: current, after: current, parent: null, affectsPublic: false };
@@ -923,7 +731,6 @@ export class CommentProvider implements CommentTargetResolver {
     });
   }
 
-  /** Hooks and cache invalidation after committed status changes. Never throws. */
   private async afterModeration(changes: StatusChange[]) {
     try {
       const approvals = changes.filter(
@@ -940,9 +747,9 @@ export class CommentProvider implements CommentTargetResolver {
             formatCommentTargetKey(change.after.targetType, change.after.targetId),
           );
           if (!info) continue;
-          this.fireHook('afterApprove', this.withoutStorageFields(change.after), {
+          this.fireHook('afterApprove', withoutCommentStorageFields(change.after), {
             target: info.target,
-            parent: change.parent ? this.withoutStorageFields(change.parent) : null,
+            parent: change.parent ? withoutCommentStorageFields(change.parent) : null,
           });
         }
       }
@@ -957,36 +764,23 @@ export class CommentProvider implements CommentTargetResolver {
 
   async updateAdmin(idParam: unknown, body: unknown): Promise<AdminComment> {
     const id = this.parseId(idParam);
-    if (!isRecord(body)) throw invalidCommentInput('Expected a JSON object');
-    const hasStatus = body.status !== undefined;
-    const hasPinned = body.pinned !== undefined;
-    const hasContent = body.content !== undefined;
-    if (!hasStatus && !hasPinned && !hasContent) throw invalidCommentInput('Nothing to update');
-    if (hasStatus && !MODERATION_STATUSES.includes(body.status)) {
-      throw invalidCommentInput(`status must be one of ${MODERATION_STATUSES.join(', ')}`);
-    }
-    if (hasPinned && typeof body.pinned !== 'boolean') {
-      throw invalidCommentInput('pinned must be a boolean');
-    }
-    const content = hasContent
-      ? normalizeCommentContent(body.content, COMMENT_LIMITS.contentHardMaxLength)
-      : undefined;
+    const { hasStatus, hasPinned, status, pinned, content } = validateUpdateAdminBody(body);
 
     const result = await this.runSerialized(async () => {
       const current = await this.getStored(id);
       if (!current) throw this.notFound();
-      if (hasPinned && body.pinned && current.rootId !== null) {
+      if (hasPinned && pinned && current.rootId !== null) {
         throw invalidCommentInput('Only root comments can be pinned');
       }
       const change = hasStatus
-        ? await this.applyStatus(current, body.status as CommentStatus)
+        ? await this.applyStatus(current, status!)
         : { before: current, after: current, parent: null, affectsPublic: false };
       const fields: Partial<CommentRecord> = {};
       if (content !== undefined && content !== current.content) {
         fields.content = content;
         fields.images = extractCommentImages(content);
       }
-      if (hasPinned && body.pinned !== current.pinned) fields.pinned = body.pinned;
+      if (hasPinned && pinned !== current.pinned) fields.pinned = pinned;
       if (!Object.keys(fields).length) return change;
       const after = await this.writeFields(id, fields);
       return {
@@ -1006,7 +800,6 @@ export class CommentProvider implements CommentTargetResolver {
     return await this.toAdminView(change.after);
   }
 
-  /** Hard-deletes a comment, all of its descendants and their likes. Runs inside the write queue. */
   private async purgeTree(id: number): Promise<{ ids: number[]; target: CommentTarget }> {
     const current = await this.getStored(id);
     if (!current) throw this.notFound();
@@ -1022,7 +815,6 @@ export class CommentProvider implements CommentTargetResolver {
       return;
     }
     await this.runUnderLikeGate(async () => {
-      const idSet = new Set(ids.map((id) => Number(id)));
       if (typeof (this.cacheProvider as any)?.hdel === 'function') {
         await this.cacheProvider.hdel(
           COMMENT_LIKES_DELTA_KEY,
@@ -1030,12 +822,7 @@ export class CommentProvider implements CommentTargetResolver {
         );
         if (typeof (this.cacheProvider as any)?.hgetall === 'function') {
           const actorEntries = await this.cacheProvider.hgetall(COMMENT_LIKES_ACTOR_KEY);
-          const fieldsToDelete = Object.keys(actorEntries || {}).filter((field) => {
-            const sep = field.indexOf(':');
-            if (sep <= 0) return false;
-            const commentId = parsePositiveInteger(field.slice(0, sep));
-            return commentId !== null && idSet.has(commentId);
-          });
+          const fieldsToDelete = collectBufferedActorFieldsForIds(actorEntries, ids);
           if (fieldsToDelete.length) {
             await this.cacheProvider.hdel(COMMENT_LIKES_ACTOR_KEY, ...fieldsToDelete);
           }
@@ -1052,18 +839,7 @@ export class CommentProvider implements CommentTargetResolver {
   }
 
   async batch(body: unknown): Promise<BatchCommentResult> {
-    if (!isRecord(body)) throw invalidCommentInput('Expected a JSON object');
-    if (!(COMMENT_BATCH_ACTIONS as readonly unknown[]).includes(body.action)) {
-      throw invalidCommentInput(`action must be one of ${COMMENT_BATCH_ACTIONS.join(', ')}`);
-    }
-    if (!Array.isArray(body.ids) || !body.ids.length) {
-      throw invalidCommentInput('ids must be a non-empty array');
-    }
-    if (body.ids.length > COMMENT_LIMITS.batchMaxIds) {
-      throw invalidCommentInput(`At most ${COMMENT_LIMITS.batchMaxIds} ids are allowed`);
-    }
-    const ids = parseCommentIdList(body.ids, COMMENT_LIMITS.batchMaxIds).sort((a, b) => a - b);
-    const action = body.action as CommentBatchAction;
+    const { action, ids } = validateBatchCommentBody(body);
     const statusByAction: Partial<Record<CommentBatchAction, CommentStatus>> = {
       approve: 'approved',
       spam: 'spam',
@@ -1075,8 +851,7 @@ export class CommentProvider implements CommentTargetResolver {
     const purgedTargets: CommentTarget[] = [];
     const purged = new Set<number>();
     let updated = 0;
-    // Ascending ids put parents before their replies, so approving a thread in
-    // one batch works and purging a root covers the replies listed after it.
+    // Ascending ids process parents before replies so batch approvals and purges stay consistent.
     for (const id of ids) {
       if (purged.has(id)) {
         updated += 1;
@@ -1109,17 +884,13 @@ export class CommentProvider implements CommentTargetResolver {
     return 'COMMENT_ACTION_FAILED';
   }
 
-  /**
-   * Replies to a comment as the site owner. A pending parent is approved first
-   * (firing afterApprove); spam or deleted parents cannot be answered.
-   */
   async replyAsAdmin(
     idParam: unknown,
     body: unknown,
     context: { nick: string; ip: string; ua: string },
   ): Promise<AdminComment> {
     const id = this.parseId(idParam);
-    if (!isRecord(body)) throw invalidCommentInput('Expected a JSON object');
+    if (!isCommentRecord(body)) throw invalidCommentInput('Expected a JSON object');
     const content = normalizeCommentContent(body.content, COMMENT_LIMITS.contentHardMaxLength);
     let parent = await this.getStored(id);
     if (!parent) throw this.notFound();
@@ -1160,16 +931,15 @@ export class CommentProvider implements CommentTargetResolver {
     });
     await this.afterModeration(changes);
     if (info) {
-      this.fireHook('afterCreate', this.withoutStorageFields(record), {
+      this.fireHook('afterCreate', withoutCommentStorageFields(record), {
         target: info.target,
-        parent: this.withoutStorageFields(parent),
+        parent: withoutCommentStorageFields(parent),
       });
     }
     await this.invalidateTargets([parentTarget]);
     return await this.toAdminView(record);
   }
 
-  /** Called after the comment setting changed; cached public payloads depend on it. */
   afterSettingChanged() {
     if (!this.cloudflareCacheProvider) return;
     void this.cloudflareCacheProvider
@@ -1177,11 +947,6 @@ export class CommentProvider implements CommentTargetResolver {
       .catch(() => undefined);
   }
 
-  // ---------------------------------------------------------------------------
-  // Likes
-  // ---------------------------------------------------------------------------
-
-  /** Approved, and (for replies) the root is approved or a placeholder. */
   private async isPubliclyVisible(comment: StoredComment): Promise<boolean> {
     if (comment.status !== 'approved') return false;
     if (comment.rootId === null) return true;
@@ -1189,10 +954,6 @@ export class CommentProvider implements CommentTargetResolver {
     return Boolean(root) && (root.status === 'approved' || root.status === 'deleted');
   }
 
-  /**
-   * Toggles the like of one anonymous browser identity using Redis hash buffering
-   * when available so burst likes coalesce before flushing to PostgreSQL.
-   */
   async toggleLike(
     idParam: unknown,
     context: { actorToken: string; visitorKey: string },
@@ -1237,18 +998,20 @@ export class CommentProvider implements CommentTargetResolver {
         await this.structuredDataService.deleteCommentLike(id, actorHash);
         liked = false;
       } else {
-        const like = { _id: recordId, commentId: id, actorHash, createdAt: new Date() };
-        await this.structuredDataService.upsertCommentLike(like);
+        await this.structuredDataService.upsertCommentLike({
+          _id: recordId,
+          commentId: id,
+          actorHash,
+          createdAt: new Date(),
+        });
         liked = true;
       }
       const likes = await this.structuredDataService.countCommentLikes(id);
-      // Likes are not an edit, so updatedAt stays as it is.
       await this.writeFields(id, { likes }, false);
       return { liked, likes };
     });
   }
 
-  /** Flushes buffered comment like state and counts into both record and structured stores. */
   async flushBufferedLikes(): Promise<void> {
     if (!this.isLikeBufferingEnabled() || typeof (this.cacheProvider as any)?.hpopMany !== 'function') {
       return;
@@ -1290,19 +1053,7 @@ export class CommentProvider implements CommentTargetResolver {
           increment: number;
         }> = [];
 
-        const candidateIds = new Set<number>();
-        for (const [field] of actorEntries) {
-          const sep = field.indexOf(':');
-          if (sep > 0) {
-            const parsedId = parsePositiveInteger(field.slice(0, sep));
-            if (parsedId !== null) candidateIds.add(parsedId);
-          }
-        }
-        for (const [idStr] of deltaEntries) {
-          const parsedId = parsePositiveInteger(idStr);
-          if (parsedId !== null) candidateIds.add(parsedId);
-        }
-
+        const candidateIds = collectCandidateBufferedLikeIds(actorEntries, deltaEntries);
         const existingComments = candidateIds.size
           ? await this.structuredDataService.getCommentsByIds([...candidateIds])
           : [];
@@ -1320,12 +1071,16 @@ export class CommentProvider implements CommentTargetResolver {
           }
           const liked = encoded.startsWith('1');
           const tsRaw = encoded.length > 2 ? encoded.slice(2) : '';
-          const createdAt = toDate(tsRaw || Date.now());
+          const createdAt = toCommentDate(tsRaw || Date.now());
           try {
             const recordId = commentLikeRecordId(commentId, actorHash);
             if (liked) {
-              const like = { _id: recordId, commentId, actorHash, createdAt };
-              await this.structuredDataService.upsertCommentLike(like);
+              await this.structuredDataService.upsertCommentLike({
+                _id: recordId,
+                commentId,
+                actorHash,
+                createdAt,
+              });
             } else {
               await this.structuredDataService.deleteCommentLike(commentId, actorHash);
             }
@@ -1378,7 +1133,7 @@ export class CommentProvider implements CommentTargetResolver {
               const existing = existingComments.find((item) => Number(item.id) === commentId);
               if (existing) {
                 await this.structuredDataService.upsertComment({
-                  ...this.toRecord(existing),
+                  ...toStoredCommentRecord(existing),
                   likes: total,
                 });
               }
@@ -1416,7 +1171,6 @@ export class CommentProvider implements CommentTargetResolver {
     }
   }
 
-  /** Ids among `idsParam` the browser identity has liked; never creates the identity. */
   async likedIds(idsParam: unknown, actorToken: string): Promise<PublicCommentLiked> {
     await this.assertCommentsEnabled();
     const ids = parseCommentIdList(idsParam, COMMENT_LIMITS.likedMaxIds);
@@ -1441,16 +1195,10 @@ export class CommentProvider implements CommentTargetResolver {
     };
   }
 
-  // ---------------------------------------------------------------------------
-  // Backup
-  // ---------------------------------------------------------------------------
-
-  /** Number of stored comments of any status. */
   async countAll(): Promise<number> {
     return await this.structuredDataService.countAllComments();
   }
 
-  /** Removes every comment and like record (full-site restore and clear). */
   async deleteAllRecords(): Promise<number> {
     await this.waitForLikeIdle();
     const total = await this.countAll().catch(() => 0);
@@ -1464,11 +1212,6 @@ export class CommentProvider implements CommentTargetResolver {
     return total;
   }
 
-  /**
-   * Writes comment and like records from a backup directly into the structured
-   * tables. Malformed entries are skipped; ids are kept so threads and likes
-   * stay connected.
-   */
   async importRecords(
     comments: unknown[],
     likes: unknown[],
@@ -1477,7 +1220,7 @@ export class CommentProvider implements CommentTargetResolver {
     const seen = new Set<number>();
     const imported: number[] = [];
     for (const item of comments || []) {
-      const record = this.sanitizeImportedComment(item);
+      const record = sanitizeImportedComment(item);
       if (!record || seen.has(record.id)) {
         skipped += 1;
         continue;
@@ -1489,110 +1232,28 @@ export class CommentProvider implements CommentTargetResolver {
     const likeIds = new Set<string>();
     let likeCount = 0;
     for (const item of likes || []) {
-      if (!isRecord(item)) {
+      const like = sanitizeImportedCommentLike(item, seen);
+      if (!like) {
         skipped += 1;
         continue;
       }
-      const commentId = parsePositiveInteger(item.commentId);
-      const actorHash = typeof item.actorHash === 'string' ? item.actorHash : '';
-      if (commentId === null || !seen.has(commentId) || !/^[0-9a-f]{64}$/u.test(actorHash)) {
-        skipped += 1;
-        continue;
-      }
-      const recordId = commentLikeRecordId(commentId, actorHash);
-      if (likeIds.has(recordId)) continue;
-      likeIds.add(recordId);
-      await this.structuredDataService.upsertCommentLike({
-        _id: recordId,
-        commentId,
-        actorHash,
-        createdAt: toDate(item.createdAt),
-      });
+      if (likeIds.has(like._id)) continue;
+      likeIds.add(like._id);
+      await this.structuredDataService.upsertCommentLike(like);
       likeCount += 1;
     }
     return { comments: imported.length, likes: likeCount, skipped };
   }
 
-  private sanitizeImportedComment(item: unknown): (CommentRecord & { _id: string }) | null {
-    if (!isRecord(item)) return null;
-    const id = parsePositiveInteger(item.id);
-    const target =
-      typeof item.targetType === 'string' && item.targetId !== undefined && item.targetId !== null
-        ? parseCommentTargetKey(formatCommentTargetKey(item.targetType, String(item.targetId)))
-        : null;
-    if (id === null || !target) return null;
-    if (!(COMMENT_STATUSES as readonly unknown[]).includes(item.status)) return null;
-    const optionalId = (value: unknown) =>
-      value === null || value === undefined ? null : parsePositiveInteger(value);
-    const text = (value: unknown, max: number) =>
-      typeof value === 'string' ? value.slice(0, max) : '';
-    const parentId = optionalId(item.parentId);
-    const rootId = optionalId(item.rootId);
-    if ((parentId === null) !== (rootId === null)) return null;
-    const content = text(item.content, COMMENT_LIMITS.contentHardMaxLength);
-    return {
-      _id: typeof item._id === 'string' && item._id ? item._id : randomUUID(),
-      id,
-      targetType: target.type,
-      targetId: target.id,
-      parentId,
-      rootId,
-      replyToNick:
-        typeof item.replyToNick === 'string'
-          ? item.replyToNick.slice(0, COMMENT_LIMITS.nickMaxLength)
-          : null,
-      nick: text(item.nick, COMMENT_LIMITS.nickMaxLength),
-      mail: text(item.mail, COMMENT_LIMITS.mailMaxLength),
-      link: text(item.link, COMMENT_LIMITS.linkMaxLength),
-      content,
-      status: item.status as CommentStatus,
-      isAdmin: item.isAdmin === true,
-      pinned: item.pinned === true && rootId === null,
-      likes: Math.max(0, Math.trunc(Number(item.likes) || 0)),
-      ip: text(item.ip, 64),
-      ua: text(item.ua, 512),
-      location: text(item.location, 128),
-      browser: text(item.browser, 128),
-      os: text(item.os, 128),
-      images: extractCommentImages(content),
-      createdAt: toDate(item.createdAt),
-      updatedAt: toDate(item.updatedAt || item.createdAt),
-    };
-  }
-
-  // ---------------------------------------------------------------------------
-  // Cache invalidation
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Drops server-side caches derived from the visible comments of the targets
-   * (article engagement and fragment payloads) and asks the CDN to purge the
-   * tagged comment responses. Never throws.
-   */
   private async invalidateTargets(targets: CommentTarget[]) {
     try {
-      const unique = [
+      const uniqueTargets = [
         ...new Map(
           targets.map((target) => [formatCommentTargetKey(target.type, target.id), target]),
         ).values(),
       ];
-      const infos = await this.describeTargets(unique);
-      const keys: string[] = [];
-      const tags: string[] = [];
-      for (const target of unique) {
-        const key = formatCommentTargetKey(target.type, target.id);
-        tags.push(toCacheTag('comment', key));
-        if (target.type !== 'post') continue;
-        const aliases = [target.id, infos.get(key)?.pathname].filter(Boolean) as string[];
-        for (const alias of aliases) {
-          keys.push(`public:article:engagement:${alias}`);
-          for (const size of FRAGMENT_CACHE_SIZES) {
-            keys.push(`public:article:fragments:${alias}:${size}`);
-          }
-          tags.push(toCacheTag('post-comments', alias));
-          tags.push(toCacheTag('post-comments', encodeURIComponent(alias)));
-        }
-      }
+      const infos = await this.describeTargets(uniqueTargets);
+      const { keys, tags } = buildCommentInvalidationPlan(uniqueTargets, infos);
       await Promise.all(keys.map((key) => this.cacheProvider.del(key)));
       if (this.cloudflareCacheProvider && tags.length) {
         void this.cloudflareCacheProvider
