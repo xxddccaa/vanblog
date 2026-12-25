@@ -223,7 +223,10 @@ export default function EditorPage() {
   }>({ content: '', contentFormat: 'markdown' });
   const [conflictInfo, setConflictInfo] = useState<ConflictInfo | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [siteInfo, setSiteInfo] = useState<Record<string, any> | null>(null);
+  const fetchSeqRef = useRef(0);
+  const isSavingRef = useRef(false);
   const [editorConfig, setEditorConfig] = useCacheState(
     { afterSave: 'stay', useLocalCache: 'open', sourceHover: 'open' },
     'editorConfig',
@@ -302,6 +305,7 @@ export default function EditorPage() {
           : optionsOrNoMessage || {};
       const { noMessage = false, ignoreCache = false, preserveUnsavedContent = false } = options;
 
+      const requestSeq = ++fetchSeqRef.current;
       setLoading(true);
       try {
         const applyLoadedRecord = (
@@ -326,12 +330,17 @@ export default function EditorPage() {
 
           const cached = ignoreCache ? null : resolveCachedDraft(data);
           if (cached) {
+            const nextFormat = allowHtmlFormat ? cached.contentFormat : 'markdown';
+            valueRef.current = cached.content;
+            contentFormatRef.current = nextFormat;
             setValue(cached.content);
-            setContentFormat(allowHtmlFormat ? cached.contentFormat : 'markdown');
+            setContentFormat(nextFormat);
             if (!noMessage) {
               message.success('从缓存中恢复状态！');
             }
           } else {
+            valueRef.current = serverContent;
+            contentFormatRef.current = serverFormat;
             setValue(serverContent);
             setContentFormat(serverFormat);
           }
@@ -339,19 +348,33 @@ export default function EditorPage() {
 
         if (type === 'about') {
           const { data } = await getAbout();
+          if (!editorMountedRef.current || requestSeq !== fetchSeqRef.current) {
+            return;
+          }
           applyLoadedRecord(data, '关于 - VanBlog 编辑器', false);
         } else if (type === 'article' && id) {
           const { data } = await getArticleById(id);
+          if (!editorMountedRef.current || requestSeq !== fetchSeqRef.current) {
+            return;
+          }
           applyLoadedRecord(data, `${data?.title || ''} - VanBlog 编辑器`, true);
         } else if (type === 'draft' && id) {
           const { data } = await getDraftById(id);
+          if (!editorMountedRef.current || requestSeq !== fetchSeqRef.current) {
+            return;
+          }
           applyLoadedRecord(data, `${data?.title || ''} - VanBlog 编辑器`, true);
         } else if (type === 'moment') {
           if (id) {
             const { data } = await getMomentById(id);
+            if (!editorMountedRef.current || requestSeq !== fetchSeqRef.current) {
+              return;
+            }
             applyLoadedRecord(data, '编辑动态 - VanBlog 编辑器', false);
           } else {
             setSavedSnapshot({ content: '', contentFormat: 'markdown' });
+            valueRef.current = '';
+            contentFormatRef.current = 'markdown';
             setContentFormat('markdown');
             setValue('');
             setCurrObj({});
@@ -359,10 +382,15 @@ export default function EditorPage() {
           }
         } else if (type === 'document' && id) {
           const { data } = await getDocumentById(id);
+          if (!editorMountedRef.current || requestSeq !== fetchSeqRef.current) {
+            return;
+          }
           applyLoadedRecord(data, `${data?.title || ''} - VanBlog 编辑器`, false);
         }
       } finally {
-        setLoading(false);
+        if (editorMountedRef.current && requestSeq === fetchSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [id, normalizeContentFormat, persistDraftCacheNow, resolveCachedDraft, type],
@@ -387,12 +415,37 @@ export default function EditorPage() {
 
   const saveFn = useCallback(
     async (options?: { forceOverwrite?: boolean }) => {
+      if (isSavingRef.current) {
+        return;
+      }
       const forceOverwrite = Boolean(options?.forceOverwrite);
-      const v = value;
+      const submittedValue = valueRef.current;
+      const submittedFormat = contentFormatRef.current;
+      const syncAfterSave = async () => {
+        const hasNewEdits =
+          valueRef.current !== submittedValue ||
+          (supportsHtmlFormat && contentFormatRef.current !== submittedFormat);
+        if (hasNewEdits) {
+          // Keep edits typed while the save request was in flight instead of overwriting them with the older response.
+          persistDraftCacheNow(valueRef.current, contentFormatRef.current);
+          await fetchData({ noMessage: true, ignoreCache: true, preserveUnsavedContent: true });
+          return true;
+        }
+        clearDraftCache();
+        await fetchData({ noMessage: true, ignoreCache: true });
+        return false;
+      };
+
+      isSavingRef.current = true;
+      setSaving(true);
       setLoading(true);
       try {
+        let hasNewEdits = false;
         if (type === 'article') {
-          const payload: Record<string, any> = { content: v, contentFormat };
+          const payload: Record<string, any> = {
+            content: submittedValue,
+            contentFormat: submittedFormat,
+          };
           if (!forceOverwrite && currObj?.updatedAt) {
             payload.expectedUpdatedAt = currObj.updatedAt;
           }
@@ -405,11 +458,13 @@ export default function EditorPage() {
             return;
           }
           ensureSuccess(res, '保存文章失败');
-          clearDraftCache();
-          await fetchData({ noMessage: true, ignoreCache: true });
+          hasNewEdits = await syncAfterSave();
           message.success('保存成功！');
         } else if (type === 'draft') {
-          const payload: Record<string, any> = { content: v, contentFormat };
+          const payload: Record<string, any> = {
+            content: submittedValue,
+            contentFormat: submittedFormat,
+          };
           if (!forceOverwrite && currObj?.updatedAt) {
             payload.expectedUpdatedAt = currObj.updatedAt;
           }
@@ -422,57 +477,74 @@ export default function EditorPage() {
             return;
           }
           ensureSuccess(res, '保存草稿失败');
-          clearDraftCache();
-          await fetchData({ noMessage: true, ignoreCache: true });
+          hasNewEdits = await syncAfterSave();
           message.success('保存成功！');
         } else if (type === 'about') {
-          ensureSuccess(await updateAbout({ content: v }), '保存关于页失败');
-          clearDraftCache();
-          await fetchData({ noMessage: true, ignoreCache: true });
+          ensureSuccess(await updateAbout({ content: submittedValue }), '保存关于页失败');
+          hasNewEdits = await syncAfterSave();
           message.success('保存成功！');
         } else if (type === 'moment') {
           if (currObj?.id) {
-            ensureSuccess(await updateMoment(currObj.id, { content: v }), '保存动态失败');
-            clearDraftCache();
-            await fetchData({ noMessage: true, ignoreCache: true });
+            ensureSuccess(
+              await updateMoment(currObj.id, { content: submittedValue }),
+              '保存动态失败',
+            );
+            hasNewEdits = await syncAfterSave();
             message.success('保存成功！');
           } else {
-            const newMoment = ensureSuccess(await createMoment({ content: v }), '发布动态失败');
-            clearDraftCache();
-            setSavedSnapshot({ content: v, contentFormat: 'markdown' });
+            const newMoment = ensureSuccess(
+              await createMoment({ content: submittedValue }),
+              '发布动态失败',
+            );
+            hasNewEdits = valueRef.current !== submittedValue;
+            if (hasNewEdits) {
+              persistDraftCacheNow(valueRef.current, 'markdown');
+            } else {
+              clearDraftCache();
+            }
+            setSavedSnapshot({ content: submittedValue, contentFormat: 'markdown' });
             message.success('发布成功！');
             setCurrObj(newMoment);
             history.replace(`/editor?type=moment&id=${newMoment.id}`);
           }
         } else if (type === 'document') {
-          ensureSuccess(await updateDocument(currObj?.id, { content: v }), '保存文档失败');
-          clearDraftCache();
-          await fetchData({ noMessage: true, ignoreCache: true });
+          ensureSuccess(
+            await updateDocument(currObj?.id, { content: submittedValue }),
+            '保存文档失败',
+          );
+          hasNewEdits = await syncAfterSave();
           message.success('保存成功！');
         }
-        if (editorConfig?.afterSave === 'goBack') {
+        if (!hasNewEdits && editorConfig?.afterSave === 'goBack') {
           history.go(-1);
         }
       } catch (error: any) {
         message.error(error?.message || '保存失败！');
       } finally {
-        setLoading(false);
+        isSavingRef.current = false;
+        if (editorMountedRef.current) {
+          setSaving(false);
+          setLoading(false);
+        }
       }
     },
     [
       clearDraftCache,
-      contentFormat,
       currObj?.id,
       currObj?.updatedAt,
       editorConfig?.afterSave,
       ensureSuccess,
       fetchData,
+      persistDraftCacheNow,
+      supportsHtmlFormat,
       type,
-      value,
     ],
   );
 
   const handleSave = useCallback(async () => {
+    if (isSavingRef.current) {
+      return;
+    }
     if (window.location.hostname === 'blog-demo.mereith.com' && type !== 'draft') {
       Modal.info({
         title: type === 'moment' ? '确定删除这条动态吗？' : `确定删除 "${currObj.title}" 吗？`,
@@ -551,8 +623,9 @@ export default function EditorPage() {
         return;
       }
       const applyFormat = (fmt: EditorContentFormat) => {
+        contentFormatRef.current = fmt;
         setContentFormat(fmt);
-        persistDraftCacheNow(value, fmt);
+        persistDraftCacheNow(valueRef.current, fmt);
       };
       if (contentFormat === 'html' && targetFormat === 'markdown' && String(value || '').trim()) {
         Modal.confirm({
@@ -576,7 +649,7 @@ export default function EditorPage() {
       triggerBlobDownload(blob, `${currObj?.title || 'page'}.html`);
       return;
     }
-    const md = parseObjToMarkdown(currObj);
+    const md = parseObjToMarkdown({ ...currObj, content: value });
     const blob = new Blob([md]);
     let filename = '';
     if (type === 'moment') {
@@ -599,6 +672,7 @@ export default function EditorPage() {
           title: '确认内容',
           content: <Input.TextArea value={content} autoSize={{ maxRows: 10, minRows: 5 }} />,
           onOk: () => {
+            valueRef.current = content;
             setValue(content);
             persistDraftCacheNow(content, contentFormat);
             message.success('导入成功！');
@@ -928,7 +1002,13 @@ export default function EditorPage() {
                   ]}
                 />,
               ]),
-          <Button key="extraSaveBtn" type="primary" onClick={handleSave}>
+          <Button
+            key="extraSaveBtn"
+            type="primary"
+            loading={saving}
+            disabled={saving}
+            onClick={handleSave}
+          >
             <SaveTip />
           </Button>,
           ...(type === 'article' && currObj?.id
@@ -994,6 +1074,7 @@ export default function EditorPage() {
             loading={loading}
             value={value}
             onChange={(val: string) => {
+              valueRef.current = val;
               setValue(val);
               scheduleDraftCache(val, 'html');
             }}
@@ -1008,6 +1089,7 @@ export default function EditorPage() {
             previewMode={previewMode}
             value={value}
             onChange={(val: string) => {
+              valueRef.current = val;
               setValue(val);
               scheduleDraftCache(val, 'markdown');
             }}

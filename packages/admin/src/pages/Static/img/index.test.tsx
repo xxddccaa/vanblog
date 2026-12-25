@@ -130,7 +130,13 @@ vi.mock('antd', () => {
       confirm: (...args: any[]) => mockStore.modalConfirm(...args),
       info: (...args: any[]) => mockStore.modalInfo(...args),
     },
-    Pagination: () => <div data-testid="pagination" />,
+    Pagination: ({ current, pageSize, onChange }: any) => (
+      <div data-testid="pagination">
+        <button type="button" onClick={() => onChange?.((current || 1) + 1, pageSize)}>
+          next-page
+        </button>
+      </div>
+    ),
     Select: ({ value, options, onChange, ...rest }: any) => (
       <select
         aria-label={rest['aria-label']}
@@ -502,5 +508,48 @@ describe('Static/img ImgPage', () => {
 
     expect(screen.queryByRole('button', { name: /批量删除/ })).toBeNull();
     expect(screen.queryByLabelText('选择图片 banner-home.png')).toBeNull();
+  });
+
+  it('ignores out-of-order responses when paging quickly', async () => {
+    const createDeferred = <T,>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+    const page1 = createDeferred<any>();
+    const page2 = createDeferred<any>();
+    mockStore.getImgs = vi.fn((page: number) => (page === 1 ? page1.promise : page2.promise));
+
+    render(<ImgPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'next-page' }));
+
+    await act(async () => {
+      page2.resolve({
+        data: {
+          total: 2,
+          data: [sampleImgs[1]],
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await screen.findByTestId('static-img-card-sign-picgo-2');
+
+    await act(async () => {
+      page1.resolve({
+        data: {
+          total: 2,
+          data: [sampleImgs[0]],
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(screen.getByTestId('static-img-card-sign-picgo-2')).not.toBeNull();
+    expect(screen.queryByTestId('static-img-card-sign-local-1')).toBeNull();
   });
 });

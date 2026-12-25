@@ -27,7 +27,7 @@ import {
 } from 'antd';
 import RcResizeObserver from 'rc-resize-observer';
 import type { ReactNode } from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Item, Menu, Separator, useContextMenu } from 'react-contexify';
 import 'react-contexify/dist/ReactContexify.css';
 import { createPortal } from 'react-dom';
@@ -226,16 +226,34 @@ const ImgPage = () => {
 
     show(e);
   }
+  const fetchSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const fetchData = useCallback(async () => {
+    const requestSeq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       const { data: res } = await getImgs(page, pageSize as number);
+      if (!mountedRef.current || requestSeq !== fetchSeqRef.current) {
+        return;
+      }
       setTotal(res?.total || 0);
       setData(res?.data || []);
     } catch (err) {
+      if (!mountedRef.current || requestSeq !== fetchSeqRef.current) {
+        return;
+      }
       throw err;
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestSeq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [setData, page, pageSize, setTotal, setLoading]);
   useEffect(() => {

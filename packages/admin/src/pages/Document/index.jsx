@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { PageContainer } from '@ant-design/pro-layout';
 import { Button, Drawer, Space, Spin, message } from 'antd';
 import {
@@ -32,8 +32,21 @@ export default function Document() {
   const [siteInfo, setSiteInfo] = useState(null);
   const [treeDrawerOpen, setTreeDrawerOpen] = useState(false);
   const [treeRefreshNonce, setTreeRefreshNonce] = useState(0);
+  const loadSeqRef = useRef(0);
+  const librariesSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const selectLibraryContext = useCallback((library) => {
+    // Invalidate any pending document fetch so a stale response cannot replace the selected library.
+    loadSeqRef.current += 1;
+    setLoading(false);
     setCurrentDocument(library);
     setDocumentContent('');
     setSelectedDocumentId(library.id);
@@ -42,6 +55,7 @@ export default function Document() {
   const fetchSiteInfo = useCallback(async () => {
     try {
       const { data } = await getSiteInfo();
+      if (!mountedRef.current) return;
       setSiteInfo(data);
     } catch (error) {
       console.error('获取站点配置失败:', error);
@@ -49,8 +63,10 @@ export default function Document() {
   }, []);
 
   const fetchLibraries = useCallback(async () => {
+    const requestSeq = ++librariesSeqRef.current;
     try {
       const { data } = await getLibraries();
+      if (!mountedRef.current || requestSeq !== librariesSeqRef.current) return;
       setLibraries(data || []);
     } catch (error) {
       console.error('获取文档库列表失败:', error);
@@ -60,16 +76,21 @@ export default function Document() {
   const loadDocument = useCallback(async (documentId) => {
     if (!documentId) return;
 
+    const requestSeq = ++loadSeqRef.current;
     setLoading(true);
     try {
       const { data } = await getDocumentById(documentId);
+      if (!mountedRef.current || requestSeq !== loadSeqRef.current) return;
       setCurrentDocument(data);
       setDocumentContent(data?.content || '');
       setSelectedDocumentId(documentId);
     } catch (error) {
+      if (!mountedRef.current || requestSeq !== loadSeqRef.current) return;
       message.error('加载文档失败');
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestSeq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 

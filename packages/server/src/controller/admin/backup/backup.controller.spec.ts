@@ -1,16 +1,37 @@
 import * as fs from 'fs';
 import { tmpdir } from 'os';
+import * as path from 'path';
 import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
+import { config } from 'src/config';
 import { ADMIN_UPLOAD_LIMITS } from 'src/utils/uploadLimits';
 import { BackupController } from './backup.controller';
 import { BackupProvider } from 'src/provider/backup/backup.provider';
-import { parseBackupBuffer } from 'src/utils/backupCrypto';
+import * as backupCrypto from 'src/utils/backupCrypto';
+
+const { parseBackupBuffer } = backupCrypto;
 
 describe('BackupController import mode', () => {
   const previousBackupKey = process.env.VANBLOG_BACKUP_ENCRYPTION_KEY;
+  const originalLogPath = config.log;
+  const originalStaticPath = config.staticPath;
+  let tempRoot: string;
 
   beforeAll(() => {
     process.env.VANBLOG_BACKUP_ENCRYPTION_KEY = 'backup-controller-test-key-32-bytes';
+  });
+
+  beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(tmpdir(), 'vanblog-backup-ctrl-spec-'));
+    config.log = path.join(tempRoot, 'log');
+    config.staticPath = path.join(tempRoot, 'static');
+    fs.mkdirSync(config.staticPath, { recursive: true });
+  });
+
+  afterEach(() => {
+    config.log = originalLogPath;
+    config.staticPath = originalStaticPath;
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    jest.restoreAllMocks();
   });
 
   afterAll(() => {
@@ -274,6 +295,9 @@ describe('BackupController import mode', () => {
         created: true,
         job: { id: 'job-1' },
       }),
+      updateJobPlan: jest.fn().mockResolvedValue(undefined),
+      updateJobSummary: jest.fn().mockResolvedValue(undefined),
+      discardJob: jest.fn().mockResolvedValue(undefined),
       getJob: jest.fn().mockResolvedValue(null),
       getActiveJob: jest.fn().mockResolvedValue(null),
       markRunning: jest.fn().mockResolvedValue(undefined),
@@ -460,7 +484,7 @@ describe('BackupController import mode', () => {
       expect.stringMatching(/\/vanblog-backup-\d{4}-\d{2}-\d{2}-\d{6}\.vbe$/),
       expect.any(Function),
     );
-    downloadCallback?.();
+    await downloadCallback?.();
     expect(fs.existsSync(exportedPath)).toBe(false);
   });
 
@@ -578,8 +602,8 @@ describe('BackupController import mode', () => {
 
     expect(result.statusCode).toBe(200);
     expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
-    expect(staticProvider.deleteCustomPage).toHaveBeenCalledWith('/landing');
-    expect(staticProvider.deleteOneBySign).toHaveBeenCalledWith('img-1');
+    expect(staticProvider.deleteCustomPage).not.toHaveBeenCalled();
+    expect(staticProvider.deleteOneBySign).not.toHaveBeenCalled();
     expect(userProvider.userModel.deleteMany).toHaveBeenCalledWith({ id: { $ne: 0 } });
     expect(structuredDataService.clearStructuredDataForRestore).toHaveBeenCalledWith([0]);
     expect(userProvider.importUsers).toHaveBeenCalledWith([
@@ -1163,7 +1187,10 @@ describe('BackupController import mode', () => {
       expect(syncResult.statusCode).toBe(400);
     }
 
-    expect(backupImportJobProvider.createJob).not.toHaveBeenCalled();
+    expect(backupImportJobProvider.createJob).toHaveBeenCalledTimes(malformedCases.length * 2);
+    expect(backupImportJobProvider.discardJob).toHaveBeenCalledTimes(malformedCases.length * 2);
+    expect(backupImportJobProvider.updateJobPlan).not.toHaveBeenCalled();
+    expect(backupImportJobProvider.markRunning).not.toHaveBeenCalled();
     expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
     expect(userProvider.userModel.deleteMany).not.toHaveBeenCalled();
     expect(customPageProvider.customPageModal.deleteMany).not.toHaveBeenCalled();
@@ -1318,5 +1345,139 @@ describe('BackupController import mode', () => {
     expect(restoreEnv.visitProvider.import).toHaveBeenCalledWith(sourceVisits);
     expect(restoreEnv.viewerProvider.import).toHaveBeenCalledWith(sourceViewers);
     expect(restoreEnv.articleProvider.articleModel).not.toHaveBeenCalled();
+  });
+
+  it('rejects concurrent importAll and importAllSync before decrypting or parsing payload and handles null active job safely', async () => {
+    const parseSpy = jest.spyOn(backupCrypto, 'parseBackupBuffer');
+    const { controller, backupImportJobProvider } = createController({
+      backupImportJobProvider: {
+        createJob: jest
+          .fn()
+          .mockResolvedValueOnce({ created: false, job: null })
+          .mockResolvedValueOnce({ created: false, job: { id: 'running-job' } }),
+      },
+    });
+
+    const asyncRes = await controller.importAll({ buffer: Buffer.from('not-even-parsed') } as any, {});
+    expect(asyncRes).toEqual({
+      statusCode: 409,
+      message: '已有备份导入任务正在执行，请等待当前任务完成',
+    });
+
+    const syncRes = await controller.importAllSync({ buffer: Buffer.from('not-even-parsed') } as any);
+    expect(syncRes).toEqual({
+      statusCode: 409,
+      message: '已有备份导入任务正在执行，请等待当前任务完成',
+      data: { jobId: 'running-job' },
+    });
+
+    expect(parseSpy).not.toHaveBeenCalled();
+    expect(backupImportJobProvider.updateJobPlan).not.toHaveBeenCalled();
+  });
+
+  it('creates a 0600 pre-restore snapshot, records it on job metadata, and rolls back staged files when restore fails', async () => {
+    const customPageDir = path.join(config.staticPath, 'customPage', 'landing');
+    const customPageFile = path.join(customPageDir, 'index.html');
+    const imgDir = path.join(config.staticPath, 'img');
+    const imgFile = path.join(imgDir, 'keep-me.png');
+    fs.mkdirSync(customPageDir, { recursive: true });
+    fs.mkdirSync(imgDir, { recursive: true });
+    fs.writeFileSync(customPageFile, '<h1>Landing</h1>', 'utf8');
+    fs.writeFileSync(imgFile, 'png-bytes', 'utf8');
+
+    const { controller, backupImportJobProvider, staticProvider } = createController({
+      articleProvider: {
+        getTotalNum: jest.fn().mockResolvedValue(1),
+      },
+      customPageProvider: {
+        getAll: jest.fn().mockResolvedValue([{ path: '/landing', type: 'folder' }]),
+      },
+      staticProvider: {
+        exportAll: jest
+          .fn()
+          .mockResolvedValue([
+            { sign: 'img-1', storageType: 'local', staticType: 'img', name: 'keep-me.png' },
+          ]),
+        importItems: jest.fn().mockRejectedValue(new Error('db write failed during restore')),
+      },
+    });
+
+    const res = await controller.importAllSync({
+      buffer: Buffer.from(
+        JSON.stringify({
+          backupInfo: { version: '4.1.0', formatVersion: '4.1.0' },
+          static: [{ sign: 'img-1', storageType: 'local', staticType: 'img', name: 'keep-me.png' }],
+        }),
+      ),
+    } as any);
+
+    expect(res.statusCode).toBe(500);
+    expect(staticProvider.deleteCustomPage).not.toHaveBeenCalled();
+    expect(staticProvider.deleteOneBySign).not.toHaveBeenCalled();
+
+    // Snapshot file must exist with mode 0600 and be recorded in the import job summary.
+    expect(backupImportJobProvider.updateJobSummary).toHaveBeenCalledWith(
+      'job-1',
+      expect.objectContaining({
+        preRestoreSnapshot: expect.objectContaining({
+          name: expect.stringMatching(/^pre-restore-.*\.vbe$/),
+          path: expect.stringMatching(/\/backups\/pre-restore-.*\.vbe$/),
+        }),
+      }),
+    );
+    const recordedSnapshot =
+      backupImportJobProvider.updateJobSummary.mock.calls[0][1].preRestoreSnapshot;
+    expect(fs.existsSync(recordedSnapshot.path)).toBe(true);
+    expect(fs.statSync(recordedSnapshot.path).mode & 0o777).toBe(0o600);
+
+    // Staged files must be restored to their original locations after failure.
+    expect(fs.readFileSync(customPageFile, 'utf8')).toBe('<h1>Landing</h1>');
+    expect(fs.readFileSync(imgFile, 'utf8')).toBe('png-bytes');
+    const leftoverTrash = fs
+      .readdirSync(config.staticPath)
+      .filter((entry) => entry.startsWith('.restore-trash-'));
+    expect(leftoverTrash).toEqual([]);
+  });
+
+  it('removes restore staging directory asynchronously after a successful full restore', async () => {
+    const imgDir = path.join(config.staticPath, 'img');
+    const imgFile = path.join(imgDir, 'old-img.png');
+    fs.mkdirSync(imgDir, { recursive: true });
+    fs.writeFileSync(imgFile, 'old-bytes', 'utf8');
+
+    const { controller } = createController({
+      articleProvider: {
+        getTotalNum: jest.fn().mockResolvedValue(1),
+      },
+      staticProvider: {
+        exportAll: jest
+          .fn()
+          .mockResolvedValue([
+            { sign: 'old-1', storageType: 'local', staticType: 'img', name: 'old-img.png' },
+          ]),
+      },
+    });
+
+    const res = await controller.importAllSync({
+      buffer: Buffer.from(
+        JSON.stringify({
+          backupInfo: { version: '4.1.0', formatVersion: '4.1.0' },
+          articles: [{ id: 1, title: 'Restored', content: 'body', category: 'Tech', tags: [] }],
+        }),
+      ),
+    } as any);
+
+    expect(res.statusCode).toBe(200);
+    const deadline = Date.now() + 2000;
+    while (
+      Date.now() < deadline &&
+      fs.readdirSync(config.staticPath).some((entry) => entry.startsWith('.restore-trash-'))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(
+      fs.readdirSync(config.staticPath).filter((entry) => entry.startsWith('.restore-trash-')),
+    ).toEqual([]);
+    expect(fs.existsSync(imgFile)).toBe(false);
   });
 });

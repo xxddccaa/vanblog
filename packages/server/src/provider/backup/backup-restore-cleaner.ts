@@ -1,9 +1,38 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { chmod, lstat, mkdir, rename, rm } from 'node:fs/promises';
+import * as path from 'node:path';
+import dayjs from 'dayjs';
 import { config } from 'src/config';
+import { StoragePath } from 'src/types/setting.dto';
+import { getSafeUploadFileName } from 'src/utils/uploadFileName';
 import type { BackupProviderDeps } from './backup-deps.types';
+import { writeFullSiteBackupSnapshot } from './backup-exporter';
 import {
   type PreparedImportPayload,
   validatePreparedImportPayload,
 } from './backup-payload.helper';
+
+export interface PreRestoreSnapshotInfo {
+  name: string;
+  path: string;
+  createdAt: string;
+}
+
+export interface StagedRestoreEntry {
+  sourcePath: string;
+  stagedPath: string;
+}
+
+export interface RestoreTrashHandle {
+  restoreId: string;
+  trashRoot: string;
+  movedEntries: StagedRestoreEntry[];
+  snapshot: PreRestoreSnapshotInfo;
+}
+
+export interface PrepareForFullRestoreOptions {
+  onSnapshotCreated?: (snapshot: PreRestoreSnapshotInfo) => Promise<void> | void;
+}
 
 /** Handles pre-restore cleanup, full site wipe, admin account preservation, and meta restore. */
 export class BackupRestoreCleaner {
@@ -318,6 +347,149 @@ export class BackupRestoreCleaner {
     }
   }
 
+  private resolveInsideRoot(root: string, segment: string) {
+    const cleaned = String(segment || '').replace(/^\/+/, '');
+    const resolved = path.resolve(root, cleaned);
+    if (resolved === root || !resolved.startsWith(`${root}${path.sep}`)) {
+      throw new Error(`Unsafe restore path outside root: ${segment}`);
+    }
+    return resolved;
+  }
+
+  private async createPreRestoreSnapshot(): Promise<PreRestoreSnapshotInfo> {
+    const backupDir = path.join(config.log, 'backups');
+    await mkdir(backupDir, { recursive: true, mode: 0o700 });
+    await chmod(backupDir, 0o700);
+    const createdAt = new Date().toISOString();
+    const name = `pre-restore-${dayjs().format('YYYY-MM-DD-HHmmss-SSS')}-${randomBytes(4).toString('hex')}.vbe`;
+    const snapshotPath = path.join(backupDir, name);
+    await writeFullSiteBackupSnapshot(this.deps, snapshotPath, {
+      flushReason: 'pre-restore-snapshot',
+      snapshotKind: 'pre-restore',
+    });
+    return {
+      name,
+      path: snapshotPath,
+      createdAt,
+    };
+  }
+
+  private async stagePersistedFiles(
+    customPages: any[],
+    staticItems: any[],
+    restoreId: string,
+  ): Promise<{ trashRoot: string; movedEntries: StagedRestoreEntry[] }> {
+    const staticRoot = path.resolve(config.staticPath);
+    // Keep staging inside staticPath as a dotdir so rename stays atomic on one volume and stays unserved.
+    const trashRoot = path.join(staticRoot, `.restore-trash-${restoreId}`);
+    const movedEntries: StagedRestoreEntry[] = [];
+    const customPageRoot = path.resolve(staticRoot, StoragePath.customPage);
+
+    try {
+      for (const page of customPages || []) {
+        if (page?.type !== 'folder' || !page?.path) {
+          continue;
+        }
+        const sourcePath = this.resolveInsideRoot(customPageRoot, page.path);
+        const relPath = path.relative(customPageRoot, sourcePath);
+        try {
+          await lstat(sourcePath);
+        } catch (error: any) {
+          if (error?.code === 'ENOENT') {
+            continue;
+          }
+          throw error;
+        }
+        const stagedPath = path.join(trashRoot, StoragePath.customPage, relPath);
+        await mkdir(path.dirname(stagedPath), { recursive: true, mode: 0o700 });
+        await rename(sourcePath, stagedPath);
+        movedEntries.push({ sourcePath, stagedPath });
+      }
+
+      for (const item of staticItems || []) {
+        if (item?.storageType !== 'local' || !item?.name) {
+          continue;
+        }
+        const storageSubDir = StoragePath[item.staticType] || StoragePath.img;
+        const safeFileName = getSafeUploadFileName(item.name);
+        const subDirRoot = path.resolve(staticRoot, storageSubDir);
+        const sourcePath = this.resolveInsideRoot(subDirRoot, safeFileName);
+        try {
+          await lstat(sourcePath);
+        } catch (error: any) {
+          if (error?.code === 'ENOENT') {
+            continue;
+          }
+          throw error;
+        }
+        const stagedPath = path.join(trashRoot, storageSubDir, safeFileName);
+        await mkdir(path.dirname(stagedPath), { recursive: true, mode: 0o700 });
+        await rename(sourcePath, stagedPath);
+        movedEntries.push({ sourcePath, stagedPath });
+      }
+
+      return { trashRoot, movedEntries };
+    } catch (error) {
+      await this.restoreMovedEntries(movedEntries, trashRoot);
+      throw error;
+    }
+  }
+
+  private async restoreMovedEntries(
+    movedEntries: StagedRestoreEntry[],
+    trashRoot: string,
+  ): Promise<void> {
+    let allRestored = true;
+    for (let index = movedEntries.length - 1; index >= 0; index -= 1) {
+      const entry = movedEntries[index];
+      try {
+        await mkdir(path.dirname(entry.sourcePath), { recursive: true });
+        await rename(entry.stagedPath, entry.sourcePath);
+      } catch (error: any) {
+        if (error?.code === 'ENOENT') {
+          continue;
+        }
+        allRestored = false;
+        this.deps.logger.error(
+          `Failed to roll back staged file ${entry.stagedPath} to ${entry.sourcePath}: ${
+            error?.message || error
+          }`,
+        );
+      }
+    }
+    if (allRestored) {
+      await rm(trashRoot, { recursive: true, force: true }).catch((error: any) => {
+        this.deps.logger.warn(
+          `Failed to remove empty restore staging directory ${trashRoot}: ${
+            error?.message || error
+          }`,
+        );
+      });
+    }
+  }
+
+  async rollbackStagedFiles(handle: RestoreTrashHandle | null | undefined): Promise<void> {
+    if (!handle) {
+      return;
+    }
+    await this.restoreMovedEntries(handle.movedEntries, handle.trashRoot);
+  }
+
+  async commitStagedFiles(handle: RestoreTrashHandle | null | undefined): Promise<void> {
+    if (!handle) {
+      return;
+    }
+    try {
+      await rm(handle.trashRoot, { recursive: true, force: true });
+    } catch (error: any) {
+      this.deps.logger.warn(
+        `Failed to delete restore staging directory ${handle.trashRoot}: ${
+          error?.message || error
+        }`,
+      );
+    }
+  }
+
   async canRestoreProtectedData() {
     const [
       articles,
@@ -369,10 +541,18 @@ export class BackupRestoreCleaner {
     );
   }
 
-  async prepareForFullRestore(currentAdmin?: any, prepared?: PreparedImportPayload) {
+  async prepareForFullRestore(
+    currentAdmin?: any,
+    prepared?: PreparedImportPayload,
+    options?: PrepareForFullRestoreOptions,
+  ): Promise<RestoreTrashHandle> {
     if (prepared !== undefined) {
-      // Re-validate before purging files or database records as a defense-in-depth guard.
+      // Re-validate before taking a snapshot or mutating files and database records.
       validatePreparedImportPayload(prepared);
+    }
+    const snapshot = await this.createPreRestoreSnapshot();
+    if (options?.onSnapshotCreated) {
+      await options.onSnapshotCreated(snapshot);
     }
     if (this.deps.statsBufferProvider) {
       await this.deps.statsBufferProvider.clearAllBuffers();
@@ -383,33 +563,50 @@ export class BackupRestoreCleaner {
       this.deps.staticProvider.exportAll(),
     ]);
 
-    await this.purgePersistedFiles(customPages, staticItems);
-
-    await Promise.all([
-      this.deps.draftProvider['draftModel']?.deleteMany?.({}),
-      this.deps.momentProvider['momentModel']?.deleteMany?.({}),
-      this.deps.categoryProvider['categoryModal']?.deleteMany?.({}),
-      this.deps.tagProvider['tagModel']?.deleteMany?.({}),
-      this.deps.customPageProvider['customPageModal']?.deleteMany?.({}),
-      this.deps.pipelineProvider['pipelineModel']?.deleteMany?.({}),
-      this.deps.navToolProvider['navToolModel']?.deleteMany?.({}),
-      this.deps.navCategoryProvider['navCategoryModel']?.deleteMany?.({}),
-      this.deps.iconProvider['iconModel']?.deleteMany?.({}),
-      this.deps.staticProvider['staticModel']?.deleteMany?.({}),
-      this.deps.tokenProvider['tokenModel']?.deleteMany?.({}),
-      this.deps.documentProvider['documentModel']?.deleteMany?.({}),
-      this.deps.mindMapProvider['mindMapModel']?.deleteMany?.({}),
-      this.deps.commentProvider.deleteAllRecords(),
-      this.deps.settingProvider['settingModel']?.deleteMany?.({}),
-      this.deps.metaProvider['metaModel']?.deleteMany?.({}),
-      keepAdminId === undefined
-        ? this.deps.userProvider['userModel']?.deleteMany?.({})
-        : this.deps.userProvider['userModel']?.deleteMany?.({ id: { $ne: keepAdminId } }),
-    ]);
-
-    await this.deps.structuredDataService.clearStructuredDataForRestore(
-      keepAdminId === undefined ? [] : [Number(keepAdminId)],
+    const restoreId = randomUUID();
+    const { trashRoot, movedEntries } = await this.stagePersistedFiles(
+      customPages,
+      staticItems,
+      restoreId,
     );
+    const handle: RestoreTrashHandle = {
+      restoreId,
+      trashRoot,
+      movedEntries,
+      snapshot,
+    };
+
+    try {
+      await Promise.all([
+        this.deps.draftProvider['draftModel']?.deleteMany?.({}),
+        this.deps.momentProvider['momentModel']?.deleteMany?.({}),
+        this.deps.categoryProvider['categoryModal']?.deleteMany?.({}),
+        this.deps.tagProvider['tagModel']?.deleteMany?.({}),
+        this.deps.customPageProvider['customPageModal']?.deleteMany?.({}),
+        this.deps.pipelineProvider['pipelineModel']?.deleteMany?.({}),
+        this.deps.navToolProvider['navToolModel']?.deleteMany?.({}),
+        this.deps.navCategoryProvider['navCategoryModel']?.deleteMany?.({}),
+        this.deps.iconProvider['iconModel']?.deleteMany?.({}),
+        this.deps.staticProvider['staticModel']?.deleteMany?.({}),
+        this.deps.tokenProvider['tokenModel']?.deleteMany?.({}),
+        this.deps.documentProvider['documentModel']?.deleteMany?.({}),
+        this.deps.mindMapProvider['mindMapModel']?.deleteMany?.({}),
+        this.deps.commentProvider.deleteAllRecords(),
+        this.deps.settingProvider['settingModel']?.deleteMany?.({}),
+        this.deps.metaProvider['metaModel']?.deleteMany?.({}),
+        keepAdminId === undefined
+          ? this.deps.userProvider['userModel']?.deleteMany?.({})
+          : this.deps.userProvider['userModel']?.deleteMany?.({ id: { $ne: keepAdminId } }),
+      ]);
+
+      await this.deps.structuredDataService.clearStructuredDataForRestore(
+        keepAdminId === undefined ? [] : [Number(keepAdminId)],
+      );
+      return handle;
+    } catch (error) {
+      await this.rollbackStagedFiles(handle);
+      throw error;
+    }
   }
 
   buildUsersForRestore(users: any[], currentAdmin?: any) {

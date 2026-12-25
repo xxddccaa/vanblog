@@ -19,6 +19,16 @@ export const RSS_PROTECTED_CONTENT = '此文章已加密';
 export const RSS_HTML_ARTICLE_NOTICE =
   '<div class="html-preview-placeholder"><p>本文为单页交互 HTML 作品，RSS 中暂无法运行，请查看原文。</p></div>';
 
+const joinSiteUrl = (baseUrl: string, pathSuffix: string) =>
+  `${baseUrl.replace(/\/+$/, '')}/${pathSuffix.replace(/^\/+/, '')}`;
+
+const encodePathSegments = (value: string) =>
+  String(value || '')
+    .split('/')
+    .filter((segment) => segment.length > 0)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+
 @Injectable()
 export class RssProvider implements OnModuleDestroy {
   logger = new Logger(RssProvider.name);
@@ -133,32 +143,34 @@ export class RssProvider implements OnModuleDestroy {
       const author = {
         name: siteInfo.author,
         email,
-        link: siteInfo.baseUrl,
+        link: siteUrl,
       };
       const favicon =
-        siteInfo.favicon || siteInfo.siteLogo || siteInfo.authorLogo || `${siteUrl}logo.svg`;
+        siteInfo.favicon || siteInfo.siteLogo || siteInfo.authorLogo || joinSiteUrl(siteUrl, 'logo.svg');
       const siteLogo =
-        siteInfo.siteLogo || siteInfo.authorLogo || siteInfo.favicon || `${siteUrl}logo.svg`;
+        siteInfo.siteLogo || siteInfo.authorLogo || siteInfo.favicon || joinSiteUrl(siteUrl, 'logo.svg');
       const date = new Date();
       const feed = new Feed({
         title: siteInfo.siteName,
         description: siteInfo.siteDesc,
         id: siteUrl,
         link: siteUrl,
-        language: '	zh-cn',
+        language: 'zh-cn',
         image: siteLogo,
         favicon: favicon,
         copyright: `All rights reserved ${date.getFullYear()}, ${siteInfo.author}`,
         updated: date,
         generator: 'Feed for VanBlog',
         feedLinks: {
-          rss2: `${siteUrl}feed.xml`, // xml format
-          json: `${siteUrl}feed.json`, // json fromat
+          rss2: joinSiteUrl(siteUrl, 'feed.xml'),
+          atom: joinSiteUrl(siteUrl, 'atom.xml'),
+          json: joinSiteUrl(siteUrl, 'feed.json'),
         },
         author,
       });
       for (const article of articles) {
-        const url = `${siteUrl}post/${article.publicPath}`;
+        const encodedPublicPath = encodePathSegments(String(article.publicPath || ''));
+        const url = joinSiteUrl(siteUrl, `post/${encodedPublicPath}`);
         const categories = this.getArticleCategories(article);
         const isHtmlArticle =
           !article.private && normalizeContentFormat(article.contentFormat) === 'html';
@@ -171,13 +183,15 @@ export class RssProvider implements OnModuleDestroy {
               this.markdownProvider.getDescription(article.content),
             );
         const html = `<div class="markdown-body rss">
-      <link rel="stylesheet" href="${siteUrl}markdown.css">
+      <link rel="stylesheet" href="${joinSiteUrl(siteUrl, 'markdown.css')}">
       <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.5.1/katex.min.css">
       <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.6.0/build/styles/default.min.css">
       ${renderedContent.replace(
         /<div class="mermaid">/g,
         `<div class="mermaid" style="background: #f3f3f3; padding: 8px;"> <p>Mermaid 图表 RSS 暂无法显示，具体请查看原文</p>`,
       )}</div>`;
+        const publishedAt = new Date(article.createdAt);
+        const updatedAt = new Date(article.updatedAt || article.createdAt);
         feed.addItem({
           title: article.title,
           id: url,
@@ -185,13 +199,13 @@ export class RssProvider implements OnModuleDestroy {
           description: descriptionHtml,
           category: categories.map((category) => ({
             name: category,
-            domain: `${siteUrl}/category/${category}`,
+            domain: joinSiteUrl(siteUrl, `category/${encodeURIComponent(category)}`),
           })),
           content: html,
           author: [author],
           contributor: [author],
-          date: new Date(article.createdAt),
-          published: new Date(article.updatedAt || article.createdAt),
+          date: updatedAt,
+          published: publishedAt,
         });
       }
       const rssPath = path.join(config.staticPath, 'rss');

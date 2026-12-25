@@ -2,9 +2,30 @@ jest.mock('src/provider/static/watermark', () => ({
   addWaterMarkToIMG: jest.fn(),
 }));
 
-const writeEncryptedBackupFileMock = jest.fn().mockResolvedValue(undefined);
+const writeEncryptedBackupEntriesMock = jest.fn(
+  async (_targetPath: string, entries: AsyncIterable<readonly [string, any]>, _secret?: string) => {
+    const payload: Record<string, any> = {};
+    for await (const [key, value] of entries) {
+      payload[key] = value;
+    }
+    return payload;
+  },
+);
+const capturedBackupPayloads: Record<string, any>[] = [];
 jest.mock('src/utils/backupCrypto', () => ({
-  writeEncryptedBackupFile: (...args: any[]) => writeEncryptedBackupFileMock(...args),
+  getBackupEncryptionSecret: jest.fn(() => 'auto-backup-test-secret-32-bytes'),
+  writeEncryptedBackupEntries: jest.fn(
+    async (
+      targetPath: string,
+      entries: AsyncIterable<readonly [string, any]>,
+      secret: string,
+    ) => {
+      const payload = await writeEncryptedBackupEntriesMock(targetPath, entries, secret);
+      if (payload && typeof payload === 'object') {
+        capturedBackupPayloads.push(payload);
+      }
+    },
+  ),
 }));
 
 import * as fs from 'fs';
@@ -26,8 +47,17 @@ describe('AutoBackupTask', () => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vanblog-auto-backup-spec-'));
     config.log = tempRoot;
     createdTasks = [];
-    writeEncryptedBackupFileMock.mockReset();
-    writeEncryptedBackupFileMock.mockResolvedValue(undefined);
+    writeEncryptedBackupEntriesMock.mockReset();
+    capturedBackupPayloads.length = 0;
+    writeEncryptedBackupEntriesMock.mockImplementation(
+      async (_targetPath: string, entries: AsyncIterable<readonly [string, any]>) => {
+        const payload: Record<string, any> = {};
+        for await (const [key, value] of entries) {
+          payload[key] = value;
+        }
+        return payload;
+      },
+    );
   });
 
   afterEach(() => {
@@ -102,6 +132,7 @@ describe('AutoBackupTask', () => {
       } as any,
       overrides.structuredDataService as any,
       overrides.postgresStoreService as any,
+      overrides.statsBufferProvider as any,
     );
     createdTasks.push(task);
     return task;
@@ -189,7 +220,7 @@ describe('AutoBackupTask', () => {
     fs.writeFileSync(path.join(backupDir, '.auto-backup.lock'), '{}');
 
     const task = createTask();
-    const files = task.getBackupFiles();
+    const files = await task.getBackupFiles();
 
     expect(files.map((item) => item.name).sort()).toEqual([
       'vanblog-backup-a.vbe',
@@ -218,11 +249,12 @@ describe('AutoBackupTask', () => {
 
     await task.executeBackup();
 
-    expect(writeEncryptedBackupFileMock).toHaveBeenCalledWith(
+    expect(writeEncryptedBackupEntriesMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/backups\/vanblog-backup-\d{4}-\d{2}-\d{2}-\d{6}\.vbe$/),
-      expect.any(Object),
+      expect.anything(),
+      'auto-backup-test-secret-32-bytes',
     );
-    const payload = writeEncryptedBackupFileMock.mock.calls[0][1];
+    const payload = capturedBackupPayloads[0];
 
     expect(payload.tokens).toEqual([]);
     expect(payload.rawCollections).toEqual({
@@ -239,33 +271,58 @@ describe('AutoBackupTask', () => {
     });
   });
 
-  it('exports series and comments from the directly injected StructuredDataService', async () => {
+  it('exports series, comments, and articleReactions after flushing statsBufferProvider', async () => {
+    const callOrder: string[] = [];
+    const flushAll = jest.fn(async () => {
+      callOrder.push('flushAll');
+    });
     const exportAllSeriesForBackup = jest.fn().mockResolvedValue({
       series: [{ id: 1, slug: 'notes', title: 'Notes', status: 'published' }],
       seriesItems: [{ seriesId: 1, articleId: 10, position: 1 }],
     });
+    const exportAllReactionsForBackup = jest.fn().mockResolvedValue([
+      { articleId: 10, reaction: 'like', voterHashHex: 'c'.repeat(64) },
+    ]);
     const exportAllCommentsForBackup = jest.fn().mockResolvedValue({
       comments: [{ id: 3, targetType: 'post', targetId: '10', content: 'hi', status: 'approved' }],
       commentLikes: [{ commentId: 3, actorHash: 'b'.repeat(64) }],
     });
     const task = createTask({
+      articleProvider: {
+        getAll: jest.fn(async () => {
+          callOrder.push('articles');
+          return [];
+        }),
+      },
       structuredDataService: {
         exportAllSeriesForBackup,
+        exportAllReactionsForBackup,
         exportAllCommentsForBackup,
+      },
+      statsBufferProvider: {
+        flushAll,
       },
     });
 
     await task.executeBackup();
 
+    expect(flushAll).toHaveBeenCalledWith('auto-backup');
+    expect(callOrder.slice(0, 2)).toEqual(['flushAll', 'articles']);
     expect(exportAllSeriesForBackup).toHaveBeenCalledTimes(1);
+    expect(exportAllReactionsForBackup).toHaveBeenCalledTimes(1);
     expect(exportAllCommentsForBackup).toHaveBeenCalledTimes(1);
-    const payload = writeEncryptedBackupFileMock.mock.calls[0][1];
+    const payload = capturedBackupPayloads[0];
     expect(payload.series).toEqual([{ id: 1, slug: 'notes', title: 'Notes', status: 'published' }]);
     expect(payload.seriesItems).toEqual([{ seriesId: 1, articleId: 10, position: 1 }]);
+    expect(payload.articleReactions).toEqual([
+      { articleId: 10, reaction: 'like', voterHashHex: 'c'.repeat(64) },
+    ]);
     expect(payload.comments).toEqual([
       { id: 3, targetType: 'post', targetId: '10', content: 'hi', status: 'approved' },
     ]);
     expect(payload.commentLikes).toEqual([{ commentId: 3, actorHash: 'b'.repeat(64) }]);
+    expect(payload.backupInfo.dataTypes).toContain('articleReactions');
+    expect(payload.backupInfo.counts.articleReactions).toBe(1);
     expect(payload.backupInfo.counts.comments).toBe(1);
     expect(payload.backupInfo.counts.commentLikes).toBe(1);
   });
@@ -287,7 +344,7 @@ describe('AutoBackupTask', () => {
     expect(releaseMock).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(path.join(tempRoot, 'backups', '.auto-backup.lock'))).toBe(false);
 
-    writeEncryptedBackupFileMock.mockRejectedValueOnce(new Error('disk full'));
+    writeEncryptedBackupEntriesMock.mockRejectedValueOnce(new Error('disk full'));
     await expect(task.executeBackup()).rejects.toThrow('disk full');
     expect(releaseMock).toHaveBeenCalledTimes(2);
   });
@@ -301,7 +358,7 @@ describe('AutoBackupTask', () => {
     const executed = await task.executeBackup();
 
     expect(executed).toBe(false);
-    expect(writeEncryptedBackupFileMock).not.toHaveBeenCalled();
+    expect(writeEncryptedBackupEntriesMock).not.toHaveBeenCalled();
     expect(fs.existsSync(path.join(tempRoot, 'backups', '.auto-backup.lock'))).toBe(false);
     await expect(task.triggerManualBackup()).rejects.toThrow('备份任务正在执行中，请稍后再试');
   });
@@ -312,9 +369,10 @@ describe('AutoBackupTask', () => {
     let lockObservedDuringBackup = false;
     let lockModeDuringBackup = 0;
 
-    writeEncryptedBackupFileMock.mockImplementationOnce(async () => {
+    writeEncryptedBackupEntriesMock.mockImplementationOnce(async () => {
       lockObservedDuringBackup = fs.existsSync(lockPath);
       lockModeDuringBackup = fs.statSync(lockPath).mode & 0o777;
+      return {};
     });
 
     const task = createTask({
@@ -332,11 +390,12 @@ describe('AutoBackupTask', () => {
   it('prevents concurrent fallback backups across separate instances without TOCTOU races', async () => {
     let releaseFirstBackup!: () => void;
     const firstBackupStarted = new Promise<void>((resolve) => {
-      writeEncryptedBackupFileMock.mockImplementationOnce(async () => {
+      writeEncryptedBackupEntriesMock.mockImplementationOnce(async () => {
         resolve();
         await new Promise<void>((done) => {
           releaseFirstBackup = done;
         });
+        return {};
       });
     });
 
@@ -351,7 +410,7 @@ describe('AutoBackupTask', () => {
 
     const resultB = await taskB.executeBackup();
     expect(resultB).toBe(false);
-    expect(writeEncryptedBackupFileMock).toHaveBeenCalledTimes(1);
+    expect(writeEncryptedBackupEntriesMock).toHaveBeenCalledTimes(1);
 
     releaseFirstBackup();
     await expect(runA).resolves.toBe(true);
@@ -377,7 +436,7 @@ describe('AutoBackupTask', () => {
     const executed = await task.executeBackup();
 
     expect(executed).toBe(true);
-    expect(writeEncryptedBackupFileMock).toHaveBeenCalledTimes(1);
+    expect(writeEncryptedBackupEntriesMock).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(lockPath)).toBe(false);
   });
 
@@ -411,7 +470,7 @@ describe('AutoBackupTask', () => {
 
     expect(killSpy).toHaveBeenCalledWith(deadPid, 0);
     expect(executed).toBe(true);
-    expect(writeEncryptedBackupFileMock).toHaveBeenCalledTimes(1);
+    expect(writeEncryptedBackupEntriesMock).toHaveBeenCalledTimes(1);
     expect(fs.existsSync(lockPath)).toBe(false);
   });
 
@@ -432,7 +491,7 @@ describe('AutoBackupTask', () => {
     const executed = await task.executeBackup();
 
     expect(executed).toBe(false);
-    expect(writeEncryptedBackupFileMock).not.toHaveBeenCalled();
+    expect(writeEncryptedBackupEntriesMock).not.toHaveBeenCalled();
     expect(fs.readFileSync(lockPath, 'utf8')).toBe(activePayload);
   });
 

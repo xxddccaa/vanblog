@@ -1,6 +1,20 @@
-import { BackupImportJobProvider } from './backup-import-job.provider';
+import {
+  BACKUP_IMPORT_ACTIVE_JOB_KEY,
+  BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS,
+  BACKUP_IMPORT_HEARTBEAT_INTERVAL_MS,
+  BackupImportJobProvider,
+} from './backup-import-job.provider';
 
 describe('BackupImportJobProvider', () => {
+  const createdProviders: BackupImportJobProvider[] = [];
+
+  afterEach(() => {
+    for (const provider of createdProviders.splice(0)) {
+      provider.onModuleDestroy();
+    }
+    jest.useRealTimers();
+  });
+
   const createProvider = () => {
     const store = new Map<string, any>();
     const cacheProvider = {
@@ -23,9 +37,12 @@ describe('BackupImportJobProvider', () => {
       }),
     };
 
+    const provider = new BackupImportJobProvider(cacheProvider as any);
+    createdProviders.push(provider);
     return {
-      provider: new BackupImportJobProvider(cacheProvider as any),
+      provider,
       cacheProvider,
+      store,
     };
   };
 
@@ -73,7 +90,7 @@ describe('BackupImportJobProvider', () => {
 
     expect(first.created).toBe(true);
     expect(second.created).toBe(false);
-    expect(second.job.id).toBe(first.job.id);
+    expect(second.job?.id).toBe(first.job.id);
 
     await provider.failJob(first.job.id, '导入失败');
 
@@ -107,5 +124,107 @@ describe('BackupImportJobProvider', () => {
     expect(finished?.message).toBe('导入完成');
     expect(finished?.result).toEqual({ imported: true });
     expect(finished?.error).toBeUndefined();
+  });
+
+  it('uses a short lease TTL on the active lock and renews it on stage updates and heartbeats', async () => {
+    jest.useFakeTimers();
+    const { provider, cacheProvider } = createProvider();
+
+    const created = await provider.createJob([{ key: 'articles', label: '恢复文章', total: 2 }]);
+    expect(created.created).toBe(true);
+    expect(cacheProvider.setIfAbsent).toHaveBeenCalledWith(
+      BACKUP_IMPORT_ACTIVE_JOB_KEY,
+      created.job.id,
+      BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS,
+    );
+    expect(BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS).toBe(120);
+
+    await provider.startStage(created.job.id, 'articles', '开始恢复文章');
+    expect(cacheProvider.set).toHaveBeenCalledWith(
+      BACKUP_IMPORT_ACTIVE_JOB_KEY,
+      created.job.id,
+      BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS,
+    );
+
+    const setsBeforeHeartbeat = cacheProvider.set.mock.calls.filter(
+      ([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY,
+    ).length;
+
+    jest.advanceTimersByTime(BACKUP_IMPORT_HEARTBEAT_INTERVAL_MS);
+    for (let i = 0; i < 6; i += 1) {
+      await Promise.resolve();
+    }
+
+    const setsAfterHeartbeat = cacheProvider.set.mock.calls.filter(
+      ([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY,
+    ).length;
+    expect(setsAfterHeartbeat).toBeGreaterThan(setsBeforeHeartbeat);
+
+    await provider.completeJob(created.job.id);
+    expect(cacheProvider.delIfValue).toHaveBeenCalledWith(
+      BACKUP_IMPORT_ACTIVE_JOB_KEY,
+      created.job.id,
+    );
+  });
+
+  it('reclaims a stale active lock whose heartbeat exceeded the short lease window', async () => {
+    const { provider, store } = createProvider();
+
+    const first = await provider.createJob([{ key: 'meta', label: '恢复站点信息', total: 1 }]);
+    expect(first.created).toBe(true);
+
+    const staleTime = new Date(
+      Date.now() - (BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS + 30) * 1000,
+    ).toISOString();
+    const jobKey = `vanblog:backup-import:job:${first.job.id}`;
+    store.set(jobKey, {
+      ...store.get(jobKey),
+      updatedAt: staleTime,
+      lastHeartbeatAt: staleTime,
+    });
+
+    const second = await provider.createJob([{ key: 'meta', label: '恢复站点信息', total: 1 }]);
+    expect(second.created).toBe(true);
+    expect(second.job.id).not.toBe(first.job.id);
+    expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBe(second.job.id);
+  });
+
+  it('returns job as null without throwing when active lock disappears before lookup', async () => {
+    const { provider, cacheProvider } = createProvider();
+    cacheProvider.setIfAbsent.mockResolvedValue(false);
+    cacheProvider.get.mockResolvedValue(null);
+
+    const result = await provider.createJob([{ key: 'meta', label: '恢复站点信息', total: 1 }]);
+    expect(result).toEqual({
+      created: false,
+      job: null,
+    });
+  });
+
+  it('supports updating job plan, summary metadata, and discarding precheck jobs cleanly', async () => {
+    const { provider, store } = createProvider();
+    const created = await provider.createJob([], { source: 'async-import' });
+    expect(created.created).toBe(true);
+
+    await provider.updateJobPlan(
+      created.job.id,
+      [{ key: 'articles', label: '恢复文章', total: 3 }],
+      { backupVersion: '4.1.0' },
+    );
+    await provider.updateJobSummary(created.job.id, {
+      preRestoreSnapshot: { name: 'pre-restore-test.vbe', path: '/tmp/pre-restore-test.vbe' },
+    });
+
+    const updated = await provider.getJob(created.job.id);
+    expect(updated?.stages).toHaveLength(1);
+    expect(updated?.summary).toEqual({
+      source: 'async-import',
+      backupVersion: '4.1.0',
+      preRestoreSnapshot: { name: 'pre-restore-test.vbe', path: '/tmp/pre-restore-test.vbe' },
+    });
+
+    await provider.discardJob(created.job.id);
+    expect(await provider.getJob(created.job.id)).toBeNull();
+    expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBeUndefined();
   });
 });

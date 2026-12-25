@@ -25,6 +25,7 @@ describe('AutoBackupController', () => {
     const autoBackupTask = {
       updateBackupSchedule: jest.fn(),
       updateAliyunpanSchedule: jest.fn(),
+      getBackupFiles: jest.fn().mockResolvedValue([]),
     };
     const aliyunpanProvider = {
       completeLogin: jest.fn().mockResolvedValue({ success: true, message: 'ok' }),
@@ -38,6 +39,7 @@ describe('AutoBackupController', () => {
         aliyunpanProvider as any,
       ),
       settingProvider,
+      autoBackupTask,
       aliyunpanProvider,
     };
   };
@@ -201,5 +203,17 @@ describe('AutoBackupController', () => {
     });
     expect(aliyunpanProvider.completeLogin).not.toHaveBeenCalled();
     expect(aliyunpanProvider.testConnection).not.toHaveBeenCalled();
+  });
+
+  it('awaits async backup file listings from AutoBackupTask', async () => {
+    const { controller, autoBackupTask } = createController();
+    const expectedFiles = [{ name: 'vanblog-backup-2026-12-26-030000.vbe', size: 128 }];
+    autoBackupTask.getBackupFiles.mockResolvedValueOnce(expectedFiles);
+
+    await expect(controller.getBackupFiles()).resolves.toEqual({
+      statusCode: 200,
+      data: expectedFiles,
+    });
+    expect(autoBackupTask.getBackupFiles).toHaveBeenCalledTimes(1);
   });
 });

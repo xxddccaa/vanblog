@@ -39,8 +39,10 @@ const mockState = {
     category: 'Tech',
     tags: [],
   } as any,
+  getArticleByIdImpl: undefined as undefined | ((id: any) => Promise<any>),
   updateArticleCalls: [] as Array<{ id: any; payload: any }>,
   updateArticleResult: { statusCode: 200 } as any,
+  updateArticleImpl: undefined as undefined | ((id: any, payload: any) => Promise<any>),
   updateModalOnFinish: undefined as undefined | (() => void),
   draftData: {
     id: 202,
@@ -141,10 +143,13 @@ vi.mock('@/components/UpdateModal', () => ({
 vi.mock('@/components/SaveTip', () => ({ SaveTip: () => 'Save' }));
 
 vi.mock('@/services/van-blog/api', () => ({
-  getArticleById: async () => ({
-    statusCode: 200,
-    data: mockState.articleData,
-  }),
+  getArticleById: async (id: any) =>
+    mockState.getArticleByIdImpl
+      ? mockState.getArticleByIdImpl(id)
+      : {
+          statusCode: 200,
+          data: mockState.articleData,
+        },
   getDraftById: async () => ({ statusCode: 200, data: mockState.draftData }),
   getAbout: async () => ({ statusCode: 200, data: { content: '' } }),
   getMomentById: async () => ({ statusCode: 200, data: null }),
@@ -157,6 +162,9 @@ vi.mock('@/services/van-blog/api', () => ({
   getSiteInfo: async () => ({ statusCode: 200, data: {} }),
   updateArticle: async (id: any, payload: any) => {
     mockState.updateArticleCalls.push({ id, payload });
+    if (mockState.updateArticleImpl) {
+      return mockState.updateArticleImpl(id, payload);
+    }
     return mockState.updateArticleResult;
   },
   updateDraft: async (id: any, payload: any) => {
@@ -207,8 +215,10 @@ beforeEach(() => {
     category: 'Tech',
     tags: [],
   };
+  mockState.getArticleByIdImpl = undefined;
   mockState.updateArticleCalls = [];
   mockState.updateArticleResult = { statusCode: 200 };
+  mockState.updateArticleImpl = undefined;
   mockState.updateModalOnFinish = undefined;
   mockState.draftData = {
     id: 202,
@@ -898,5 +908,154 @@ describe('Editor draft cache, unsaved guard, hotkeys, export, and 409 conflict h
         expectedUpdatedAt: '2026-12-25T09:00:00.000Z',
       },
     });
+  });
+
+  it('ignores stale fetchData responses when switching articles quickly', async () => {
+    const first = createDeferred<any>();
+    const second = createDeferred<any>();
+    mockState.getArticleByIdImpl = (id: any) =>
+      String(id) === '101' ? first.promise : second.promise;
+
+    const { rerender } = render(<EditorPage />);
+    mockState.search = '?type=article&id=102';
+    rerender(<EditorPage />);
+
+    await act(async () => {
+      second.resolve({
+        statusCode: 200,
+        data: { id: 102, title: 'Newer Article', content: '# Newer Content', tags: [] },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    expect(input.value).toBe('# Newer Content');
+
+    await act(async () => {
+      first.resolve({
+        statusCode: 200,
+        data: { id: 101, title: 'Stale Article', content: '# Stale Content', tags: [] },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(input.value).toBe('# Newer Content');
+  });
+
+  it('blocks duplicate saves while in flight and keeps newer edits typed during save', async () => {
+    const saveDeferred = createDeferred<any>();
+    mockState.articleData = {
+      id: 101,
+      title: 'Race Article',
+      content: '# Initial',
+      category: 'Tech',
+      tags: [],
+      updatedAt: '2026-12-25T10:00:00.000Z',
+    };
+    mockState.updateArticleImpl = () => saveDeferred.promise;
+
+    render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('# Initial');
+    });
+
+    fireEvent.change(input, { target: { value: '# Submitted Version' } });
+
+    // Rapid double Ctrl+S must send only one request.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }));
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(mockState.updateArticleCalls).toHaveLength(1);
+    const saveButton = screen.getByRole('button', { name: /Save/ }) as HTMLButtonElement;
+    expect(saveButton.disabled).toBe(true);
+
+    // User continues typing while the first save is still pending.
+    fireEvent.change(input, { target: { value: '# Submitted Version + New Draft' } });
+
+    mockState.articleData = {
+      ...mockState.articleData,
+      content: '# Submitted Version',
+      updatedAt: '2026-12-25T10:01:00.000Z',
+    };
+    await act(async () => {
+      saveDeferred.resolve({ statusCode: 200, data: mockState.articleData });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(saveButton.disabled).toBe(false);
+    });
+    expect(input.value).toBe('# Submitted Version + New Draft');
+    const cached = JSON.parse(window.localStorage.getItem('article-101')!);
+    expect(cached.content).toBe('# Submitted Version + New Draft');
+  });
+
+  it('exports the latest unsaved editor Markdown content instead of stale currObj content', async () => {
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    let capturedBlob: Blob | undefined;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((blob: Blob) => {
+        capturedBlob = blob;
+        return 'blob:mock-md';
+      }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      mockState.articleData = {
+        id: 101,
+        title: 'Unsaved Export',
+        content: '# Old Server Content',
+        category: 'Tech',
+        tags: [],
+      };
+
+      render(<EditorPage />);
+      const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+      await waitFor(() => {
+        expect(input.value).toBe('# Old Server Content');
+      });
+
+      fireEvent.change(input, { target: { value: '# Fresh Unsaved Body' } });
+
+      const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
+      fireEvent.click(dropdownBtn);
+      fireEvent.click(await screen.findByText('导出文章'));
+
+      expect(capturedBlob).toBeDefined();
+      const exportedText = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(capturedBlob!);
+      });
+      expect(exportedText).toContain('# Fresh Unsaved Body');
+      expect(exportedText).not.toContain('# Old Server Content');
+    } finally {
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreateObjectURL,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevokeObjectURL,
+      });
+    }
   });
 });

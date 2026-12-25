@@ -1,7 +1,8 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
+import { constants as fsConstants, type Stats } from 'node:fs';
+import { chmod, lstat, mkdir, open, readFile, readdir, stat, unlink } from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import dayjs from 'dayjs';
 import { ArticleProvider } from 'src/provider/article/article.provider';
 import { CategoryProvider } from 'src/provider/category/category.provider';
@@ -28,8 +29,12 @@ import { MongoBackupProvider } from 'src/provider/mongo-backup/mongo-backup.prov
 import { PostgresStoreService } from 'src/storage/postgres-store.service';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { config } from 'src/config';
-import { writeEncryptedBackupFile } from 'src/utils/backupCrypto';
-import { sanitizeRawCollectionsForBackup } from 'src/provider/backup/backup-payload.helper';
+import { StatsBufferProvider } from 'src/provider/stats-buffer/stats-buffer.provider';
+import {
+  getBackupEncryptionSecret,
+  writeEncryptedBackupEntries,
+} from 'src/utils/backupCrypto';
+import { createFullSiteBackupEntryStream } from 'src/provider/backup/backup-exporter';
 
 export const AUTO_BACKUP_ADVISORY_LOCK_KEY: readonly [number, number] = [12686, 2];
 export const ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY: readonly [number, number] = [12686, 3];
@@ -70,14 +75,6 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
   private backupTimer: ReturnType<typeof setTimeout> | null = null;
   private aliyunpanTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private sanitizeTokensForBackup(_tokens: any[]) {
-    return [];
-  }
-
-  private sanitizeRawCollectionsForBackup(rawCollections: Record<string, any[]>) {
-    return sanitizeRawCollectionsForBackup(rawCollections);
-  }
-
   constructor(
     private readonly articleProvider: ArticleProvider,
     private readonly categoryProvider: CategoryProvider,
@@ -103,12 +100,13 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     private readonly mongoBackupProvider: MongoBackupProvider,
     @Optional() private readonly structuredDataService?: StructuredDataService,
     @Optional() private readonly postgresStoreService?: PostgresStoreService,
+    @Optional() private readonly statsBufferProvider?: StatsBufferProvider,
   ) {}
 
   async onModuleInit() {
     this.destroyed = false;
     this.logger.log(`Initializing AutoBackupTask instance: ${this.instanceId}`);
-    this.ensureBackupDirectoryExists();
+    await this.ensureBackupDirectoryExists();
     await this.initializeDynamicTasks();
   }
 
@@ -124,12 +122,9 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private ensureBackupDirectoryExists() {
-    if (!fs.existsSync(this.backupDir)) {
-      fs.mkdirSync(this.backupDir, { recursive: true, mode: 0o700 });
-      this.logger.log(`Created backup directory: ${this.backupDir}`);
-    }
-    fs.chmodSync(this.backupDir, 0o700);
+  private async ensureBackupDirectoryExists() {
+    await mkdir(this.backupDir, { recursive: true, mode: 0o700 });
+    await chmod(this.backupDir, 0o700);
   }
 
   async initializeDynamicTasks() {
@@ -297,31 +292,31 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    return this.acquireFallbackFileLock(path.join(this.backupDir, fallbackLockFileName));
+    return await this.acquireFallbackFileLock(path.join(this.backupDir, fallbackLockFileName));
   }
 
-  private acquireFallbackFileLock(lockFilePath: string): (() => Promise<void>) | null {
-    const created = this.tryCreateLockFileAtomic(lockFilePath);
+  private async acquireFallbackFileLock(lockFilePath: string): Promise<(() => Promise<void>) | null> {
+    const created = await this.tryCreateLockFileAtomic(lockFilePath);
     if (created) {
       return this.createFallbackLockReleaser(lockFilePath, created.instanceId);
     }
 
-    const inspection = this.inspectStaleLock(lockFilePath);
+    const inspection = await this.inspectStaleLock(lockFilePath);
     if (!inspection.stale) {
       return null;
     }
 
     if (inspection.reason === 'disappeared') {
-      const retried = this.tryCreateLockFileAtomic(lockFilePath);
+      const retried = await this.tryCreateLockFileAtomic(lockFilePath);
       return retried ? this.createFallbackLockReleaser(lockFilePath, retried.instanceId) : null;
     }
 
-    const reclaimed = this.reclaimStaleLockAndAcquire(lockFilePath, inspection);
+    const reclaimed = await this.reclaimStaleLockAndAcquire(lockFilePath, inspection);
     return reclaimed ? this.createFallbackLockReleaser(lockFilePath, reclaimed.instanceId) : null;
   }
 
-  private tryCreateLockFileAtomic(lockFilePath: string): FallbackLockMetadata | null {
-    this.ensureBackupDirectoryExists();
+  private async tryCreateLockFileAtomic(lockFilePath: string): Promise<FallbackLockMetadata | null> {
+    await this.ensureBackupDirectoryExists();
     const now = Date.now();
     const metadata: FallbackLockMetadata = {
       instanceId: this.instanceId,
@@ -330,20 +325,20 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + this.fallbackLockTtlMs).toISOString(),
     };
-    const flags = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY;
-    let fd: number | undefined;
+    const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY;
+    let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
 
     try {
-      fd = fs.openSync(lockFilePath, flags, 0o600);
-      fs.writeFileSync(fd, JSON.stringify(metadata), 'utf8');
+      fileHandle = await open(lockFilePath, flags, 0o600);
+      await fileHandle.writeFile(JSON.stringify(metadata), 'utf8');
       return metadata;
     } catch (error: any) {
       if (error?.code === 'EEXIST') {
         return null;
       }
-      if (fd !== undefined) {
+      if (fileHandle !== undefined) {
         try {
-          fs.unlinkSync(lockFilePath);
+          await unlink(lockFilePath);
         } catch (unlinkError: any) {
           if (unlinkError?.code !== 'ENOENT') {
             this.logger.warn(
@@ -356,9 +351,9 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       }
       throw error;
     } finally {
-      if (fd !== undefined) {
+      if (fileHandle !== undefined) {
         try {
-          fs.closeSync(fd);
+          await fileHandle.close();
         } catch (closeError: any) {
           this.logger.warn(
             `Failed to close fallback lock descriptor ${lockFilePath}: ${
@@ -386,10 +381,10 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private inspectStaleLock(lockFilePath: string): StaleLockInspection {
-    let stat: fs.Stats;
+  private async inspectStaleLock(lockFilePath: string): Promise<StaleLockInspection> {
+    let fileStat: Stats;
     try {
-      stat = fs.lstatSync(lockFilePath);
+      fileStat = await lstat(lockFilePath);
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
         return { stale: true, reason: 'disappeared' };
@@ -397,15 +392,15 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
 
-    if (!stat.isFile()) {
+    if (!fileStat.isFile()) {
       return { stale: false };
     }
 
     const now = Date.now();
-    const ageMs = now - stat.mtimeMs;
+    const ageMs = now - fileStat.mtimeMs;
     let raw: string;
     try {
-      raw = fs.readFileSync(lockFilePath, 'utf8');
+      raw = await readFile(lockFilePath, 'utf8');
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
         return { stale: true, reason: 'disappeared' };
@@ -423,7 +418,12 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     if (!parsed) {
       // Allow a short grace window so an in-flight creator can finish flushing metadata.
       if (ageMs >= this.fallbackLockCorruptGraceMs) {
-        return { stale: true, reason: 'corrupt-or-empty', ino: stat.ino, mtimeMs: stat.mtimeMs };
+        return {
+          stale: true,
+          reason: 'corrupt-or-empty',
+          ino: fileStat.ino,
+          mtimeMs: fileStat.mtimeMs,
+        };
       }
       return { stale: false };
     }
@@ -431,10 +431,15 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     const expiresAtMs = parsed.expiresAt ? Date.parse(parsed.expiresAt) : NaN;
     if (Number.isFinite(expiresAtMs)) {
       if (now >= expiresAtMs) {
-        return { stale: true, reason: 'expired', ino: stat.ino, mtimeMs: stat.mtimeMs };
+        return { stale: true, reason: 'expired', ino: fileStat.ino, mtimeMs: fileStat.mtimeMs };
       }
     } else if (ageMs >= this.fallbackLockTtlMs) {
-      return { stale: true, reason: 'expired-mtime', ino: stat.ino, mtimeMs: stat.mtimeMs };
+      return {
+        stale: true,
+        reason: 'expired-mtime',
+        ino: fileStat.ino,
+        mtimeMs: fileStat.mtimeMs,
+      };
     }
 
     const sameHost = !parsed.hostname || parsed.hostname === os.hostname();
@@ -442,22 +447,21 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       return {
         stale: true,
         reason: `dead-pid:${parsed.pid}`,
-        ino: stat.ino,
-        mtimeMs: stat.mtimeMs,
+        ino: fileStat.ino,
+        mtimeMs: fileStat.mtimeMs,
       };
     }
 
     return { stale: false };
   }
 
-  private tryAcquireReclaimGuard(reclaimGuardPath: string): boolean {
-    const flags = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY;
-    const tryOpen = (): boolean => {
-      let fd: number | undefined;
+  private async tryAcquireReclaimGuard(reclaimGuardPath: string): Promise<boolean> {
+    const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY;
+    const tryOpen = async (): Promise<boolean> => {
+      let fileHandle: Awaited<ReturnType<typeof open>> | undefined;
       try {
-        fd = fs.openSync(reclaimGuardPath, flags, 0o600);
-        fs.writeFileSync(
-          fd,
+        fileHandle = await open(reclaimGuardPath, flags, 0o600);
+        await fileHandle.writeFile(
           JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }),
           'utf8',
         );
@@ -468,9 +472,9 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
         }
         throw error;
       } finally {
-        if (fd !== undefined) {
+        if (fileHandle !== undefined) {
           try {
-            fs.closeSync(fd);
+            await fileHandle.close();
           } catch (closeError: any) {
             this.logger.warn(
               `Failed to close reclaim guard descriptor ${reclaimGuardPath}: ${
@@ -482,38 +486,38 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       }
     };
 
-    if (tryOpen()) {
+    if (await tryOpen()) {
       return true;
     }
 
     try {
-      const stat = fs.lstatSync(reclaimGuardPath);
-      if (stat.isFile() && Date.now() - stat.mtimeMs >= this.fallbackReclaimGuardTtlMs) {
-        fs.unlinkSync(reclaimGuardPath);
-        return tryOpen();
+      const fileStat = await lstat(reclaimGuardPath);
+      if (fileStat.isFile() && Date.now() - fileStat.mtimeMs >= this.fallbackReclaimGuardTtlMs) {
+        await unlink(reclaimGuardPath);
+        return await tryOpen();
       }
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
-        return tryOpen();
+        return await tryOpen();
       }
       throw error;
     }
     return false;
   }
 
-  private reclaimStaleLockAndAcquire(
+  private async reclaimStaleLockAndAcquire(
     lockFilePath: string,
     inspection: StaleLockInspection,
-  ): FallbackLockMetadata | null {
+  ): Promise<FallbackLockMetadata | null> {
     const reclaimGuardPath = `${lockFilePath}.reclaim`;
-    if (!this.tryAcquireReclaimGuard(reclaimGuardPath)) {
+    if (!(await this.tryAcquireReclaimGuard(reclaimGuardPath))) {
       return null;
     }
 
     try {
-      let currentStat: fs.Stats | null = null;
+      let currentStat: Stats | null = null;
       try {
-        currentStat = fs.lstatSync(lockFilePath);
+        currentStat = await lstat(lockFilePath);
       } catch (error: any) {
         if (error?.code !== 'ENOENT') {
           throw error;
@@ -532,7 +536,7 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
           `Instance ${this.instanceId} - removing stale fallback lock ${lockFilePath} (${inspection.reason})`,
         );
         try {
-          fs.unlinkSync(lockFilePath);
+          await unlink(lockFilePath);
         } catch (error: any) {
           if (error?.code !== 'ENOENT') {
             throw error;
@@ -540,10 +544,10 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      return this.tryCreateLockFileAtomic(lockFilePath);
+      return await this.tryCreateLockFileAtomic(lockFilePath);
     } finally {
       try {
-        fs.unlinkSync(reclaimGuardPath);
+        await unlink(reclaimGuardPath);
       } catch (error: any) {
         if (error?.code !== 'ENOENT') {
           this.logger.warn(
@@ -566,11 +570,11 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       released = true;
 
       try {
-        const stat = fs.lstatSync(lockFilePath);
-        if (!stat.isFile()) {
+        const fileStat = await lstat(lockFilePath);
+        if (!fileStat.isFile()) {
           return;
         }
-        const raw = fs.readFileSync(lockFilePath, 'utf8');
+        const raw = await readFile(lockFilePath, 'utf8');
         const current = JSON.parse(raw) as Partial<FallbackLockMetadata>;
         if (current.instanceId !== ownerInstanceId) {
           return;
@@ -587,7 +591,7 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
       }
 
       try {
-        fs.unlinkSync(lockFilePath);
+        await unlink(lockFilePath);
       } catch (error: any) {
         if (error?.code !== 'ENOENT') {
           this.logger.warn(
@@ -610,7 +614,7 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     let releaseLock: (() => Promise<void>) | null = null;
 
     try {
-      this.ensureBackupDirectoryExists();
+      await this.ensureBackupDirectoryExists();
       releaseLock = await this.acquireExecutionLock(
         AUTO_BACKUP_ADVISORY_LOCK_KEY,
         AUTO_BACKUP_FALLBACK_LOCK_FILE,
@@ -624,194 +628,44 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
 
       this.logger.log(`Instance ${this.instanceId} - starting backup`);
 
-      // 获取所有数据
-      const [
-        articles,
-        categories,
-        tags,
-        meta,
-        drafts,
-        user,
-        users,
-        viewer,
-        visit,
-        staticSetting,
-        allSettings,
-        staticItems,
-        moments,
-        customPages,
-        pipelines,
-        tokens,
-        navTools,
-        navCategories,
-        icons,
-        layoutSetting,
-        aiTaggingConfig,
-        documents,
-        mindMaps,
-        rawCollections,
-        seriesExport,
-        commentExport,
-      ] = await Promise.all([
-        this.articleProvider.getAll('admin', true),
-        this.categoryProvider.getAllCategories(true),
-        this.tagProvider.getAllTagRecords(),
-        this.metaProvider.getAll(),
-        this.draftProvider.getAll(),
-        this.userProvider.getUser(),
-        this.userProvider.getAllUsers(),
-        this.viewerProvider.getAll(),
-        this.visitProvider.getAll(),
-        this.settingProvider.getStaticSetting(),
-        this.settingProvider.exportAllSettings(),
-        this.staticProvider.exportAll(),
-        this.momentProvider
-          .getByOption({ page: 1, pageSize: -1 }, false)
-          .then((result) => result.moments),
-        this.customPageProvider.getAll(true),
-        this.pipelineProvider.getAll(),
-        this.tokenProvider.getAllTokens(),
-        this.navToolProvider.getAllTools(),
-        this.navCategoryProvider.getAllCategories(),
-        this.iconProvider.getAllIcons(),
-        this.settingProvider.getLayoutSetting(),
-        this.aiTaggingProvider.getConfig(),
-        this.documentProvider
-          .getByOption({ page: 1, pageSize: -1 })
-          .then((result) => result.documents),
-        this.mindMapProvider.getAllForBackup(),
-        this.mongoBackupProvider.exportAllCollections(),
-        typeof this.structuredDataService?.exportAllSeriesForBackup === 'function'
-          ? this.structuredDataService.exportAllSeriesForBackup()
-          : Promise.resolve({ series: [], seriesItems: [] }),
-        typeof this.structuredDataService?.exportAllCommentsForBackup === 'function'
-          ? this.structuredDataService.exportAllCommentsForBackup()
-          : Promise.resolve({ comments: [], commentLikes: [] }),
-      ]);
-
-      const safeTokens = this.sanitizeTokensForBackup(tokens);
-      const safeRawCollections = this.sanitizeRawCollectionsForBackup(rawCollections);
-      const rawCollectionCounts = Object.fromEntries(
-        Object.entries(safeRawCollections).map(([name, docs]) => [
-          name,
-          Array.isArray(docs) ? docs.length : 0,
-        ]),
-      );
-
-      const comments = Array.isArray(commentExport?.comments) ? commentExport.comments : [];
-      const commentLikes = Array.isArray(commentExport?.commentLikes)
-        ? commentExport.commentLikes
-        : [];
-
-      const data = {
-        articles,
-        tags,
-        meta,
-        drafts,
-        categories,
-        user,
-        users,
-        viewer,
-        visit,
-        static: staticItems,
-        setting: { static: staticSetting },
-        settings: allSettings,
-        moments,
-        customPages,
-        pipelines,
-        tokens: safeTokens,
-        navTools,
-        navCategories,
-        icons,
-        layoutSetting,
-        aiTaggingConfig,
-        documents,
-        mindMaps,
-        series: seriesExport?.series || [],
-        seriesItems: seriesExport?.seriesItems || [],
-        comments,
-        commentLikes,
-        rawCollections: safeRawCollections,
-        mongoCollections: safeRawCollections,
-        backupInfo: {
-          version: '4.1.0',
-          formatVersion: '4.1.0',
-          timestamp: new Date().toISOString(),
-          instanceId: this.instanceId,
-          scope: 'full-site-json',
-          contract: 'full-site-backup-json',
-          sourceDatabase: 'postgresql',
-          dataTypes: [
-            'articles',
-            'tags',
-            'meta',
-            'drafts',
-            'categories',
-            'user',
-            'users',
-            'viewer',
-            'visit',
-            'static',
-            'setting',
-            'settings',
-            'moments',
-            'customPages',
-            'pipelines',
-            'tokens',
-            'navTools',
-            'navCategories',
-            'icons',
-            'layoutSetting',
-            'aiTaggingConfig',
-            'documents',
-            'mindMaps',
-            'series',
-            'seriesItems',
-            'comments',
-            'commentLikes',
-            'rawCollections',
-            'mongoCollections',
-          ],
-          counts: {
-            articles: articles?.length || 0,
-            drafts: drafts?.length || 0,
-            moments: moments?.length || 0,
-            categories: categories?.length || 0,
-            tags: tags?.length || 0,
-            customPages: customPages?.length || 0,
-            pipelines: pipelines?.length || 0,
-            tokens: safeTokens?.length || 0,
-            navTools: navTools?.length || 0,
-            navCategories: navCategories?.length || 0,
-            icons: icons?.length || 0,
-            staticItems: staticItems?.length || 0,
-            settings: allSettings?.length || 0,
-            users: users?.length || 0,
-            layoutSetting: layoutSetting ? 1 : 0,
-            aiTaggingConfig: aiTaggingConfig ? 1 : 0,
-            documents: documents?.length || 0,
-            mindMaps: mindMaps?.length || 0,
-            series: seriesExport?.series?.length || 0,
-            seriesItems: seriesExport?.seriesItems?.length || 0,
-            comments: comments.length,
-            commentLikes: commentLikes.length,
-          },
-          rawCollectionCounts,
-          mongoCollectionCounts: rawCollectionCounts,
-          legacyFields: ['mongoCollections'],
-          credentialWarnings: {
-            tokensExcluded: true,
-            encrypted: true,
-            message:
-              '备份已使用 AES-256-GCM 加密；登录会话 Token 和 API Token 仍不会导出，恢复后需重新登录并重新创建 API Token。',
-          },
+      const secret = getBackupEncryptionSecret();
+      const { entries } = createFullSiteBackupEntryStream(
+        {
+          logger: this.logger,
+          articleProvider: this.articleProvider,
+          categoryProvider: this.categoryProvider,
+          tagProvider: this.tagProvider,
+          metaProvider: this.metaProvider,
+          draftProvider: this.draftProvider,
+          userProvider: this.userProvider,
+          viewerProvider: this.viewerProvider,
+          visitProvider: this.visitProvider,
+          settingProvider: this.settingProvider,
+          staticProvider: this.staticProvider,
+          momentProvider: this.momentProvider,
+          customPageProvider: this.customPageProvider,
+          pipelineProvider: this.pipelineProvider,
+          tokenProvider: this.tokenProvider,
+          navToolProvider: this.navToolProvider,
+          navCategoryProvider: this.navCategoryProvider,
+          iconProvider: this.iconProvider,
+          aiTaggingProvider: this.aiTaggingProvider,
+          documentProvider: this.documentProvider,
+          mindMapProvider: this.mindMapProvider,
+          mongoBackupProvider: this.mongoBackupProvider,
+          structuredDataService: this.structuredDataService,
+          statsBufferProvider: this.statsBufferProvider,
         },
-      };
+        {
+          instanceId: this.instanceId,
+          flushReason: 'auto-backup',
+        },
+      );
 
       const fileName = `vanblog-backup-${dayjs().format('YYYY-MM-DD-HHmmss')}.vbe`;
       const filePath = path.join(this.backupDir, fileName);
 
-      await writeEncryptedBackupFile(filePath, data);
+      await writeEncryptedBackupEntries(filePath, entries, secret);
 
       this.logger.log(`Instance ${this.instanceId} - backup completed: ${fileName}`);
       return true;
@@ -835,23 +689,27 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
   private async cleanupOldBackups() {
     try {
       const backupSetting = await this.getAutoBackupSetting();
-      const files = fs
-        .readdirSync(this.backupDir)
-        .filter(
-          (file) =>
-            file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
-        )
-        .map((file) => ({
+      const entries = await readdir(this.backupDir);
+      const candidates = entries.filter(
+        (file) =>
+          file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
+      );
+      const files: Array<{ name: string; path: string; mtime: Date }> = [];
+      for (const file of candidates) {
+        const filePath = path.join(this.backupDir, file);
+        const fileStat = await stat(filePath);
+        files.push({
           name: file,
-          path: path.join(this.backupDir, file),
-          mtime: fs.statSync(path.join(this.backupDir, file)).mtime,
-        }))
-        .sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+          path: filePath,
+          mtime: fileStat.mtime,
+        });
+      }
+      files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
 
       const filesToDelete = files.slice(backupSetting.retentionCount);
 
       for (const file of filesToDelete) {
-        fs.unlinkSync(file.path);
+        await unlink(file.path);
         this.logger.log(`Deleted expired backup: ${file.name}`);
       }
 
@@ -877,7 +735,7 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     let releaseLock: (() => Promise<void>) | null = null;
 
     try {
-      this.ensureBackupDirectoryExists();
+      await this.ensureBackupDirectoryExists();
       releaseLock = await this.acquireExecutionLock(
         ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY,
         ALIYUNPAN_SYNC_FALLBACK_LOCK_FILE,
@@ -951,25 +809,25 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     await this.executeAliyunpanSync();
   }
 
-  getBackupFiles() {
+  async getBackupFiles() {
     try {
-      const files = fs
-        .readdirSync(this.backupDir)
-        .filter(
-          (file) =>
-            file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
-        )
-        .map((file) => {
-          const filePath = path.join(this.backupDir, file);
-          const stats = fs.statSync(filePath);
-          return {
-            name: file,
-            size: stats.size,
-            createdAt: stats.birthtime,
-            modifiedAt: stats.mtime,
-          };
-        })
-        .sort((a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime());
+      const entries = await readdir(this.backupDir);
+      const candidates = entries.filter(
+        (file) =>
+          file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
+      );
+      const files: Array<{ name: string; size: number; createdAt: Date; modifiedAt: Date }> = [];
+      for (const file of candidates) {
+        const filePath = path.join(this.backupDir, file);
+        const fileStat = await stat(filePath);
+        files.push({
+          name: file,
+          size: fileStat.size,
+          createdAt: fileStat.birthtime,
+          modifiedAt: fileStat.mtime,
+        });
+      }
+      files.sort((a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime());
 
       return files;
     } catch (error: any) {

@@ -46,7 +46,7 @@ import {
 } from './backup-payload.helper';
 import type { BackupProviderDeps } from './backup-deps.types';
 import { BackupExporter } from './backup-exporter';
-import { BackupRestoreCleaner } from './backup-restore-cleaner';
+import { BackupRestoreCleaner, type RestoreTrashHandle } from './backup-restore-cleaner';
 import { BackupCollectionImporter } from './backup-collection-importer';
 
 @Injectable()
@@ -242,6 +242,14 @@ export class BackupProvider {
     return this.exporter.exportBackup(res);
   }
 
+  private buildBusyImportResponse(jobId?: string) {
+    return {
+      statusCode: 409,
+      message: '已有备份导入任务正在执行，请等待当前任务完成',
+      ...(jobId ? { data: { jobId } } : {}),
+    };
+  }
+
   async importAll(file: Express.Multer.File, body: any) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
@@ -250,40 +258,46 @@ export class BackupProvider {
       };
     }
 
+    if (!file?.buffer?.length) {
+      return {
+        statusCode: 400,
+        message: '未检测到备份文件内容',
+      };
+    }
+
+    let acquiredJobId: string | undefined;
     try {
-      if (!file?.buffer?.length) {
-        return {
-          statusCode: 400,
-          message: '未检测到备份文件内容',
-        };
+      // Acquire the import lock before decrypting or parsing so concurrent uploads cannot double peak memory.
+      const created = await this.backupImportJobProvider.createJob(
+        [],
+        { source: 'async-import', fileSize: file.buffer.length },
+        { message: '备份文件已接收，正在校验备份内容' },
+      );
+
+      if (!created.created) {
+        return this.buildBusyImportResponse(created.job?.id);
       }
 
+      acquiredJobId = created.job.id;
       const includeAnalytics = parseIncludeAnalyticsFlag(body?.includeAnalytics);
       const prepared = await this.prepareImportPayload(file, includeAnalytics);
       this.logger.log(`检测到备份版本: ${prepared.backupVersion}`);
 
-      const created = await this.backupImportJobProvider.createJob(
+      await this.backupImportJobProvider.updateJobPlan(
+        acquiredJobId,
         buildImportStages(prepared),
         buildImportSummary(prepared),
       );
 
-      if (!created.created) {
-        return {
-          statusCode: 409,
-          message: '已有备份导入任务正在执行，请等待当前任务完成',
-          data: {
-            jobId: created.job.id,
-          },
-        };
-      }
-
+      const jobId = acquiredJobId;
+      acquiredJobId = undefined;
       void Promise.resolve().then(async () => {
         try {
-          await this.executeImport(prepared, created.job.id);
+          await this.executeImport(prepared, jobId);
         } catch (error) {
           const message = error?.message || '未知错误';
-          this.logger.error(`后台导入任务失败(${created.job.id}): ${message}`, error?.stack);
-          await this.backupImportJobProvider.failJob(created.job.id, message);
+          this.logger.error(`后台导入任务失败(${jobId}): ${message}`, error?.stack);
+          await this.backupImportJobProvider.failJob(jobId, message);
         }
       });
 
@@ -291,10 +305,13 @@ export class BackupProvider {
         statusCode: 202,
         message: '备份文件已接收，正在后台导入',
         data: {
-          jobId: created.job.id,
+          jobId,
         },
       };
     } catch (error) {
+      if (acquiredJobId) {
+        await this.backupImportJobProvider.discardJob(acquiredJobId).catch(() => undefined);
+      }
       const statusCode = this.isClientBackupError(error) ? 400 : 500;
       this.logger.error('导入数据时发生错误', error.stack);
       return {
@@ -325,10 +342,38 @@ export class BackupProvider {
         message: '未检测到备份文件内容',
       };
     }
+    let acquiredJobId: string | undefined;
+    let importStarted = false;
     try {
+      const created = await this.backupImportJobProvider.createJob(
+        [],
+        { source: 'sync-import', fileSize: file.buffer.length },
+        { message: '备份文件已接收，正在校验备份内容' },
+      );
+      if (!created.created) {
+        return this.buildBusyImportResponse(created.job?.id);
+      }
+
+      acquiredJobId = created.job.id;
       const prepared = await this.prepareImportPayload(file, includeAnalytics);
-      return await this.executeImport(prepared);
+      await this.backupImportJobProvider.updateJobPlan(
+        acquiredJobId,
+        buildImportStages(prepared),
+        buildImportSummary(prepared),
+      );
+
+      importStarted = true;
+      return await this.executeImport(prepared, acquiredJobId);
     } catch (error) {
+      if (acquiredJobId) {
+        if (importStarted) {
+          await this.backupImportJobProvider
+            .failJob(acquiredJobId, error?.message || '未知错误')
+            .catch(() => undefined);
+        } else {
+          await this.backupImportJobProvider.discardJob(acquiredJobId).catch(() => undefined);
+        }
+      }
       const statusCode = this.isClientBackupError(error) ? 400 : 500;
       this.logger.error('导入数据时发生错误', error.stack);
       return {
@@ -360,6 +405,7 @@ export class BackupProvider {
       }
     };
 
+    let restoreTrash: RestoreTrashHandle | null = null;
     try {
       this.logger.log('开始导入数据...');
       if (jobId) {
@@ -407,7 +453,19 @@ export class BackupProvider {
 
       if (!prepared.canRestoreProtectedData) {
         await startStage('cleanupExisting', '正在清理旧站点数据');
-        await this.restoreCleaner.prepareForFullRestore(prepared.currentAdmin, prepared);
+        restoreTrash = await this.restoreCleaner.prepareForFullRestore(
+          prepared.currentAdmin,
+          prepared,
+          {
+            onSnapshotCreated: async (snapshot) => {
+              if (jobId) {
+                await this.backupImportJobProvider.updateJobSummary(jobId, {
+                  preRestoreSnapshot: snapshot,
+                });
+              }
+            },
+          },
+        );
         await completeStage('cleanupExisting', '旧站点数据清理完成');
       }
 
@@ -789,11 +847,20 @@ export class BackupProvider {
         importResults,
         skippedNotes,
       };
+      if (restoreTrash) {
+        const trashToCommit = restoreTrash;
+        restoreTrash = null;
+        void this.restoreCleaner.commitStagedFiles(trashToCommit);
+      }
       if (jobId) {
         await this.backupImportJobProvider.completeJob(jobId, result, '导入完成');
       }
       return result;
     } catch (error) {
+      if (restoreTrash) {
+        await this.restoreCleaner.rollbackStagedFiles(restoreTrash);
+        restoreTrash = null;
+      }
       const statusCode = this.isClientBackupError(error) ? 400 : 500;
       this.logger.error('导入数据时发生错误', error.stack);
       if (jobId) {

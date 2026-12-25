@@ -152,12 +152,114 @@ describe('RssProvider', () => {
 
     expect(FeedMock).toHaveBeenCalledWith(
       expect.objectContaining({
+        language: 'zh-cn',
+        author: expect.objectContaining({ link: 'https://blog.example.com/' }),
         feedLinks: {
           rss2: 'https://blog.example.com/feed.xml',
+          atom: 'https://blog.example.com/atom.xml',
           json: 'https://blog.example.com/feed.json',
         },
       }),
     );
+  });
+
+  it('sets date from updatedAt, published from createdAt, cleans language/author.link, and encodes URLs without double slashes', async () => {
+    const { provider } = createProvider([
+      {
+        id: 18,
+        title: 'Special Path Post',
+        pathname: 'a b/100%?',
+        category: 'System Design? 100%',
+        content: 'hello',
+        private: false,
+        createdAt: '2026-04-01T00:00:00.000Z',
+        updatedAt: '2026-04-15T12:30:00.000Z',
+      },
+    ]);
+
+    await provider.generateRssFeedFn('test');
+
+    expect(FeedMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        language: 'zh-cn',
+        author: expect.objectContaining({
+          link: 'https://blog.example.com/',
+        }),
+        feedLinks: {
+          rss2: 'https://blog.example.com/feed.xml',
+          atom: 'https://blog.example.com/atom.xml',
+          json: 'https://blog.example.com/feed.json',
+        },
+      }),
+    );
+
+    const feedInstance = FeedMock.mock.results.at(-1)!.value;
+    const item = feedInstance.addItem.mock.calls[0][0];
+    expect(item.date).toEqual(new Date('2026-04-15T12:30:00.000Z'));
+    expect(item.published).toEqual(new Date('2026-04-01T00:00:00.000Z'));
+    expect(item.link).toBe('https://blog.example.com/post/a%20b/100%25%3F');
+    expect(item.category).toEqual([
+      {
+        name: 'System Design? 100%',
+        domain: 'https://blog.example.com/category/System%20Design%3F%20100%25',
+      },
+    ]);
+    expect(item.content).toContain('href="https://blog.example.com/markdown.css"');
+  });
+
+  it('normalizes subpath baseUrl without trailing slash when composing feed and article links', async () => {
+    const articleProvider = {
+      getByOption: jest.fn().mockResolvedValue({
+        articles: [
+          {
+            id: 5,
+            title: 'Subpath Post',
+            pathname: 'hello',
+            category: 'Notes',
+            content: 'body',
+            private: false,
+            createdAt: '2026-04-01T00:00:00.000Z',
+          },
+        ],
+        total: 1,
+      }),
+    };
+    const provider = new RssProvider(
+      articleProvider as any,
+      {
+        getAll: jest.fn().mockResolvedValue({
+          siteInfo: {
+            baseUrl: '  example.com/blog  ',
+            siteName: 'VanBlog',
+            siteDesc: 'Subpath',
+            author: 'Author',
+          },
+        }),
+      } as any,
+      { getCommentSetting: jest.fn().mockResolvedValue({}) } as any,
+      {
+        renderMarkdown: jest.fn((value: string) => `<p>${value}</p>`),
+        getDescription: jest.fn((value: string) => value),
+      } as any,
+    );
+
+    await provider.generateRssFeedFn('test');
+
+    expect(FeedMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        author: expect.objectContaining({ link: 'https://example.com/blog' }),
+        feedLinks: {
+          rss2: 'https://example.com/blog/feed.xml',
+          atom: 'https://example.com/blog/atom.xml',
+          json: 'https://example.com/blog/feed.json',
+        },
+      }),
+    );
+    const feedInstance = FeedMock.mock.results.at(-1)!.value;
+    const item = feedInstance.addItem.mock.calls[0][0];
+    expect(item.link).toBe('https://example.com/blog/post/hello');
+    expect(item.category[0].domain).toBe('https://example.com/blog/category/Notes');
+    expect(item.content).toContain('href="https://example.com/blog/markdown.css"');
   });
 
   it('uses the comment owner email as the feed author email', async () => {

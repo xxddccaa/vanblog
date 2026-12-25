@@ -16,8 +16,9 @@ export const uploadImg = async (file: File) => {
       },
     });
     const data = await res.json();
-    if (data && data.statusCode == 200) {
-      const url = getImgLink(data.data.src, false);
+    if (data && data.statusCode == 200 && data.data?.src) {
+      // Encode spaces/Unicode before getImgLink escapes Markdown-sensitive parentheses.
+      const url = getImgLink(encodeURI(data.data.src), false);
       return url;
     } else {
       message.error('上传失败！');
@@ -39,16 +40,16 @@ export function imgUploadPlugin(setLoading: (loading: boolean) => void): BytemdP
           type: 'action',
           click(ctx) {
             setLoading(true);
-            getClipboardContents()
+            return getClipboardContents()
               .then((file) => {
                 if (file) {
-                  uploadImg(file).then((url: string) => {
+                  return uploadImg(file).then((url: string | null) => {
                     if (url) {
-                      const imgs = [{ url: url, alt: file.name, title: file.name }];
+                      const imgs = [{ url, alt: file.name, title: file.name }];
                       const pos = ctx.appendBlock(
                         imgs
-                          .map(({ url, alt, title }, i) => {
-                            return `![${alt}](${url}${title ? ` "${title}"` : ''})`;
+                          .map(({ url: imgUrl, alt, title }) => {
+                            return `![${alt}](${imgUrl}${title ? ` "${title}"` : ''})`;
                           })
                           .join('\n\n'),
                       );

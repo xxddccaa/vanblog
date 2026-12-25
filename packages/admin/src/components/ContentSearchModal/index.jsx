@@ -17,14 +17,37 @@ const ContentSearchModal = ({
   const [loading, setLoading] = useState(false);
   const inputRef = useRef(null);
   const debounceTimer = useRef(null);
+  const searchSeqRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
+  const cancelPendingSearch = useCallback(() => {
+    if (debounceTimer.current) {
+      clearTimeout(debounceTimer.current);
+      debounceTimer.current = null;
+    }
+    searchSeqRef.current += 1;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }, []);
 
   // 执行搜索
   const performSearch = useCallback(async (value) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
     if (!value || value.trim() === '') {
+      searchSeqRef.current += 1;
       setResults([]);
+      setLoading(false);
       return;
     }
 
+    const requestSeq = ++searchSeqRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setLoading(true);
     try {
       let endpoint;
@@ -41,12 +64,17 @@ const ContentSearchModal = ({
         default:
           endpoint = '/api/admin/article/search';
       }
-      
+
       const response = await request(endpoint, {
         method: 'GET',
         params: { value: value.trim() },
+        signal: controller.signal,
       });
-      
+
+      if (requestSeq !== searchSeqRef.current || controller.signal.aborted) {
+        return;
+      }
+
       if (response.statusCode === 200) {
         setResults(response.data?.data || []);
       } else {
@@ -54,43 +82,53 @@ const ContentSearchModal = ({
         setResults([]);
       }
     } catch (error) {
+      if (
+        error?.name === 'AbortError' ||
+        requestSeq !== searchSeqRef.current ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
       console.error('搜索失败:', error);
       message.error('搜索失败');
       setResults([]);
     } finally {
-      setLoading(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (requestSeq === searchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [type]);
 
   // 防抖搜索
   const debouncedSearch = useCallback((value) => {
-    if (debounceTimer.current) {
-      clearTimeout(debounceTimer.current);
-    }
-    
+    cancelPendingSearch();
+
     debounceTimer.current = setTimeout(() => {
       if (visible && value) {
         performSearch(value);
       } else {
         setResults([]);
+        setLoading(false);
       }
     }, 500);
-  }, [visible, performSearch]);
+  }, [cancelPendingSearch, visible, performSearch]);
 
   // 当搜索值变化时执行防抖搜索
   useEffect(() => {
     debouncedSearch(searchValue);
-    
+
     // 清理函数
     return () => {
-      if (debounceTimer.current) {
-        clearTimeout(debounceTimer.current);
-      }
+      cancelPendingSearch();
     };
-  }, [searchValue, debouncedSearch]);
+  }, [cancelPendingSearch, searchValue, debouncedSearch]);
 
   // 重置状态
   const resetState = () => {
+    cancelPendingSearch();
     setSearchValue('');
     setResults([]);
     setLoading(false);

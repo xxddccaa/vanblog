@@ -135,7 +135,7 @@ export class AutoBackupController {
   @Get('files')
   async getBackupFiles() {
     try {
-      const files = this.autoBackupTask.getBackupFiles();
+      const files = await this.autoBackupTask.getBackupFiles();
       return {
         statusCode: 200,
         data: files,

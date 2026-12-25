@@ -34,17 +34,19 @@ describe('SiteMapProvider', () => {
     ]);
   });
 
-  it('emits category archive urls for summary, year, and month entry pages', async () => {
+  it('emits encoded category archive urls in memory without calling getArchiveSummary per category', async () => {
     const articleProvider = {
-      getArchiveSummary: jest.fn().mockResolvedValue({
-        years: [
-          {
-            year: '2026',
-            months: [{ month: '04', articleCount: 2 }],
-          },
-        ],
-      }),
-      getAll: jest.fn().mockResolvedValue([]),
+      getArchiveSummary: jest.fn(),
+      getAll: jest.fn().mockResolvedValue([
+        {
+          id: 1,
+          pathname: 'design-post',
+          category: 'System Design',
+          tags: [],
+          createdAt: '2026-04-10T00:00:00.000Z',
+          updatedAt: '2026-04-12T00:00:00.000Z',
+        },
+      ]),
       getByOption: jest.fn(),
       getTotalNum: jest.fn(),
     };
@@ -57,39 +59,48 @@ describe('SiteMapProvider', () => {
     );
 
     await expect(provider.getCategoryArchiveUrls()).resolves.toEqual([
-      '/category/System Design',
-      '/category/System Design/archive/2026',
-      '/category/System Design/archive/2026/04',
+      '/category/System%20Design',
+      '/category/System%20Design/archive/2026',
+      '/category/System%20Design/archive/2026/04',
     ]);
-    expect(articleProvider.getArchiveSummary).toHaveBeenCalledWith({
-      category: 'System Design',
-    });
+    expect(articleProvider.getAll).toHaveBeenCalledTimes(1);
+    expect(articleProvider.getArchiveSummary).not.toHaveBeenCalled();
   });
 
-  it('builds site urls with archive-based public entries and no paginated listing urls', async () => {
+  it('builds site urls from a single article query including /moment, /nav, encoded special chars, and lastmod', async () => {
+    const articleProvider = {
+      getAll: jest.fn().mockResolvedValue([
+        {
+          id: 1,
+          pathname: 'stable-post',
+          category: 'System Design',
+          tags: ['Cloudflare', 'C++? 100% 中文'],
+          createdAt: '2026-04-10T00:00:00.000Z',
+          updatedAt: '2026-04-20T08:00:00.000Z',
+        },
+      ]),
+      getArchiveSummary: jest.fn(),
+    };
     const provider = new SiteMapProvider(
-      {
-        getAll: jest.fn().mockResolvedValue([{ id: 1, pathname: 'stable-post' }]),
-        getArchiveSummary: jest.fn().mockResolvedValue({
-          years: [
-            {
-              year: '2026',
-              months: [{ month: '04', articleCount: 1 }],
-            },
-          ],
-        }),
-      } as any,
+      articleProvider as any,
       { getAllCategories: jest.fn().mockResolvedValue(['System Design']) } as any,
-      { getAllTags: jest.fn().mockResolvedValue(['Cloudflare']) } as any,
-      { getAll: jest.fn().mockResolvedValue([{ path: '/edge-cache' }]) } as any,
+      { getAllTags: jest.fn().mockResolvedValue(['Cloudflare', 'C++? 100% 中文']) } as any,
+      { getAll: jest.fn().mockResolvedValue([{ path: '/edge cache?v=1' }]) } as any,
       { getSiteInfo: jest.fn().mockResolvedValue({ homePageSize: 5 }) } as any,
     );
 
-    const urls = await provider.getSiteUrls();
+    const entries = await provider.getSiteEntries();
+    const urls = entries.map((entry) => entry.url);
+    const encodedTag = encodeURIComponent('C++? 100% 中文');
 
+    expect(articleProvider.getAll).toHaveBeenCalledTimes(1);
+    expect(articleProvider.getArchiveSummary).not.toHaveBeenCalled();
     expect(urls).toEqual(
       expect.arrayContaining([
         '/',
+        '/works',
+        '/moment',
+        '/nav',
         '/category',
         '/tag',
         '/timeline',
@@ -100,17 +111,29 @@ describe('SiteMapProvider', () => {
         '/archive',
         '/archive/2026',
         '/archive/2026/04',
-        '/category/System Design',
-        '/category/System Design/archive/2026',
-        '/category/System Design/archive/2026/04',
+        '/category/System%20Design',
+        '/category/System%20Design/archive/2026',
+        '/category/System%20Design/archive/2026/04',
         '/tag/Cloudflare',
         '/tag/Cloudflare/archive/2026',
         '/tag/Cloudflare/archive/2026/04',
-        '/c/edge-cache',
+        `/tag/${encodedTag}`,
+        `/tag/${encodedTag}/archive/2026`,
+        `/tag/${encodedTag}/archive/2026/04`,
+        '/c/edge%20cache%3Fv%3D1',
       ]),
     );
+    expect(entries.find((entry) => entry.url === '/post/stable-post')?.lastmod).toBe(
+      '2026-04-20T08:00:00.000Z',
+    );
+    expect(entries.find((entry) => entry.url === '/category/System%20Design')?.lastmod).toBe(
+      '2026-04-20T08:00:00.000Z',
+    );
+    expect(entries.find((entry) => entry.url === `/tag/${encodedTag}/archive/2026/04`)?.lastmod).toBe(
+      '2026-04-20T08:00:00.000Z',
+    );
     expect(urls).not.toEqual(expect.arrayContaining(['/page/2']));
-    expect(urls).not.toEqual(expect.arrayContaining(['/category/System Design/page/2']));
+    expect(urls).not.toEqual(expect.arrayContaining(['/category/System%20Design/page/2']));
     expect(urls).not.toEqual(expect.arrayContaining(['/tag/Cloudflare/page/2']));
   });
   it('rewrites site urls so the public sitemap never carries masked terms', async () => {
