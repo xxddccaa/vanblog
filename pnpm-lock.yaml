@@ -127,9 +127,30 @@ importers:
       '@bytemd/react':
         specifier: ^1.22.0
         version: 1.22.0(react@18.3.1)
+      '@codemirror/commands':
+        specifier: 6.10.3
+        version: 6.10.3
+      '@codemirror/lang-css':
+        specifier: 6.3.1
+        version: 6.3.1
+      '@codemirror/lang-html':
+        specifier: 6.4.11
+        version: 6.4.11
+      '@codemirror/lang-javascript':
+        specifier: 6.2.5
+        version: 6.2.5
+      '@codemirror/lang-json':
+        specifier: 6.0.2
+        version: 6.0.2
+      '@codemirror/state':
+        specifier: 6.6.0
+        version: 6.6.0
       '@codemirror/theme-one-dark':
         specifier: ^6.1.3
         version: 6.1.3
+      '@codemirror/view':
+        specifier: 6.41.1
+        version: 6.41.1
       '@emoji-mart/data':
         specifier: ^1.1.2
         version: 1.1.2
@@ -199,15 +220,15 @@ importers:
       antd-img-crop:
         specifier: ^4.17.0
         version: 4.17.0(antd@5.29.3(date-fns@2.30.0)(luxon@3.7.2)(moment@2.29.4)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      btoa:
-        specifier: ^1.2.1
-        version: 1.2.1
       bytemd:
         specifier: ^1.22.0
         version: 1.22.0
       classnames:
         specifier: ^2.3.2
         version: 2.3.2
+      codemirror:
+        specifier: 6.0.2
+        version: 6.0.2
       copy-to-clipboard:
         specifier: ^3.3.3
         version: 3.3.3
@@ -256,21 +277,9 @@ importers:
       mind-elixir:
         specifier: ^6.0.3
         version: 6.0.3
-      mockjs:
-        specifier: ^1.1.0
-        version: 1.1.0
       moment:
         specifier: ^2.29.4
         version: 2.29.4
-      monaco-editor:
-        specifier: ^0.34.1
-        version: 0.34.1
-      monaco-editor-webpack-plugin:
-        specifier: ^7.1.0
-        version: 7.1.0(monaco-editor@0.34.1)(webpack@5.106.0)
-      omit.js:
-        specifier: ^2.0.2
-        version: 2.0.2
       pinyin-match:
         specifier: ^1.2.5
         version: 1.2.5
@@ -295,9 +304,6 @@ importers:
       react-dom:
         specifier: ^18.3.1
         version: 18.3.1(react@18.3.1)
-      react-monaco-editor:
-        specifier: ^0.50.1
-        version: 0.50.1(@types/react@18.3.28)(monaco-editor@0.34.1)(react@18.3.1)
       rehype-raw:
         specifier: ^6.1.1
         version: 6.1.1
@@ -5556,11 +5562,6 @@ packages:
   bser@2.1.1:
     resolution: {integrity: sha512-gQxTNE/GAfIIrmHLUE3oJyp5FO6HRBfhjnw4/wMmA63ZGDJnWBmgY/lyQBpnDUkGmAhbSe39tx2d/iTOAfglwQ==}
 
-  btoa@1.2.1:
-    resolution: {integrity: sha512-SB4/MIGlsiVkMcHmT+pSmIPoNDoHg+7cMzmt3Uxt628MTz2487DKSqK/fuhFBrkuqrYv5UCEnACpF4dTFNKc/g==}
-    engines: {node: '>= 0.4.0'}
-    hasBin: true
-
   buffer-alloc-unsafe@1.1.0:
     resolution: {integrity: sha512-TEM2iMIEQdJ2yjPJoSIsldnleVaAk1oW3DBVUykyOLsEsFmEc9kn+SFFPz+gl54KQNxlDnAwCXosOS9Okx2xAg==}
 
@@ -9766,15 +9767,6 @@ packages:
   moment@2.29.4:
     resolution: {integrity: sha512-5LC9SOxjSc2HF6vO2CyuTDNivEdoz2IvyJJGj6X8DJ0eFyfszE0QiEd+iXmBvUP3WHxSjFH/vIsA0EN00cgr8w==}
 
-  monaco-editor-webpack-plugin@7.1.0:
-    resolution: {integrity: sha512-ZjnGINHN963JQkFqjjcBtn1XBtUATDZBMgNQhDQwd78w2ukRhFXAPNgWuacaQiDZsUr4h1rWv5Mv6eriKuOSzA==}
-    peerDependencies:
-      monaco-editor: '>= 0.31.0'
-      webpack: ^4.5.0 || 5.x
-
-  monaco-editor@0.34.1:
-    resolution: {integrity: sha512-FKc80TyiMaruhJKKPz5SpJPIjL+dflGvz4CpuThaPMc94AyN7SeC9HQ8hrvaxX7EyHdJcUY5i4D0gNyJj1vSZQ==}
-
   mri@1.2.0:
     resolution: {integrity: sha512-tzzskb3bG8LvYGFF/mDTpq3jpI6Q9wc3LEmBaghu+DdCssd1FakN7Bc0hVNmEyGq1bq3RgfkCb3cmQLpNPOroA==}
     engines: {node: '>=4'}
@@ -10047,9 +10039,6 @@ packages:
 
   omggif@1.0.10:
     resolution: {integrity: sha512-LMJTtvgc/nugXj0Vcrrs68Mn2D1r0zf630VNtqtpI1FEO7e+O9FP4gqs9AcnBaSEeoHIPm28u6qgPR0oyEpGSw==}
-
-  omit.js@2.0.2:
-    resolution: {integrity: sha512-hJmu9D+bNB40YpL9jYebQl4lsTW6yEHRTroJzNLqQJYHm7c+NQnJGfZmIWh8S3q3KoaxV1aLhV6B3+0N0/kyJg==}
 
   on-exit-leak-free@0.2.0:
     resolution: {integrity: sha512-dqaz3u44QbRXQooZLTUKU41ZrzYrcvLISVgbrzbyCMxpmSLJvZ3ZamIJIZ29P6OhZIkNIQKosdeM6t1LYbA9hg==}
@@ -11672,13 +11661,6 @@ packages:
 
   react-merge-refs@1.1.0:
     resolution: {integrity: sha512-alTKsjEL0dKH/ru1Iyn7vliS2QRcBp9zZPGoWxUOvRGWPUYgjo+V01is7p04It6KhgrzhJGnIj9GgX8W4bZoCQ==}
-
-  react-monaco-editor@0.50.1:
-    resolution: {integrity: sha512-qvYdJhQdkPIrPDMxCrEl0T2x9TfBB+aUbrpFv69FwoTybeyfAjxgJ219MYSsgn3c/g06BgyLX4ENrXM4niZ9ag==}
-    peerDependencies:
-      '@types/react': '>=17 <= 18'
-      monaco-editor: ^0.34.0
-      react: '>=17 <= 18'
 
   react-photo-view@1.2.3:
     resolution: {integrity: sha512-dtaFjU8nAB/rD8mxBaaJcvESlDOweAd1tmvXujS/d3oh1QyGew3xD4C02l46E6Dhn3Tshzl2+IM1h0MWV9nG7g==}
@@ -20742,8 +20724,6 @@ snapshots:
     dependencies:
       node-int64: 0.4.0
 
-  btoa@1.2.1: {}
-
   buffer-alloc-unsafe@1.1.0: {}
 
   buffer-alloc@1.2.0:
@@ -26235,14 +26215,6 @@ snapshots:
 
   moment@2.29.4: {}
 
-  monaco-editor-webpack-plugin@7.1.0(monaco-editor@0.34.1)(webpack@5.106.0):
-    dependencies:
-      loader-utils: 2.0.4
-      monaco-editor: 0.34.1
-      webpack: 5.106.0
-
-  monaco-editor@0.34.1: {}
-
   mri@1.2.0: {}
 
   mrmime@2.0.1: {}
@@ -26581,8 +26553,6 @@ snapshots:
   obuf@1.1.2: {}
 
   omggif@1.0.10: {}
-
-  omit.js@2.0.2: {}
 
   on-exit-leak-free@0.2.0: {}
 
@@ -28502,13 +28472,6 @@ snapshots:
   react-lifecycles-compat@3.0.4: {}
 
   react-merge-refs@1.1.0: {}
-
-  react-monaco-editor@0.50.1(@types/react@18.3.28)(monaco-editor@0.34.1)(react@18.3.1):
-    dependencies:
-      '@types/react': 18.3.28
-      monaco-editor: 0.34.1
-      prop-types: 15.8.1
-      react: 18.3.1
 
   react-photo-view@1.2.3(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
