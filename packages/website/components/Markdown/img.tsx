@@ -1,3 +1,4 @@
+import type { Root } from 'hast';
 import { visit } from 'unist-util-visit';
 import { BytemdPlugin } from 'bytemd';
 import m from 'medium-zoom';
@@ -15,10 +16,11 @@ export const enhanceImages = (markdownBody: HTMLElement) => {
   });
   return () => cleanups.forEach((cleanup) => cleanup());
 };
-const ImgZoomPlugin = () => (tree) => {
+const ImgZoomPlugin = () => (tree: Root) => {
   visit(tree, (node) => {
     if (node.type === 'element' && node.tagName === 'img') {
-      node.properties.className += ' img-zoom';
+      node.properties = node.properties ?? {};
+      node.properties.className = `${node.properties.className ?? ''} img-zoom`;
     }
   });
 };

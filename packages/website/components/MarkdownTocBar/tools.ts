@@ -86,7 +86,7 @@ const generateListNumbers = (navData: NavItem[]): NavItem[] => {
     }
   });
   
-  let matchStack = [];
+  const matchStack: Array<{ level: number; arr: number[] }> = [];
   
   for (let i = 0; i < navData.length; i++) {
     const t: any = navData[i];

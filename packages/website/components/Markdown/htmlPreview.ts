@@ -10,6 +10,7 @@ import {
   observeHostSandboxThemeTokens,
   readHostSandboxThemeTokens,
 } from '../../utils/sandboxThemeTokens';
+import type { SandboxThemeTokens } from '../../utils/htmlSandbox';
 
 const parseMarkdown = (markdown: string) => getProcessor({}).parse(markdown);
 
@@ -17,8 +18,10 @@ const websiteHtmlPreviewAdapterOptions = {
   prefScopeSelector: '#write, .document-viewer',
   enableSourceAndCopy: false,
   acquireScrollLock: acquireBodyScrollLock,
-  readThemeTokens: readHostSandboxThemeTokens,
-  observeThemeTokens: observeHostSandboxThemeTokens,
+  // Shared plugin types require a token object even though its runtime handles undefined.
+  readThemeTokens: (): SandboxThemeTokens => readHostSandboxThemeTokens() ?? {},
+  observeThemeTokens: (onChange: (tokens: SandboxThemeTokens) => void) =>
+    observeHostSandboxThemeTokens((tokens) => onChange(tokens ?? {})),
 };
 
 export { syncHtmlPreviewTheme };

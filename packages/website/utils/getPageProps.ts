@@ -1,3 +1,4 @@
+import { DEFAULT_STYLE_CONFIG } from "@vanblog/style-engine";
 import { getPublicMeta } from "../api/getAllData";
 import { getMoments } from "../api/getMoments";
 import { Article } from "../types/article";
@@ -395,10 +396,49 @@ export async function getMomentPageProps(): Promise<MomentPageProps> {
       return {
         initialMoments: [],
         initialTotal: 0,
-        siteName: "VanBlog",
         description: "VanBlog",
-        authorCardProps: {},
-      } as MomentPageProps;
+        ipcNumber: "",
+        since: "",
+        ipcHref: "",
+        gaBeianNumber: "",
+        gaBeianUrl: "",
+        gaBeianLogoUrl: "",
+        copyrightAggreement: "BY-NC-SA",
+        logo: "",
+        categories: [],
+        favicon: "",
+        siteName: "VanBlog",
+        siteDesc: "VanBlog",
+        baiduAnalysisID: "",
+        gaAnalysisID: "",
+        logoDark: "",
+        version: "dev",
+        menus: [],
+        showSubMenu: "false",
+        showAdminButton: "true",
+        showFriends: "true",
+        headerLeftContent: "siteName",
+        enableComment: "false",
+        defaultTheme: DEFAULT_STYLE_CONFIG.defaultMode,
+        enableCustomizing: "true",
+        showDonateButton: "true",
+        showCopyRight: "true",
+        showRSS: "false",
+        showExpirationReminder: "true",
+        openArticleLinksInNewWindow: "false",
+        showEditButton: "false",
+        subMenuOffset: 0,
+        styleConfig: DEFAULT_STYLE_CONFIG,
+        authorCardProps: {
+          author: "",
+          desc: "",
+          logo: "",
+          logoDark: "",
+          socials: [],
+          showSubMenu: "false",
+          showRSS: "false",
+        },
+      };
     }
   }
 }

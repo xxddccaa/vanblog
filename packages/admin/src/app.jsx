@@ -8,9 +8,6 @@ import { logoutAndRedirect } from '@/components/LogoutButton';
 import { applyAdminFavicon, resolveAdminBrandLogo } from '@/utils/adminBranding';
 import {
   ADMIN_LOGIN_PATH,
-  handleAdminAuthExpired,
-  hasStoredAdminToken,
-  isAuthExpiredResponse,
   syncAdminAccessCookie,
 } from '@/utils/adminSession';
 import { getInitialSiderWidth } from '@/utils/adminSiderWidth';
@@ -22,32 +19,22 @@ import {
   writeDesktopCollapsedPreference,
 } from '@/utils/siderCollapse';
 import { getStoredUser } from '@/utils/getStoredUser';
-import {
-  HomeOutlined,
-  LogoutOutlined,
-  ProjectOutlined,
-  SmileOutlined,
-  FormOutlined,
-  MessageOutlined,
-  CompassOutlined,
-  ContainerOutlined,
-  ApartmentOutlined,
-  PictureOutlined,
-  ReadOutlined,
-  ToolOutlined,
-  FolderOutlined,
-} from '@ant-design/icons';
+import { HomeOutlined, LogoutOutlined, ProjectOutlined } from '@ant-design/icons';
 import { ConfigProvider, Menu, message, Modal, notification } from 'antd';
 import dayjs from 'dayjs';
 import { history, Link, useModel } from '@umijs/max';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import defaultSettings from '../config/defaultSettings';
 import {
-  fetchAllMeta,
-  fetchInitStatus,
-  getAdminLayoutConfig,
-  getAdminThemeConfig,
-} from './services/van-blog/api';
+  fetchAdminInitData,
+  fetchAdminLayoutData,
+  fetchAdminThemeData,
+  shouldRequestAdminThemeConfig,
+  shouldSkipInitialAuthHandlers,
+} from './runtime/initialState';
+import { buildConfiguredAdminMenus } from './runtime/menuData';
+import { adminRequestConfig } from './runtime/requestConfig';
+import { fetchInitStatus } from './services/van-blog/api';
 import { checkUrl } from './services/van-blog/checkUrl';
 import { applyThemeToDocument, beforeSwitchTheme, getInitTheme } from './services/van-blog/theme';
 import {
@@ -56,23 +43,8 @@ import {
   getAdminPrimaryColor,
   readStoredAdminThemeConfig,
   resolveAdminThemeMode,
-  storeAdminThemeConfig,
 } from './utils/adminTheme';
 const loginPath = ADMIN_LOGIN_PATH;
-
-// 图标映射
-const iconMapping = {
-  smile: <SmileOutlined />,
-  form: <FormOutlined />,
-  message: <MessageOutlined />,
-  compass: <CompassOutlined />,
-  container: <ContainerOutlined />,
-  apartment: <ApartmentOutlined />,
-  picture: <PictureOutlined />,
-  read: <ReadOutlined />,
-  tool: <ToolOutlined />,
-  folder: <FolderOutlined />,
-};
 /** 获取用户信息比较慢的时候会展示一个 loading */
 
 const ThemeSync = ({ theme, navTheme, adminThemeConfig }) => {
@@ -433,74 +405,20 @@ export async function getInitialState() {
     };
   }
 
-  const fetchInitData = async (option) => {
-    try {
-      const msg = await fetchAllMeta(option);
-      if (isAuthExpiredResponse(msg)) {
-        if (!option?.skipAuthExpiredHandler && hasStoredAdminToken()) {
-          handleAdminAuthExpired();
-        }
-        return {};
+  const fetchInitData = (option) => fetchAdminInitData(option, loginPath);
+
+  const hasToken = Boolean(localStorage.getItem('token'));
+  const option = shouldSkipInitialAuthHandlers(history.location.pathname, hasToken, loginPath)
+    ? {
+        skipErrorHandler: true,
+        skipAuthExpiredHandler: true,
       }
-      if (msg.statusCode == 233) {
-        history.push('/init');
-        return msg.data || {};
-      } else if (history.location.pathname == '/init' && msg.statusCode == 200) {
-        history.push('/');
-      }
-      if (msg?.statusCode !== 200) {
-        return {};
-      }
-      return msg.data || {};
-    } catch (error) {
-      // console.log('fet init data error', error);
-      history.push(loginPath);
-      return {};
-    }
-  };
-
-  const fetchAdminLayoutData = async () => {
-    try {
-      const { data } = await getAdminLayoutConfig();
-      return data;
-    } catch (error) {
-      // 如果获取失败，返回默认配置
-      return null;
-    }
-  };
-
-  const fetchAdminThemeData = async (shouldRequestAdminTheme) => {
-    const fallbackThemeConfig = readStoredAdminThemeConfig();
-
-    if (!shouldRequestAdminTheme) {
-      return fallbackThemeConfig;
-    }
-
-    try {
-      const res = await getAdminThemeConfig();
-      if (res?.statusCode === 200 && res?.data) {
-        return storeAdminThemeConfig(res.data);
-      }
-      return fallbackThemeConfig;
-    } catch (error) {
-      return fallbackThemeConfig;
-    }
-  };
-
-  // 如果不是登录页面，执行
-  let option = {};
-  const shouldRequestAdminTheme = Boolean(
-    localStorage.getItem('token') &&
-      ![loginPath, '/init', '/user/restore'].includes(history.location.pathname),
+    : {};
+  const shouldRequestAdminTheme = shouldRequestAdminThemeConfig(
+    history.location.pathname,
+    hasToken,
+    loginPath,
   );
-  if (
-    history.location.pathname == loginPath ||
-    history.location.pathname == '/init' ||
-    !localStorage.getItem('token')
-  ) {
-    option.skipErrorHandler = true;
-    option.skipAuthExpiredHandler = true;
-  }
   const [initData, adminLayoutData, adminThemeConfig] = await Promise.all([
     fetchInitData(option),
     fetchAdminLayoutData(),
@@ -652,47 +570,8 @@ export const layout = ({ initialState, setInitialState }) => {
     );
   };
 
-  // 动态菜单渲染函数
-  const menuDataRender = (menuList) => {
-    const { adminLayoutConfig } = initialState || {};
-
-    if (!adminLayoutConfig || !adminLayoutConfig.menuItems) {
-      return menuList;
-    }
-
-    // 创建菜单项映射
-    const menuMapping = {};
-    menuList.forEach((menu) => {
-      if (menu.path === '/welcome') menuMapping.welcome = menu;
-      else if (menu.path === '/article') menuMapping.article = menu;
-      else if (menu.path === '/moment') menuMapping.moment = menu;
-      else if (menu.path === '/nav') menuMapping.nav = menu;
-      else if (menu.path === '/draft') menuMapping.draft = menu;
-      else if (menu.path === '/document') menuMapping.document = menu;
-      else if (menu.path === '/mindmap') menuMapping.mindmap = menu;
-      else if (menu.path === '/static/img') menuMapping.static = menu;
-      else if (menu.path === '/site') menuMapping.site = menu;
-    });
-
-    // 根据配置生成新的菜单
-    const configuredMenus = adminLayoutConfig.menuItems
-      .filter((item) => item.visible)
-      .sort((a, b) => a.order - b.order)
-      .map((item) => {
-        const originalMenu = menuMapping[item.key];
-        if (originalMenu) {
-          return {
-            ...originalMenu,
-            name: item.name,
-            icon: iconMapping[item.icon] || originalMenu.icon,
-          };
-        }
-        return null;
-      })
-      .filter(Boolean);
-
-    return configuredMenus;
-  };
+  const menuDataRender = (menuList) =>
+    buildConfiguredAdminMenus(menuList, initialState?.adminLayoutConfig);
 
   return {
     menuDataRender,
@@ -802,51 +681,4 @@ export const layout = ({ initialState, setInitialState }) => {
     siderWidth,
   };
 };
-export const request = {
-  errorConfig: {
-    adaptor: (resData) => {
-      let errorMessage = resData.message;
-      let success = resData?.statusCode == 200 || resData?.statusCode == 233;
-      if (resData?.statusCode == 401 && resData?.message == 'Unauthorized') {
-        errorMessage = '登录失效';
-      }
-      if (errorMessage == 'Forbidden resource') {
-        errorMessage = '权限不足！';
-      }
-      return {
-        ...resData,
-        success,
-        errorMessage,
-      };
-    },
-  },
-  requestInterceptors: [
-    (url, options) => {
-      return {
-        url: url,
-        options: {
-          ...options,
-          interceptors: true,
-          headers: {
-            token: (() => {
-              return window.localStorage.getItem('token') || 'null';
-            })(),
-          },
-        },
-      };
-    },
-  ],
-  // responseInterceptors: [
-  //   response => {
-  //     if (response.statusCode === 233) {
-  //       console.log("go to init!")
-  //       // window.location.pathname = '/init'
-  //       history.push('/init')
-  //       return response
-  //     } else {
-  //       return response
-  //     }
-
-  //   }
-  // ]
-};
+export const request = adminRequestConfig;

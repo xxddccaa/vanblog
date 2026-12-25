@@ -1,4 +1,5 @@
 import { BytemdPlugin } from "bytemd";
+import type { Root } from "hast";
 import { visit } from "unist-util-visit";
 
 
@@ -88,7 +89,7 @@ export const normalizeHeadingTitle = (title: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
-const headingPlugin = ({ summary }: { summary: boolean }) => (tree) => {
+const headingPlugin = ({ summary }: { summary: boolean }) => (tree: Root) => {
   visit(tree, (node) => {
     if (node.type === "element" && headings.includes(node.tagName)) {
       if (summary) {
@@ -98,6 +99,7 @@ const headingPlugin = ({ summary }: { summary: boolean }) => (tree) => {
       const title = normalizeHeadingTitle(extractHeadingText(node));
 
       if (title) {
+        node.properties = node.properties ?? {};
         node.properties['data-id'] = title;
         node.properties['id'] = title;
         node.properties['class'] = 'markdown-heading cursor-pointer';

@@ -369,7 +369,10 @@ class GlobalMusicPlayer {
             await this.audio.play();
             console.log('直接自动播放成功');
           } catch (error) {
-            console.log('直接自动播放失败，等待用户交互:', error.message);
+            console.log(
+              '直接自动播放失败，等待用户交互:',
+              error instanceof Error ? error.message : String(error),
+            );
             // 如果直接播放失败，设置待播放状态并添加交互监听器
             this.updateState({ autoPlayPending: true });
             this.addInteractionListeners();

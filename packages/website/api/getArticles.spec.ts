@@ -112,7 +112,7 @@ describe("article api fragments", () => {
 
     const { getArticleByIdOrPathname } = await import("./getArticles");
     const result = await getArticleByIdOrPathname("html-lab");
-    expect(result.article.contentFormat).toBe("html");
+    expect(result.article?.contentFormat).toBe("html");
   });
 
   it("keeps article listing reads free of dynamic engagement fields", async () => {

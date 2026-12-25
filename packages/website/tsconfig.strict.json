@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "strictNullChecks": true,
+    "noEmit": true,
+    "composite": false,
+    "incremental": false
+  },
+  "include": [
+    "next-env.d.ts",
+    "proxy.ts",
+    "types/**/*.ts",
+    "utils/**/*.ts",
+    "utils/**/*.tsx",
+    "api/**/*.ts",
+    "api/**/*.tsx",
+    "components/FontStyle/**/*.ts",
+    "components/FontStyle/**/*.tsx",
+    "components/Markdown/**/*.ts",
+    "components/Markdown/**/*.tsx"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

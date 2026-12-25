@@ -3,7 +3,7 @@ import {
   type DiagramRenderOptions,
 } from '@vanblog/markdown-plugins/diagrams';
 
-let wavedromModule: any = null;
+let wavedromModule: typeof import('wavedrom') | null = null;
 
 async function loadWaveDrom() {
   if (!wavedromModule) {

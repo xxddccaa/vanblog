@@ -205,3 +205,278 @@ describe('admin search services', () => {
     ]);
   });
 });
+
+const HISTORICAL_API_EXPORTS = [
+  'fetchAllMeta',
+  'fetchInitStatus',
+  'activeISR',
+  'getHttpsConfig',
+  'getLoginConfig',
+  'getAdminThemeConfig',
+  'updateAdminThemeConfig',
+  'resetAdminThemeToDefault',
+  'updateLoginConfig',
+  'getLayoutConfig',
+  'updateLayoutConfig',
+  'getFontSetting',
+  'updateFontSetting',
+  'getComments',
+  'getCommentStats',
+  'updateComment',
+  'batchUpdateComments',
+  'deleteComment',
+  'purgeComment',
+  'replyComment',
+  'getCommentSetting',
+  'updateCommentSetting',
+  'sendCommentTestMail',
+  'getISRConfig',
+  'updateISRConfig',
+  'clearCaddyLog',
+  'getCaddyConfig',
+  'getCaddyLog',
+  'setHttpsConfig',
+  'fetchInit',
+  'searchArtclesByLink',
+  'scanImgsOfArticles',
+  'exportAllImgs',
+  'getPublicMaskSetting',
+  'updatePublicMaskSetting',
+  'previewPublicMask',
+  'scanPublicMask',
+  'downloadImgExport',
+  'login',
+  'logout',
+  'restore',
+  'createArticle',
+  'deleteArticle',
+  'createCollaborator',
+  'createCustomPage',
+  'createCustomFile',
+  'createCustomFolder',
+  'updateCustomPage',
+  'updateCustomPageFileInFolder',
+  'deleteCustomPageByPath',
+  'getCustomPages',
+  'getCustomPageByPath',
+  'getCustomPageFolderTreeByPath',
+  'getCustomPageFileDataByPath',
+  'updateCollaborator',
+  'deleteCollaborator',
+  'getAllCollaborators',
+  'getAllCategories',
+  'getLog',
+  'getSystemLogTail',
+  'updateSiteInfo',
+  'updateUser',
+  'createCategory',
+  'updateCategory',
+  'updateTag',
+  'deleteTag',
+  'deleteCategory',
+  'deleteDraft',
+  'createDraft',
+  'publishDraft',
+  'scheduleDraft',
+  'createDonate',
+  'updateLink',
+  'getLink',
+  'updateMenu',
+  'getMenu',
+  'resetMenuToDefault',
+  'deleteLink',
+  'createLink',
+  'updateDonate',
+  'deleteDonate',
+  'getDonate',
+  'updateSocial',
+  'getSocial',
+  'getSocialTypes',
+  'getTags',
+  'getAllCollaboratorsList',
+  'importAll',
+  'getBackupImportStatus',
+  'exportAll',
+  'deleteSocial',
+  'updateArticle',
+  'updateDraft',
+  'updateAbout',
+  'getAbout',
+  'getArticleById',
+  'getArticleRevisions',
+  'getArticleRevisionById',
+  'restoreArticleRevision',
+  'getDraftById',
+  'getSiteInfo',
+  'getPublicSiteInfo',
+  'getPrivateSiteAccess',
+  'getArticlesByOption',
+  'getImgs',
+  'deleteImgBySign',
+  'deleteAllIMG',
+  'getStaticSetting',
+  'updateStaticSetting',
+  'getDraftsByOption',
+  'getWelcomeData',
+  'getWelcomeInsights',
+  'getPiplelines',
+  'getPipelineConfig',
+  'getPipelineById',
+  'updatePipelineById',
+  'deletePipelineById',
+  'createPipeline',
+  'triggerPipelineById',
+  'createApiToken',
+  'deleteApiToken',
+  'getAllApiTokens',
+  'getMoments',
+  'createMoment',
+  'updateMoment',
+  'deleteMoment',
+  'getMomentById',
+  'updateCategoriesSort',
+  'initializeCategoriesSort',
+  'getAllIcons',
+  'getIconByName',
+  'createIcon',
+  'updateIcon',
+  'deleteIcon',
+  'deleteAllIcons',
+  'getAdminLayoutConfig',
+  'updateAdminLayoutConfig',
+  'resetAdminLayoutToDefault',
+  'clearAllData',
+  'getDocumentsByOption',
+  'getDocumentTree',
+  'getLibraries',
+  'getDocumentsByLibrary',
+  'getDocumentById',
+  'createDocument',
+  'updateDocument',
+  'deleteDocument',
+  'moveDocument',
+  'getAutoBackupSetting',
+  'updateAutoBackupSetting',
+  'triggerAutoBackup',
+  'getAutoBackupFiles',
+  'getAliyunpanStatus',
+  'startAliyunpanLogin',
+  'completeAliyunpanLogin',
+  'checkAliyunpanLogin',
+  'logoutAliyunpan',
+  'testAliyunpanConnection',
+  'triggerAliyunpanSync',
+  'cleanupDuplicatePathnames',
+  'exportLibraryDocuments',
+  'updateLibrary',
+  'deleteLibrary',
+  'convertDocumentToDraft',
+  'convertDraftToDocument',
+  'getMindMaps',
+  'getMindMapById',
+  'createMindMap',
+  'updateMindMap',
+  'deleteMindMap',
+  'searchMindMap',
+  'incrementMindMapView',
+  'getSearchSetting',
+  'updateSearchSetting',
+  'testSearchEmbedding',
+  'getSearchStatus',
+  'getSearchReindexStatus',
+  'triggerSearchReindex',
+  'searchAllContent',
+  'getAdminSeries',
+  'getAdminSeriesById',
+  'createAdminSeries',
+  'updateAdminSeries',
+  'deleteAdminSeries',
+  'setAdminSeriesItems',
+] as const;
+
+describe('api barrel export completeness and domain contracts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    request.mockResolvedValue({ statusCode: 200, data: {} });
+  });
+
+  it('re-exports every historical api function', async () => {
+    const api = await import('./api');
+
+    expect(HISTORICAL_API_EXPORTS).toHaveLength(185);
+    const missing = HISTORICAL_API_EXPORTS.filter(
+      (name) => typeof (api as Record<string, unknown>)[name] !== 'function',
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it('preserves query serialization, headers, blob options, and legacy names', async () => {
+    const api = await import('./api');
+
+    await api.getDraftsByOption({ page: 2, pageSize: 15 });
+    await api.getMoments({ page: 1, tag: 'a/b#c', skipped: undefined });
+    await api.getAllCategories(true);
+    await api.updateTag('c++/guide', 'rust');
+    await api.getDocumentTree('lib-1');
+    await api.getDocumentTree();
+    await api.downloadImgExport('images.zip');
+    await api.exportAll();
+    await api.getPrivateSiteAccess('secret-token');
+    await api.getSystemLogTail('cursor-1', 50);
+    await api.getWelcomeInsights(14, 3, { signal: undefined });
+    await api.searchArtclesByLink('https://example.com/a.png');
+    await api.getPiplelines();
+    await api.updateAdminSeries(9, { title: 'Guide' });
+    await api.getAllIcons(2, 20);
+    await api.getAllIcons();
+    await api.convertDocumentToDraft(3, 'Tech');
+    await api.convertDraftToDocument(4, 'lib-2', 'parent-1');
+
+    expect(request.mock.calls).toEqual([
+      ['/api/admin/draft?page=2&pageSize=15&toListView=true', { method: 'GET' }],
+      ['/api/admin/moment?page=1&tag=a%2Fb%23c', { method: 'GET' }],
+      ['/api/admin/category/all?detail=true', { method: 'GET' }],
+      ['/api/admin/tag/c++%2Fguide?value=rust', { method: 'PUT' }],
+      ['/api/admin/document/tree', { method: 'GET', params: { library_id: 'lib-1' } }],
+      ['/api/admin/document/tree', { method: 'GET', params: {} }],
+      [
+        '/api/admin/img/export/download',
+        {
+          method: 'GET',
+          params: { name: 'images.zip' },
+          skipErrorHandler: true,
+          responseType: 'blob',
+        },
+      ],
+      [
+        '/api/admin/backup/export',
+        { method: 'GET', skipErrorHandler: true, responseType: 'blob' },
+      ],
+      [
+        '/api/public/private-site/access',
+        { method: 'GET', headers: { token: 'secret-token' }, skipErrorHandler: true },
+      ],
+      [
+        '/api/admin/log?event=system&tail=true&limit=50&cursor=cursor-1',
+        { method: 'GET' },
+      ],
+      [
+        '/api/admin/welcome/insights?days=14&limit=3',
+        { method: 'GET', skipErrorHandler: true, signal: undefined },
+      ],
+      [
+        '/api/admin/article/searchByLink',
+        { method: 'POST', data: { link: 'https://example.com/a.png' } },
+      ],
+      ['/api/admin/pipeline', { method: 'GET' }],
+      ['/api/admin/series/9', { method: 'PATCH', data: { title: 'Guide' } }],
+      ['/api/admin/icon?page=2&pageSize=20', { method: 'GET' }],
+      ['/api/admin/icon', { method: 'GET' }],
+      ['/api/admin/document/3/convert-to-draft', { method: 'POST', data: { category: 'Tech' } }],
+      [
+        '/api/admin/draft/4/convert-to-document',
+        { method: 'POST', data: { libraryId: 'lib-2', parentId: 'parent-1' } },
+      ],
+    ]);
+  });
+});

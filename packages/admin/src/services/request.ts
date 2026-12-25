@@ -4,7 +4,7 @@ import {
   isAuthExpiredResponse,
 } from '../utils/adminSession.js';
 
-type RequestOptions = {
+export type RequestOptions = {
   method?: string;
   params?: Record<string, any>;
   data?: any;

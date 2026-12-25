@@ -46,6 +46,7 @@ jobs:
           pnpm test:markdown-plugins
           pnpm test:mcp
           pnpm --filter @vanblog/server test
+          pnpm --filter @vanblog/theme-default run typecheck:strict
           pnpm --filter @vanblog/theme-default exec vitest run
           pnpm --filter @vanblog/admin test
           pnpm --filter @vanblog/admin tsc

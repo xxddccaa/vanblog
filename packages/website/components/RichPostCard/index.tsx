@@ -125,7 +125,7 @@ export default function RichPostCard(props: {
     if (props.type === 'article') {
       return true;
     }
-    return props.type === 'about' && props.showDonateInAbout;
+    return props.type === 'about' && Boolean(props.showDonateInAbout);
   }, [lock, props.hideDonate, props.pay, props.showDonateInAbout, props.type]);
 
   const usePrecomputedToc = !usedClientFallback && props.initialTocItems !== undefined;

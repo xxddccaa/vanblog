@@ -6,6 +6,7 @@
     "build": "cross-env isBuild=t next build",
     "dev": "cross-env NODE_ENV=development next dev -p 3001 --hostname 0.0.0.0",
     "test": "vitest",
+    "typecheck:strict": "tsc -p tsconfig.strict.json --noEmit",
     "start": "next start"
   },
   "dependencies": {
