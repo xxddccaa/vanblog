@@ -85,10 +85,13 @@ else
 fi
 native_dev_wait_tcp redis "${REDIS_PORT}" 30 redis
 
-# --- Style Engine ---------------------------------------------------------
+# --- Style Engine & Markdown Plugins --------------------------------------
 native_dev_log "building @vanblog/style-engine"
 (cd "${ROOT_DIR}" && pnpm --filter @vanblog/style-engine build) \
   || native_dev_die "failed to build @vanblog/style-engine"
+native_dev_log "building @vanblog/markdown-plugins"
+(cd "${ROOT_DIR}" && pnpm --filter @vanblog/markdown-plugins build) \
+  || native_dev_die "failed to build @vanblog/markdown-plugins"
 
 # --- Website --------------------------------------------------------------
 node "${SCRIPT_DIR}/native-dev-guard.mjs" --snapshot "${ROOT_DIR}" \

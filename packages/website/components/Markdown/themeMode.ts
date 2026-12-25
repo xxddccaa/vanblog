@@ -1,5 +1,4 @@
-export type MermaidThemeMode = 'light' | 'dark';
-
-export function normalizeMermaidThemeMode(themeMode?: string): MermaidThemeMode {
-  return themeMode === 'dark' ? 'dark' : 'light';
-}
+export {
+  normalizeMermaidThemeMode,
+  type MermaidThemeMode,
+} from '@vanblog/markdown-plugins/theme-mode';

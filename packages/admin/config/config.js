@@ -45,7 +45,7 @@ export default defineConfig({
   esbuildMinifyIIFE: true,
   fastRefresh: true,
   mfsu: {
-    // Exclude the local workspace package so rebuilt style tokens/presets are never served stale by MFSU in dev.
-    exclude: [/^@vanblog\/style-engine(\/|$)/],
+    // Exclude local workspace packages so rebuilt tokens or Markdown plugins are never served stale by MFSU in dev.
+    exclude: [/^@vanblog\/style-engine(\/|$)/, /^@vanblog\/markdown-plugins(\/|$)/],
   },
 });

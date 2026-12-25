@@ -1,0 +1,452 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+import * as esmPlugins from '../dist/esm/index.js';
+import { compileAdminStyleConfig, compileStyleConfig, STYLE_PRESETS } from '@vanblog/style-engine';
+
+const require = createRequire(import.meta.url);
+const cjsPlugins = require('../dist/cjs/index.js');
+
+// Resolve workspace test harness packages without adding offline-uncached devDependencies to this library.
+const adminRequire = createRequire(new URL('../../admin/package.json', import.meta.url));
+const { JSDOM } = adminRequire('jsdom');
+const { getProcessor } = adminRequire('bytemd');
+
+const websiteRequire = createRequire(new URL('../../website/package.json', import.meta.url));
+const remarkDirectiveModule = await import(
+  new URL(
+    '../../website/node_modules/remark-directive/index.js',
+    import.meta.url,
+  ).href
+);
+const remarkDirective = remarkDirectiveModule.default;
+const gfmMod = websiteRequire('@bytemd/plugin-gfm');
+const gfm = gfmMod.default ?? gfmMod;
+const mathMod = websiteRequire('@bytemd/plugin-math-ssr');
+const math = mathMod.default ?? mathMod;
+
+function withDom(html, fn) {
+  const dom = new JSDOM(`<!doctype html><html><body>${html}</body></html>`, {
+    url: 'http://localhost:3000/',
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    Element: globalThis.Element,
+    Node: globalThis.Node,
+    KeyboardEvent: globalThis.KeyboardEvent,
+    MessageEvent: globalThis.MessageEvent,
+    Event: globalThis.Event,
+    DOMParser: globalThis.DOMParser,
+    XMLSerializer: globalThis.XMLSerializer,
+    CSSRule: globalThis.CSSRule,
+    MutationObserver: globalThis.MutationObserver,
+  };
+
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    Node: dom.window.Node,
+    KeyboardEvent: dom.window.KeyboardEvent,
+    MessageEvent: dom.window.MessageEvent,
+    Event: dom.window.Event,
+    DOMParser: dom.window.DOMParser,
+    XMLSerializer: dom.window.XMLSerializer,
+    CSSRule: dom.window.CSSRule,
+    MutationObserver: dom.window.MutationObserver,
+  });
+
+  const restore = () => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) {
+        delete globalThis[key];
+      } else {
+        globalThis[key] = value;
+      }
+    }
+    dom.window.close();
+  };
+
+  try {
+    const result = fn(dom);
+    if (result && typeof result.then === 'function') {
+      return result.finally(restore);
+    }
+    restore();
+    return result;
+  } catch (error) {
+    restore();
+    throw error;
+  }
+}
+
+test('exports identical core API surface across ESM and CJS entrypoints', () => {
+  const expectedExports = [
+    'bracketMathPlugin',
+    'remarkBracketMath',
+    'LinkTarget',
+    'createCodeBlockPlugin',
+    'enhanceCodeBlocks',
+    'shouldCollapseCode',
+    'customContainer',
+    'enhanceCustomContainerTitles',
+    'createHtmlPreviewPlugin',
+    'enhanceHtmlPreviewBlocks',
+    'parseHtmlPreviewMeta',
+    'stripFencedCodeBlocks',
+    'renderDiagramBlocks',
+    'inlineWaveDromSkinPresentation',
+    'extendedSyntaxPlugin',
+    'getMermaidConfig',
+    'normalizeMermaidThemeMode',
+    'renderMermaidBlocks',
+    'buildAdminMarkdownTokenCss',
+    'resolveMarkdownThemeUrl',
+    'resolveMarkdownThemeConfig',
+    'getMarkdownThemeId',
+    'configureMarkdownSanitizeSchema',
+    'sanitizeDiagramSvg',
+  ];
+
+  for (const name of expectedExports) {
+    assert.equal(typeof esmPlugins[name], 'function', `ESM export ${name} should be a function`);
+    assert.equal(typeof cjsPlugins[name], 'function', `CJS export ${name} should be a function`);
+  }
+});
+
+test('bracketMath renders block and inline LaTeX while protecting code and escaped brackets', () => {
+  const processor = getProcessor({
+    plugins: [
+      math({ katexOptions: { strict: false, throwOnError: false } }),
+      esmPlugins.bracketMathPlugin(),
+    ],
+    remarkRehype: { allowDangerousHtml: true },
+    sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+  });
+
+  const blockHtml = String(processor.processSync('\\[\nQ,\\quad R\n\\]'));
+  assert.match(blockHtml, /math-display/);
+  assert.doesNotMatch(blockHtml, /<p>\s*<div class="math math-display"/);
+
+  const inlineHtml = String(processor.processSync('Before \\(a+b\\) after'));
+  assert.match(inlineHtml, /math-inline/);
+  assert.match(inlineHtml, /Before/);
+  assert.match(inlineHtml, /after/);
+
+  const blockquoteHtml = String(processor.processSync('> \\[\n> x + y\n> \\]'));
+  assert.match(blockquoteHtml, /<blockquote>/);
+  assert.match(blockquoteHtml, /<annotation encoding="application\/x-tex">x \+ y<\/annotation>/);
+
+  const protectedHtml = String(
+    processor.processSync('`\\(code\\)`\n\n\\\\[\nnot math\n\\\\]\n\n\\(a+\nb\\)'),
+  );
+  assert.doesNotMatch(protectedHtml, /katex/);
+});
+
+test('linkTarget sets target=_blank and rel=noopener noreferrer on links', () => {
+  const html = String(
+    getProcessor({
+      plugins: [esmPlugins.LinkTarget()],
+    }).processSync('[VanBlog](https://example.com)'),
+  );
+
+  assert.match(html, /target="_blank"/);
+  assert.match(html, /rel="noopener noreferrer"/);
+});
+
+test('customContainer renders container directives, restores inline directives, and blocks XSS titles', () => {
+  const html = String(
+    getProcessor({
+      plugins: [esmPlugins.customContainer({ remarkDirective })],
+    }).processSync(
+      ':::info{title="Notice"}\nBody text\n:::\n\n- **Model**:GPT handles `code` cleanly.',
+    ),
+  );
+
+  assert.match(html, /class="custom-container info"/);
+  assert.match(html, /class="custom-container-title info"/);
+  assert.match(html, /Notice/);
+  assert.match(html, /:GPT/);
+  assert.doesNotMatch(html, /<div><\/div>/);
+
+  const withActions = esmPlugins.customContainer({ remarkDirective, withActions: true });
+  assert.equal(Array.isArray(withActions.actions), true);
+  assert.equal(withActions.actions.length, 1);
+
+  withDom(
+    '<div class="custom-container info" type="<script>alert(1)</script><img src=x onerror=alert(2)>">Body</div>' +
+      '<div class="custom-container toString" type="Safe">Body</div>',
+    () => {
+      esmPlugins.enhanceCustomContainerTitles(document.body, {
+        info: '<svg viewBox="0 0 10 10"><script>alert(3)</script><circle cx="5" cy="5" r="4"/></svg>',
+      });
+      assert.equal(document.querySelector('script'), null);
+      assert.equal(document.querySelector('img'), null);
+      const titles = document.querySelectorAll('.custom-container-title');
+      assert.equal(titles.length, 2);
+      assert.ok(titles[0].querySelector('svg circle'));
+      assert.equal(
+        titles[0].querySelector('span')?.textContent,
+        '<script>alert(1)</script><img src=x onerror=alert(2)>',
+      );
+      assert.equal(titles[1].querySelector('svg'), null);
+      assert.equal(titles[1].querySelector('span')?.textContent, 'Safe');
+    },
+  );
+});
+
+test('codeBlock emits semantic accessible buttons, supports legacy keydown fallback, and cleans up', () => {
+  const longCode = Array.from({ length: 20 }, (_, i) => `echo ${i}`).join('\n');
+  const html = String(
+    getProcessor({
+      plugins: [
+        esmPlugins.createCodeBlockPlugin({
+          maxLines: 15,
+          defaultWrapEnabled: true,
+          markInlineCode: true,
+        }),
+      ],
+    }).processSync(`\`\`\`bash\n${longCode}\n\`\`\`\n\n\`\`\`mermaid\ngraph TD\nA-->B\n\`\`\`\n\nInline \`x\``),
+  );
+
+  assert.match(html, /<button type="button" class="code-copy-btn"/);
+  assert.match(html, /<button type="button" class="code-wrap-btn code-wrap-enabled"/);
+  assert.match(html, /<button type="button" class="code-toggle-btn"/);
+  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /class="code-inline"/);
+  assert.equal((html.match(/code-block-wrapper/g) || []).length, 1);
+
+  withDom(html, () => {
+    const copied = [];
+    let successCount = 0;
+    const cleanup = esmPlugins.enhanceCodeBlocks(document.body, 15, {
+      copyText: (code) => copied.push(code),
+      onCopySuccess: () => {
+        successCount += 1;
+      },
+    });
+
+    const copyBtn = document.querySelector('.code-copy-btn');
+    const wrapBtn = document.querySelector('.code-wrap-btn');
+    const toggleBtn = document.querySelector('.code-toggle-btn');
+
+    assert.equal(copyBtn.tagName, 'BUTTON');
+    assert.equal(wrapBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'false');
+
+    wrapBtn.click();
+    assert.equal(wrapBtn.getAttribute('aria-pressed'), 'false');
+    toggleBtn.click();
+    assert.equal(toggleBtn.getAttribute('aria-expanded'), 'true');
+    copyBtn.click();
+    assert.equal(copied.length, 1);
+    assert.match(copied[0], /echo 0/);
+    assert.equal(successCount, 1);
+
+    cleanup();
+    wrapBtn.click();
+    assert.equal(wrapBtn.getAttribute('aria-pressed'), 'false');
+  });
+
+  withDom(
+    `<div class="code-block-wrapper">
+      <div class="header-right">
+        <div class="code-copy-btn" role="button" tabindex="0"></div>
+        <div class="code-wrap-btn code-wrap-enabled" role="button" tabindex="0"></div>
+      </div>
+      <div class="code-content-wrapper code-wrap-enabled"><pre><code>legacy code</code></pre></div>
+    </div>`,
+    () => {
+      const copied = [];
+      const cleanup = esmPlugins.enhanceCodeBlocks(document.body, 15, {
+        copyText: (code) => copied.push(code),
+      });
+      const copyBtn = document.querySelector('.code-copy-btn');
+      const wrapBtn = document.querySelector('.code-wrap-btn');
+
+      wrapBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      assert.equal(wrapBtn.getAttribute('aria-pressed'), 'false');
+      wrapBtn.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+      assert.equal(wrapBtn.getAttribute('aria-pressed'), 'true');
+      copyBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      assert.deepEqual(copied, ['legacy code']);
+
+      cleanup();
+    },
+  );
+});
+
+test('htmlPreview enforces VB-02 security boundary, parses metadata, and handles sandbox lifecycle', async () => {
+  const parseMarkdown = (md) => getProcessor({}).parse(md);
+
+  assert.deepEqual(esmPlugins.parseHtmlPreviewMeta('title="Demo" height=80 dark="INVERT"'), {
+    title: 'Demo',
+    height: 180,
+    dark: 'invert',
+  });
+  assert.deepEqual(esmPlugins.parseHtmlPreviewMeta('title="Fish &amp; Chips" height=5000'), {
+    title: 'Fish & Chips',
+    height: 2400,
+  });
+  assert.deepEqual(esmPlugins.parseHtmlPreviewMeta('title="Unclosed" dark="off'), {
+    title: 'Unclosed',
+  });
+
+  const schema = esmPlugins.configureMarkdownSanitizeSchema({
+    tagNames: ['pre', 'code'],
+    protocols: { src: [] },
+    attributes: { '*': [] },
+  });
+  assert.equal(schema.attributes.code, undefined);
+
+  const markdown = [
+    '<pre><code class="language-html-preview" data-vb-html-preview="true" data-vb-html-title="Forged">&lt;script&gt;x()&lt;/script&gt;</code></pre>',
+    '',
+    '```html-preview title="Verified Card" height=420 dark="base"',
+    '<div>Safe widget</div>',
+    '```',
+  ].join('\n');
+
+  const html = String(
+    getProcessor({
+      plugins: [gfm(), esmPlugins.createHtmlPreviewPlugin({ parseMarkdown })],
+      remarkRehype: { allowDangerousHtml: true },
+      sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+    }).processSync(markdown),
+  );
+
+  assert.doesNotMatch(html, /data-vb-html-title="Forged"/);
+  assert.equal((html.match(/data-vb-html-preview="true"/g) || []).length, 1);
+  assert.match(html, /data-vb-html-title="Verified Card"/);
+  assert.match(html, /data-vb-html-height="420"/);
+  assert.match(html, /data-vb-html-dark="base"/);
+
+  const summaryHtml = String(
+    getProcessor({
+      plugins: [gfm(), esmPlugins.createHtmlPreviewPlugin({ summary: true, parseMarkdown })],
+      remarkRehype: { allowDangerousHtml: true },
+      sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+    }).processSync('```html-preview title="Chart"\n<div>SecretSource</div>\n```'),
+  );
+  assert.match(summaryHtml, /vb-html-preview-summary/);
+  assert.match(summaryHtml, /交互式 HTML 演示：Chart/);
+  assert.doesNotMatch(summaryHtml, /SecretSource/);
+
+  await withDom(
+    '<pre class="vb-html-preview-pre" data-vb-source-start="3" data-vb-source-end="5">' +
+      '<code data-vb-html-preview="true" data-vb-html-title="Card"><div>Hi</div></code></pre>',
+    () => {
+      const cleanup = esmPlugins.enhanceHtmlPreviewBlocks(document.body, 'dark', {
+        lazy: false,
+        debounceMs: 0,
+        enableSourceAndCopy: true,
+        preserveSourceLineAttributes: true,
+      });
+
+      const card = document.querySelector('.vb-html-preview-card');
+      assert.ok(card);
+      assert.equal(card.getAttribute('data-vb-source-start'), '3');
+      assert.equal(card.getAttribute('data-vb-source-end'), '5');
+      assert.ok(card.querySelector('button[data-vb-action="source"]'));
+      assert.ok(card.querySelector('button[data-vb-action="copy"]'));
+      const iframe = card.querySelector('iframe.vb-html-preview-iframe');
+      assert.equal(iframe.getAttribute('referrerpolicy'), 'no-referrer');
+      assert.ok(iframe.getAttribute('src')?.endsWith('/sandbox/html-host'));
+
+      cleanup();
+    },
+  );
+});
+
+test('extendedSyntax and diagrams handle formatting, XSS sanitization, and request ownership', async () => {
+  const html = String(
+    getProcessor({
+      plugins: [esmPlugins.extendedSyntaxPlugin()],
+      remarkRehype: { allowDangerousHtml: true },
+    }).processSync('==mark== ~sub~ ^sup^\n\n*[VB]: VanBlog\n\nUsing VB today.'),
+  );
+
+  assert.match(html, /<mark>mark<\/mark>/);
+  assert.match(html, /<sub>sub<\/sub>/);
+  assert.match(html, /<sup>sup<\/sup>/);
+  assert.match(html, /<abbr title="VanBlog">VB<\/abbr>/);
+
+  await withDom('<pre><code class="language-wavedrom">{"signal":[]}</code></pre>', async () => {
+    const cleanSvg = esmPlugins.sanitizeDiagramSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><foreignObject>bad</foreignObject><rect width="10" height="10" onclick="alert(2)" style="fill:red"/></svg>',
+    );
+    assert.doesNotMatch(cleanSvg, /<script|foreignObject|onclick|style=/i);
+    assert.match(cleanSvg, /<rect/);
+
+    let resolveFirst;
+    const firstPromise = new Promise((resolve) => {
+      resolveFirst = resolve;
+    });
+    let callCount = 0;
+    const renderWaveDrom = () => {
+      callCount += 1;
+      return callCount === 1
+        ? firstPromise
+        : Promise.resolve('<svg data-theme="dark"><rect width="8" height="8"/></svg>');
+    };
+
+    const lightRun = esmPlugins.renderDiagramBlocks(document.body, 'light', { renderWaveDrom });
+    const darkRun = esmPlugins.renderDiagramBlocks(document.body, 'dark', { renderWaveDrom });
+    resolveFirst('<svg data-theme="light"><rect width="8" height="8"/></svg>');
+    await Promise.all([lightRun, darkRun]);
+
+    assert.equal(document.querySelector('svg')?.getAttribute('data-theme'), 'dark');
+  });
+});
+
+test('mermaidTheme and markdownTheme compute consistent light/dark configs and CSS bundles', () => {
+  assert.equal(esmPlugins.normalizeMermaidThemeMode('dark'), 'dark');
+  assert.equal(esmPlugins.normalizeMermaidThemeMode('auto'), 'light');
+  assert.equal(esmPlugins.normalizeMermaidThemeMode(undefined), 'light');
+
+  const websiteLight = esmPlugins.getMermaidConfig('light');
+  assert.equal(websiteLight.theme, 'default');
+  assert.equal(websiteLight.darkMode, false);
+  assert.equal(websiteLight.startOnLoad, true);
+  assert.equal(websiteLight.fontFamily, esmPlugins.WEBSITE_MERMAID_FONT_FAMILY);
+
+  const adminDark = esmPlugins.getMermaidConfig('dark', {
+    startOnLoad: false,
+    fontFamily: esmPlugins.ADMIN_MERMAID_FONT_FAMILY,
+    strictSecurity: true,
+    includeDarkModeFlag: false,
+  });
+  assert.equal(adminDark.theme, 'dark');
+  assert.equal(adminDark.securityLevel, 'strict');
+  assert.equal(adminDark.htmlLabels, false);
+  assert.deepEqual(adminDark.flowchart, { htmlLabels: false });
+  assert.equal('darkMode' in adminDark, false);
+
+  const compiledSite = compileStyleConfig(STYLE_PRESETS[0].config);
+  const compiledAdmin = compileAdminStyleConfig(undefined);
+
+  const matchSiteCss = esmPlugins.buildAdminMarkdownTokenCss(compiledSite, compiledAdmin, 'match-site');
+  assert.match(matchSiteCss, /\.document-viewer\.light/);
+  assert.match(matchSiteCss, /--vb-md-code-panel-bg: var\(--vb-color-code-bg\);/);
+
+  const paperCss = esmPlugins.buildAdminMarkdownTokenCss(compiledSite, compiledAdmin, 'writing-paper');
+  assert.match(paperCss, /max-width: \d+ch !important;/);
+
+  assert.equal(esmPlugins.getMarkdownThemeId('/markdown-themes/github-dark.css?v=2.1.9'), 'github-dark');
+  assert.equal(
+    esmPlugins.resolveMarkdownThemeUrl('light', { styleConfig: STYLE_PRESETS[0].config }),
+    compiledSite.lightPalette.id,
+  );
+  assert.deepEqual(
+    esmPlugins.resolveMarkdownThemeConfig({ styleConfig: STYLE_PRESETS[0].config }),
+    {
+      markdownLightThemeUrl: compiledSite.lightPalette.id,
+      markdownDarkThemeUrl: compiledSite.darkPalette.id,
+    },
+  );
+});

@@ -81,6 +81,7 @@ test(
         'tsconfig.json',
         'patches',
         'packages/style-engine/package.json',
+        'packages/markdown-plugins/package.json',
         'packages/server/package.json',
         'packages/website/package.json',
         'packages/admin/package.json',

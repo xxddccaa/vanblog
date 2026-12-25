@@ -1,14 +1,7 @@
-export type DiagramThemeMode = 'light' | 'dark';
-
-export interface DiagramRenderOptions {
-  themeMode: DiagramThemeMode;
-}
-
-export interface DiagramRenderer {
-  languages: string[];
-  render(source: string, opts: DiagramRenderOptions): Promise<string>;
-}
-
-export const WAVEDROM_LANGUAGES = ['wavedrom'];
-
-export const ALL_DIAGRAM_LANGUAGES = [...WAVEDROM_LANGUAGES];
+export {
+  ALL_DIAGRAM_LANGUAGES,
+  WAVEDROM_LANGUAGES,
+  type DiagramRenderOptions,
+  type DiagramRenderer,
+  type DiagramThemeMode,
+} from '@vanblog/markdown-plugins/diagrams';

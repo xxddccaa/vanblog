@@ -214,6 +214,9 @@ importers:
       '@umijs/openapi':
         specifier: ^1.14.1
         version: 1.14.1(chokidar@3.5.3)(encoding@0.1.13)(typescript@5.9.3)
+      '@vanblog/markdown-plugins':
+        specifier: workspace:*
+        version: link:../markdown-plugins
       '@vanblog/style-engine':
         specifier: workspace:*
         version: link:../style-engine
@@ -334,6 +337,19 @@ importers:
       pg:
         specifier: ^8.20.0
         version: 8.20.0
+
+  packages/markdown-plugins:
+    dependencies:
+      '@vanblog/style-engine':
+        specifier: workspace:*
+        version: link:../style-engine
+      dompurify:
+        specifier: ^3.5.2
+        version: 3.5.2
+    devDependencies:
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
 
   packages/mcp: {}
 
@@ -574,6 +590,9 @@ importers:
       '@types/markdown-navbar':
         specifier: ^1.4.3
         version: 1.4.3
+      '@vanblog/markdown-plugins':
+        specifier: workspace:*
+        version: link:../markdown-plugins
       '@vanblog/style-engine':
         specifier: workspace:*
         version: link:../style-engine

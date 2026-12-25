@@ -116,6 +116,8 @@ node "${ROOT_DIR}/scripts/ensure-host-dev-db.mjs"
 
 echo "[host-dev] building @vanblog/style-engine"
 (cd "${ROOT_DIR}" && pnpm --filter @vanblog/style-engine build)
+echo "[host-dev] building @vanblog/markdown-plugins"
+(cd "${ROOT_DIR}" && pnpm --filter @vanblog/markdown-plugins build)
 
 start_tmux website env PORT=3001 WEBSITE_CONTROL_PORT=3011 HOST_RUNNER_AUTO_START=false node "${ROOT_DIR}/scripts/host-website-runner.cjs"
 wait_http "http://127.0.0.1:3011/health" "website control"

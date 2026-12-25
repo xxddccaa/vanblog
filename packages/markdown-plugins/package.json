@@ -1,0 +1,107 @@
+{
+  "name": "@vanblog/markdown-plugins",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Shared ByteMD Markdown plugins, security sanitization, diagram helpers, and theme CSS builders for VanBlog",
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/esm/index.js",
+      "require": "./dist/cjs/index.js",
+      "default": "./dist/esm/index.js"
+    },
+    "./sanitize": {
+      "types": "./dist/types/sanitize.d.ts",
+      "import": "./dist/esm/sanitize.js",
+      "require": "./dist/cjs/sanitize.js",
+      "default": "./dist/esm/sanitize.js"
+    },
+    "./theme-mode": {
+      "types": "./dist/types/themeMode.d.ts",
+      "import": "./dist/esm/themeMode.js",
+      "require": "./dist/cjs/themeMode.js",
+      "default": "./dist/esm/themeMode.js"
+    },
+    "./bracket-math": {
+      "types": "./dist/types/bracketMath.d.ts",
+      "import": "./dist/esm/bracketMath.js",
+      "require": "./dist/cjs/bracketMath.js",
+      "default": "./dist/esm/bracketMath.js"
+    },
+    "./link-target": {
+      "types": "./dist/types/linkTarget.d.ts",
+      "import": "./dist/esm/linkTarget.js",
+      "require": "./dist/cjs/linkTarget.js",
+      "default": "./dist/esm/linkTarget.js"
+    },
+    "./code-block": {
+      "types": "./dist/types/codeBlock.d.ts",
+      "import": "./dist/esm/codeBlock.js",
+      "require": "./dist/cjs/codeBlock.js",
+      "default": "./dist/esm/codeBlock.js"
+    },
+    "./custom-container": {
+      "types": "./dist/types/customContainer.d.ts",
+      "import": "./dist/esm/customContainer.js",
+      "require": "./dist/cjs/customContainer.js",
+      "default": "./dist/esm/customContainer.js"
+    },
+    "./html-preview-meta": {
+      "types": "./dist/types/htmlPreviewMeta.d.ts",
+      "import": "./dist/esm/htmlPreviewMeta.js",
+      "require": "./dist/cjs/htmlPreviewMeta.js",
+      "default": "./dist/esm/htmlPreviewMeta.js"
+    },
+    "./html-preview": {
+      "types": "./dist/types/htmlPreview.d.ts",
+      "import": "./dist/esm/htmlPreview.js",
+      "require": "./dist/cjs/htmlPreview.js",
+      "default": "./dist/esm/htmlPreview.js"
+    },
+    "./diagrams": {
+      "types": "./dist/types/diagrams.d.ts",
+      "import": "./dist/esm/diagrams.js",
+      "require": "./dist/cjs/diagrams.js",
+      "default": "./dist/esm/diagrams.js"
+    },
+    "./extended-syntax": {
+      "types": "./dist/types/extendedSyntax.d.ts",
+      "import": "./dist/esm/extendedSyntax.js",
+      "require": "./dist/cjs/extendedSyntax.js",
+      "default": "./dist/esm/extendedSyntax.js"
+    },
+    "./mermaid-theme": {
+      "types": "./dist/types/mermaidTheme.d.ts",
+      "import": "./dist/esm/mermaidTheme.js",
+      "require": "./dist/cjs/mermaidTheme.js",
+      "default": "./dist/esm/mermaidTheme.js"
+    },
+    "./markdown-theme": {
+      "types": "./dist/types/markdownTheme.d.ts",
+      "import": "./dist/esm/markdownTheme.js",
+      "require": "./dist/cjs/markdownTheme.js",
+      "default": "./dist/esm/markdownTheme.js"
+    }
+  },
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "build": "node ./scripts/build.mjs",
+    "test": "node ./scripts/build.mjs && node --test ./test/markdown-plugins.test.mjs",
+    "tsc": "node ./scripts/build.mjs --check"
+  },
+  "dependencies": {
+    "@vanblog/style-engine": "workspace:*",
+    "dompurify": "^3.5.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

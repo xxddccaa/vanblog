@@ -1,15 +1,15 @@
 import type { BytemdPlugin } from 'bytemd';
-import type { DiagramThemeMode } from './types';
-import { ALL_DIAGRAM_LANGUAGES } from './types';
+import {
+  createDiagramPlugin,
+  type DiagramThemeMode,
+} from '@vanblog/markdown-plugins/diagrams';
 
 export function diagramPlugin(themeMode: DiagramThemeMode): BytemdPlugin {
-  return {
-    viewerEffect: ({ markdownBody }) => {
-      import('./renderDiagramBlocks').then(({ renderDiagramBlocks }) => {
-        renderDiagramBlocks(markdownBody, themeMode);
-      });
-    },
-  };
+  return createDiagramPlugin(themeMode, (markdownBody, mode) => {
+    void import('./renderDiagramBlocks').then(({ renderDiagramBlocks }) => {
+      void renderDiagramBlocks(markdownBody, mode);
+    });
+  }) as BytemdPlugin;
 }
 
 export { ALL_DIAGRAM_LANGUAGES, WAVEDROM_LANGUAGES } from './types';
