@@ -841,6 +841,7 @@ test('Caddy only exposes blog, admin, and api routes', () => {
     assert.doesNotMatch(file, /\/api\/admin\/ai-qa\/terminal\/auth/, label);
     assert.doesNotMatch(file, /server:7681/, label);
     assert.match(file, /handle \/swagger\* \{\s*respond "Not Found" 404/s, label);
+    assert.match(file, /handle \/api\/admin\/caddy\/ask\* \{\s*respond "Not Found" 404/s, label);
     assert.match(
       file,
       new RegExp(
@@ -878,10 +879,39 @@ test('Caddy only exposes blog, admin, and api routes', () => {
     assert.match(file, /handle \/sitemap\.xml \{\s*uri replace \/sitemap\.xml \/sitemap\/sitemap\.xml/s, label);
     assert.match(file, /header_up -X-Vanblog-Internal-Token/, label);
     assert.match(file, /header_up -X-Vanblog-Isr-Token/, label);
+    assert.match(file, /header_up -X-Debug-Super-Token/, label);
+    assert.match(file, /header_up -X-Vanblog-Control-Token/, label);
     assert.match(file, /X-Content-Type-Options "nosniff"/, label);
     assert.match(file, /X-Frame-Options "SAMEORIGIN"/, label);
     assert.match(file, /\?Content-Security-Policy "default-src 'self'; script-src 'self';/, label);
     assert.doesNotMatch(file, /script-src[^;"]*'unsafe-inline'/, label);
+
+    const openBraces = (file.match(/\{/g) || []).length;
+    const closeBraces = (file.match(/\}/g) || []).length;
+    assert.equal(openBraces, closeBraces, `${label} must have balanced braces`);
+
+    const snippetMatch = file.match(/\(strip_internal_headers\)\s*\{([^}]*)\}/);
+    assert.ok(snippetMatch, `${label} must define (strip_internal_headers)`);
+    for (const header of [
+      'X-Vanblog-Internal-Token',
+      'X-Vanblog-Isr-Token',
+      'X-Debug-Super-Token',
+      'X-Vanblog-Control-Token',
+    ]) {
+      assert.match(snippetMatch[1], new RegExp(`header_up -${header}`), `${label} snippet must strip ${header}`);
+    }
+
+    const proxyLines = file.match(/^\s*reverse_proxy\b[^\n]*$/gm) || [];
+    assert.ok(proxyLines.length >= 13, `${label} expected all reverse_proxy directives`);
+    for (const line of proxyLines) {
+      assert.match(line, /\{\s*$/, `${label} reverse_proxy must open a block to strip headers: ${line}`);
+    }
+    const stripImports = file.match(/reverse_proxy[^\n]+\{\s*import strip_internal_headers\s*\}/g) || [];
+    assert.equal(
+      stripImports.length,
+      proxyLines.length,
+      `${label} must strip all internal headers on every reverse_proxy path`,
+    );
   }
   for (const file of [caddyfile, caddyfileHttps]) {
     assert.match(file, /reverse_proxy website:3001/);
@@ -1109,7 +1139,7 @@ test('caddy access logs skip internal healthchecks and roll', () => {
     assert.match(file, /roll_size 5MiB/);
     assert.match(file, /roll_keep 3/);
     // 不能误伤 caddy.log（后台 Caddy 日志页读取源）
-    assert.match(file, /output file \/var\/log\/caddy\.log/);
+    assert.match(file, /output file \/var\/log\/caddy\.log \{\s*roll_size 5MiB\s*roll_keep 3\s*\}/);
   }
 });
 

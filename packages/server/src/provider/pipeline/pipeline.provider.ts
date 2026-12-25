@@ -10,10 +10,9 @@ import { Model } from 'src/storage/mongoose-compat';
 import { PipelineDocument } from 'src/scheme/pipeline.schema';
 import { VanblogSystemEvent, VanblogSystemEventNames } from 'src/types/event';
 import { CreatePipelineDto, UpdatePipelineDto } from 'src/types/pipeline.dto';
-import { spawnSync } from 'child_process';
+import { fork, spawn } from 'child_process';
 import { config } from 'src/config/index';
-import { writeFileSync, rmSync } from 'fs';
-import { fork } from 'child_process';
+import { promises as fs } from 'fs';
 import { LogProvider } from '../log/log.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { PIPELINE_SANDBOX_PRELOAD } from './pipelineSandbox';
@@ -29,8 +28,12 @@ export class PipelineProvider {
   logger = new Logger(PipelineProvider.name);
   runnerPath = config.codeRunnerPath;
   private readonly pipelineRunTimeoutMs = 30000;
+  private readonly pipelineKillGraceMs = 1000;
+  private readonly addDepsTimeoutMs = 120000;
+  private readonly maxDepsOutputBytes = 1024 * 1024;
   private readonly pipelineMaxMessageBytes = 1024 * 1024;
   private readonly sandboxPreloadPath = `${this.runnerPath}/sandbox-preload.cjs`;
+  private depsQueue: Promise<void> = Promise.resolve();
   constructor(
     @InjectModel('Pipeline')
     private pipelineModel: Model<PipelineDocument>,
@@ -240,19 +243,58 @@ export class PipelineProvider {
         },
       });
       let settled = false;
+      let exited = false;
+      let forceKillTimeout: NodeJS.Timeout | undefined;
+      const clearTimers = () => {
+        clearTimeout(timeout);
+        if (forceKillTimeout) {
+          clearTimeout(forceKillTimeout);
+          forceKillTimeout = undefined;
+        }
+      };
+      const detachExitListener = () => {
+        if (typeof subProcess.removeListener === 'function') {
+          subProcess.removeListener('exit', onExit);
+        } else {
+          subProcess.removeAllListeners('exit');
+        }
+      };
+      const terminateChild = () => {
+        try {
+          subProcess.disconnect();
+        } catch (error) {
+          this.logger.debug(`Failed to disconnect pipeline IPC: ${error?.message || error}`);
+        }
+        if (exited || subProcess.exitCode != null || subProcess.signalCode != null) {
+          detachExitListener();
+          return;
+        }
+        try {
+          subProcess.kill('SIGTERM');
+        } catch (error) {
+          this.logger.debug(`Failed to send SIGTERM to pipeline: ${error?.message || error}`);
+        }
+        // Track exit instead of subProcess.killed because Node flips killed=true as soon as kill() is invoked.
+        if (!forceKillTimeout && !exited) {
+          forceKillTimeout = setTimeout(() => {
+            forceKillTimeout = undefined;
+            detachExitListener();
+            if (!exited && subProcess.exitCode == null && subProcess.signalCode == null) {
+              try {
+                subProcess.kill('SIGKILL');
+              } catch (error) {
+                this.logger.debug(`Failed to send SIGKILL to pipeline: ${error?.message || error}`);
+              }
+            }
+          }, this.pipelineKillGraceMs);
+          forceKillTimeout.unref?.();
+        }
+      };
       const cleanup = () => {
         clearTimeout(timeout);
         subProcess.removeAllListeners('message');
         subProcess.removeAllListeners('error');
-        subProcess.removeAllListeners('exit');
-        try {
-          subProcess.disconnect();
-        } catch (error) {}
-        try {
-          if (!subProcess.killed) {
-            subProcess.kill('SIGINT');
-          }
-        } catch (error) {}
+        terminateChild();
       };
       const finish = (handler: (value: CodeResult) => void, payload: CodeResult) => {
         if (settled) {
@@ -261,6 +303,18 @@ export class PipelineProvider {
         settled = true;
         cleanup();
         handler(payload);
+      };
+      const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+        exited = true;
+        clearTimers();
+        detachExitListener();
+        finish(reject, {
+          status: 'error',
+          output: {
+            message: `流水线子进程异常退出（code=${code ?? 'null'}, signal=${signal ?? 'null'}）`,
+          },
+          logs: [],
+        });
       };
       const timeout = setTimeout(() => {
         finish(reject, {
@@ -304,16 +358,18 @@ export class PipelineProvider {
           logs: [],
         });
       });
-      subProcess.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+      subProcess.on('exit', onExit);
+      try {
+        subProcess.send(data || {});
+      } catch (error) {
         finish(reject, {
           status: 'error',
           output: {
-            message: `流水线子进程异常退出（code=${code ?? 'null'}, signal=${signal ?? 'null'}）`,
+            message: error?.message || 'Failed to send input to pipeline subprocess',
           },
           logs: [],
         });
-      });
-      subProcess.send(data || {});
+      }
     });
     try {
       const result = (await run) as CodeResult;
@@ -328,7 +384,7 @@ export class PipelineProvider {
   }
 
   async addDeps(deps: string[]) {
-    if (!this.isPipelineExecutionEnabled()) {
+    if (!this.isPipelineExecutionEnabled() || !deps?.length) {
       return;
     }
     for (const dep of deps) {
@@ -340,33 +396,125 @@ export class PipelineProvider {
       ) {
         throw new BadRequestException(`不允许安装该流水线依赖: ${String(dep)}`);
       }
-      try {
-        const r = spawnSync(`pnpm`, ['add', '--ignore-scripts', dep], {
-          cwd: this.runnerPath,
-          shell: process.platform === 'win32',
-          timeout: 120000,
-          maxBuffer: 1024 * 1024,
-          env: {
-            HOME: process.env.HOME,
-            PATH: process.env.PATH,
-            NODE_ENV: 'production',
-            PNPM_HOME: process.env.PNPM_HOME,
-          },
-        });
-        if (r.status !== 0) {
-          throw new Error(`pnpm exited with status ${r.status}`);
-        }
-      } catch (e) {
-        this.logger.error(`安装流水线依赖失败: ${dep} ${e?.message || e}`);
-        throw e;
-      }
     }
+    const runBatch = async () => {
+      for (const dep of deps) {
+        try {
+          await this.installDepAsync(dep);
+        } catch (e) {
+          this.logger.error(`安装流水线依赖失败: ${dep} ${e?.message || e}`);
+          throw e;
+        }
+      }
+    };
+    const task = this.depsQueue.then(runBatch, runBatch);
+    // Keep the install queue usable for later callers even when one batch fails.
+    this.depsQueue = task.catch((err) => {
+      this.logger.debug(`Previous pipeline dependency batch failed: ${err?.message || err}`);
+    });
+    return task;
+  }
+
+  private installDepAsync(dep: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const child = spawn('pnpm', ['add', '--ignore-scripts', dep], {
+        cwd: this.runnerPath,
+        shell: process.platform === 'win32',
+        env: {
+          HOME: process.env.HOME,
+          PATH: process.env.PATH,
+          NODE_ENV: 'production',
+          PNPM_HOME: process.env.PNPM_HOME,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let settled = false;
+      let exited = false;
+      let totalBytes = 0;
+      let forceKillTimeout: NodeJS.Timeout | undefined;
+      const clearTimers = () => {
+        clearTimeout(timeout);
+        if (forceKillTimeout) {
+          clearTimeout(forceKillTimeout);
+          forceKillTimeout = undefined;
+        }
+      };
+      const terminateChild = () => {
+        if (exited || child.exitCode != null || child.signalCode != null) {
+          return;
+        }
+        try {
+          child.kill('SIGTERM');
+        } catch (err) {
+          this.logger.debug(`Failed to send SIGTERM to pnpm: ${err?.message || err}`);
+        }
+        if (!forceKillTimeout && !exited) {
+          forceKillTimeout = setTimeout(() => {
+            forceKillTimeout = undefined;
+            if (!exited && child.exitCode == null && child.signalCode == null) {
+              try {
+                child.kill('SIGKILL');
+              } catch (err) {
+                this.logger.debug(`Failed to send SIGKILL to pnpm: ${err?.message || err}`);
+              }
+            }
+          }, this.pipelineKillGraceMs);
+          forceKillTimeout.unref?.();
+        }
+      };
+      const finish = (err?: Error) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timeout);
+        if (err) {
+          terminateChild();
+          reject(err);
+        } else {
+          clearTimers();
+          resolve();
+        }
+      };
+      const timeout = setTimeout(() => {
+        finish(new Error(`pnpm add timed out after ${this.addDepsTimeoutMs}ms`));
+      }, this.addDepsTimeoutMs);
+      const handleChunk = (chunk: Buffer | string) => {
+        if (settled) {
+          return;
+        }
+        totalBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk, 'utf8');
+        if (totalBytes > this.maxDepsOutputBytes) {
+          finish(new Error(`pnpm add output exceeded ${this.maxDepsOutputBytes} bytes`));
+        }
+      };
+      child.stdout?.on('data', handleChunk);
+      child.stderr?.on('data', handleChunk);
+      child.on('error', (err: Error) => {
+        finish(err);
+      });
+      child.on('exit', () => {
+        exited = true;
+        clearTimers();
+      });
+      child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+        exited = true;
+        clearTimers();
+        if (code === 0 && !signal) {
+          finish();
+        } else {
+          finish(
+            new Error(`pnpm exited with status ${code ?? 'null'}, signal ${signal ?? 'null'}`),
+          );
+        }
+      });
+    });
   }
 
   async deleteScriptById(id: number) {
     const filePath = this.getPathById(id);
     try {
-      rmSync(filePath);
+      await fs.rm(filePath, { force: true });
     } catch (err) {
       this.logger.error(err);
     }
@@ -415,11 +563,11 @@ export class PipelineProvider {
         }
       });
     `;
-    writeFileSync(filePath, scriptToSave, { encoding: 'utf-8', mode: 0o600 });
+    await fs.writeFile(filePath, scriptToSave, { encoding: 'utf-8', mode: 0o600 });
   }
 
   private async saveSandboxPreload() {
-    writeFileSync(this.sandboxPreloadPath, PIPELINE_SANDBOX_PRELOAD, {
+    await fs.writeFile(this.sandboxPreloadPath, PIPELINE_SANDBOX_PRELOAD, {
       encoding: 'utf-8',
       mode: 0o600,
     });

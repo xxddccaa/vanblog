@@ -7,32 +7,116 @@ export const PRIVATE_SITE_ACCESS_COOKIE = "vanblog_token";
 const FLAG_TTL_MS = 5_000;
 const ALLOWED_TTL_MS = 30_000;
 const DENIED_TTL_MS = 5_000;
-const MAX_CACHE_ENTRIES = 1_000;
+const MAX_ALLOW_CACHE_ENTRIES = 256;
+const MAX_DENY_CACHE_ENTRIES = 1_000;
+
+const CONTENT_PATH_PREFIXES = [
+  "/post",
+  "/tag",
+  "/category",
+  "/series",
+  "/archive",
+  "/c",
+  "/about",
+  "/link",
+  "/timeline",
+  "/moment",
+  "/nav",
+  "/works",
+  "/preview",
+  "/search",
+];
+
+const STATIC_ASSET_EXTENSIONS = new Set([
+  ".js",
+  ".mjs",
+  ".css",
+  ".map",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".avif",
+  ".svg",
+  ".ico",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+  ".eot",
+  ".txt",
+  ".xml",
+  ".json",
+  ".webmanifest",
+]);
 
 export interface PrivateSiteAccess {
   privateSite: boolean;
   allowed: boolean;
+  unavailable?: boolean;
+}
+
+interface AccessCacheEntry {
+  expiresAt: number;
 }
 
 let knownPrivateSite: { value: boolean; expiresAt: number } | null = null;
-const accessCache = new Map<string, { allowed: boolean; expiresAt: number }>();
+// Split allow/deny caches so invalid-cookie floods cannot evict valid sessions.
+const allowedCache = new Map<string, AccessCacheEntry>();
+const deniedCache = new Map<string, AccessCacheEntry>();
+
+const normalizePathname = (pathname: string): string | null => {
+  try {
+    const collapsed = pathname.replace(/\/{2,}/g, "/");
+    const decoded = decodeURIComponent(collapsed);
+    const resolved = new URL(decoded.startsWith("/") ? decoded : `/${decoded}`, "http://localhost")
+      .pathname;
+    return resolved.replace(/\/{2,}/g, "/");
+  } catch {
+    return null;
+  }
+};
+
+const matchesContentPrefix = (path: string) =>
+  CONTENT_PATH_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+
+const isExemptPrefix = (path: string) =>
+  path.startsWith("/_next/") ||
+  path.startsWith("/api/") ||
+  path === "/admin" ||
+  path.startsWith("/admin/") ||
+  path === "/og" ||
+  path.startsWith("/og/") ||
+  path === HTML_SANDBOX_RUNNER_PATH ||
+  path === HTML_SANDBOX_HOST_PATH;
 
 /** Paths rendered as site pages; assets, API routes and Next internals are skipped. */
 export const isPrivateSitePagePath = (pathname: string) => {
-  if (!pathname || pathname.startsWith("/_next/") || pathname.startsWith("/api/")) {
+  if (!pathname) {
     return false;
   }
-  if (
-    pathname.startsWith("/admin") ||
-    pathname === "/og" ||
-    pathname.startsWith("/og/") ||
-    pathname === HTML_SANDBOX_RUNNER_PATH ||
-    pathname === HTML_SANDBOX_HOST_PATH
-  ) {
+  const normalized = normalizePathname(pathname);
+  if (!normalized) {
+    return true;
+  }
+  const rawLower = pathname.replace(/\/{2,}/g, "/").toLowerCase();
+  const normalizedLower = normalized.toLowerCase();
+  // Never exempt content routes even when a slug contains a dot (e.g. /post/node.js, /tag/Next.js).
+  if (matchesContentPrefix(rawLower) || matchesContentPrefix(normalizedLower)) {
+    return true;
+  }
+  if (isExemptPrefix(pathname) && isExemptPrefix(normalized)) {
     return false;
   }
-  // Public files (images, fonts, robots.txt...) do not contain post content.
-  return !/\.[a-z0-9]+$/i.test(pathname);
+  const lastSlash = normalizedLower.lastIndexOf("/");
+  const basename = lastSlash >= 0 ? normalizedLower.slice(lastSlash + 1) : normalizedLower;
+  const dotIndex = basename.lastIndexOf(".");
+  if (dotIndex <= 0) {
+    return true;
+  }
+  const ext = basename.slice(dotIndex);
+  return !STATIC_ASSET_EXTENSIONS.has(ext);
 };
 
 export const readAccessCookie = (cookieHeader?: string | null) => {
@@ -59,6 +143,61 @@ export const buildPrivateSiteLoginPath = (pathname: string, search = "") => {
   const target = `${pathname}${search}`;
   const safeTarget = target.startsWith("/") && !target.startsWith("//") ? target : "/";
   return `/admin/user/login?return=${encodeURIComponent(safeTarget)}`;
+};
+
+// Hash tokens so raw session credentials are never retained as Map keys in memory.
+const hashCacheKey = async (token: string): Promise<string> => {
+  if (!token) {
+    return "anon";
+  }
+  const encoded = new TextEncoder().encode(token);
+  const digest = await crypto.subtle.digest("SHA-256", encoded);
+  const bytes = new Uint8Array(digest);
+  let hex = "";
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, "0");
+  }
+  return `tok:${hex}`;
+};
+
+const getCachedEntry = (cache: Map<string, AccessCacheEntry>, key: string, now: number) => {
+  const entry = cache.get(key);
+  if (!entry) {
+    return null;
+  }
+  if (entry.expiresAt <= now) {
+    cache.delete(key);
+    return null;
+  }
+  // Move hit to the tail so eviction drops the least recently used entry.
+  cache.delete(key);
+  cache.set(key, entry);
+  return entry;
+};
+
+const setCachedEntry = (
+  cache: Map<string, AccessCacheEntry>,
+  key: string,
+  expiresAt: number,
+  maxEntries: number,
+  now: number,
+) => {
+  cache.delete(key);
+  if (cache.size >= maxEntries) {
+    for (const [entryKey, entry] of cache) {
+      if (entry.expiresAt <= now) {
+        cache.delete(entryKey);
+      }
+    }
+  }
+  while (cache.size >= maxEntries) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    cache.delete(oldestKey);
+  }
+  cache.set(key, { expiresAt });
 };
 
 const fetchAccess = async (token: string): Promise<PrivateSiteAccess | null> => {
@@ -95,28 +234,35 @@ export const checkPrivateSiteAccess = async (token: string): Promise<PrivateSite
     return { privateSite: false, allowed: true };
   }
 
-  const cacheKey = token || "-";
-  const cached = accessCache.get(cacheKey);
-  if (knownPrivateSite?.value && cached && cached.expiresAt > now) {
-    return { privateSite: true, allowed: cached.allowed };
+  const cacheKey = await hashCacheKey(token);
+  if (knownPrivateSite?.value) {
+    if (getCachedEntry(allowedCache, cacheKey, now)) {
+      return { privateSite: true, allowed: true };
+    }
+    if (getCachedEntry(deniedCache, cacheKey, now)) {
+      return { privateSite: true, allowed: false };
+    }
   }
 
   const access = await fetchAccess(token);
   if (!access) {
-    // Without an answer keep the last known mode; a private site stays closed.
-    const privateSite = knownPrivateSite?.value ?? false;
+    // Fail closed with 503 on cold start rather than exposing private content while the API is unreachable.
+    if (knownPrivateSite === null) {
+      return { privateSite: true, allowed: false, unavailable: true };
+    }
+    const privateSite = knownPrivateSite.value;
     return { privateSite, allowed: !privateSite };
   }
 
   knownPrivateSite = { value: access.privateSite, expiresAt: now + FLAG_TTL_MS };
   if (access.privateSite) {
-    if (accessCache.size >= MAX_CACHE_ENTRIES) {
-      accessCache.clear();
+    if (access.allowed) {
+      deniedCache.delete(cacheKey);
+      setCachedEntry(allowedCache, cacheKey, now + ALLOWED_TTL_MS, MAX_ALLOW_CACHE_ENTRIES, now);
+    } else {
+      allowedCache.delete(cacheKey);
+      setCachedEntry(deniedCache, cacheKey, now + DENIED_TTL_MS, MAX_DENY_CACHE_ENTRIES, now);
     }
-    accessCache.set(cacheKey, {
-      allowed: access.allowed,
-      expiresAt: now + (access.allowed ? ALLOWED_TTL_MS : DENIED_TTL_MS),
-    });
   }
   return access;
 };
@@ -124,5 +270,12 @@ export const checkPrivateSiteAccess = async (token: string): Promise<PrivateSite
 /** Test hook. */
 export const resetPrivateSiteGateCache = () => {
   knownPrivateSite = null;
-  accessCache.clear();
+  allowedCache.clear();
+  deniedCache.clear();
 };
+
+/** Test hook returning hashed cache keys without exposing session tokens. */
+export const getPrivateSiteGateCacheKeys = () => ({
+  allowedKeys: Array.from(allowedCache.keys()),
+  deniedKeys: Array.from(deniedCache.keys()),
+});

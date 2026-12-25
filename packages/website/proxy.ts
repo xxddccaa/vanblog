@@ -131,6 +131,18 @@ export async function proxy(request: NextRequest) {
   if (isPrivateSitePagePath(request.nextUrl.pathname)) {
     const accessToken = readAccessCookie(cookieHeader);
     const access = await checkPrivateSiteAccess(accessToken);
+    if (access.unavailable) {
+      const unavailableResponse = new NextResponse("Service Unavailable", {
+        status: 503,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Retry-After": "5",
+        },
+      });
+      return applyPrivateCacheHeaders(
+        applyContentSecurityPolicy(unavailableResponse, contentSecurityPolicy),
+      );
+    }
     if (access.privateSite) {
       if (!access.allowed) {
         const loginUrl = new URL(

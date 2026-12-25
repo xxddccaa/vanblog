@@ -2,16 +2,19 @@ export const PIPELINE_SANDBOX_PRELOAD = `
   'use strict';
   const Module = require('node:module');
   const blocked = new Set([
-    'child_process', 'cluster', 'dgram', 'dns', 'http', 'http2', 'https',
-    'module', 'net', 'tls', 'worker_threads'
+    'child_process', 'cluster', 'dgram', 'dns', 'dns/promises', 'http', 'http2', 'https',
+    'inspector', 'inspector/promises', 'module', 'net', 'tls', 'vm', 'worker_threads'
   ]);
   const blockedBindings = new Set([
-    'cares_wrap', 'http_parser', 'pipe_wrap', 'stream_wrap', 'tcp_wrap', 'udp_wrap'
+    'cares_wrap', 'http_parser', 'inspector', 'pipe_wrap', 'process_wrap', 'spawn_sync',
+    'stream_wrap', 'tcp_wrap', 'udp_wrap'
   ]);
-  const normalize = (request) => String(request || '').replace(/^node:/, '');
+  const normalize = (request) =>
+    String(request || '').replace(/^node:/, '').split(/[?#]/, 1)[0];
+  const isBlocked = (request) => blocked.has(normalize(request));
   const originalLoad = Module._load;
   Module._load = function(request, parent, isMain) {
-    if (blocked.has(normalize(request))) {
+    if (isBlocked(request)) {
       throw new Error('流水线沙箱禁止加载模块: ' + request);
     }
     return originalLoad.call(this, request, parent, isMain);
@@ -19,12 +22,39 @@ export const PIPELINE_SANDBOX_PRELOAD = `
   if (typeof process.getBuiltinModule === 'function') {
     const originalGetBuiltinModule = process.getBuiltinModule.bind(process);
     process.getBuiltinModule = (request) => {
-      if (blocked.has(normalize(request))) {
+      if (isBlocked(request)) {
         throw new Error('流水线沙箱禁止加载模块: ' + request);
       }
       return originalGetBuiltinModule(request);
     };
   }
+  // Intercept ESM dynamic import() synchronously because registerHooks avoids spawning a worker thread under --permission.
+  if (typeof Module.registerHooks !== 'function') {
+    throw new Error('Pipeline sandbox requires Module.registerHooks support');
+  }
+  Module.registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (isBlocked(specifier)) {
+        throw new Error('Pipeline sandbox blocks module: ' + specifier);
+      }
+      const resolved = nextResolve(specifier, context);
+      if (
+        resolved &&
+        typeof resolved.url === 'string' &&
+        resolved.url.startsWith('node:') &&
+        isBlocked(resolved.url)
+      ) {
+        throw new Error('Pipeline sandbox blocks module: ' + resolved.url);
+      }
+      return resolved;
+    },
+    load(url, context, nextLoad) {
+      if (typeof url === 'string' && url.startsWith('node:') && isBlocked(url)) {
+        throw new Error('Pipeline sandbox blocks module: ' + url);
+      }
+      return nextLoad(url, context);
+    },
+  });
   if (typeof process.binding === 'function') {
     const originalBinding = process.binding.bind(process);
     process.binding = (request) => {
