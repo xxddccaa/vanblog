@@ -1,6 +1,6 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import dayjs from 'dayjs';
 import { ArticleProvider } from 'src/provider/article/article.provider';
@@ -25,19 +25,49 @@ import { AliyunpanProvider } from 'src/provider/aliyunpan/aliyunpan.provider';
 import { DocumentProvider } from 'src/provider/document/document.provider';
 import { MindMapProvider } from 'src/provider/mindmap/mindmap.provider';
 import { MongoBackupProvider } from 'src/provider/mongo-backup/mongo-backup.provider';
+import { PostgresStoreService } from 'src/storage/postgres-store.service';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { config } from 'src/config';
 import { writeEncryptedBackupFile } from 'src/utils/backupCrypto';
 
+export const AUTO_BACKUP_ADVISORY_LOCK_KEY: readonly [number, number] = [12686, 2];
+export const ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY: readonly [number, number] = [12686, 3];
+
+const AUTO_BACKUP_FALLBACK_LOCK_FILE = '.auto-backup.lock';
+const ALIYUNPAN_SYNC_FALLBACK_LOCK_FILE = '.aliyunpan-sync.lock';
+const DEFAULT_FALLBACK_LOCK_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_FALLBACK_LOCK_CORRUPT_GRACE_MS = 5 * 1000;
+const DEFAULT_FALLBACK_RECLAIM_GUARD_TTL_MS = 30 * 1000;
+
+interface FallbackLockMetadata {
+  instanceId: string;
+  pid: number;
+  hostname: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+interface StaleLockInspection {
+  stale: boolean;
+  reason?: string;
+  ino?: number;
+  mtimeMs?: number;
+}
+
 @Injectable()
-export class AutoBackupTask {
+export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AutoBackupTask.name);
   private readonly backupDir = path.join(config.log, 'backups');
+  private readonly fallbackLockTtlMs = DEFAULT_FALLBACK_LOCK_TTL_MS;
+  private readonly fallbackLockCorruptGraceMs = DEFAULT_FALLBACK_LOCK_CORRUPT_GRACE_MS;
+  private readonly fallbackReclaimGuardTtlMs = DEFAULT_FALLBACK_RECLAIM_GUARD_TTL_MS;
 
-  // 添加执行状态控制
   private isBackupRunning = false;
-  private readonly lockFile = '/tmp/vanblog-backup.lock';
+  private isAliyunpanSyncRunning = false;
+  private destroyed = false;
   private readonly instanceId = `backup-${Date.now()}-${Math.random().toString(36).substring(2)}`;
+  private backupTimer: ReturnType<typeof setTimeout> | null = null;
+  private aliyunpanTimer: ReturnType<typeof setTimeout> | null = null;
 
   private sanitizeTokensForBackup(_tokens: any[]) {
     return [];
@@ -74,154 +104,161 @@ export class AutoBackupTask {
     private readonly mindMapProvider: MindMapProvider,
     private readonly mongoBackupProvider: MongoBackupProvider,
     @Optional() private readonly structuredDataService?: StructuredDataService,
-  ) {
-    this.logger.log(`初始化自动备份任务实例: ${this.instanceId}`);
+    @Optional() private readonly postgresStoreService?: PostgresStoreService,
+  ) {}
+
+  async onModuleInit() {
+    this.destroyed = false;
+    this.logger.log(`Initializing AutoBackupTask instance: ${this.instanceId}`);
     this.ensureBackupDirectoryExists();
-    this.initializeDynamicTasks();
+    await this.initializeDynamicTasks();
+  }
+
+  onModuleDestroy() {
+    this.destroyed = true;
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer);
+      this.backupTimer = null;
+    }
+    if (this.aliyunpanTimer) {
+      clearTimeout(this.aliyunpanTimer);
+      this.aliyunpanTimer = null;
+    }
   }
 
   private ensureBackupDirectoryExists() {
     if (!fs.existsSync(this.backupDir)) {
       fs.mkdirSync(this.backupDir, { recursive: true, mode: 0o700 });
-      this.logger.log(`创建备份目录: ${this.backupDir}`);
+      this.logger.log(`Created backup directory: ${this.backupDir}`);
     }
     fs.chmodSync(this.backupDir, 0o700);
   }
 
-  // 初始化动态定时任务
   async initializeDynamicTasks() {
     try {
-      this.logger.log(`实例 ${this.instanceId} 开始初始化动态任务`);
-
-      // 添加随机延迟，避免多个实例同时初始化
-      const delay = Math.random() * 5000; // 0-5秒随机延迟
-      await new Promise((resolve) => setTimeout(resolve, delay));
-
+      this.logger.log(`Initializing dynamic backup schedules for instance ${this.instanceId}`);
       const backupSetting = await this.getAutoBackupSetting();
-
-      // 检查是否有其他实例已经在运行定时任务
-      if (fs.existsSync(this.lockFile)) {
-        this.logger.warn(
-          `实例 ${this.instanceId} - 检测到锁文件，可能有其他实例正在管理定时任务，跳过初始化`,
-        );
-        return;
-      }
-
       await this.updateBackupSchedule(backupSetting);
       await this.updateAliyunpanSchedule(backupSetting);
-    } catch (error) {
-      this.logger.error(`实例 ${this.instanceId} 初始化动态任务失败:`, error.message);
-    }
-  }
-
-  // 私有变量存储定时任务
-  private backupTimer: any = null;
-
-  // 更新备份定时任务
-  async updateBackupSchedule(setting: any) {
-    // 清除旧定时器
-    if (this.backupTimer) {
-      clearTimeout(this.backupTimer);
-      this.backupTimer = null;
-      this.logger.log(`实例 ${this.instanceId} - 清除旧的备份定时任务`);
-    }
-
-    // 如果启用备份，创建新任务
-    if (setting.enabled) {
-      this.scheduleNextBackup(setting.backupTime);
-      this.logger.log(
-        `实例 ${this.instanceId} - 创建备份定时任务: 每天 ${setting.backupTime} 执行`,
+    } catch (error: any) {
+      this.logger.error(
+        `Failed to initialize dynamic backup schedules for instance ${this.instanceId}: ${
+          error?.message || error
+        }`,
       );
     }
   }
 
-  // 计划下一次备份
+  async updateBackupSchedule(setting: any) {
+    if (this.backupTimer) {
+      clearTimeout(this.backupTimer);
+      this.backupTimer = null;
+      this.logger.log(`Instance ${this.instanceId} - cleared previous backup timer`);
+    }
+
+    if (setting?.enabled) {
+      this.scheduleNextBackup(setting.backupTime);
+      this.logger.log(
+        `Instance ${this.instanceId} - scheduled daily backup at ${setting.backupTime}`,
+      );
+    }
+  }
+
   private scheduleNextBackup(backupTime: string) {
     const [hour, minute] = backupTime.split(':').map(Number);
     const now = dayjs();
     let nextRun = now.hour(hour).minute(minute).second(0).millisecond(0);
 
-    // 如果今天的时间已过，设置为明天
     if (nextRun.isBefore(now)) {
       nextRun = nextRun.add(1, 'day');
     }
 
     const delay = nextRun.diff(now);
     this.logger.log(
-      `实例 ${this.instanceId} - 下次备份时间: ${nextRun.format(
+      `Instance ${this.instanceId} - next backup at ${nextRun.format(
         'YYYY-MM-DD HH:mm:ss',
-      )}, 距离现在: ${Math.round(delay / 1000 / 60)} 分钟`,
+      )} (in ${Math.round(delay / 1000 / 60)} minutes)`,
     );
 
     this.backupTimer = setTimeout(async () => {
       try {
-        this.logger.log(`实例 ${this.instanceId} - 执行定时备份...`);
-        await this.executeBackup();
-        await this.cleanupOldBackups();
-        this.logger.log(`实例 ${this.instanceId} - 定时备份完成`);
-      } catch (error) {
-        this.logger.error(`实例 ${this.instanceId} - 定时备份失败: ${error?.message || error}`);
+        this.logger.log(`Instance ${this.instanceId} - running scheduled backup`);
+        const executed = await this.executeBackup();
+        if (executed) {
+          await this.cleanupOldBackups();
+        }
+        this.logger.log(`Instance ${this.instanceId} - scheduled backup finished`);
+      } catch (error: any) {
+        this.logger.error(
+          `Instance ${this.instanceId} - scheduled backup failed: ${error?.message || error}`,
+        );
       } finally {
-        this.scheduleNextBackup(backupTime);
+        if (!this.destroyed) {
+          this.scheduleNextBackup(backupTime);
+        }
       }
     }, delay);
+    this.backupTimer.unref?.();
   }
 
-  // 私有变量存储阿里云盘同步定时任务
-  private aliyunpanTimer: any = null;
-
-  // 更新阿里云盘同步定时任务
   async updateAliyunpanSchedule(setting: any) {
-    // 清除旧定时器
     if (this.aliyunpanTimer) {
       clearTimeout(this.aliyunpanTimer);
       this.aliyunpanTimer = null;
-      this.logger.log('清除旧的阿里云盘同步定时任务');
+      this.logger.log(`Instance ${this.instanceId} - cleared previous Aliyunpan sync timer`);
     }
 
-    // 如果启用阿里云盘同步，创建新任务
-    if (setting.aliyunpan.enabled) {
+    if (setting?.aliyunpan?.enabled) {
       this.scheduleNextAliyunpanSync(setting.aliyunpan.syncTime);
-      this.logger.log(`创建阿里云盘同步定时任务: 每天 ${setting.aliyunpan.syncTime} 执行`);
+      this.logger.log(
+        `Instance ${this.instanceId} - scheduled daily Aliyunpan sync at ${setting.aliyunpan.syncTime}`,
+      );
     }
   }
 
-  // 计划下一次阿里云盘同步
   private scheduleNextAliyunpanSync(syncTime: string) {
     const [hour, minute] = syncTime.split(':').map(Number);
     const now = dayjs();
     let nextRun = now.hour(hour).minute(minute).second(0).millisecond(0);
 
-    // 如果今天的时间已过，设置为明天
     if (nextRun.isBefore(now)) {
       nextRun = nextRun.add(1, 'day');
     }
 
     const delay = nextRun.diff(now);
     this.logger.log(
-      `下次阿里云盘同步时间: ${nextRun.format('YYYY-MM-DD HH:mm:ss')}, 距离现在: ${Math.round(
-        delay / 1000 / 60,
-      )} 分钟`,
+      `Instance ${this.instanceId} - next Aliyunpan sync at ${nextRun.format(
+        'YYYY-MM-DD HH:mm:ss',
+      )} (in ${Math.round(delay / 1000 / 60)} minutes)`,
     );
 
     this.aliyunpanTimer = setTimeout(async () => {
       try {
-        this.logger.log('执行定时阿里云盘同步...');
+        this.logger.log(`Instance ${this.instanceId} - running scheduled Aliyunpan sync`);
         await this.executeAliyunpanSync();
-        this.logger.log('定时阿里云盘同步完成');
-      } catch (error) {
-        this.logger.error(`定时阿里云盘同步失败: ${error?.message || error}`);
+        this.logger.log(`Instance ${this.instanceId} - scheduled Aliyunpan sync finished`);
+      } catch (error: any) {
+        this.logger.error(
+          `Instance ${this.instanceId} - scheduled Aliyunpan sync failed: ${
+            error?.message || error
+          }`,
+        );
       } finally {
-        this.scheduleNextAliyunpanSync(syncTime);
+        if (!this.destroyed) {
+          this.scheduleNextAliyunpanSync(syncTime);
+        }
       }
     }, delay);
+    this.aliyunpanTimer.unref?.();
   }
 
   private async getAutoBackupSetting() {
     try {
       return await this.settingProvider.getAutoBackupSetting();
-    } catch (error) {
-      this.logger.warn('获取自动备份设置失败，使用默认设置');
+    } catch (error: any) {
+      this.logger.warn(
+        `Failed to load auto-backup settings, using defaults: ${error?.message || error}`,
+      );
       return {
         enabled: false,
         backupTime: '03:00',
@@ -236,44 +273,358 @@ export class AutoBackupTask {
     }
   }
 
-  async executeBackup() {
-    // 防重复执行检查
-    if (this.isBackupRunning) {
-      this.logger.warn(`实例 ${this.instanceId} - 备份任务正在执行中，跳过此次触发`);
-      return;
-    }
-
-    // 检查文件锁
-    if (fs.existsSync(this.lockFile)) {
-      const lockTime = fs.statSync(this.lockFile).mtime;
-      const now = new Date();
-      const timeDiff = now.getTime() - lockTime.getTime();
-
-      // 如果锁文件存在且创建时间在10分钟内，认为有其他备份正在执行
-      if (timeDiff < 10 * 60 * 1000) {
+  private async acquireExecutionLock(
+    lockKey: readonly [number, number],
+    fallbackLockFileName: string,
+  ): Promise<(() => Promise<void>) | null> {
+    if (
+      this.postgresStoreService &&
+      typeof this.postgresStoreService.tryAdvisoryLock === 'function'
+    ) {
+      try {
+        const pgLock = await this.postgresStoreService.tryAdvisoryLock(lockKey[0], lockKey[1]);
+        if (!pgLock) {
+          // PostgreSQL explicitly reported lock contention; do not bypass it with a local file lock.
+          return null;
+        }
+        return async () => {
+          await pgLock.release();
+        };
+      } catch (error: any) {
         this.logger.warn(
-          `实例 ${this.instanceId} - 检测到备份锁文件，可能有其他备份任务正在执行，跳过此次备份`,
+          `PostgreSQL advisory lock (${lockKey[0]}, ${
+            lockKey[1]
+          }) unavailable, falling back to atomic file lock: ${error?.message || error}`,
         );
-        return;
-      } else {
-        // 锁文件过期，删除它
-        this.logger.warn(`实例 ${this.instanceId} - 删除过期的备份锁文件`);
-        fs.unlinkSync(this.lockFile);
       }
     }
 
-    try {
-      // 设置执行状态和文件锁
-      this.isBackupRunning = true;
-      fs.writeFileSync(
-        this.lockFile,
-        JSON.stringify({
-          instanceId: this.instanceId,
-          startTime: new Date().toISOString(),
-        }),
-      );
+    return this.acquireFallbackFileLock(path.join(this.backupDir, fallbackLockFileName));
+  }
 
-      this.logger.log(`实例 ${this.instanceId} - 开始执行备份任务`);
+  private acquireFallbackFileLock(lockFilePath: string): (() => Promise<void>) | null {
+    const created = this.tryCreateLockFileAtomic(lockFilePath);
+    if (created) {
+      return this.createFallbackLockReleaser(lockFilePath, created.instanceId);
+    }
+
+    const inspection = this.inspectStaleLock(lockFilePath);
+    if (!inspection.stale) {
+      return null;
+    }
+
+    if (inspection.reason === 'disappeared') {
+      const retried = this.tryCreateLockFileAtomic(lockFilePath);
+      return retried ? this.createFallbackLockReleaser(lockFilePath, retried.instanceId) : null;
+    }
+
+    const reclaimed = this.reclaimStaleLockAndAcquire(lockFilePath, inspection);
+    return reclaimed ? this.createFallbackLockReleaser(lockFilePath, reclaimed.instanceId) : null;
+  }
+
+  private tryCreateLockFileAtomic(lockFilePath: string): FallbackLockMetadata | null {
+    this.ensureBackupDirectoryExists();
+    const now = Date.now();
+    const metadata: FallbackLockMetadata = {
+      instanceId: this.instanceId,
+      pid: process.pid,
+      hostname: os.hostname(),
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + this.fallbackLockTtlMs).toISOString(),
+    };
+    const flags = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY;
+    let fd: number | undefined;
+
+    try {
+      fd = fs.openSync(lockFilePath, flags, 0o600);
+      fs.writeFileSync(fd, JSON.stringify(metadata), 'utf8');
+      return metadata;
+    } catch (error: any) {
+      if (error?.code === 'EEXIST') {
+        return null;
+      }
+      if (fd !== undefined) {
+        try {
+          fs.unlinkSync(lockFilePath);
+        } catch (unlinkError: any) {
+          if (unlinkError?.code !== 'ENOENT') {
+            this.logger.warn(
+              `Failed to clean up incomplete fallback lock file ${lockFilePath}: ${
+                unlinkError?.message || unlinkError
+              }`,
+            );
+          }
+        }
+      }
+      throw error;
+    } finally {
+      if (fd !== undefined) {
+        try {
+          fs.closeSync(fd);
+        } catch (closeError: any) {
+          this.logger.warn(
+            `Failed to close fallback lock descriptor ${lockFilePath}: ${
+              closeError?.message || closeError
+            }`,
+          );
+        }
+      }
+    }
+  }
+
+  private isProcessAlive(pid: number): boolean {
+    if (!Number.isInteger(pid) || pid <= 0) {
+      return false;
+    }
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (error: any) {
+      // EPERM indicates the process exists under another UID.
+      if (error?.code === 'EPERM') {
+        return true;
+      }
+      return false;
+    }
+  }
+
+  private inspectStaleLock(lockFilePath: string): StaleLockInspection {
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(lockFilePath);
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return { stale: true, reason: 'disappeared' };
+      }
+      throw error;
+    }
+
+    if (!stat.isFile()) {
+      return { stale: false };
+    }
+
+    const now = Date.now();
+    const ageMs = now - stat.mtimeMs;
+    let raw: string;
+    try {
+      raw = fs.readFileSync(lockFilePath, 'utf8');
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return { stale: true, reason: 'disappeared' };
+      }
+      throw error;
+    }
+
+    let parsed: Partial<FallbackLockMetadata> | null = null;
+    try {
+      parsed = raw.trim() ? (JSON.parse(raw) as Partial<FallbackLockMetadata>) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!parsed) {
+      // Allow a short grace window so an in-flight creator can finish flushing metadata.
+      if (ageMs >= this.fallbackLockCorruptGraceMs) {
+        return { stale: true, reason: 'corrupt-or-empty', ino: stat.ino, mtimeMs: stat.mtimeMs };
+      }
+      return { stale: false };
+    }
+
+    const expiresAtMs = parsed.expiresAt ? Date.parse(parsed.expiresAt) : NaN;
+    if (Number.isFinite(expiresAtMs)) {
+      if (now >= expiresAtMs) {
+        return { stale: true, reason: 'expired', ino: stat.ino, mtimeMs: stat.mtimeMs };
+      }
+    } else if (ageMs >= this.fallbackLockTtlMs) {
+      return { stale: true, reason: 'expired-mtime', ino: stat.ino, mtimeMs: stat.mtimeMs };
+    }
+
+    const sameHost = !parsed.hostname || parsed.hostname === os.hostname();
+    if (sameHost && typeof parsed.pid === 'number' && !this.isProcessAlive(parsed.pid)) {
+      return {
+        stale: true,
+        reason: `dead-pid:${parsed.pid}`,
+        ino: stat.ino,
+        mtimeMs: stat.mtimeMs,
+      };
+    }
+
+    return { stale: false };
+  }
+
+  private tryAcquireReclaimGuard(reclaimGuardPath: string): boolean {
+    const flags = fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY;
+    const tryOpen = (): boolean => {
+      let fd: number | undefined;
+      try {
+        fd = fs.openSync(reclaimGuardPath, flags, 0o600);
+        fs.writeFileSync(
+          fd,
+          JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }),
+          'utf8',
+        );
+        return true;
+      } catch (error: any) {
+        if (error?.code === 'EEXIST') {
+          return false;
+        }
+        throw error;
+      } finally {
+        if (fd !== undefined) {
+          try {
+            fs.closeSync(fd);
+          } catch (closeError: any) {
+            this.logger.warn(
+              `Failed to close reclaim guard descriptor ${reclaimGuardPath}: ${
+                closeError?.message || closeError
+              }`,
+            );
+          }
+        }
+      }
+    };
+
+    if (tryOpen()) {
+      return true;
+    }
+
+    try {
+      const stat = fs.lstatSync(reclaimGuardPath);
+      if (stat.isFile() && Date.now() - stat.mtimeMs >= this.fallbackReclaimGuardTtlMs) {
+        fs.unlinkSync(reclaimGuardPath);
+        return tryOpen();
+      }
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return tryOpen();
+      }
+      throw error;
+    }
+    return false;
+  }
+
+  private reclaimStaleLockAndAcquire(
+    lockFilePath: string,
+    inspection: StaleLockInspection,
+  ): FallbackLockMetadata | null {
+    const reclaimGuardPath = `${lockFilePath}.reclaim`;
+    if (!this.tryAcquireReclaimGuard(reclaimGuardPath)) {
+      return null;
+    }
+
+    try {
+      let currentStat: fs.Stats | null = null;
+      try {
+        currentStat = fs.lstatSync(lockFilePath);
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') {
+          throw error;
+        }
+      }
+
+      if (currentStat) {
+        // Confirm the file still matches the inspected stale inode so we never unlink a new holder's lock.
+        const sameInode = inspection.ino !== undefined && currentStat.ino === inspection.ino;
+        const sameMtime =
+          inspection.mtimeMs !== undefined && currentStat.mtimeMs === inspection.mtimeMs;
+        if (!sameInode || !sameMtime) {
+          return null;
+        }
+        this.logger.warn(
+          `Instance ${this.instanceId} - removing stale fallback lock ${lockFilePath} (${inspection.reason})`,
+        );
+        try {
+          fs.unlinkSync(lockFilePath);
+        } catch (error: any) {
+          if (error?.code !== 'ENOENT') {
+            throw error;
+          }
+        }
+      }
+
+      return this.tryCreateLockFileAtomic(lockFilePath);
+    } finally {
+      try {
+        fs.unlinkSync(reclaimGuardPath);
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') {
+          this.logger.warn(
+            `Failed to remove reclaim guard ${reclaimGuardPath}: ${error?.message || error}`,
+          );
+        }
+      }
+    }
+  }
+
+  private createFallbackLockReleaser(
+    lockFilePath: string,
+    ownerInstanceId: string,
+  ): () => Promise<void> {
+    let released = false;
+    return async () => {
+      if (released) {
+        return;
+      }
+      released = true;
+
+      try {
+        const stat = fs.lstatSync(lockFilePath);
+        if (!stat.isFile()) {
+          return;
+        }
+        const raw = fs.readFileSync(lockFilePath, 'utf8');
+        const current = JSON.parse(raw) as Partial<FallbackLockMetadata>;
+        if (current.instanceId !== ownerInstanceId) {
+          return;
+        }
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') {
+          this.logger.warn(
+            `Skipped removing fallback lock ${lockFilePath} after ownership read error: ${
+              error?.message || error
+            }`,
+          );
+        }
+        return;
+      }
+
+      try {
+        fs.unlinkSync(lockFilePath);
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') {
+          this.logger.warn(
+            `Failed to remove fallback lock file ${lockFilePath}: ${error?.message || error}`,
+          );
+        }
+      }
+    };
+  }
+
+  async executeBackup(): Promise<boolean> {
+    if (this.isBackupRunning) {
+      this.logger.warn(
+        `Instance ${this.instanceId} - backup is already running locally, skipping trigger`,
+      );
+      return false;
+    }
+
+    this.isBackupRunning = true;
+    let releaseLock: (() => Promise<void>) | null = null;
+
+    try {
+      this.ensureBackupDirectoryExists();
+      releaseLock = await this.acquireExecutionLock(
+        AUTO_BACKUP_ADVISORY_LOCK_KEY,
+        AUTO_BACKUP_FALLBACK_LOCK_FILE,
+      );
+      if (!releaseLock) {
+        this.logger.warn(
+          `Instance ${this.instanceId} - backup lock is held by another instance, skipping trigger`,
+        );
+        return false;
+      }
+
+      this.logger.log(`Instance ${this.instanceId} - starting backup`);
 
       // 获取所有数据
       const [
@@ -444,24 +795,27 @@ export class AutoBackupTask {
         },
       };
 
-      // 生成文件名 (和导出功能保持一致的命名格式)
       const fileName = `vanblog-backup-${dayjs().format('YYYY-MM-DD-HHmmss')}.vbe`;
       const filePath = path.join(this.backupDir, fileName);
 
-      // 流式序列化并加密，避免同时在内存中保留完整 JSON 字符串。
       await writeEncryptedBackupFile(filePath, data);
 
-      this.logger.log(`实例 ${this.instanceId} - 自动备份完成: ${fileName}`);
-    } catch (error) {
-      this.logger.error(`实例 ${this.instanceId} - 执行备份失败:`, error.message);
+      this.logger.log(`Instance ${this.instanceId} - backup completed: ${fileName}`);
+      return true;
+    } catch (error: any) {
+      this.logger.error(
+        `Instance ${this.instanceId} - backup execution failed: ${error?.message || error}`,
+      );
       throw error;
     } finally {
-      // 清理状态和锁文件
-      this.isBackupRunning = false;
-      if (fs.existsSync(this.lockFile)) {
-        fs.unlinkSync(this.lockFile);
+      try {
+        if (releaseLock) {
+          await releaseLock();
+        }
+      } finally {
+        this.isBackupRunning = false;
       }
-      this.logger.log(`实例 ${this.instanceId} - 备份任务清理完成`);
+      this.logger.log(`Instance ${this.instanceId} - backup cleanup finished`);
     }
   }
 
@@ -472,97 +826,125 @@ export class AutoBackupTask {
         .readdirSync(this.backupDir)
         .filter(
           (file) =>
-            file.startsWith('vanblog-backup-') &&
-            (file.endsWith('.vbe') || file.endsWith('.json')),
+            file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
         )
         .map((file) => ({
           name: file,
           path: path.join(this.backupDir, file),
           mtime: fs.statSync(path.join(this.backupDir, file)).mtime,
         }))
-        .sort((a, b) => b.mtime.getTime() - a.mtime.getTime()); // 按修改时间降序排列
+        .sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
 
-      // 保留最新的 retentionCount 个文件
       const filesToDelete = files.slice(backupSetting.retentionCount);
 
       for (const file of filesToDelete) {
         fs.unlinkSync(file.path);
-        this.logger.log(`删除过期备份: ${file.name}`);
+        this.logger.log(`Deleted expired backup: ${file.name}`);
       }
 
       if (filesToDelete.length > 0) {
         this.logger.log(
-          `清理了 ${filesToDelete.length} 个过期备份文件，保留最新的 ${backupSetting.retentionCount} 个文件`,
+          `Cleaned up ${filesToDelete.length} expired backup(s), keeping latest ${backupSetting.retentionCount}`,
         );
       }
-    } catch (error) {
-      this.logger.error('清理过期备份失败:', error.message);
+    } catch (error: any) {
+      this.logger.error(`Failed to clean up expired backups: ${error?.message || error}`);
     }
   }
 
-  // 执行阿里云盘同步
-  async executeAliyunpanSync() {
+  async executeAliyunpanSync(): Promise<boolean> {
+    if (this.isAliyunpanSyncRunning) {
+      this.logger.warn(
+        `Instance ${this.instanceId} - Aliyunpan sync is already running locally, skipping trigger`,
+      );
+      return false;
+    }
+
+    this.isAliyunpanSyncRunning = true;
+    let releaseLock: (() => Promise<void>) | null = null;
+
     try {
+      this.ensureBackupDirectoryExists();
+      releaseLock = await this.acquireExecutionLock(
+        ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY,
+        ALIYUNPAN_SYNC_FALLBACK_LOCK_FILE,
+      );
+      if (!releaseLock) {
+        this.logger.warn(
+          `Instance ${this.instanceId} - Aliyunpan sync lock is held by another instance, skipping trigger`,
+        );
+        return false;
+      }
+
       const backupSetting = await this.getAutoBackupSetting();
 
       this.logger.log(
-        `开始执行阿里云盘同步 - 本地路径: ${backupSetting.aliyunpan.localPath}, 云盘路径: ${backupSetting.aliyunpan.panPath}`,
+        `Starting Aliyunpan sync - localPath: ${backupSetting.aliyunpan.localPath}, panPath: ${backupSetting.aliyunpan.panPath}`,
       );
 
-      // 检查登录状态
       const loginStatus = await this.aliyunpanProvider.getLoginStatus();
       if (!loginStatus.isLoggedIn) {
-        this.logger.error('阿里云盘未登录，无法执行同步');
-        return;
+        this.logger.error('Aliyunpan is not logged in; skipping sync');
+        return false;
       }
 
-      this.logger.log('阿里云盘登录状态正常，开始上传文件...');
+      this.logger.log('Aliyunpan login verified; starting upload...');
 
-      // 执行同步
       const result = await this.aliyunpanProvider.executeSync(
         backupSetting.aliyunpan.localPath,
         backupSetting.aliyunpan.panPath,
       );
 
       if (result.success) {
-        this.logger.log('阿里云盘同步成功: ' + result.message);
-      } else {
-        this.logger.error('阿里云盘同步失败:', result.message);
+        this.logger.log(`Aliyunpan sync succeeded: ${result.message}`);
+        return true;
       }
-    } catch (error) {
-      this.logger.error('执行阿里云盘同步时发生错误:', error.message);
+
+      this.logger.error(`Aliyunpan sync failed: ${result.message}`);
+      return false;
+    } catch (error: any) {
+      this.logger.error(`Aliyunpan sync threw an error: ${error?.message || error}`);
+      return false;
+    } finally {
+      try {
+        if (releaseLock) {
+          await releaseLock();
+        }
+      } finally {
+        this.isAliyunpanSyncRunning = false;
+      }
     }
   }
 
-  // 手动触发备份（用于测试或立即备份）
   async triggerManualBackup() {
-    this.logger.log(`实例 ${this.instanceId} - 触发手动备份`);
+    this.logger.log(`Instance ${this.instanceId} - manual backup triggered`);
 
-    // 检查是否已经有备份正在执行
     if (this.isBackupRunning) {
-      this.logger.warn(`实例 ${this.instanceId} - 备份任务正在执行中，无法执行手动备份`);
+      this.logger.warn(
+        `Instance ${this.instanceId} - backup is already running, rejecting manual trigger`,
+      );
       throw new Error('备份任务正在执行中，请稍后再试');
     }
 
-    await this.executeBackup();
+    const executed = await this.executeBackup();
+    if (!executed) {
+      throw new Error('备份任务正在执行中，请稍后再试');
+    }
     await this.cleanupOldBackups();
   }
 
-  // 手动触发阿里云盘同步
   async triggerAliyunpanSync() {
-    this.logger.log('触发手动阿里云盘同步');
+    this.logger.log(`Instance ${this.instanceId} - manual Aliyunpan sync triggered`);
     await this.executeAliyunpanSync();
   }
 
-  // 获取备份文件列表
   getBackupFiles() {
     try {
       const files = fs
         .readdirSync(this.backupDir)
         .filter(
           (file) =>
-            file.startsWith('vanblog-backup-') &&
-            (file.endsWith('.vbe') || file.endsWith('.json')),
+            file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
         )
         .map((file) => {
           const filePath = path.join(this.backupDir, file);
@@ -574,11 +956,11 @@ export class AutoBackupTask {
             modifiedAt: stats.mtime,
           };
         })
-        .sort((a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime()); // 按修改时间降序排列
+        .sort((a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime());
 
       return files;
-    } catch (error) {
-      this.logger.error('获取备份文件列表失败:', error.message);
+    } catch (error: any) {
+      this.logger.error(`Failed to list backup files: ${error?.message || error}`);
       return [];
     }
   }
