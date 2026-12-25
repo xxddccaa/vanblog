@@ -390,7 +390,7 @@ export default function SeriesManagePage() {
         confirmLoading={savingSeries}
         okText="保存"
         cancelText="取消"
-        destroyOnClose
+        destroyOnHidden
       >
         <Form form={form} layout="vertical">
           <Form.Item

@@ -20,5 +20,7 @@ export default defineConfig({
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     restoreMocks: true,
     setupFiles: ['./tests/setupTests.ts'],
+    // Dynamic antd barrel imports under parallel Vitest runs can exceed the default 5s timeout.
+    testTimeout: 30000,
   },
 });

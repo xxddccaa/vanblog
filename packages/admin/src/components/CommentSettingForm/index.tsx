@@ -183,7 +183,7 @@ const TestMailButton = ({ defaultTo }: { defaultTo: () => string }) => {
         onCancel={() => {
           if (!sending) setOpen(false);
         }}
-        destroyOnClose
+        destroyOnHidden
       >
         <Typography.Paragraph type="secondary">
           使用已保存的 SMTP 设置发送；修改设置后请先保存再测试。

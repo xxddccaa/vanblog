@@ -244,7 +244,7 @@ export default function () {
             <ModalForm
               title="新建 API Token"
               width={600}
-              modalProps={{ destroyOnClose: true }}
+              modalProps={{ destroyOnHidden: true }}
               initialValues={{ scopes: DEFAULT_API_TOKEN_SCOPES }}
               trigger={<Button type="primary">新建</Button>}
               onFinish={async (vals: any) => {

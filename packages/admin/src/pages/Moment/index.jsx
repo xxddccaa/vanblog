@@ -8,14 +8,11 @@ import { PageContainer } from '@ant-design/pro-layout';
 import { history } from '@umijs/max';
 import { ProTable } from '@ant-design/pro-table';
 import { Button, Card, Popconfirm, Space, Tag, message } from 'antd';
-import moment from 'moment';
-import 'moment/locale/zh-cn';
+import dayjs from '@/utils/dayjs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-moment.locale('zh-cn');
-
 const renderTime = (value, tablet) => {
-  const date = moment(value);
+  const date = dayjs(value).locale('zh-cn');
   if (value == null || !date.isValid()) {
     return '-';
   }
@@ -53,7 +50,7 @@ export default function MomentManage() {
 
   const formatTime = (dateString) => {
     try {
-      return moment(dateString).fromNow();
+      return dayjs(dateString).locale('zh-cn').fromNow();
     } catch {
       return dateString;
     }

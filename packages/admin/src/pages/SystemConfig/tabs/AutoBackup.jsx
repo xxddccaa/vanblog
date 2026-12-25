@@ -34,7 +34,7 @@ import {
   LinkOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
-import moment from 'moment';
+import dayjs from '@/utils/dayjs';
 import { 
   getAutoBackupSetting, 
   updateAutoBackupSetting, 
@@ -72,10 +72,10 @@ export default function AutoBackup() {
       const { data } = await getAutoBackupSetting();
       form.setFieldsValue({
         enabled: data.enabled,
-        backupTime: data.backupTime ? moment(data.backupTime, 'HH:mm') : moment('03:00', 'HH:mm'),
+        backupTime: data.backupTime ? dayjs(data.backupTime, 'HH:mm') : dayjs('03:00', 'HH:mm'),
         retentionCount: data.retentionCount,
         aliyunpanEnabled: data.aliyunpan?.enabled || false,
-        syncTime: data.aliyunpan?.syncTime ? moment(data.aliyunpan.syncTime, 'HH:mm') : moment('03:30', 'HH:mm'),
+        syncTime: data.aliyunpan?.syncTime ? dayjs(data.aliyunpan.syncTime, 'HH:mm') : dayjs('03:30', 'HH:mm'),
         localPath: data.aliyunpan?.localPath || '/app/static',
         panPath: data.aliyunpan?.panPath || '/backup/vanblog-static',
       });
@@ -585,10 +585,10 @@ export default function AutoBackup() {
                       <Space split={<Divider type="vertical" />}>
                         <span>
                           <ClockCircleOutlined style={{ marginRight: 4 }} />
-                          创建时间: {moment(file.createdAt).format('YYYY-MM-DD HH:mm:ss')}
+                          创建时间: {dayjs(file.createdAt).format('YYYY-MM-DD HH:mm:ss')}
                         </span>
                         <span>
-                          修改时间: {moment(file.modifiedAt).format('YYYY-MM-DD HH:mm:ss')}
+                          修改时间: {dayjs(file.modifiedAt).format('YYYY-MM-DD HH:mm:ss')}
                         </span>
                       </Space>
                     }

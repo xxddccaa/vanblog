@@ -19,7 +19,6 @@ import {
   ProFormTextArea,
 } from '@ant-design/pro-form';
 import { Form, message, Modal } from 'antd';
-import moment from 'moment';
 import { useEffect } from 'react';
 import AuthorField from '../AuthorField';
 const normalizeCategories = (value: any) => {

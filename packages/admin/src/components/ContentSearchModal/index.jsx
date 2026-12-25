@@ -172,7 +172,7 @@ const ContentSearchModal = ({
       footer={null}
       width={800}
       className="content-search-modal"
-      destroyOnClose
+      destroyOnHidden
       afterOpenChange={(open) => {
         if (open) {
           setTimeout(() => {

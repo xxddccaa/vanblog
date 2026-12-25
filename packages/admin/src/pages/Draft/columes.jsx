@@ -8,7 +8,7 @@ import { downloadContentRecord } from '@/services/van-blog/batch';
 import { message, Modal, Space, Tag } from 'antd';
 import { SwapOutlined } from '@ant-design/icons';
 import { history } from '@umijs/max';
-import moment from 'moment';
+import dayjs from 'dayjs';
 
 export const getColumns = (handleConvertToDocument) => [
   {
@@ -131,7 +131,7 @@ export const getColumns = (handleConvertToDocument) => [
         return (
           <Space direction="vertical" size={2}>
             {record?.scheduledAt ? (
-              <Tag color="warning">{moment(record.scheduledAt).format('YYYY-MM-DD HH:mm')}</Tag>
+              <Tag color="warning">{dayjs(record.scheduledAt).format('YYYY-MM-DD HH:mm')}</Tag>
             ) : null}
             <Tag color="error" title={record.scheduleError}>
               定时失败
@@ -141,7 +141,7 @@ export const getColumns = (handleConvertToDocument) => [
       }
       if (record?.scheduledAt) {
         return (
-          <Tag color="processing">{moment(record.scheduledAt).format('YYYY-MM-DD HH:mm')}</Tag>
+          <Tag color="processing">{dayjs(record.scheduledAt).format('YYYY-MM-DD HH:mm')}</Tag>
         );
       }
       return '-';

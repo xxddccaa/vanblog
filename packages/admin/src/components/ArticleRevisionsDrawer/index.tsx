@@ -18,7 +18,7 @@ import {
   Typography,
   message,
 } from 'antd';
-import moment from 'moment';
+import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeLineDiff } from './diff';
 
@@ -256,7 +256,7 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         width="min(92vw, 980px)"
-        destroyOnClose
+        destroyOnHidden
         extra={
           <Space>
             <Segmented
@@ -354,7 +354,7 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
                           <Space size={8} style={{ fontSize: 12, opacity: 0.72 }}>
                             <span>
                               {item.createdAt
-                                ? moment(item.createdAt).format('YYYY-MM-DD HH:mm:ss')
+                                ? dayjs(item.createdAt).format('YYYY-MM-DD HH:mm:ss')
                                 : '-'}
                             </span>
                             <span>{item.wordCount || 0} 字</span>

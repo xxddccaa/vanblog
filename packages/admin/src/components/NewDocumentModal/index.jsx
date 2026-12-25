@@ -106,7 +106,7 @@ export default function NewDocumentModal(props) {
         maskClosable={!submitting}
         keyboard={!submitting}
         cancelButtonProps={{ disabled: submitting }}
-        destroyOnClose
+        destroyOnHidden
         okText="确认"
         cancelText="取消"
         onOk={() => form.submit()}

@@ -56,7 +56,7 @@ import {
 } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { history, useLocation, useModel } from '@umijs/max';
-import moment from 'moment';
+import dayjs from 'dayjs';
 
 interface EditorConfig {
   afterSave?: 'stay' | 'goBack';
@@ -887,7 +887,7 @@ export default function EditorPage() {
                 <Tags tags={currObj?.tags} />
                 {type === 'draft' && currObj?.scheduledAt ? (
                   <Tag color={currObj?.scheduleError ? 'red' : 'purple'}>
-                    定时发布: {moment(currObj.scheduledAt).format('YYYY-MM-DD HH:mm')}
+                    定时发布: {dayjs(currObj.scheduledAt).format('YYYY-MM-DD HH:mm')}
                   </Tag>
                 ) : null}
               </>
@@ -1036,7 +1036,7 @@ export default function EditorPage() {
         {conflictInfo?.remoteUpdatedAt ? (
           <p>
             服务端最新更新时间：
-            {moment(conflictInfo.remoteUpdatedAt).format('YYYY-MM-DD HH:mm:ss')}
+            {dayjs(conflictInfo.remoteUpdatedAt).format('YYYY-MM-DD HH:mm:ss')}
           </p>
         ) : null}
         <p>请选择“刷新服务端版本”加载最新内容，或选择“强制覆盖”使用当前内容覆盖服务端。</p>
