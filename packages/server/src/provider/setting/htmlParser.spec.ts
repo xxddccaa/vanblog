@@ -19,6 +19,23 @@ describe('parseHtmlToHeadTagArr', () => {
     ]);
   });
 
+  it('parses script and style head tags and trims adjacent text content', () => {
+    const html = '<script src="/analytics.js" defer></script><style media="all"></style>  hello\nworld  ';
+
+    expect(parseHtmlToHeadTagArr(html)).toEqual([
+      {
+        name: 'script',
+        props: { src: '/analytics.js', defer: '' },
+        content: undefined,
+      },
+      {
+        name: 'style',
+        props: { media: 'all' },
+        content: 'helloworld',
+      },
+    ]);
+  });
+
   it('returns an empty array for empty html', () => {
     expect(parseHtmlToHeadTagArr('')).toEqual([]);
   });
