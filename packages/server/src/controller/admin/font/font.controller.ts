@@ -13,6 +13,7 @@ import { config } from 'src/config';
 import { ApiToken } from 'src/provider/swagger/token';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { splitSafeUploadFileName } from 'src/utils/uploadFileName';
+import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
 
 const ALLOWED_FONT_EXTENSIONS = ['.woff2', '.woff', '.ttf', '.otf'];
 
@@ -48,7 +49,7 @@ export class FontController {
   ) {}
 
   @Post('upload')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', createAdminUploadMulterOptions('font')))
   async upload(@UploadedFile() file: any) {
     if (config?.demo == true || config?.demo == 'true') {
       return {

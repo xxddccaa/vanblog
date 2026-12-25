@@ -1,4 +1,6 @@
-import { isValidFontBuffer } from './font.controller';
+import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
+import { ADMIN_UPLOAD_LIMITS } from 'src/utils/uploadLimits';
+import { FontController, isValidFontBuffer } from './font.controller';
 
 describe('isValidFontBuffer', () => {
   it('accepts woff2 (wOF2)', () => {
@@ -26,5 +28,19 @@ describe('isValidFontBuffer', () => {
   it('rejects too-short buffers', () => {
     expect(isValidFontBuffer(Buffer.from([0x00]))).toBe(false);
     expect(isValidFontBuffer(Buffer.alloc(0))).toBe(false);
+  });
+});
+
+describe('FontController', () => {
+  it('configures explicit multer fileSize and single-file limits on font uploads', () => {
+    const interceptors = Reflect.getMetadata(INTERCEPTORS_METADATA, FontController.prototype.upload);
+    expect(Array.isArray(interceptors)).toBe(true);
+    const instance = new interceptors[0]();
+    expect(instance.multer.limits).toEqual(
+      expect.objectContaining({
+        fileSize: ADMIN_UPLOAD_LIMITS.font.fileSize,
+        files: 1,
+      }),
+    );
   });
 });

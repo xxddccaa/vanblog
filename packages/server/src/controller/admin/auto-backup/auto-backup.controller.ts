@@ -14,7 +14,11 @@ import { SettingProvider } from 'src/provider/setting/setting.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { AutoBackupSetting } from 'src/types/setting.dto';
 import { AutoBackupTask } from 'src/schedule/auto-backup.task';
-import { AliyunpanProvider } from 'src/provider/aliyunpan/aliyunpan.provider';
+import {
+  AliyunpanProvider,
+  validateAliyunpanLocalPath,
+  validateAliyunpanPanPath,
+} from 'src/provider/aliyunpan/aliyunpan.provider';
 import { config } from 'src/config';
 
 @ApiTags('auto-backup')
@@ -99,6 +103,8 @@ export class AutoBackupController {
     ) {
       throw new BadRequestException('自动备份设置格式不合法');
     }
+    validateAliyunpanLocalPath(dto.aliyunpan.localPath);
+    validateAliyunpanPanPath(dto.aliyunpan.panPath);
   }
 
   @Post('trigger')
@@ -203,6 +209,13 @@ export class AutoBackupController {
 
   @Post('aliyunpan/complete-login')
   async completeAliyunpanLogin() {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止执行此操作！',
+      };
+    }
+
     try {
       const result = await this.aliyunpanProvider.completeLogin();
       
@@ -265,6 +278,13 @@ export class AutoBackupController {
 
   @Post('aliyunpan/test')
   async testAliyunpanConnection() {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止执行此操作！',
+      };
+    }
+
     try {
       const result = await this.aliyunpanProvider.testConnection();
       
@@ -300,6 +320,9 @@ export class AutoBackupController {
         };
       }
 
+      validateAliyunpanLocalPath(setting.aliyunpan.localPath);
+      validateAliyunpanPanPath(setting.aliyunpan.panPath);
+
       const result = await this.aliyunpanProvider.executeSync(
         setting.aliyunpan.localPath,
         setting.aliyunpan.panPath
@@ -310,6 +333,9 @@ export class AutoBackupController {
         message: result.message,
       };
     } catch (error) {
+      if (error instanceof BadRequestException) {
+        throw error;
+      }
       this.logger.error('阿里云盘同步失败', error.stack);
       return {
         statusCode: 500,

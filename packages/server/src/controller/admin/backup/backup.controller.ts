@@ -15,6 +15,7 @@ import { Response } from 'express';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { BackupProvider } from 'src/provider/backup/backup.provider';
 import { ApiToken } from 'src/provider/swagger/token';
+import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
 
 @ApiTags('backup')
 @UseGuards(...AdminGuard)
@@ -29,7 +30,7 @@ export class BackupController {
   }
 
   @Post('/import')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', createAdminUploadMulterOptions('backup')))
   async importAll(@UploadedFile() file: Express.Multer.File, @Body() body: any) {
     return await this.backupProvider.importAll(file, body);
   }

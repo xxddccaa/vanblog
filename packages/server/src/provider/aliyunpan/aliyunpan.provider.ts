@@ -1,17 +1,163 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { exec, spawn } from 'child_process';
-import { promisify } from 'util';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { spawn } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import { config } from 'src/config';
 
-const execAsync = promisify(exec);
+const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
+
+export function resolveAliyunpanConfigDir(
+  env: NodeJS.ProcessEnv = process.env,
+  homeDir: string = os.homedir(),
+): string {
+  const configured = env.ALIYUNPAN_CONFIG_DIR?.trim() || env.VANBLOG_ALIYUNPAN_CONFIG_DIR?.trim();
+  if (configured) {
+    return path.resolve(configured);
+  }
+  const xdgConfigHome = env.XDG_CONFIG_HOME?.trim();
+  if (xdgConfigHome) {
+    return path.join(path.resolve(xdgConfigHome), 'aliyunpan');
+  }
+  return path.join(homeDir, '.config', 'aliyunpan');
+}
+
+export function getAllowedAliyunpanLocalRoots(): string[] {
+  const roots = [path.resolve(config.staticPath), path.resolve(config.log, 'backups')];
+  return Array.from(new Set(roots));
+}
+
+function isPathWithinRoot(targetPath: string, rootPath: string): boolean {
+  const relative = path.relative(rootPath, targetPath);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function resolveCanonicalPath(targetPath: string): string {
+  const resolved = path.resolve(targetPath);
+  const trailingSegments: string[] = [];
+  let current = resolved;
+
+  while (true) {
+    try {
+      const realCurrent = fs.realpathSync(current);
+      return trailingSegments.length > 0
+        ? path.join(realCurrent, ...trailingSegments.reverse())
+        : realCurrent;
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
+        throw new BadRequestException('本地同步路径不可访问或包含非法软链接');
+      }
+      // Reject dangling symlinks rather than treating them as ordinary missing paths.
+      try {
+        const stat = fs.lstatSync(current);
+        if (stat.isSymbolicLink()) {
+          throw new BadRequestException('本地同步路径包含非法软链接');
+        }
+      } catch (lstatError: any) {
+        if (lstatError instanceof BadRequestException) {
+          throw lstatError;
+        }
+        if (lstatError?.code !== 'ENOENT' && lstatError?.code !== 'ENOTDIR') {
+          throw new BadRequestException('本地同步路径不可访问或包含非法软链接');
+        }
+      }
+
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return resolved;
+      }
+      trailingSegments.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+export function validateAliyunpanLocalPath(
+  localPath: string,
+  options?: { mustExist?: boolean },
+): string {
+  const trimmed = String(localPath || '').trim();
+  if (!trimmed) {
+    throw new BadRequestException('同步路径不能为空');
+  }
+  if (
+    trimmed.startsWith('-') ||
+    CONTROL_CHAR_PATTERN.test(trimmed) ||
+    !path.isAbsolute(trimmed) ||
+    trimmed.split(/[\\/]/).includes('..')
+  ) {
+    throw new BadRequestException('本地同步路径不合法');
+  }
+
+  const resolvedTarget = path.resolve(trimmed);
+  const allowedRoots = getAllowedAliyunpanLocalRoots();
+  const canonicalRoots = allowedRoots.map((root) => resolveCanonicalPath(root));
+
+  // Reject out-of-bounds paths before probing target filesystem entries.
+  const withinAllowedLexically =
+    allowedRoots.some((root) => isPathWithinRoot(resolvedTarget, root)) ||
+    canonicalRoots.some((root) => isPathWithinRoot(resolvedTarget, root));
+  if (!withinAllowedLexically) {
+    throw new BadRequestException('本地同步路径超出允许目录范围');
+  }
+
+  let realTarget: string;
+  if (options?.mustExist) {
+    try {
+      realTarget = fs.realpathSync(resolvedTarget);
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        try {
+          if (fs.lstatSync(resolvedTarget).isSymbolicLink()) {
+            throw new BadRequestException('本地同步路径包含非法软链接');
+          }
+        } catch (lstatError: any) {
+          if (lstatError instanceof BadRequestException) {
+            throw lstatError;
+          }
+        }
+        throw new Error(`本地路径不存在: ${resolvedTarget}`);
+      }
+      throw new BadRequestException('本地同步路径不可访问或包含非法软链接');
+    }
+  } else {
+    realTarget = resolveCanonicalPath(resolvedTarget);
+  }
+
+  if (!canonicalRoots.some((root) => isPathWithinRoot(realTarget, root))) {
+    throw new BadRequestException('本地同步路径超出允许目录范围');
+  }
+
+  return realTarget;
+}
+
+export function validateAliyunpanPanPath(panPath: string): string {
+  const trimmed = String(panPath || '').trim();
+  if (!trimmed) {
+    throw new BadRequestException('同步路径不能为空');
+  }
+  if (
+    trimmed.startsWith('-') ||
+    !trimmed.startsWith('/') ||
+    trimmed.includes('\\') ||
+    CONTROL_CHAR_PATTERN.test(trimmed)
+  ) {
+    throw new BadRequestException('云盘同步路径不合法');
+  }
+  const segments = trimmed.split('/').filter((segment) => segment.length > 0);
+  if (segments.some((segment) => segment === '.' || segment === '..')) {
+    throw new BadRequestException('云盘同步路径不合法');
+  }
+  return trimmed;
+}
 
 @Injectable()
 export class AliyunpanProvider {
   private readonly logger = new Logger(AliyunpanProvider.name);
-  private readonly configDir = '/root/.config/aliyunpan';
+  private readonly configDir = resolveAliyunpanConfigDir();
   private readonly configFile = path.join(this.configDir, 'config.json');
   private readonly commandTimeoutMs = 3 * 60 * 60 * 1000;
+  private readonly shortCommandTimeoutMs = 30 * 1000;
 
   private redactSensitiveCliOutput(output: string) {
     return String(output || '')
@@ -69,12 +215,12 @@ export class AliyunpanProvider {
   // 获取登录状态
   async getLoginStatus(): Promise<{ isLoggedIn: boolean; userInfo?: any }> {
     try {
-      const { stdout } = await execAsync('aliyunpan who');
-      
+      const { stdout } = await this.runAliyunpanCommand(['who'], this.shortCommandTimeoutMs);
+
       if (stdout.includes('未登录账号')) {
         return { isLoggedIn: false };
       }
-      
+
       // 解析用户信息
       const userInfo = this.parseUserInfo(stdout);
       return { isLoggedIn: true, userInfo };
@@ -95,71 +241,83 @@ export class AliyunpanProvider {
         this.loginProcess = null;
       }
 
-      const { spawn } = require('child_process');
-      
-      // 启动 aliyunpan login 进程
-      this.loginProcess = spawn('aliyunpan', ['login'], {
-        stdio: ['pipe', 'pipe', 'pipe']
+      const child = spawn('aliyunpan', ['login'], {
+        stdio: ['pipe', 'pipe', 'pipe'],
       });
+      this.loginProcess = child;
 
-      let loginUrl = '';
-      let hasError = false;
+      return await new Promise((resolve) => {
+        let loginUrl = '';
+        let settled = false;
 
-             // 监听输出获取登录链接
-       return new Promise((resolve) => {
-         const timeout = setTimeout(() => {
-           if (this.loginProcess) {
-             this.loginProcess.kill();
-             this.loginProcess = null;
-           }
-           resolve({ error: '获取登录链接超时' });
-         }, 15000); // 15秒超时
+        const cleanupProcess = () => {
+          if (this.loginProcess === child) {
+            this.loginProcess = null;
+          }
+        };
 
-         this.loginProcess.stdout.on('data', (data) => {
-           const output = data.toString();
-           const sanitizedOutput = this.redactSensitiveCliOutput(output);
-           if (sanitizedOutput) {
-             this.logger.log(`aliyunpan login 输出已收到: ${sanitizedOutput}`);
-           }
-           
-           // 查找登录链接
-           const urlMatch = output.match(/(https:\/\/openapi\.alipan\.com[^\s\n]+)/);
-           if (urlMatch && !loginUrl) {
-             loginUrl = urlMatch[1];
-             clearTimeout(timeout);
-             // 不要在这里结束进程，保持进程活跃等待用户完成登录
-             resolve({ loginUrl });
-           }
-         });
+        const finish = (result: { loginUrl?: string; error?: string }) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timeout);
+          resolve(result);
+        };
 
-         this.loginProcess.stderr.on('data', (data) => {
-           const error = data.toString();
-           this.logger.error(
-             `aliyunpan login 错误: ${this.redactSensitiveCliOutput(error) || '未知错误'}`,
-           );
-           if (!hasError) {
-             hasError = true;
-             clearTimeout(timeout);
-             if (this.loginProcess) {
-               this.loginProcess.kill();
-               this.loginProcess = null;
-             }
-             resolve({ error: `登录进程错误: ${error}` });
-           }
-         });
+        const timeout = setTimeout(() => {
+          child.kill();
+          cleanupProcess();
+          finish({ error: '获取登录链接超时' });
+        }, 15000);
 
-         this.loginProcess.on('exit', (code) => {
-           this.logger.log(`aliyunpan login 进程退出，代码: ${code}`);
-           // 进程退出时清理引用
-           this.loginProcess = null;
-           
-           // 只有在没有获取到登录链接且没有其他错误时才报错
-           if (!loginUrl && !hasError) {
-             clearTimeout(timeout);
-             resolve({ error: '登录进程异常退出' });
-           }
-         });
-       });
+        child.stdin?.on?.('error', (error: Error) => {
+          this.logger.error(`aliyunpan login stdin error: ${error.message}`);
+        });
+
+        child.on('error', (error: Error) => {
+          this.logger.error(`aliyunpan login process error: ${error.message}`);
+          cleanupProcess();
+          finish({ error: `启动登录进程失败: ${error.message}` });
+        });
+
+        child.stdout.on('data', (data) => {
+          const output = data.toString();
+          const sanitizedOutput = this.redactSensitiveCliOutput(output);
+          if (sanitizedOutput) {
+            this.logger.log(`aliyunpan login 输出已收到: ${sanitizedOutput}`);
+          }
+
+          // 查找登录链接
+          const urlMatch = output.match(/(https:\/\/openapi\.alipan\.com[^\s\n]+)/);
+          if (urlMatch && !loginUrl) {
+            loginUrl = urlMatch[1];
+            // Keep child alive until completeLogin sends the newline confirmation.
+            finish({ loginUrl });
+          }
+        });
+
+        child.stderr.on('data', (data) => {
+          const error = data.toString();
+          this.logger.error(
+            `aliyunpan login 错误: ${this.redactSensitiveCliOutput(error) || '未知错误'}`,
+          );
+          if (!settled) {
+            child.kill();
+            cleanupProcess();
+            finish({ error: `登录进程错误: ${error}` });
+          }
+        });
+
+        child.on('exit', (code) => {
+          this.logger.log(`aliyunpan login 进程退出，代码: ${code}`);
+          cleanupProcess();
+
+          if (!loginUrl) {
+            finish({ error: '登录进程异常退出' });
+          }
+        });
+      });
     } catch (error) {
       this.logger.error('启动登录进程失败:', error.message);
       return { error: error.message };
@@ -226,21 +384,36 @@ export class AliyunpanProvider {
   // 退出登录
   async logout(): Promise<{ success: boolean; message: string }> {
     try {
-      const { spawn } = require('child_process');
-      
-      return new Promise((resolve) => {
-        // 启动 aliyunpan logout 进程
+      return await new Promise((resolve) => {
         const logoutProcess = spawn('aliyunpan', ['logout'], {
-          stdio: ['pipe', 'pipe', 'pipe']
+          stdio: ['pipe', 'pipe', 'pipe'],
         });
 
         let output = '';
-        let hasError = false;
+        let settled = false;
+
+        const finish = (result: { success: boolean; message: string }) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timeout);
+          resolve(result);
+        };
 
         const timeout = setTimeout(() => {
           logoutProcess.kill();
-          resolve({ success: false, message: '退出登录超时' });
-        }, 10000); // 10秒超时
+          finish({ success: false, message: '退出登录超时' });
+        }, 10000);
+
+        logoutProcess.stdin?.on?.('error', (error: Error) => {
+          this.logger.error(`aliyunpan logout stdin error: ${error.message}`);
+        });
+
+        logoutProcess.on('error', (error: Error) => {
+          this.logger.error(`aliyunpan logout process error: ${error.message}`);
+          finish({ success: false, message: `退出登录失败: ${error.message}` });
+        });
 
         logoutProcess.stdout.on('data', (data) => {
           const text = data.toString();
@@ -249,7 +422,7 @@ export class AliyunpanProvider {
           if (sanitizedText) {
             this.logger.log(`aliyunpan logout 输出已收到: ${sanitizedText}`);
           }
-          
+
           // 如果看到确认提示，自动发送 'y'
           if (text.includes('? (y/n)') || text.includes('(y/n) >')) {
             this.logger.log('发送确认退出指令');
@@ -262,22 +435,19 @@ export class AliyunpanProvider {
           this.logger.error(
             `aliyunpan logout 错误: ${this.redactSensitiveCliOutput(error) || '未知错误'}`,
           );
-          if (!hasError) {
-            hasError = true;
-            clearTimeout(timeout);
+          if (!settled) {
             logoutProcess.kill();
-            resolve({ success: false, message: `退出登录错误: ${error}` });
+            finish({ success: false, message: `退出登录错误: ${error}` });
           }
         });
 
         logoutProcess.on('exit', (code) => {
-          clearTimeout(timeout);
           this.logger.log(`aliyunpan logout 进程退出，代码: ${code}`);
-          
+
           if (code === 0 || output.includes('退出用户成功')) {
-            resolve({ success: true, message: '退出登录成功' });
-          } else if (!hasError) {
-            resolve({ success: false, message: '退出登录失败' });
+            finish({ success: true, message: '退出登录成功' });
+          } else {
+            finish({ success: false, message: '退出登录失败' });
           }
         });
       });
@@ -290,25 +460,19 @@ export class AliyunpanProvider {
   // 执行同步备份
   async executeSync(localPath: string, panPath: string): Promise<{ success: boolean; message: string }> {
     try {
-      const safeLocalPath = String(localPath || '').trim();
-      const safePanPath = String(panPath || '').trim();
-      if (!safeLocalPath || !safePanPath) {
-        throw new Error('同步路径不能为空');
-      }
-      // 确保本地路径存在
-      if (!fs.existsSync(safeLocalPath)) {
-        throw new Error(`本地路径不存在: ${safeLocalPath}`);
-      }
+      const safeLocalPath = validateAliyunpanLocalPath(localPath, { mustExist: true });
+      const safePanPath = validateAliyunpanPanPath(panPath);
 
       this.logger.log(`执行阿里云盘上传: local=${safeLocalPath}, pan=${safePanPath}`);
-      
+
       const { stdout, stderr } = await this.runAliyunpanCommand([
         'upload',
+        '--skip',
+        '--',
         safeLocalPath,
         safePanPath,
-        '--skip',
       ]);
-      
+
       this.logger.log(`上传输出: ${stdout}`);
       if (stderr) {
         this.logger.warn(`上传警告: ${stderr}`);
@@ -334,7 +498,7 @@ export class AliyunpanProvider {
   // 测试阿里云盘连接
   async testConnection(): Promise<{ success: boolean; message: string }> {
     try {
-      const { stdout } = await execAsync('aliyunpan ls /');
+      await this.runAliyunpanCommand(['ls', '/'], this.shortCommandTimeoutMs);
       return { success: true, message: '连接测试成功' };
     } catch (error) {
       this.logger.error('阿里云盘连接测试失败:', error.message);
@@ -345,7 +509,7 @@ export class AliyunpanProvider {
   // 获取网盘空间信息
   async getQuotaInfo(): Promise<{ quota?: any; error?: string }> {
     try {
-      const { stdout } = await execAsync('aliyunpan quota');
+      const { stdout } = await this.runAliyunpanCommand(['quota'], this.shortCommandTimeoutMs);
       const quotaInfo = this.parseQuotaInfo(stdout);
       return { quota: quotaInfo };
     } catch (error) {

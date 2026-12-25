@@ -1,4 +1,11 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { InitProvider } from 'src/provider/init/init.provider';
+import { StaticProvider } from 'src/provider/static/static.provider';
+import { ISRProvider } from 'src/provider/isr/isr.provider';
+import { ADMIN_UPLOAD_LIMITS } from 'src/utils/uploadLimits';
 import { InitController } from './init.controller';
 
 jest.mock('src/provider/log/utils', () => ({
@@ -113,5 +120,69 @@ describe('InitController', () => {
       controller.initSystem({} as any, { user: {}, siteInfo: {} } as any),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(initProvider.init).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when initialization upload is missing a file payload', async () => {
+    const { controller, staticProvider } = createController();
+    getNetIp.mockResolvedValue({
+      ip: '127.0.0.1',
+      address: 'private',
+      valid: true,
+      isPrivate: true,
+    });
+
+    await expect(controller.uploadImg({} as any, undefined, 'false')).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    expect(staticProvider.upload).not.toHaveBeenCalled();
+  });
+
+  it('configures explicit multer limits and rejects oversized or multi-file uploads', async () => {
+    const interceptors = Reflect.getMetadata(
+      INTERCEPTORS_METADATA,
+      InitController.prototype.uploadImg,
+    );
+    expect(Array.isArray(interceptors)).toBe(true);
+    const instance = new interceptors[0]();
+    expect(instance.multer.limits).toEqual(
+      expect.objectContaining({
+        fileSize: ADMIN_UPLOAD_LIMITS.init.fileSize,
+        files: 1,
+      }),
+    );
+
+    const staticProvider = {
+      upload: jest.fn().mockResolvedValue({ src: '/static/img/test.png', isNew: true }),
+    };
+    const moduleRef = await Test.createTestingModule({
+      controllers: [InitController],
+      providers: [
+        {
+          provide: InitProvider,
+          useValue: { checkHasInited: jest.fn().mockResolvedValue(false), init: jest.fn() },
+        },
+        { provide: StaticProvider, useValue: staticProvider },
+        { provide: ISRProvider, useValue: { activeAll: jest.fn() } },
+      ],
+    }).compile();
+
+    const app = moduleRef.createNestApplication();
+    await app.init();
+    try {
+      const oversized = Buffer.alloc(ADMIN_UPLOAD_LIMITS.init.fileSize + 1, 0x61);
+      const oversizedRes = await request(app.getHttpServer())
+        .post('/api/admin/init/upload')
+        .attach('file', oversized, 'too-big.png');
+      expect(oversizedRes.status).toBe(413);
+
+      const multiFileRes = await request(app.getHttpServer())
+        .post('/api/admin/init/upload')
+        .attach('file', Buffer.from('a'), 'first.png')
+        .attach('file', Buffer.from('b'), 'second.png');
+      expect(multiFileRes.status).toBe(400);
+      expect(staticProvider.upload).not.toHaveBeenCalled();
+    } finally {
+      await app.close();
+    }
   });
 });

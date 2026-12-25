@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Delete,
   Get,
@@ -21,6 +22,7 @@ import { StaticProvider } from 'src/provider/static/static.provider';
 import { config } from 'src/config';
 import { isTrue } from 'src/utils/isTrue';
 import { ApiToken } from 'src/provider/swagger/token';
+import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
 
 @ApiTags('img')
 @UseGuards(...AdminGuard)
@@ -38,7 +40,7 @@ export class ImgController {
   }
 
   @Post('upload')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', createAdminUploadMulterOptions('img')))
   async upload(
     @UploadedFile() file: any,
     @Query('favicon') favicon?: string,
@@ -46,6 +48,15 @@ export class ImgController {
     @Query('withWaterMark') withWaterMark?: string,
     @Query('skipCompress') skipCompress?: string,
   ) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止上传图片！',
+      };
+    }
+    if (!file || !Buffer.isBuffer(file.buffer)) {
+      throw new BadRequestException('缺少上传文件');
+    }
     let isFavicon = false;
     if (favicon && favicon == 'true') {
       isFavicon = true;
@@ -88,6 +99,12 @@ export class ImgController {
   }
   @Post('export')
   async exportAllImgs() {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止修改此项！',
+      };
+    }
     const res = await this.staticProvider.exportAllImg();
     return {
       statusCode: 200,

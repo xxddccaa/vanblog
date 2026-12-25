@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -18,6 +19,7 @@ import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { StaticProvider } from 'src/provider/static/static.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { getNetIp } from 'src/provider/log/utils';
+import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
 
 @ApiTags('init')
 @ApiToken
@@ -68,7 +70,7 @@ export class InitController {
   }
 
   @Post('/init/upload')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', createAdminUploadMulterOptions('init')))
   async uploadImg(
     @Request() request: any,
     @UploadedFile() file: any,
@@ -79,6 +81,9 @@ export class InitController {
       throw new HttpException('已初始化', 500);
     }
     await this.ensureInitRequestIsPrivate(request);
+    if (!file || !Buffer.isBuffer(file.buffer)) {
+      throw new BadRequestException('缺少上传文件');
+    }
     let isFavicon = false;
     if (favicon && favicon == 'true') {
       isFavicon = true;

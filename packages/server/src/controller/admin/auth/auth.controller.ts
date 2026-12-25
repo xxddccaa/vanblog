@@ -24,6 +24,19 @@ import { InitProvider } from 'src/provider/init/init.provider';
 import { PipelineProvider } from 'src/provider/pipeline/pipeline.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { getNetIp, getRequestIp } from 'src/provider/log/utils';
+import * as crypto from 'crypto';
+
+export function isTimingSafeStringEqual(provided: unknown, expected: unknown): boolean {
+  if (typeof provided !== 'string' || typeof expected !== 'string' || !provided || !expected) {
+    return false;
+  }
+  const providedBuf = Buffer.from(provided, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(providedBuf, expectedBuf);
+}
 
 @ApiTags('tag')
 @Controller('/api/admin/auth/')
@@ -117,9 +130,9 @@ export class AuthController {
     @Body() body: { key: string; name: string; password: string },
   ) {
     await this.ensureSensitiveRecoveryRequestIsPrivate(request);
-    const token = body.key;
+    const token = body?.key;
     const keyInCache = await this.cacheProvider.get('restoreKey');
-    if (!token || token != keyInCache) {
+    if (!isTimingSafeStringEqual(token, keyInCache)) {
       throw new UnauthorizedException({
         statusCode: 401,
         message: '恢复密钥错误！',
@@ -171,7 +184,8 @@ export class AuthController {
         message: 'debug token disabled',
       });
     }
-    if ((Array.isArray(provided) ? provided[0] : provided) !== secret) {
+    const providedToken = Array.isArray(provided) ? provided[0] : provided;
+    if (!isTimingSafeStringEqual(providedToken, secret)) {
       throw new UnauthorizedException({
         statusCode: 401,
         message: 'debug token invalid',

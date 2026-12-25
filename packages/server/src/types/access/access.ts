@@ -185,6 +185,27 @@ export const superAdminOnlyRoutePrefixes = [
   'put-/api/admin/comment',
   'patch-/api/admin/comment',
   'delete-/api/admin/comment',
+  // Bulk media export/deletion and site-wide audio/font assets stay super-admin only.
+  'get-/api/admin/img/export',
+  'post-/api/admin/img/export',
+  'put-/api/admin/img/export',
+  'patch-/api/admin/img/export',
+  'delete-/api/admin/img/export',
+  'get-/api/admin/img/all/delete',
+  'post-/api/admin/img/all/delete',
+  'put-/api/admin/img/all/delete',
+  'patch-/api/admin/img/all/delete',
+  'delete-/api/admin/img/all/delete',
+  'get-/api/admin/music',
+  'post-/api/admin/music',
+  'put-/api/admin/music',
+  'patch-/api/admin/music',
+  'delete-/api/admin/music',
+  'get-/api/admin/font',
+  'post-/api/admin/font',
+  'put-/api/admin/font',
+  'patch-/api/admin/font',
+  'delete-/api/admin/font',
 ];
 
 export const publicRoutes = [

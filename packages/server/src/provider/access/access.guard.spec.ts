@@ -129,6 +129,68 @@ describe('AccessGuard', () => {
     await expect(
       guard.validateRequest(createRequest('post-/api/admin/nav-tool', ['all'])),
     ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('post-/api/admin/img/export', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('get-/api/admin/img/export/download', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('delete-/api/admin/img/all/delete', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('get-/api/admin/music', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('post-/api/admin/music/upload', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('delete-/api/admin/music/:sign', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('put-/api/admin/music/setting', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('post-/api/admin/music/playlist/update', ['all'])),
+    ).resolves.toBe(false);
+    await expect(
+      guard.validateRequest(createRequest('post-/api/admin/font/upload', ['all'])),
+    ).resolves.toBe(false);
+  });
+
+  it('keeps single-image upload and scoped image deletion available to collaborators while allowing super admins full access', async () => {
+    const guard = new AccessGuard();
+
+    await expect(
+      guard.validateRequest(createRequest('post-/api/admin/img/upload', ['all'])),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest(createRequest('delete-/api/admin/img/:sign', ['img:delete'])),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest({
+        route: { path: '/api/admin/img/export', methods: { post: true } },
+        user: { id: 0 },
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest({
+        route: { path: '/api/admin/img/all/delete', methods: { delete: true } },
+        user: { id: 0 },
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest({
+        route: { path: '/api/admin/music/upload', methods: { post: true } },
+        user: { id: 0 },
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      guard.validateRequest({
+        route: { path: '/api/admin/font/upload', methods: { post: true } },
+        user: { id: 0 },
+      }),
+    ).resolves.toBe(true);
   });
 
   it('still allows non-system collaborator routes for all-permission users', async () => {

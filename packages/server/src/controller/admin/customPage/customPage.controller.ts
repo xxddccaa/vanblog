@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   UseGuards,
   Logger,
@@ -20,6 +21,7 @@ import { StaticProvider } from 'src/provider/static/static.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { CustomPage } from 'src/scheme/customPage.schema';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
+import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
 
 @ApiTags('customPage')
 @UseGuards(...AdminGuard)
@@ -33,7 +35,7 @@ export class CustomPageController {
     private readonly isrProvider: ISRProvider,
   ) {}
   @Post('upload')
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(FileInterceptor('file', createAdminUploadMulterOptions('customPage')))
   async upload(
     @UploadedFile() file: any,
     @Query('path') path: string,
@@ -44,6 +46,9 @@ export class CustomPageController {
         statusCode: 401,
         message: '演示站禁止修改此项！',
       };
+    }
+    if (!file || !Buffer.isBuffer(file.buffer)) {
+      throw new BadRequestException('缺少上传文件');
     }
     this.logger.log(`上传自定义页面文件：${path}\t ${name}`);
     file.originalname = name;

@@ -1,5 +1,7 @@
 import * as fs from 'fs';
 import { tmpdir } from 'os';
+import { INTERCEPTORS_METADATA } from '@nestjs/common/constants';
+import { ADMIN_UPLOAD_LIMITS } from 'src/utils/uploadLimits';
 import { BackupController } from './backup.controller';
 import { BackupProvider } from 'src/provider/backup/backup.provider';
 import { parseBackupBuffer } from 'src/utils/backupCrypto';
@@ -1023,6 +1025,21 @@ describe('BackupController import mode', () => {
       [],
       [],
       expect.objectContaining({ replaceAll: true }),
+    );
+  });
+
+  it('configures explicit multer fileSize and single-file limits on backup imports', () => {
+    const interceptors = Reflect.getMetadata(
+      INTERCEPTORS_METADATA,
+      BackupController.prototype.importAll,
+    );
+    expect(Array.isArray(interceptors)).toBe(true);
+    const instance = new interceptors[0]();
+    expect(instance.multer.limits).toEqual(
+      expect.objectContaining({
+        fileSize: ADMIN_UPLOAD_LIMITS.backup.fileSize,
+        files: 1,
+      }),
     );
   });
 });

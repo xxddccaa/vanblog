@@ -1,6 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { config } from 'src/config';
-import { AuthController } from './auth.controller';
+import { AuthController, isTimingSafeStringEqual } from './auth.controller';
 
 jest.mock('src/provider/log/utils', () => ({
   ...jest.requireActual('src/provider/log/utils'),
@@ -204,5 +204,53 @@ describe('AuthController', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
     expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it('compares restore tokens in constant time with equal-length validation', async () => {
+    jest.useFakeTimers();
+    const timingSpy = jest.spyOn(require('crypto'), 'timingSafeEqual');
+    try {
+      const { controller, cacheProvider, userProvider } = createController();
+      cacheProvider.get.mockResolvedValue('secret-restore-key');
+      const updateUser = jest.fn().mockResolvedValue(undefined);
+      (userProvider as any).updateUser = updateUser;
+
+      expect(isTimingSafeStringEqual('short', 'secret-restore-key')).toBe(false);
+      expect(timingSpy).not.toHaveBeenCalled();
+
+      await expect(
+        controller.restore({} as any, {
+          key: 'short',
+          name: 'admin',
+          password: 'next-password',
+        }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(timingSpy).not.toHaveBeenCalled();
+
+      await expect(
+        controller.restore({} as any, {
+          key: 'wrong!-restore-key',
+          name: 'admin',
+          password: 'next-password',
+        }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(timingSpy).toHaveBeenCalledTimes(1);
+
+      const result = await controller.restore({} as any, {
+        key: 'secret-restore-key',
+        name: 'admin',
+        password: 'next-password',
+      });
+      expect(result).toEqual({ statusCode: 200, data: '重置成功！' });
+      expect(timingSpy).toHaveBeenCalledTimes(2);
+      expect(updateUser).toHaveBeenCalledWith({
+        name: 'admin',
+        password: 'next-password',
+      });
+      jest.runOnlyPendingTimers();
+    } finally {
+      timingSpy.mockRestore();
+      jest.useRealTimers();
+    }
   });
 });
