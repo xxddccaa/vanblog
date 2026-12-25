@@ -1,5 +1,13 @@
 import { SearchArticleOption } from 'src/types/article.dto';
 
+export function escapeLikePattern(value: string): string {
+  return String(value).replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+export function toLiteralLikePattern(value: string): string {
+  return `%${escapeLikePattern(value)}%`;
+}
+
 export function getArticleHasPasswordSql(alias = 'a') {
   return `(NULLIF(BTRIM(COALESCE(${alias}.password, '')), '') IS NOT NULL)`;
 }
@@ -324,14 +332,14 @@ export function buildArticleWhere(filters: {
   }
   if (filters.category) {
     if (regMatch) {
-      params.push(`%${filters.category}%`);
+      params.push(toLiteralLikePattern(filters.category));
       clauses.push(`
           (
-            a.category ILIKE $${params.length}
+            a.category ILIKE $${params.length} ESCAPE '\\'
             OR EXISTS (
               SELECT 1
               FROM unnest(a.categories) AS category_name
-              WHERE category_name ILIKE $${params.length}
+              WHERE category_name ILIKE $${params.length} ESCAPE '\\'
             )
           )
         `);
@@ -341,12 +349,16 @@ export function buildArticleWhere(filters: {
     }
   }
   if (filters.title) {
-    params.push(`%${filters.title}%`);
-    clauses.push(`a.title ILIKE $${params.length}`);
+    params.push(toLiteralLikePattern(filters.title));
+    clauses.push(`a.title ILIKE $${params.length} ESCAPE '\\'`);
   }
   if (filters.author) {
-    params.push(regMatch ? `%${filters.author}%` : filters.author);
-    clauses.push(`a.author ${regMatch ? 'ILIKE' : '='} $${params.length}`);
+    params.push(regMatch ? toLiteralLikePattern(filters.author) : filters.author);
+    clauses.push(
+      regMatch
+        ? `a.author ILIKE $${params.length} ESCAPE '\\'`
+        : `a.author = $${params.length}`,
+    );
   }
   if (filters.tags) {
     const tagList = filters.tags
@@ -356,8 +368,8 @@ export function buildArticleWhere(filters: {
     if (tagList.length) {
       if (regMatch) {
         const tagClauses = tagList.map((tag) => {
-          params.push(`%${tag}%`);
-          return `t.tag_name ILIKE $${params.length}`;
+          params.push(toLiteralLikePattern(tag));
+          return `t.tag_name ILIKE $${params.length} ESCAPE '\\'`;
         });
         clauses.push(`
             EXISTS (

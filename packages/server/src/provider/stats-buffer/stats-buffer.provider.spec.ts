@@ -107,6 +107,7 @@ describe('StatsBufferProvider', () => {
     );
     expect(commentProvider.flushBufferedLikes).toHaveBeenCalledTimes(1);
     expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledTimes(1);
+    expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledWith(['hello-world']);
 
     // Buffered hashes are drained after a clean flush.
     expect(await provider.getBufferedVisitDelta('/post/hello-world')).toEqual({

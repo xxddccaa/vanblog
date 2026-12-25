@@ -107,7 +107,7 @@ export const compressImgToWebp = async (
     await fs.writeFile(srcPath, srcImage, { mode: 0o600 });
     await runCwebp(
       options.binary || 'cwebp',
-      ['-q', String(quality), srcPath, '-o', outPath],
+      ['-q', String(quality), '-metadata', 'none', srcPath, '-o', outPath],
       timeoutMs,
     );
     return await fs.readFile(outPath);

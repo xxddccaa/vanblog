@@ -8,17 +8,35 @@ export const SAFE_IMAGE_TYPES = new Set([
   'ico',
 ]);
 
+export const MAX_IMAGE_PIXELS = 40_000_000;
+export const MAX_WATERMARK_PIXELS = 25_000_000;
+
+export class ImagePixelLimitError extends Error {
+  constructor(
+    public readonly pixels: number,
+    public readonly maxPixels: number,
+  ) {
+    super(`image pixel count ${pixels} exceeds maximum limit of ${maxPixels}`);
+    this.name = 'ImagePixelLimitError';
+  }
+}
+
+export interface SafeImageSizeOptions {
+  maxPixels?: number;
+}
+
 interface SafeImageDimensions {
   width: number;
   height: number;
   type: string;
 }
 
-const assertDimensions = (
-  width: number,
-  height: number,
-  type: string,
-): SafeImageDimensions => {
+export const assertImagePixelLimit = (
+  meta: { width: number; height: number },
+  maxPixels = MAX_IMAGE_PIXELS,
+): number => {
+  const width = Number(meta?.width);
+  const height = Number(meta?.height);
   if (
     !Number.isSafeInteger(width) ||
     !Number.isSafeInteger(height) ||
@@ -27,6 +45,20 @@ const assertDimensions = (
   ) {
     throw new Error('invalid image dimensions');
   }
+  const pixels = width * height;
+  if (!Number.isFinite(pixels) || pixels > maxPixels) {
+    throw new ImagePixelLimitError(pixels, maxPixels);
+  }
+  return pixels;
+};
+
+const assertDimensions = (
+  width: number,
+  height: number,
+  type: string,
+  maxPixels = MAX_IMAGE_PIXELS,
+): SafeImageDimensions => {
+  assertImagePixelLimit({ width, height }, maxPixels);
   return { width, height, type };
 };
 
@@ -119,12 +151,14 @@ const parseWebpDimensions = (buffer: Buffer) => {
   throw new Error('unsupported webp chunk');
 };
 
-export function safeImageSize(buffer: Buffer) {
+export function safeImageSize(buffer: Buffer, options: SafeImageSizeOptions = {}) {
+  const maxPixels = options.maxPixels ?? MAX_IMAGE_PIXELS;
   const magicType = detectSafeImageType(buffer);
   if (!magicType) {
     throw new Error('unsupported or unsafe image signature');
   }
 
+  let dims: SafeImageDimensions;
   switch (magicType) {
     case 'png':
       if (
@@ -133,29 +167,39 @@ export function safeImageSize(buffer: Buffer) {
       ) {
         throw new Error('invalid png structure');
       }
-      return assertDimensions(buffer.readUInt32BE(16), buffer.readUInt32BE(20), 'png');
+      dims = assertDimensions(buffer.readUInt32BE(16), buffer.readUInt32BE(20), 'png', maxPixels);
+      return dims;
     case 'jpg':
-      return parseJpegDimensions(buffer);
+      dims = parseJpegDimensions(buffer);
+      assertImagePixelLimit(dims, maxPixels);
+      return dims;
     case 'gif':
       if (buffer.length < 10) throw new Error('invalid gif structure');
-      return assertDimensions(buffer.readUInt16LE(6), buffer.readUInt16LE(8), 'gif');
+      return assertDimensions(buffer.readUInt16LE(6), buffer.readUInt16LE(8), 'gif', maxPixels);
     case 'webp':
-      return parseWebpDimensions(buffer);
+      dims = parseWebpDimensions(buffer);
+      assertImagePixelLimit(dims, maxPixels);
+      return dims;
     case 'bmp': {
       if (buffer.length < 26) throw new Error('invalid bmp structure');
       const dibHeaderSize = buffer.readUInt32LE(14);
       if (dibHeaderSize === 12) {
-        return assertDimensions(buffer.readUInt16LE(18), buffer.readUInt16LE(20), 'bmp');
+        return assertDimensions(
+          buffer.readUInt16LE(18),
+          buffer.readUInt16LE(20),
+          'bmp',
+          maxPixels,
+        );
       }
       const width = buffer.readInt32LE(18);
       const height = Math.abs(buffer.readInt32LE(22));
-      return assertDimensions(width, height, 'bmp');
+      return assertDimensions(width, height, 'bmp', maxPixels);
     }
     case 'ico':
       if (buffer.length < 8 || buffer.readUInt16LE(4) < 1) {
         throw new Error('invalid ico structure');
       }
-      return assertDimensions(buffer[6] || 256, buffer[7] || 256, 'ico');
+      return assertDimensions(buffer[6] || 256, buffer[7] || 256, 'ico', maxPixels);
     default:
       throw new Error('unsupported image type');
   }

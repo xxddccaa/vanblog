@@ -35,13 +35,22 @@ import {
   sanitizeStorageFileStem,
   splitSafeUploadFileName,
 } from 'src/utils/uploadFileName';
-import { safeImageSize, SAFE_IMAGE_TYPES } from 'src/utils/safeImageSize';
+import {
+  ImagePixelLimitError,
+  safeImageSize,
+  SAFE_IMAGE_TYPES,
+} from 'src/utils/safeImageSize';
+import { mapWithConcurrency } from './readFileList';
 
 const ALLOWED_IMAGE_TYPES = SAFE_IMAGE_TYPES;
+const MAX_IMAGE_PROCESSING_CONCURRENCY = 3;
+const STATIC_LIST_STAT_CONCURRENCY = 8;
 
 @Injectable()
 export class StaticProvider {
   private readonly logger = new Logger(StaticProvider.name);
+  private activeImageJobs = 0;
+  private readonly imageJobWaiters: Array<() => void> = [];
 
   constructor(
     @InjectModel('Static')
@@ -71,14 +80,38 @@ export class StaticProvider {
     return { sign: item?.sign };
   }
 
-  private decorateStaticItem(item: any) {
+  private async runWithImageProcessingLimit<T>(task: () => Promise<T>): Promise<T> {
+    if (this.activeImageJobs >= MAX_IMAGE_PROCESSING_CONCURRENCY) {
+      await new Promise<void>((resolve) => {
+        this.imageJobWaiters.push(resolve);
+      });
+    } else {
+      this.activeImageJobs += 1;
+    }
+    try {
+      return await task();
+    } finally {
+      const next = this.imageJobWaiters.shift();
+      if (next) {
+        // Hand the occupied slot directly to the next waiter so activeImageJobs stays bounded.
+        next();
+      } else {
+        this.activeImageJobs -= 1;
+      }
+    }
+  }
+
+  private async decorateStaticItem(item: any) {
     const payload = { ...(item?._doc || item) };
     delete payload._id;
 
     if (payload?.storageType === 'local' && payload?.staticType && payload?.name) {
       const storagePath = StoragePath[payload.staticType] || StoragePath['img'];
       const filePath = path.join(config.staticPath, storagePath, payload.name);
-      payload.exists = fs.existsSync(filePath);
+      payload.exists = await fs.promises.access(filePath).then(
+        () => true,
+        () => false,
+      );
     }
 
     return payload;
@@ -88,7 +121,10 @@ export class StaticProvider {
     let meta;
     try {
       meta = safeImageSize(buffer);
-    } catch {
+    } catch (error) {
+      if (error instanceof ImagePixelLimitError) {
+        throw new HttpException('图片像素尺寸超出安全上限', HttpStatus.BAD_REQUEST);
+      }
       throw new HttpException(
         '不支持的图片格式，仅支持 PNG、JPG、JPEG、WEBP、GIF、BMP、ICO',
         HttpStatus.BAD_REQUEST,
@@ -132,35 +168,40 @@ export class StaticProvider {
     if (type == 'img') {
       const { detectedType } = this.getAllowedImageMeta(buffer);
       fileType = detectedType;
-      try {
-        // 用加过水印的 buf 做计算，看看是不是有文件的。
-        if (updateConfig && updateConfig.withWaterMark && detectedType != 'gif') {
-          // 双保险，只有这里开启水印并且设置中也开启了才有效。
-          const waterMarkConfigInDB = staticConfigInDB;
-          if (waterMarkConfigInDB && isTrue(waterMarkConfigInDB?.enableWaterMark)) {
-            const waterMarkText = updateConfig.waterMarkText || waterMarkConfigInDB.waterMarkText;
-            if (waterMarkText && waterMarkText.trim() !== '') {
+      const shouldWatermark =
+        Boolean(updateConfig && updateConfig.withWaterMark && detectedType != 'gif') &&
+        Boolean(staticConfigInDB && isTrue(staticConfigInDB?.enableWaterMark)) &&
+        Boolean((updateConfig?.waterMarkText || staticConfigInDB?.waterMarkText || '').trim());
+      const shouldCompressWebp =
+        isTrue(staticConfigInDB.enableWebp) && !updateConfig?.skipCompress;
+
+      if (shouldWatermark || shouldCompressWebp) {
+        await this.runWithImageProcessingLimit(async () => {
+          if (shouldWatermark) {
+            try {
+              const waterMarkText =
+                updateConfig?.waterMarkText || staticConfigInDB.waterMarkText;
               buf = await addWaterMarkToIMG(buffer, waterMarkText);
               currentSign = encryptFileMD5(buf);
+            } catch (err) {
+              this.logger.warn(
+                `Failed to apply watermark to uploaded image: ${(err as any)?.message || err}`,
+              );
             }
           }
-        }
-      } catch (err) {
-        this.logger.warn(
-          `Failed to apply watermark to uploaded image: ${(err as any)?.message || err}`,
-        );
-      }
 
-      if (isTrue(staticConfigInDB.enableWebp) && !updateConfig?.skipCompress) {
-        try {
-          buf = await compressImgToWebp(buf);
-          currentSign = encryptFileMD5(buf);
-        } catch (err) {
-          this.logger.warn(
-            `Failed to compress image to WebP, keeping original format: ${(err as any)?.message || err}`,
-          );
-          compressSuccess = false;
-        }
+          if (shouldCompressWebp) {
+            try {
+              buf = await compressImgToWebp(buf);
+              currentSign = encryptFileMD5(buf);
+            } catch (err) {
+              this.logger.warn(
+                `Failed to compress image to WebP, keeping original format: ${(err as any)?.message || err}`,
+              );
+              compressSuccess = false;
+            }
+          }
+        });
       }
 
       const hasFile = await this.getOneBySign(currentSign);
@@ -349,7 +390,7 @@ export class StaticProvider {
       storageType = 'local';
     }
     switch (storageType) {
-      case 'local':
+      case 'local': {
         const { realPath, meta } = await this.localProvider.saveFile(
           fileName,
           buffer,
@@ -357,17 +398,23 @@ export class StaticProvider {
           toRootPath,
         );
         if (type != 'customPage') {
-          await this.createInDB({
-            fileType: (meta as any)?.type || fileType,
-            staticType: type,
-            storageType: storageType,
-            sign,
-            name: fileName,
-            realPath,
-            meta,
-          });
+          try {
+            await this.createInDB({
+              fileType: (meta as any)?.type || fileType,
+              staticType: type,
+              storageType: storageType,
+              sign,
+              name: fileName,
+              realPath,
+              meta,
+            });
+          } catch (error) {
+            await this.localProvider.deleteFile(fileName, type).catch(() => undefined);
+            throw error;
+          }
         }
         return realPath;
+      }
       case 'picgo':
         throw new NotImplementedException('PicGo 已停用，请将存储方式切换为本地存储');
     }
@@ -416,7 +463,11 @@ export class StaticProvider {
       pgResult &&
       (pgResult.items.length || pgResult.total || this.structuredDataService?.isInitialized())
     ) {
-      const data = pgResult.items.map((item: any) => this.decorateStaticItem(item));
+      const data = await mapWithConcurrency(
+        pgResult.items,
+        STATIC_LIST_STAT_CONCURRENCY,
+        (item: any) => this.decorateStaticItem(item),
+      );
       return {
         total: pgResult.total,
         data,
@@ -434,7 +485,9 @@ export class StaticProvider {
       .skip(option.page * option.pageSize - option.pageSize);
     return {
       total,
-      data: items.map((item) => this.decorateStaticItem(item)),
+      data: await mapWithConcurrency(items, STATIC_LIST_STAT_CONCURRENCY, (item) =>
+        this.decorateStaticItem(item),
+      ),
     };
   }
   async deleteCustomPage(path: string) {

@@ -170,7 +170,7 @@ async function bootstrap() {
   );
   app.useStaticAssets(globalConfig.staticPath, {
     prefix: '/static/',
-    setHeaders: (res, filePath) => setStaticCacheHeaders('asset', res, filePath),
+    setHeaders: (res, filePath, stat) => setStaticCacheHeaders('asset', res, filePath, stat),
   });
 
   // 查看文件夹是否存在 并创建.
@@ -195,7 +195,7 @@ async function bootstrap() {
   );
   app.useStaticAssets(path.join(globalConfig.staticPath, 'rss'), {
     prefix: '/rss/',
-    setHeaders: (res, filePath) => setStaticCacheHeaders('feed', res, filePath),
+    setHeaders: (res, filePath, stat) => setStaticCacheHeaders('feed', res, filePath, stat),
   });
 
   // sitemap
@@ -210,7 +210,7 @@ async function bootstrap() {
   );
   app.useStaticAssets(path.join(globalConfig.staticPath, 'sitemap'), {
     prefix: '/sitemap/',
-    setHeaders: (res, filePath) => setStaticCacheHeaders('sitemap', res, filePath),
+    setHeaders: (res, filePath, stat) => setStaticCacheHeaders('sitemap', res, filePath, stat),
   });
 
   const config = new DocumentBuilder()

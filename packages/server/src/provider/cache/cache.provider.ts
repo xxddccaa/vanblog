@@ -18,6 +18,7 @@ export class CacheProvider implements OnApplicationShutdown {
   private readonly logger = new Logger(CacheProvider.name);
   private readonly memory = new Map<string, CacheItem>();
   private readonly memoryHashes = new Map<string, Map<string, string>>();
+  private readonly inFlightLoads = new Map<string, Promise<any>>();
   private memoryMaxEntries = DEFAULT_MEMORY_MAX_ENTRIES;
   private redisReconnectBaseMs = DEFAULT_REDIS_RECONNECT_BASE_MS;
   private redisReconnectMaxMs = DEFAULT_REDIS_RECONNECT_MAX_MS;
@@ -287,9 +288,46 @@ export class CacheProvider implements OnApplicationShutdown {
     return deleted;
   }
 
+  async getOrSet<T>(
+    key: string,
+    ttlSeconds: number | undefined,
+    loader: () => Promise<T>,
+  ): Promise<T> {
+    const cached = await this.get(key);
+    if (cached !== null && cached !== undefined) {
+      return cached as T;
+    }
+    const existing = this.inFlightLoads.get(key);
+    if (existing) {
+      return (await existing) as T;
+    }
+    let loadPromise!: Promise<T>;
+    loadPromise = (async () => {
+      const value = await loader();
+      // Skip write-back if an invalidation removed this flight before it settled.
+      if (
+        value !== null &&
+        value !== undefined &&
+        this.inFlightLoads.get(key) === loadPromise
+      ) {
+        await this.set(key, value, ttlSeconds);
+      }
+      return value;
+    })();
+    this.inFlightLoads.set(key, loadPromise);
+    try {
+      return await loadPromise;
+    } finally {
+      if (this.inFlightLoads.get(key) === loadPromise) {
+        this.inFlightLoads.delete(key);
+      }
+    }
+  }
+
   async del(key: string) {
     this.memory.delete(key);
     this.memoryHashes.delete(key);
+    this.inFlightLoads.delete(key);
     const redis = await this.getRedis();
     if (redis) {
       await redis.del(key);
@@ -306,6 +344,11 @@ export class CacheProvider implements OnApplicationShutdown {
     for (const key of this.memoryHashes.keys()) {
       if (regex.test(key)) {
         this.memoryHashes.delete(key);
+      }
+    }
+    for (const key of this.inFlightLoads.keys()) {
+      if (regex.test(key)) {
+        this.inFlightLoads.delete(key);
       }
     }
 
@@ -645,6 +688,7 @@ export class CacheProvider implements OnApplicationShutdown {
   async clear() {
     this.memory.clear();
     this.memoryHashes.clear();
+    this.inFlightLoads.clear();
     const redis = await this.getRedis();
     if (redis) {
       await redis.flushdb();

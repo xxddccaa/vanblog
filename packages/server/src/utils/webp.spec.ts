@@ -73,10 +73,10 @@ describe('compressImgToWebp', () => {
     const [argsLine, ...rest] = result.toString('utf8').split('\n');
     expect(rest.join('\n')).toBe('image-data');
     const args = argsLine.replace(/^ARGS:/u, '').split(' ');
-    expect(args.slice(0, 2)).toEqual(['-q', '80']);
-    expect(args[2]).toMatch(/vanblog-webp-[^/]+\/input$/u);
-    expect(args[3]).toBe('-o');
-    expect(args[4]).toMatch(/vanblog-webp-[^/]+\/output\.webp$/u);
+    expect(args.slice(0, 4)).toEqual(['-q', '80', '-metadata', 'none']);
+    expect(args[4]).toMatch(/vanblog-webp-[^/]+\/input$/u);
+    expect(args[5]).toBe('-o');
+    expect(args[6]).toMatch(/vanblog-webp-[^/]+\/output\.webp$/u);
   });
 
   it('rejects with stderr and cleans up the temp directory when cwebp fails', async () => {

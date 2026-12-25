@@ -18,6 +18,7 @@ import {
   getArticleSearchVectorValueSql,
   buildArticleWhere,
   buildArticleOrderSql,
+  toLiteralLikePattern,
 } from './structured-data.sql';
 import { normalizeContentFormat, type ContentFormat } from 'src/types/content-format';
 import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
@@ -469,10 +470,12 @@ export class StructuredDataArticlesRepository {
   }
 
 
-  async getArticleById(id: number) {
+  async getArticleById(id: number, options?: { includeContent?: boolean }) {
+    const selectSql =
+      options?.includeContent === false ? getArticleSummarySelectSql() : getArticleSelectSql();
     const result = await this.store.query(
       `
-        ${getArticleSelectSql()}
+        ${selectSql}
         WHERE a.id = $1 AND a.deleted = FALSE
         LIMIT 1
       `,
@@ -482,10 +485,12 @@ export class StructuredDataArticlesRepository {
   }
 
 
-  async getArticleByPathname(pathname: string) {
+  async getArticleByPathname(pathname: string, options?: { includeContent?: boolean }) {
+    const selectSql =
+      options?.includeContent === false ? getArticleSummarySelectSql() : getArticleSelectSql();
     const result = await this.store.query(
       `
-        ${getArticleSelectSql()}
+        ${selectSql}
         WHERE a.pathname = $1 AND a.deleted = FALSE
         LIMIT 1
       `,
@@ -674,7 +679,7 @@ export class StructuredDataArticlesRepository {
     const idComparator = direction === 'prev' ? '<' : '>';
     const result = await this.store.query(
       `
-        ${getArticleSelectSql()}
+        ${getArticleSummarySelectSql()}
         WHERE a.deleted = FALSE
           AND ($3::boolean OR a.hidden = FALSE)
           AND (
@@ -742,6 +747,7 @@ export class StructuredDataArticlesRepository {
       includeDelete: false,
       limit,
       orderBy: 'a.last_visited_time DESC NULLS LAST',
+      includeContent: false,
     });
   }
 
@@ -752,6 +758,7 @@ export class StructuredDataArticlesRepository {
       includeDelete: false,
       limit,
       orderBy: 'a.viewer DESC, a.created_at DESC',
+      includeContent: false,
     });
   }
 
@@ -762,6 +769,7 @@ export class StructuredDataArticlesRepository {
       includeDelete: false,
       limit,
       orderBy: 'a.visited DESC, a.created_at DESC',
+      includeContent: false,
     });
   }
 
@@ -783,13 +791,41 @@ export class StructuredDataArticlesRepository {
               ELSE ARRAY[]::text[]
             END AS categories,
             COALESCE(
-              array_agg(t.tag_name ORDER BY t.tag_name) FILTER (WHERE t.tag_name IS NOT NULL),
+              (
+                SELECT array_agg(t.tag_name ORDER BY t.tag_name)
+                FROM vanblog_article_tags t
+                WHERE t.article_id = a.id
+              ),
               ARRAY[]::text[]
             ) AS tags
           FROM vanblog_articles a
-          LEFT JOIN vanblog_article_tags t ON t.article_id = a.id
           WHERE a.id = $1 AND a.deleted = FALSE
-          GROUP BY a.id, a.category, a.categories
+        ),
+        matched_article_ids AS (
+          SELECT a.id
+          FROM vanblog_articles a
+          CROSS JOIN current_article c
+          WHERE a.id <> c.id
+            AND cardinality(c.categories) > 0
+            AND a.category = ANY(c.categories)
+
+          UNION
+
+          SELECT a.id
+          FROM vanblog_articles a
+          CROSS JOIN current_article c
+          WHERE a.id <> c.id
+            AND cardinality(c.categories) > 0
+            AND a.categories && c.categories
+
+          UNION
+
+          SELECT t.article_id AS id
+          FROM vanblog_article_tags t
+          CROSS JOIN current_article c
+          WHERE t.article_id <> c.id
+            AND cardinality(c.tags) > 0
+            AND t.tag_name = ANY(c.tags)
         ),
         candidate_base AS (
           SELECT
@@ -836,14 +872,18 @@ export class StructuredDataArticlesRepository {
               ELSE ARRAY[]::text[]
             END AS article_categories,
             COALESCE(
-              array_agg(t.tag_name ORDER BY t.tag_name) FILTER (WHERE t.tag_name IS NOT NULL),
+              (
+                SELECT array_agg(t.tag_name ORDER BY t.tag_name)
+                FROM vanblog_article_tags t
+                WHERE t.article_id = a.id
+              ),
               ARRAY[]::text[]
             ) AS tags,
             c.categories AS current_categories,
             c.tags AS current_tags
-          FROM vanblog_articles a
+          FROM matched_article_ids m
+          INNER JOIN vanblog_articles a ON a.id = m.id
           CROSS JOIN current_article c
-          LEFT JOIN vanblog_article_tags t ON t.article_id = a.id
           WHERE a.deleted = FALSE
             AND a.hidden = FALSE
             AND a.private_flag = FALSE
@@ -862,28 +902,6 @@ export class StructuredDataArticlesRepository {
                   END
                 )
             )
-          GROUP BY
-            a.id,
-            a.title,
-            a.category,
-            a.categories,
-            a.top_value,
-            a.hidden,
-            a.private_flag,
-            a.deleted,
-            a.viewer,
-            a.visited,
-            a.author,
-            a.pathname,
-            a.copyright,
-            a.cover_image,
-            a.summary,
-            a.last_visited_time,
-            a.created_at,
-            a.updated_at,
-            a.source_record_id,
-            c.categories,
-            c.tags
         ),
         scored AS (
           SELECT
@@ -1370,7 +1388,7 @@ export class StructuredDataArticlesRepository {
             EXTRACT(YEAR FROM a.created_at)::int AS year,
             a.id,
             a.title,
-            a.content,
+            ''::text AS content,
             a.content_format,
             a.category,
             a.categories,
@@ -1381,7 +1399,7 @@ export class StructuredDataArticlesRepository {
             a.viewer,
             a.visited,
             a.author,
-            a.password,
+            NULL::text AS password,
             ${getArticleHasPasswordSql('a')} AS has_password,
             ${getArticlePrivateCategorySql('a')} AS category_private,
             a.pathname,
@@ -1592,9 +1610,8 @@ export class StructuredDataArticlesRepository {
       clauses.push('public_article_count > 0');
     }
     if (search) {
-      const pattern = includeHidden ? search : search.replace(/[\\%_]/g, '\\$&');
-      params.push(`%${pattern}%`);
-      clauses.push(`name ILIKE $${params.length}`);
+      params.push(toLiteralLikePattern(search));
+      clauses.push(`name ILIKE $${params.length} ESCAPE '\\'`);
     }
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const orderColumns: Record<string, string> = {
@@ -1655,17 +1672,22 @@ export class StructuredDataArticlesRepository {
       `
         SELECT name, article_count, created_at, updated_at
         FROM vanblog_tags
-        WHERE name ILIKE $1
+        WHERE name ILIKE $1 ESCAPE '\\'
         ORDER BY article_count DESC, name ASC
         LIMIT $2
       `,
-      [`%${keyword}%`, limit],
+      [toLiteralLikePattern(keyword), limit],
     );
     return result.rows.map((row) => mapTagRow(row)).filter(Boolean);
   }
 
 
-  async searchArticles(keyword: string, includeHidden: boolean, limit = 200) {
+  async searchArticles(
+    keyword: string,
+    includeHidden: boolean,
+    limit = 200,
+    options: { excludePrivate?: boolean } = {},
+  ) {
     const normalizedKeyword = keyword?.trim();
     if (!normalizedKeyword) {
       return [];
@@ -1673,9 +1695,11 @@ export class StructuredDataArticlesRepository {
     const { params, whereSql } = buildArticleWhere({
       includeHidden,
       includeDelete: false,
+      excludePrivate: options.excludePrivate ?? !includeHidden,
     });
     const keywordParamIndex = params.length + 1;
-    const limitParamIndex = params.length + 2;
+    const likePatternParamIndex = params.length + 2;
+    const limitParamIndex = params.length + 3;
     const tsQuerySql = getTsQuerySql(`$${keywordParamIndex}`);
     const searchVectorSql = getArticleSearchVectorSql('a');
     const fuzzyScoreSql = `
@@ -1687,7 +1711,12 @@ export class StructuredDataArticlesRepository {
         similarity(COALESCE(a.author, ''), $${keywordParamIndex})
       )
     `;
-    const queryParams = [...params, normalizedKeyword, limit];
+    const queryParams = [
+      ...params,
+      normalizedKeyword,
+      toLiteralLikePattern(normalizedKeyword),
+      limit,
+    ];
     const result = await this.store.query(
       `
         WITH search_query AS (
@@ -1703,38 +1732,38 @@ export class StructuredDataArticlesRepository {
 
           SELECT a.id
           FROM vanblog_articles a
-          WHERE a.title ILIKE '%' || $${keywordParamIndex} || '%'
+          WHERE a.title ILIKE $${likePatternParamIndex} ESCAPE '\\'
 
           UNION
 
           SELECT a.id
           FROM vanblog_articles a
           WHERE a.content_format <> 'html'
-            AND a.search_content ILIKE '%' || $${keywordParamIndex} || '%'
+            AND a.search_content ILIKE $${likePatternParamIndex} ESCAPE '\\'
 
           UNION
 
           SELECT a.id
           FROM vanblog_articles a
-          WHERE a.category ILIKE '%' || $${keywordParamIndex} || '%'
+          WHERE a.category ILIKE $${likePatternParamIndex} ESCAPE '\\'
 
           UNION
 
           SELECT a.id
           FROM vanblog_articles a
-          WHERE a.categories_text ILIKE '%' || $${keywordParamIndex} || '%'
+          WHERE a.categories_text ILIKE $${likePatternParamIndex} ESCAPE '\\'
 
           UNION
 
           SELECT a.id
           FROM vanblog_articles a
-          WHERE a.author ILIKE '%' || $${keywordParamIndex} || '%'
+          WHERE a.author ILIKE $${likePatternParamIndex} ESCAPE '\\'
 
           UNION
 
           SELECT t.article_id AS id
           FROM vanblog_article_tags t
-          WHERE t.tag_name ILIKE '%' || $${keywordParamIndex} || '%'
+          WHERE t.tag_name ILIKE $${likePatternParamIndex} ESCAPE '\\'
         )
         ${getArticleSelectSql()}
         INNER JOIN candidate_ids c ON c.id = a.id

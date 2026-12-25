@@ -1,4 +1,9 @@
-import { detectSafeImageType, safeImageSize } from './safeImageSize';
+import {
+  detectSafeImageType,
+  ImagePixelLimitError,
+  MAX_WATERMARK_PIXELS,
+  safeImageSize,
+} from './safeImageSize';
 
 describe('safeImageSize', () => {
   it('rejects vulnerable container formats before invoking image-size', () => {
@@ -56,5 +61,26 @@ describe('safeImageSize', () => {
     const gif = Buffer.alloc(12);
     Buffer.from('GIF89a').copy(gif);
     expect(() => safeImageSize(gif)).toThrow('invalid image dimensions');
+  });
+
+  it('rejects images exceeding the configured pixel budget to prevent decompression bombs', () => {
+    const hugePng = Buffer.alloc(24);
+    Buffer.from('89504e470d0a1a0a', 'hex').copy(hugePng);
+    Buffer.from('IHDR').copy(hugePng, 12);
+    hugePng.writeUInt32BE(8000, 16);
+    hugePng.writeUInt32BE(6000, 20);
+
+    expect(() => safeImageSize(hugePng)).toThrow(ImagePixelLimitError);
+
+    const midPng = Buffer.alloc(24);
+    Buffer.from('89504e470d0a1a0a', 'hex').copy(midPng);
+    Buffer.from('IHDR').copy(midPng, 12);
+    midPng.writeUInt32BE(6000, 16);
+    midPng.writeUInt32BE(5000, 20);
+
+    expect(safeImageSize(midPng)).toEqual({ width: 6000, height: 5000, type: 'png' });
+    expect(() => safeImageSize(midPng, { maxPixels: MAX_WATERMARK_PIXELS })).toThrow(
+      ImagePixelLimitError,
+    );
   });
 });

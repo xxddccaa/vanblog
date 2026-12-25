@@ -374,4 +374,63 @@ describe('CacheProvider', () => {
     expect(firstClient.disconnect).toHaveBeenCalledTimes(1);
     expect((await provider.getStats()).backend).toBe('memory');
   });
+
+  it('coalesces concurrent getOrSet misses into a single loader call and caches falsy values', async () => {
+    const provider = createProvider();
+    (provider as any).redisFailed = true;
+
+    let calls = 0;
+    let resolveLoader!: (value: number) => void;
+    const loader = jest.fn(() => {
+      calls += 1;
+      return new Promise<number>((resolve) => {
+        resolveLoader = resolve;
+      });
+    });
+
+    const p1 = provider.getOrSet('sf:count', 60, loader);
+    const p2 = provider.getOrSet('sf:count', 60, loader);
+    const p3 = provider.getOrSet('sf:count', 60, loader);
+    for (let i = 0; i < 10 && !resolveLoader; i += 1) {
+      await Promise.resolve();
+    }
+    resolveLoader(0);
+
+    await expect(Promise.all([p1, p2, p3])).resolves.toEqual([0, 0, 0]);
+    expect(calls).toBe(1);
+    expect(await provider.getOrSet('sf:count', 60, loader)).toBe(0);
+    expect(calls).toBe(1);
+  });
+
+  it('releases in-flight entry on error and skips stale write-back after invalidation', async () => {
+    const provider = createProvider();
+    (provider as any).redisFailed = true;
+
+    const failing = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('db timeout'))
+      .mockResolvedValueOnce({ ok: true });
+
+    await expect(provider.getOrSet('sf:err', 60, failing)).rejects.toThrow('db timeout');
+    expect(await provider.get('sf:err')).toBeNull();
+    await expect(provider.getOrSet('sf:err', 60, failing)).resolves.toEqual({ ok: true });
+    expect(failing).toHaveBeenCalledTimes(2);
+
+    let resolveStale!: (value: string) => void;
+    const staleLoad = provider.getOrSet(
+      'sf:inv',
+      60,
+      () =>
+        new Promise<string>((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+    for (let i = 0; i < 10 && !resolveStale; i += 1) {
+      await Promise.resolve();
+    }
+    await provider.del('sf:inv');
+    resolveStale('stale');
+    await expect(staleLoad).resolves.toBe('stale');
+    expect(await provider.get('sf:inv')).toBeNull();
+  });
 });

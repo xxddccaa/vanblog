@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
 import { StaticType, StoragePath } from 'src/types/setting.dto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -94,9 +95,52 @@ export class LocalProvider {
     }
   }
 
+  private buildTempFilePath(filePath: string) {
+    return path.join(
+      path.dirname(filePath),
+      `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${randomBytes(6).toString('hex')}.tmp`,
+    );
+  }
+
+  private async writeFileAtomically(filePath: string, buffer: Buffer) {
+    await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
+    const tmpPath = this.buildTempFilePath(filePath);
+    try {
+      await fs.promises.writeFile(tmpPath, buffer);
+      await fs.promises.rename(tmpPath, filePath);
+    } catch (error) {
+      await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async pruneOldImgExports(exportDir: string, keepCount = 3) {
+    try {
+      const entries = await fs.promises.readdir(exportDir);
+      const matching = entries.filter((name) => LocalProvider.IMG_EXPORT_FILE_PATTERN.test(name));
+      if (matching.length <= keepCount) {
+        return;
+      }
+      const withStats = await Promise.all(
+        matching.map(async (name) => {
+          const fullPath = path.join(exportDir, name);
+          const stats = await fs.promises.stat(fullPath).catch(() => null);
+          return { name, fullPath, mtimeMs: stats ? stats.mtimeMs : 0 };
+        }),
+      );
+      withStats.sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+      const stale = withStats.slice(keepCount);
+      await Promise.all(
+        stale.map((item) => fs.promises.rm(item.fullPath, { force: true }).catch(() => undefined)),
+      );
+    } catch {
+      // Do not fail the export if pruning older archives hits a transient filesystem error.
+    }
+  }
+
   async getFolderFiles(p: string) {
     const absPath = this.resolveCustomPagePath(p);
-    const res = readDirs(absPath, absPath);
+    const res = await readDirs(absPath, absPath);
     return res;
   }
   async createFile(p: string, subPath: string) {
@@ -130,7 +174,7 @@ export class LocalProvider {
     const result = safeImageSize(buffer);
     const byteLength = buffer.byteLength;
 
-    await fs.promises.writeFile(srcPath, buffer);
+    await this.writeFileAtomically(srcPath, buffer);
     const meta: ImgMeta = { ...result, size: formatBytes(byteLength) };
     return {
       meta,
@@ -180,27 +224,21 @@ export class LocalProvider {
   async exportAllImg() {
     const compressing = require('compressing');
     const src = path.join(config.staticPath, 'img');
+    const exportDir = this.getPrivateExportDir();
     const fileName = `export-img-${dayjs().format('YYYY-MM-DD')}.zip`;
-    const dst = path.join(this.getPrivateExportDir(), fileName);
+    const dst = path.join(exportDir, fileName);
+    const tmpPath = this.buildTempFilePath(dst);
 
-    const compressPromise = new Promise((resolve, reject) => {
-      compressing.zip
-        .compressDir(src, dst)
-        .then((v) => {
-          resolve(v);
-        })
-        .catch((e) => {
-          reject(e);
-        });
-    });
     try {
-      const r = await Promise.all([compressPromise]);
-      console.log(r);
+      await compressing.zip.compressDir(src, tmpPath);
+      await fs.promises.rename(tmpPath, dst);
+      await this.pruneOldImgExports(exportDir, 3);
       return {
         success: true,
         fileName,
       };
     } catch (err) {
+      await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
       console.log(err);
       return {
         success: false,

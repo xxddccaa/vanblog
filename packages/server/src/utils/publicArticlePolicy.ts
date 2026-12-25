@@ -58,7 +58,14 @@ export function isArticlePublicDiscoverable(
   if (!article || !privateCategoryNames) {
     return false;
   }
-  if (article.deleted || article.hidden || article.private || article.private_flag) {
+  if (
+    article.deleted ||
+    article.hidden ||
+    article.private ||
+    article.private_flag ||
+    article.hasPassword ||
+    article.privateCategory
+  ) {
     return false;
   }
   const rawPassword = typeof article.password === 'string' ? article.password.trim() : '';

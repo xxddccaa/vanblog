@@ -127,4 +127,36 @@ describe('staticCacheHeaders', () => {
     expect(sitemapRes.getHeader('Cache-Tag')).toContain('artifact:sitemap');
     expect(searchIndexRes.getHeader('Cache-Tag')).toContain('artifact:search-index');
   });
+
+  it('reuses provided stat mtime without calling fs.statSync', () => {
+    const providedMtime = new Date('2026-05-01T12:30:00.000Z');
+    const statSyncMock = jest.fn(() => {
+      throw new Error('fs.statSync should not be called when stat is provided');
+    });
+
+    jest.isolateModules(() => {
+      jest.doMock('fs', () => ({
+        ...jest.requireActual('fs'),
+        statSync: statSyncMock,
+      }));
+      const { setStaticCacheHeaders: setHeaders } = require('./staticCacheHeaders');
+      const assetRes = createRes();
+      const feedRes = createRes();
+      const searchRes = createRes();
+
+      setHeaders('asset', assetRes, '/nonexistent/app.12345678.js', {
+        mtime: providedMtime,
+      });
+      setHeaders('feed', feedRes, '/nonexistent/feed.xml', { mtime: providedMtime });
+      setHeaders('asset', searchRes, '/nonexistent/search-index.json', {
+        mtime: providedMtime,
+      });
+
+      expect(statSyncMock).not.toHaveBeenCalled();
+      expect(assetRes.getHeader('Last-Modified')).toBe('Fri, 01 May 2026 12:30:00 GMT');
+      expect(feedRes.getHeader('Last-Modified')).toBe('Fri, 01 May 2026 12:30:00 GMT');
+      expect(searchRes.getHeader('Last-Modified')).toBe('Fri, 01 May 2026 12:30:00 GMT');
+    });
+    jest.dontMock('fs');
+  });
 });

@@ -1745,4 +1745,38 @@ describe('ArticleProvider', () => {
     expect(fbTimelineVip.summary).toBeNull();
     expect(fbTimelineVip.publicDiscoverable).toBe(false);
   });
+
+  it('uses summary projection for list/nav lookups and passes excludePrivate on public search', async () => {
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getArticleByPathname: jest.fn().mockResolvedValue(null),
+      getArticleById: jest.fn().mockResolvedValue({
+        id: 12,
+        title: 'Current Post',
+        createdAt: new Date('2026-04-01T00:00:00.000Z'),
+      }),
+      getAdjacentArticle: jest.fn().mockResolvedValue(null),
+      searchArticles: jest.fn().mockResolvedValue([]),
+    };
+    const provider = new ArticleProvider(
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await provider.getArticleNavByIdOrPathname('12', 'public');
+    expect(structuredDataService.getArticleByPathname).toHaveBeenCalledWith('12', {
+      includeContent: false,
+    });
+    expect(structuredDataService.getArticleById).toHaveBeenCalledWith(12, {
+      includeContent: false,
+    });
+
+    await provider.searchByString('pg', false);
+    expect(structuredDataService.searchArticles).toHaveBeenCalledWith('pg', false, 200, {
+      excludePrivate: true,
+    });
+  });
 });

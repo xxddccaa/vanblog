@@ -20,6 +20,7 @@ import {
   getDocumentSearchVectorSql,
   getMomentSearchVectorSql,
   getMindMapSearchVectorSql,
+  toLiteralLikePattern,
 } from './structured-data.sql';
 import type { RecordDeduper } from './structured-data.comments';
 import {
@@ -302,8 +303,8 @@ export class StructuredDataContentRepository {
         .filter(Boolean);
       if (tags.length) {
         const tagClauses = tags.map((tag) => {
-          params.push(`%${tag}%`);
-          return `tag ILIKE $${params.length}`;
+          params.push(toLiteralLikePattern(tag));
+          return `tag ILIKE $${params.length} ESCAPE '\\'`;
         });
         clauses.push(`
           EXISTS (
@@ -316,13 +317,13 @@ export class StructuredDataContentRepository {
     }
 
     if (option.category) {
-      params.push(`%${option.category}%`);
-      clauses.push(`COALESCE(category, '') ILIKE $${params.length}`);
+      params.push(toLiteralLikePattern(option.category));
+      clauses.push(`COALESCE(category, '') ILIKE $${params.length} ESCAPE '\\'`);
     }
 
     if (option.title) {
-      params.push(`%${option.title}%`);
-      clauses.push(`title ILIKE $${params.length}`);
+      params.push(toLiteralLikePattern(option.title));
+      clauses.push(`title ILIKE $${params.length} ESCAPE '\\'`);
     }
 
     if (option.startTime) {
@@ -389,14 +390,14 @@ export class StructuredDataContentRepository {
         WHERE deleted = FALSE
           AND (
             ${searchVectorSql} @@ ${tsQuerySql}
-            OR title ILIKE '%' || $1 || '%'
-            OR (content_format <> 'html' AND search_content ILIKE '%' || $1 || '%')
-            OR COALESCE(category, '') ILIKE '%' || $1 || '%'
-            OR COALESCE(author, '') ILIKE '%' || $1 || '%'
+            OR title ILIKE $3 ESCAPE '\\'
+            OR (content_format <> 'html' AND search_content ILIKE $3 ESCAPE '\\')
+            OR COALESCE(category, '') ILIKE $3 ESCAPE '\\'
+            OR COALESCE(author, '') ILIKE $3 ESCAPE '\\'
             OR EXISTS (
               SELECT 1
               FROM unnest(tags) AS tag
-              WHERE tag ILIKE '%' || $1 || '%'
+              WHERE tag ILIKE $3 ESCAPE '\\'
             )
           )
         ORDER BY
@@ -410,7 +411,7 @@ export class StructuredDataContentRepository {
           created_at DESC
         LIMIT $2
       `,
-      [normalizedKeyword, limit],
+      [normalizedKeyword, limit, toLiteralLikePattern(normalizedKeyword)],
     );
     return result.rows.map((row) => mapDraftRow(row)).filter(Boolean);
   }
@@ -624,8 +625,8 @@ export class StructuredDataContentRepository {
     const params: any[] = [];
     const clauses: string[] = ['deleted = FALSE'];
     if (option.title) {
-      params.push(`%${option.title}%`);
-      clauses.push(`title ILIKE $${params.length}`);
+      params.push(toLiteralLikePattern(option.title));
+      clauses.push(`title ILIKE $${params.length} ESCAPE '\\'`);
     }
     if (option.library_id !== undefined) {
       params.push(option.library_id);
@@ -640,8 +641,8 @@ export class StructuredDataContentRepository {
       clauses.push(`document_type = $${params.length}`);
     }
     if (option.author) {
-      params.push(`%${option.author}%`);
-      clauses.push(`author ILIKE $${params.length}`);
+      params.push(toLiteralLikePattern(option.author));
+      clauses.push(`author ILIKE $${params.length} ESCAPE '\\'`);
     }
     if (option.startTime) {
       params.push(new Date(option.startTime));
@@ -720,11 +721,12 @@ export class StructuredDataContentRepository {
   }
 
 
-  async searchDocuments(keyword: string) {
+  async searchDocuments(keyword: string, limit = 200) {
     const normalizedKeyword = keyword?.trim();
     if (!normalizedKeyword) {
       return [];
     }
+    const safeLimit = Math.max(1, Math.min(Math.trunc(limit || 200), 1000));
     const searchVectorSql = getDocumentSearchVectorSql();
     const tsQuerySql = getTsQuerySql('$1');
     const result = await this.store.query(
@@ -734,9 +736,9 @@ export class StructuredDataContentRepository {
         WHERE deleted = FALSE
           AND (
             ${searchVectorSql} @@ ${tsQuerySql}
-            OR title ILIKE '%' || $1 || '%'
-            OR content ILIKE '%' || $1 || '%'
-            OR COALESCE(author, '') ILIKE '%' || $1 || '%'
+            OR title ILIKE $3 ESCAPE '\\'
+            OR content ILIKE $3 ESCAPE '\\'
+            OR COALESCE(author, '') ILIKE $3 ESCAPE '\\'
           )
         ORDER BY
           ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
@@ -746,8 +748,9 @@ export class StructuredDataContentRepository {
             similarity(COALESCE(author, ''), $1)
           ) DESC,
           created_at DESC
+        LIMIT $2
       `,
-      [normalizedKeyword],
+      [normalizedKeyword, safeLimit, toLiteralLikePattern(normalizedKeyword)],
     );
     return result.rows.map((row) => mapDocumentRow(row)).filter(Boolean);
   }
@@ -924,7 +927,7 @@ export class StructuredDataContentRepository {
         WHERE deleted = FALSE
           AND (
             ${searchVectorSql} @@ ${tsQuerySql}
-            OR content ILIKE '%' || $1 || '%'
+            OR content ILIKE $3 ESCAPE '\\'
           )
         ORDER BY
           ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
@@ -932,7 +935,7 @@ export class StructuredDataContentRepository {
           created_at DESC
         LIMIT $2
       `,
-      [normalizedKeyword, limit],
+      [normalizedKeyword, limit, toLiteralLikePattern(normalizedKeyword)],
     );
     return result.rows.map((row) => mapMomentRow(row)).filter(Boolean);
   }
@@ -1050,8 +1053,8 @@ export class StructuredDataContentRepository {
     const params: any[] = [];
     const clauses: string[] = ['deleted = FALSE'];
     if (option.title) {
-      params.push(`%${option.title}%`);
-      clauses.push(`title ILIKE $${params.length}`);
+      params.push(toLiteralLikePattern(option.title));
+      clauses.push(`title ILIKE $${params.length} ESCAPE '\\'`);
     }
     if (option.author) {
       params.push(option.author);
@@ -1130,10 +1133,10 @@ export class StructuredDataContentRepository {
         WHERE deleted = FALSE
           AND (
             ${searchVectorSql} @@ ${tsQuerySql}
-            OR title ILIKE '%' || $1 || '%'
-            OR description ILIKE '%' || $1 || '%'
-            OR content ILIKE '%' || $1 || '%'
-            OR COALESCE(author, '') ILIKE '%' || $1 || '%'
+            OR title ILIKE $3 ESCAPE '\\'
+            OR description ILIKE $3 ESCAPE '\\'
+            OR content ILIKE $3 ESCAPE '\\'
+            OR COALESCE(author, '') ILIKE $3 ESCAPE '\\'
           )
         ORDER BY
           ts_rank_cd(${searchVectorSql}, ${tsQuerySql}) DESC,
@@ -1145,7 +1148,7 @@ export class StructuredDataContentRepository {
           updated_at DESC
         LIMIT $2
       `,
-      [normalizedKeyword, limit],
+      [normalizedKeyword, limit, toLiteralLikePattern(normalizedKeyword)],
     );
     return result.rows.map((row) => mapMindMapRow(row)).filter(Boolean);
   }

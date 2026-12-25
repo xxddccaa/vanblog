@@ -26,13 +26,7 @@ export class AnalysisProvider {
 
   private async getCachedTabData<T>(tab: WelcomeTab, size: number, loader: () => Promise<T>) {
     const cacheKey = `analysis:${tab}:${size}`;
-    const cached = await this.cacheProvider.get(cacheKey);
-    if (cached) {
-      return cached as T;
-    }
-    const data = await loader();
-    await this.cacheProvider.set(cacheKey, data, this.CACHE_TTL);
-    return data;
+    return await this.cacheProvider.getOrSet(cacheKey, this.CACHE_TTL, loader);
   }
 
   async getOverViewTabData(num: number) {

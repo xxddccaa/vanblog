@@ -987,7 +987,10 @@ export class ArticleProvider {
   }
 
   async getByPathName(pathname: string, view: ArticleView): Promise<Article> {
-    const structuredArticle = await this.structuredDataService.getArticleByPathname(pathname);
+    const structuredArticle =
+      view === 'list'
+        ? await this.structuredDataService.getArticleByPathname(pathname, { includeContent: false })
+        : await this.structuredDataService.getArticleByPathname(pathname);
     if (structuredArticle || this.structuredDataService.isInitialized()) {
       return structuredArticle ? (projectArticleForView(structuredArticle, view) as any) : (null as any);
     }
@@ -1016,7 +1019,10 @@ export class ArticleProvider {
   }
 
   async getById(id: number, view: ArticleView): Promise<Article> {
-    const structuredArticle = await this.structuredDataService.getArticleById(id);
+    const structuredArticle =
+      view === 'list'
+        ? await this.structuredDataService.getArticleById(id, { includeContent: false })
+        : await this.structuredDataService.getArticleById(id);
     if (structuredArticle || this.structuredDataService.isInitialized()) {
       return structuredArticle ? (projectArticleForView(structuredArticle, view) as any) : (null as any);
     }
@@ -1142,8 +1148,9 @@ export class ArticleProvider {
     return curArticle;
   }
 
-  async getArticleNavByIdOrPathname(id: string | number, view: ArticleView) {
-    const curArticle = await this.getByIdOrPathname(id, view);
+  async getArticleNavByIdOrPathname(id: string | number, _view: ArticleView) {
+    // Only id and createdAt are needed to locate adjacent posts; avoid loading the body.
+    const curArticle = await this.getByIdOrPathname(id, 'list');
     if (!curArticle) {
       throw new NotFoundException('找不到文章');
     }
@@ -1230,7 +1237,9 @@ export class ArticleProvider {
     if (!normalizedSearch) {
       return [];
     }
-    const pgResults = await this.structuredDataService.searchArticles(str, includeHidden);
+    const pgResults = await this.structuredDataService.searchArticles(str, includeHidden, 200, {
+      excludePrivate: !includeHidden,
+    });
     let sortedData: any[];
 
     if (pgResults.length || this.structuredDataService.isInitialized()) {

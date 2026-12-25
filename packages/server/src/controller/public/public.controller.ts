@@ -57,7 +57,7 @@ const ALLOWED_PUBLIC_SEARCH_MODES = new Set<SearchMode>(['auto', 'keyword', 'hyb
 export function isHybridSearchRequest(req: Request): boolean {
   const rawMode = req?.query?.mode;
   const mode = typeof rawMode === 'string' ? rawMode.trim().toLowerCase() : '';
-  return mode === 'hybrid';
+  return mode !== 'keyword';
 }
 
 export const PUBLIC_VERIFY_ADMIN_TOKEN_RATE_LIMITS: RateLimitRule[] = [
@@ -286,13 +286,7 @@ export class PublicController {
     ttlSeconds: number,
     loader: () => Promise<T>,
   ) {
-    const cached = await this.cacheProvider.get(key);
-    if (cached) {
-      return cached as T;
-    }
-    const data = await loader();
-    await this.cacheProvider.set(key, data, ttlSeconds);
-    return data;
+    return await this.cacheProvider.getOrSet(key, ttlSeconds, loader);
   }
 
   /**
@@ -1431,74 +1425,61 @@ export class PublicController {
   @PublicMaskBase64Fields(['data.layout.html', 'data.layout.css', 'data.layout.script'])
   async getBuildMeta(@Res({ passthrough: true }) res?: Response) {
     const cacheKey = 'public:meta';
-    const cached = await this.cacheProvider.get(cacheKey);
-    if (cached) {
-      this.setLastModified(
-        res,
-        (cached as any)?.meta?.updatedAt,
-        (cached as any)?.meta?.about?.updatedAt,
-        (cached as any)?.meta?.siteInfo?.updatedAt,
-      );
-      return {
-        statusCode: 200,
-        data: {
-          ...(cached as any),
-          rssEnabled: isPublicRssEnabled(),
-        } as any,
-      };
-    }
-
-    const [
-      tags,
-      meta,
-      categories,
-      menuSetting,
-      totalArticles,
-      totalWordCount,
-      layoutSetting,
-      socialsWithIcons,
-      fontSetting,
-    ] = await Promise.all([
-      this.tagProvider.getAllTags(false),
-      this.metaProvider.getAll(),
-      this.categoryProvider.getAllCategories(false),
-      this.settingProvider.getMenuSetting(),
-      this.articleProvider.getTotalNum(false),
-      this.metaProvider.getTotalWords(),
-      this.settingProvider.getLayoutSetting(),
-      this.metaProvider.getSocials(),
-      this.settingProvider.getFontSetting(),
-    ]);
-    const metaDoc = (meta as any)?._doc || meta;
-    const layoutRes = layoutSetting
-      ? this.settingProvider.encodeLayoutSetting(layoutSetting)
-      : null;
-
-    const data = {
-      version: version,
-      rssEnabled: isPublicRssEnabled(),
-      tags,
-      meta: {
-        ...metaDoc,
+    const data = await this.cacheProvider.getOrSet(cacheKey, 30, async () => {
+      const [
+        tags,
+        meta,
         categories,
-        socials: socialsWithIcons,
-      },
-      menus: menuSetting?.data || [],
-      totalArticles,
-      totalWordCount,
-      ...(layoutRes ? { layout: layoutRes } : {}),
-      ...(fontSetting && fontSetting.mode !== 'off' ? { font: fontSetting } : {}),
-    };
-    await this.cacheProvider.set(cacheKey, data, 30);
+        menuSetting,
+        totalArticles,
+        totalWordCount,
+        layoutSetting,
+        socialsWithIcons,
+        fontSetting,
+      ] = await Promise.all([
+        this.tagProvider.getAllTags(false),
+        this.metaProvider.getAll(),
+        this.categoryProvider.getAllCategories(false),
+        this.settingProvider.getMenuSetting(),
+        this.articleProvider.getTotalNum(false),
+        this.metaProvider.getTotalWords(),
+        this.settingProvider.getLayoutSetting(),
+        this.metaProvider.getSocials(),
+        this.settingProvider.getFontSetting(),
+      ]);
+      const metaDoc = (meta as any)?._doc || meta;
+      const layoutRes = layoutSetting
+        ? this.settingProvider.encodeLayoutSetting(layoutSetting)
+        : null;
+
+      return {
+        version: version,
+        rssEnabled: isPublicRssEnabled(),
+        tags,
+        meta: {
+          ...metaDoc,
+          categories,
+          socials: socialsWithIcons,
+        },
+        menus: menuSetting?.data || [],
+        totalArticles,
+        totalWordCount,
+        ...(layoutRes ? { layout: layoutRes } : {}),
+        ...(fontSetting && fontSetting.mode !== 'off' ? { font: fontSetting } : {}),
+      };
+    });
     this.setLastModified(
       res,
-      data?.meta?.updatedAt,
-      data?.meta?.about?.updatedAt,
-      data?.meta?.siteInfo?.updatedAt,
+      (data as any)?.meta?.updatedAt,
+      (data as any)?.meta?.about?.updatedAt,
+      (data as any)?.meta?.siteInfo?.updatedAt,
     );
     return {
       statusCode: 200,
-      data,
+      data: {
+        ...(data as any),
+        rssEnabled: isPublicRssEnabled(),
+      } as any,
     };
   }
 

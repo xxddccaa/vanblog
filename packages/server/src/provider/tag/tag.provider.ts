@@ -99,30 +99,24 @@ export class TagProvider {
     const cacheKey = `${this.CACHE_PREFIX}paginated:v2:${includeHidden}:${page}:${pageSize}:${sortBy}:${sortOrder}:${
       search || ''
     }`;
-    const cached = await this.cacheProvider.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
+    return await this.cacheProvider.getOrSet(cacheKey, this.CACHE_TTL, async () => {
+      const { tags, total } = await this.structuredDataService.getTagPage(
+        page,
+        pageSize,
+        sortBy,
+        sortOrder,
+        search,
+        includeHidden,
+      );
 
-    const { tags, total } = await this.structuredDataService.getTagPage(
-      page,
-      pageSize,
-      sortBy,
-      sortOrder,
-      search,
-      includeHidden,
-    );
-
-    const result = {
-      tags,
-      total,
-      page,
-      pageSize,
-      totalPages: Math.ceil(total / pageSize),
-    };
-
-    await this.cacheProvider.set(cacheKey, result, this.CACHE_TTL);
-    return result;
+      return {
+        tags,
+        total,
+        page,
+        pageSize,
+        totalPages: Math.ceil(total / pageSize),
+      };
+    });
   }
 
   /**
@@ -130,14 +124,9 @@ export class TagProvider {
    */
   async getAllTags(includeHidden: boolean = false): Promise<string[]> {
     const cacheKey = `${this.CACHE_PREFIX}all:v2:${includeHidden}`;
-    const cached = await this.cacheProvider.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const result = await this.structuredDataService.listTagNames(includeHidden);
-    await this.cacheProvider.set(cacheKey, result, this.CACHE_TTL);
-    return result;
+    return await this.cacheProvider.getOrSet(cacheKey, this.CACHE_TTL, async () =>
+      this.structuredDataService.listTagNames(includeHidden),
+    );
   }
 
   async getAllTagRecords() {
@@ -177,20 +166,13 @@ export class TagProvider {
    */
   async getColumnData(topNum: number, includeHidden: boolean = false) {
     const cacheKey = `${this.CACHE_PREFIX}column:v2:${topNum}:${includeHidden}`;
-    const cached = await this.cacheProvider.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const tags = await this.structuredDataService.getHotTags(topNum, includeHidden);
-
-    const result = tags.map((tag) => ({
-      type: tag.name,
-      value: tag.articleCount,
-    }));
-
-    await this.cacheProvider.set(cacheKey, result, this.CACHE_TTL);
-    return result;
+    return await this.cacheProvider.getOrSet(cacheKey, this.CACHE_TTL, async () => {
+      const tags = await this.structuredDataService.getHotTags(topNum, includeHidden);
+      return tags.map((tag) => ({
+        type: tag.name,
+        value: tag.articleCount,
+      }));
+    });
   }
 
   /**
@@ -234,15 +216,9 @@ export class TagProvider {
    */
   async getHotTags(limit: number = 20, includeHidden = false) {
     const cacheKey = `${this.CACHE_PREFIX}hot:v2:${includeHidden}:${limit}`;
-    const cached = await this.cacheProvider.get(cacheKey);
-    if (cached) {
-      return cached;
-    }
-
-    const tags = await this.structuredDataService.getHotTags(limit, includeHidden);
-
-    await this.cacheProvider.set(cacheKey, tags, this.CACHE_TTL);
-    return tags;
+    return await this.cacheProvider.getOrSet(cacheKey, this.CACHE_TTL, async () =>
+      this.structuredDataService.getHotTags(limit, includeHidden),
+    );
   }
 
   /**

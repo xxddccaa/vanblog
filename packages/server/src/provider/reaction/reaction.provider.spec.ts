@@ -219,25 +219,29 @@ describe('ReactionProvider & PublicReactionController', () => {
       { private: true },
       { deleted: true },
       { password: 'secret' },
+      { hasPassword: true },
+      { privateCategory: true },
       { categories: ['SecretCat'] },
     ];
     for (const override of cases) {
+      const getByIdOrPathname = jest.fn().mockResolvedValue({
+        id: 99,
+        deleted: false,
+        hidden: false,
+        private: false,
+        password: '',
+        categories: ['Open'],
+        ...override,
+      });
       const { provider } = buildProvider({
         articleProvider: {
-          getByIdOrPathname: jest.fn().mockResolvedValue({
-            id: 99,
-            deleted: false,
-            hidden: false,
-            private: false,
-            password: '',
-            categories: ['Open'],
-            ...override,
-          }),
+          getByIdOrPathname,
         },
       });
       await expect(
         provider.getPublicReactions('99', { headers: {} } as any),
       ).rejects.toBeInstanceOf(NotFoundException);
+      expect(getByIdOrPathname).toHaveBeenCalledWith('99', 'list');
     }
 
     const { provider: catFailProvider } = buildProvider({

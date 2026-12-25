@@ -8,6 +8,7 @@ export const setStaticCacheHeaders = (
   kind: 'asset' | 'feed' | 'sitemap' | 'searchIndex',
   res: any,
   filePath: string,
+  stat?: { mtime?: Date },
 ) => {
   const setEdgeCacheHeaders = (browserValue: string, cdnValue?: string) => {
     res.setHeader('Cache-Control', browserValue);
@@ -15,6 +16,15 @@ export const setStaticCacheHeaders = (
       res.setHeader('CDN-Cache-Control', cdnValue);
       res.setHeader('Cloudflare-CDN-Cache-Control', cdnValue);
     }
+  };
+  const setLastModifiedHeader = () => {
+    if (stat?.mtime instanceof Date && !Number.isNaN(stat.mtime.getTime())) {
+      res.setHeader('Last-Modified', stat.mtime.toUTCString());
+      return;
+    }
+    try {
+      res.setHeader('Last-Modified', fs.statSync(filePath).mtime.toUTCString());
+    } catch {}
   };
   const basename = path.basename(filePath);
 
@@ -25,9 +35,7 @@ export const setStaticCacheHeaders = (
         'public, max-age=300, stale-while-revalidate=86400',
         'public, s-maxage=3600, stale-while-revalidate=86400',
       );
-      try {
-        res.setHeader('Last-Modified', fs.statSync(filePath).mtime.toUTCString());
-      } catch {}
+      setLastModifiedHeader();
       return;
     }
 
@@ -39,9 +47,7 @@ export const setStaticCacheHeaders = (
         'public, s-maxage=86400, stale-while-revalidate=86400',
       );
     }
-    try {
-      res.setHeader('Last-Modified', fs.statSync(filePath).mtime.toUTCString());
-    } catch {}
+    setLastModifiedHeader();
     return;
   }
 
@@ -59,8 +65,6 @@ export const setStaticCacheHeaders = (
       'public, max-age=300, stale-while-revalidate=86400',
       'public, s-maxage=86400, stale-while-revalidate=86400',
     );
-    try {
-      res.setHeader('Last-Modified', fs.statSync(filePath).mtime.toUTCString());
-    } catch {}
+    setLastModifiedHeader();
   }
 };

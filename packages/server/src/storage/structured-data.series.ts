@@ -613,20 +613,12 @@ export class StructuredDataSeriesRepository {
 
     const listRes = await this.store.query(
       `
-        WITH visible_items AS (
+        WITH paged_items AS (
           SELECT
             a.id,
             a.title,
             a.pathname,
             a.content_format,
-            COALESCE(
-              (
-                SELECT array_agg(t.tag_name ORDER BY t.tag_name)
-                FROM vanblog_article_tags t
-                WHERE t.article_id = a.id
-              ),
-              ARRAY[]::text[]
-            ) AS tags,
             a.created_at,
             a.updated_at,
             ROW_NUMBER() OVER (ORDER BY si.position ASC, a.id ASC)::int AS position
@@ -636,11 +628,27 @@ export class StructuredDataSeriesRepository {
           WHERE s.id = $1
             AND s.status = 'published'
             AND ${publicPredicate}
+          ORDER BY si.position ASC, a.id ASC
+          ${limitSql}
         )
-        SELECT id, title, pathname, content_format, tags, created_at, updated_at, position
-        FROM visible_items
-        ORDER BY position ASC
-        ${limitSql}
+        SELECT
+          p.id,
+          p.title,
+          p.pathname,
+          p.content_format,
+          COALESCE(
+            (
+              SELECT array_agg(t.tag_name ORDER BY t.tag_name)
+              FROM vanblog_article_tags t
+              WHERE t.article_id = p.id
+            ),
+            ARRAY[]::text[]
+          ) AS tags,
+          p.created_at,
+          p.updated_at,
+          p.position
+        FROM paged_items p
+        ORDER BY p.position ASC
       `,
       params,
     );
@@ -685,6 +693,12 @@ export class StructuredDataSeriesRepository {
           JOIN vanblog_series_items si ON si.series_id = s.id
           JOIN vanblog_articles a ON a.id = si.article_id
           WHERE s.status = 'published'
+            AND EXISTS (
+              SELECT 1
+              FROM vanblog_series_items si0
+              WHERE si0.series_id = s.id
+                AND si0.article_id = $1
+            )
             AND ${publicPredicate}
         ),
         windowed AS (

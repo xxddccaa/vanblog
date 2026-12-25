@@ -160,4 +160,33 @@ describe('TagProvider', () => {
       true,
     );
   });
+
+  it('coalesces concurrent getAllTags loads via CacheProvider single-flight', async () => {
+    const cache = new CacheProvider();
+    (cache as any).redisFailed = true;
+    let resolveTags!: (tags: string[]) => void;
+    const store = {
+      listTagNames: jest.fn(
+        () =>
+          new Promise<string[]>((resolve) => {
+            resolveTags = resolve;
+          }),
+      ),
+    };
+    const provider = new TagProvider({} as any, {} as any, cache, store as any);
+
+    const p1 = provider.getAllTags(false);
+    const p2 = provider.getAllTags(false);
+    for (let i = 0; i < 10 && !resolveTags; i += 1) {
+      await Promise.resolve();
+    }
+    resolveTags(['alpha', 'beta']);
+
+    await expect(Promise.all([p1, p2])).resolves.toEqual([
+      ['alpha', 'beta'],
+      ['alpha', 'beta'],
+    ]);
+    expect(store.listTagNames).toHaveBeenCalledTimes(1);
+    await cache.onApplicationShutdown();
+  });
 });

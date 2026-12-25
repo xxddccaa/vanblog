@@ -311,7 +311,7 @@ export class ReactionProvider {
         .filter(Boolean),
     );
 
-    const article: any = await this.articleProvider.getByIdOrPathname(trimmed, 'admin');
+    const article: any = await this.articleProvider.getByIdOrPathname(trimmed, 'list');
     if (!article || !isArticlePublicDiscoverable(article, privateCategoryNames)) {
       throw new NotFoundException('Article not found');
     }

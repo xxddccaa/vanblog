@@ -570,7 +570,21 @@ export class StatsBufferProvider implements OnModuleDestroy {
         );
       });
     } else if (this.publicDataCacheProvider) {
-      await this.publicDataCacheProvider.clearViewerData().catch(() => undefined);
+      const flushedArticleKeys = Array.from(
+        new Set(
+          entryProgress
+            .filter(
+              (item) =>
+                item.entry.pathname.startsWith('/post/') &&
+                (item.entry.viewerDelta > 0 || item.entry.visitedDelta > 0),
+            )
+            .map((item) => item.entry.pathname.slice('/post/'.length).trim())
+            .filter(Boolean),
+        ),
+      );
+      await this.publicDataCacheProvider
+        .clearViewerData(flushedArticleKeys)
+        .catch(() => undefined);
     }
   }
 }

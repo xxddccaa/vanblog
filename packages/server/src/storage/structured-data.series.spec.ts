@@ -109,6 +109,9 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
     expect(visibleIdx).toBeGreaterThan(-1);
     expect(hiddenIdx).toBeGreaterThan(visibleIdx);
     expect(hiddenIdx).toBeLessThan(windowedIdx);
+    expect(sql).toContain('FROM vanblog_series_items si0');
+    expect(sql).toContain('si0.series_id = s.id');
+    expect(sql).toContain('si0.article_id = $1');
     expect(nav).toEqual([
       {
         id: 7,
@@ -236,5 +239,41 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
     const emptyRes = await service.restoreSeriesForBackup([], [], { replaceAll: true });
     expect(emptyRes).toEqual({ seriesCount: 0, itemCount: 0, skippedItems: 0 });
     expect(txQueries.some((q) => q.sql.includes('DELETE FROM vanblog_series'))).toBe(true);
+  });
+
+  it('paginates series items before aggregating tags in listPublicSeriesItems', async () => {
+    const store = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [{ total: '25' }] })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              id: '10',
+              title: 'Part 1',
+              pathname: 'part-1',
+              content_format: 'markdown',
+              tags: ['go'],
+              position: 1,
+              created_at: '2026-01-01T00:00:00Z',
+              updated_at: '2026-01-01T00:00:00Z',
+            },
+          ],
+        }),
+    };
+    const service = new StructuredDataService(store as any);
+
+    const res = await service.listPublicSeriesItems(3, { page: 2, pageSize: 5 });
+
+    const dataSql = String(store.query.mock.calls[1][0]);
+    const pagedCteIdx = dataSql.indexOf('WITH paged_items AS (');
+    const limitIdx = dataSql.indexOf('LIMIT $2 OFFSET $3');
+    const tagsAggIdx = dataSql.indexOf('array_agg(t.tag_name');
+    expect(pagedCteIdx).toBeGreaterThan(-1);
+    expect(limitIdx).toBeGreaterThan(pagedCteIdx);
+    expect(tagsAggIdx).toBeGreaterThan(limitIdx);
+    expect(store.query.mock.calls[1][1]).toEqual([3, 5, 5]);
+    expect(res.total).toBe(25);
+    expect(res.items[0]).toMatchObject({ id: 10, tags: ['go'], position: 1 });
   });
 });

@@ -7,6 +7,17 @@ describe('AnalysisProvider', () => {
         total: { wordCount: 100, articleNum: 5 },
       }),
       set: jest.fn().mockResolvedValue(undefined),
+      getOrSet: jest.fn().mockImplementation(
+        async (key: string, ttlSeconds: number, loader: () => Promise<any>) => {
+          const cached = await cacheProvider.get(key);
+          if (cached !== null && cached !== undefined) {
+            return cached;
+          }
+          const value = await loader();
+          await cacheProvider.set(key, value, ttlSeconds);
+          return value;
+        },
+      ),
     };
     const provider = new AnalysisProvider(
       {
@@ -71,6 +82,7 @@ describe('AnalysisProvider', () => {
       {
         get: jest.fn().mockResolvedValue(null),
         set: jest.fn().mockResolvedValue(undefined),
+        getOrSet: jest.fn().mockImplementation(async (_k: string, _t: number, loader: () => Promise<any>) => loader()),
       } as any,
       {
         getAnalysisViewerSnapshot: jest.fn().mockResolvedValue({
@@ -125,6 +137,7 @@ describe('AnalysisProvider', () => {
       {
         get: jest.fn().mockResolvedValue(null),
         set: jest.fn().mockResolvedValue(undefined),
+        getOrSet: jest.fn().mockImplementation(async (_k: string, _t: number, loader: () => Promise<any>) => loader()),
       } as any,
       {
         getAnalysisViewerSnapshot: jest.fn().mockResolvedValue(null),

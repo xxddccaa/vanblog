@@ -283,6 +283,19 @@ describe('PublicController', () => {
       del: jest.fn().mockImplementation(async (key: string) => {
         cacheStore.delete(key);
       }),
+      getOrSet: jest.fn().mockImplementation(
+        async (key: string, ttlSeconds: number | undefined, loader: () => Promise<any>) => {
+          const cached = await cacheProvider.get(key);
+          if (cached !== null && cached !== undefined) {
+            return cached;
+          }
+          const value = await loader();
+          if (value !== null && value !== undefined) {
+            await cacheProvider.set(key, value, ttlSeconds);
+          }
+          return value;
+        },
+      ),
       incrementWithTtl: jest.fn().mockImplementation(async (key: string) => {
         const next = Number(cacheStore.get(key) || 0) + 1;
         cacheStore.set(key, next);
@@ -2104,24 +2117,27 @@ describe('PublicController', () => {
       expect(articleBlocked.res.headers.get('cache-control')).toBe('no-store');
     });
 
-    it('applies a stricter semantic search tier on hybrid queries while keeping keyword search available', async () => {
+    it('applies the stricter semantic search tier to hybrid, auto, and omitted modes while keeping keyword search available', async () => {
       const { guard } = createRateLimitGuard();
       const semanticBurstLimit = PUBLIC_SEARCH_RATE_LIMITS.find(
         (rule) => rule.scope === 'public-search-semantic:burst',
       )!.limit;
       const hybridReq = { socket: { remoteAddress: '203.0.113.51' }, query: { mode: 'hybrid' } };
+      const autoReq = { socket: { remoteAddress: '203.0.113.52' }, query: { mode: 'auto' } };
+      const omittedReq = { socket: { remoteAddress: '203.0.113.53' }, query: {} };
       const keywordReq = { socket: { remoteAddress: '203.0.113.51' }, query: { mode: 'keyword' } };
 
-      for (let i = 0; i < semanticBurstLimit; i++) {
-        const { context } = createGuardContext(PublicController.prototype.searchArticle, hybridReq);
-        await expect(guard.canActivate(context)).resolves.toBe(true);
+      for (const req of [hybridReq, autoReq, omittedReq]) {
+        for (let i = 0; i < semanticBurstLimit; i++) {
+          const { context } = createGuardContext(PublicController.prototype.searchArticle, req);
+          await expect(guard.canActivate(context)).resolves.toBe(true);
+        }
+        const blocked = createGuardContext(PublicController.prototype.searchArticle, req);
+        await expect(guard.canActivate(blocked.context)).rejects.toMatchObject({
+          status: HttpStatus.TOO_MANY_REQUESTS,
+        });
+        expect(blocked.res.headers.get('cache-control')).toBe('no-store');
       }
-
-      const hybridBlocked = createGuardContext(PublicController.prototype.searchArticle, hybridReq);
-      await expect(guard.canActivate(hybridBlocked.context)).rejects.toMatchObject({
-        status: HttpStatus.TOO_MANY_REQUESTS,
-      });
-      expect(hybridBlocked.res.headers.get('cache-control')).toBe('no-store');
 
       const keywordAllowed = createGuardContext(
         PublicController.prototype.searchArticle,

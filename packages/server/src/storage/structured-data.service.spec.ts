@@ -359,20 +359,59 @@ describe('StructuredDataService', () => {
     expect(sql).toContain('candidate_ids AS MATERIALIZED');
     expect(String(sql).match(/\sUNION\s/g) || []).toHaveLength(6);
     expect(sql).toContain('a.search_vector @@ q.query');
-    expect(sql).toContain(`a.title ILIKE '%' || $1 || '%'`);
-    expect(sql).toContain(`a.search_content ILIKE '%' || $1 || '%'`);
-    expect(sql).toContain(`a.category ILIKE '%' || $1 || '%'`);
-    expect(sql).toContain(`a.categories_text ILIKE '%' || $1 || '%'`);
-    expect(sql).toContain(`a.author ILIKE '%' || $1 || '%'`);
-    expect(sql).toContain(`t.tag_name ILIKE '%' || $1 || '%'`);
+    expect(sql).toContain(`a.title ILIKE $2 ESCAPE '\\'`);
+    expect(sql).toContain(`a.search_content ILIKE $2 ESCAPE '\\'`);
+    expect(sql).toContain(`a.category ILIKE $2 ESCAPE '\\'`);
+    expect(sql).toContain(`a.categories_text ILIKE $2 ESCAPE '\\'`);
+    expect(sql).toContain(`a.author ILIKE $2 ESCAPE '\\'`);
+    expect(sql).toContain(`t.tag_name ILIKE $2 ESCAPE '\\'`);
     expect(sql).toContain('INNER JOIN candidate_ids c ON c.id = a.id');
     expect(sql).toContain('a.deleted = FALSE');
     expect(sql).toContain('a.hidden = FALSE');
+    expect(sql).toContain('a.private_flag = FALSE');
     expect(sql).toContain('ts_rank_cd(a.search_vector, q.query) DESC');
     expect(sql).toContain('a.top_value DESC');
     expect(sql).toContain('a.created_at DESC');
     expect(sql).not.toContain(`to_tsvector('simple', COALESCE(a.title`);
-    expect(params).toEqual(['rare phrase', 25]);
+    expect(params).toEqual(['rare phrase', '%rare phrase%', 25]);
+
+    store.query.mockClear();
+    await service.searchArticles('100%_raw\\term', true, 10);
+    expect(store.query.mock.calls[0][1]).toEqual(['100%_raw\\term', '%100\\%\\_raw\\\\term%', 10]);
+    expect(store.query.mock.calls[0][0]).not.toContain('a.private_flag = FALSE');
+
+    store.query.mockClear();
+    await service.searchDocuments('doc_%\\query');
+    expect(store.query.mock.calls[0][0]).toContain("ESCAPE '\\'");
+    expect(store.query.mock.calls[0][0]).toContain('LIMIT $2');
+    expect(store.query.mock.calls[0][1]).toEqual(['doc_%\\query', 200, '%doc\\_\\%\\\\query%']);
+
+    store.query.mockClear();
+    await service.searchTags('t_1%\\', 15);
+    expect(store.query.mock.calls[0][0]).toContain("ESCAPE '\\'");
+    expect(store.query.mock.calls[0][1]).toEqual(['%t\\_1\\%\\\\%', 15]);
+
+    store.query.mockClear();
+    await service.getTagPage(1, 20, 'name', 'asc', 'a_b%\\', true);
+    for (const [tagSql, tagParams] of store.query.mock.calls) {
+      expect(tagSql).toContain("ESCAPE '\\'");
+      expect(tagParams[0]).toBe('%a\\_b\\%\\\\%');
+    }
+
+    store.query.mockClear();
+    await service.searchDrafts('draft_%\\', 30);
+    expect(store.query.mock.calls[0][0]).toContain("ESCAPE '\\'");
+    expect(store.query.mock.calls[0][1]).toEqual(['draft_%\\', 30, '%draft\\_\\%\\\\' + '%']);
+
+    store.query.mockClear();
+    await service.searchMoments('mom_%\\', 12);
+    expect(store.query.mock.calls[0][0]).toContain("ESCAPE '\\'");
+    expect(store.query.mock.calls[0][1]).toEqual(['mom_%\\', 12, '%mom\\_\\%\\\\%']);
+
+    store.query.mockClear();
+    await service.searchMindMaps('map_%\\', 18);
+    expect(store.query.mock.calls[0][0]).toContain("ESCAPE '\\'");
+    expect(store.query.mock.calls[0][1]).toEqual(['map_%\\', 18, '%map\\_\\%\\\\%']);
   });
 
   it('returns timeline years and the latest visible timestamp from one SQL snapshot', async () => {
@@ -613,15 +652,20 @@ describe('StructuredDataService', () => {
     expect(store.query).toHaveBeenCalledTimes(1);
     const [sql, params] = store.query.mock.calls[0];
     expect(sql).toContain('WITH current_article AS');
+    expect(sql).toContain('matched_article_ids AS (');
+    expect(sql).toContain('a.category = ANY(c.categories)');
+    expect(sql).toContain('a.categories && c.categories');
+    expect(sql).toContain('t.tag_name = ANY(c.tags)');
     expect(sql).toContain('AND a.hidden = FALSE');
     expect(sql).toContain('AND a.id <> c.id');
     expect(sql).toContain('category.private_flag = TRUE');
-    expect(sql).toContain('a.hidden,\n            a.private_flag,\n            a.deleted');
     expect(sql).toContain('THEN 3');
     expect(sql).toContain(') * 2');
     expect(sql).toContain('AS viewer_score');
     expect(sql).toContain('taxonomy_score > 0');
     expect(sql).toContain('FROM scored');
+    expect(sql).not.toContain('GROUP BY');
+    expect(sql).not.toContain('LEFT JOIN vanblog_article_tags');
     expect(sql).not.toContain('UNION ALL');
     expect(sql).not.toContain('bucket');
     expect(sql).not.toContain('top_value > 0');
@@ -962,6 +1006,26 @@ describe('StructuredDataService', () => {
     expect(timelineSql).toContain('category_private');
     expect(timelineSql).toContain('a.cover_image');
     expect(timelineSql).toContain('a.summary');
+    expect(timelineSql).toContain(`''::text AS content`);
+    expect(timelineSql).toContain('NULL::text AS password');
+    expect(timelineSql).not.toMatch(/\ba\.content\b/);
+    expect(timelineSql).not.toMatch(/,\s*a\.password\b/);
+
+    store.query.mockClear();
+    await service.getArticleById(12, { includeContent: false });
+    await service.getArticleByPathname('hello', { includeContent: false });
+    await service.getAdjacentArticle(
+      { id: 12, createdAt: '2026-12-01T00:00:00.000Z' },
+      'prev',
+      false,
+    );
+    await service.getRecentVisitedArticles(5);
+    await service.getTopViewerArticles(5);
+    await service.getTopVisitedArticles(5);
+    for (const [summarySql] of store.query.mock.calls) {
+      expect(summarySql).toContain(`''::text AS content`);
+      expect(summarySql).toContain('NULL::text AS password');
+    }
   });
 
   it('records one-time backfill migrations in vanblog_schema_migrations and skips them on second init', async () => {

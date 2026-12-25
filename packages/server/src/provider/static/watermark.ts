@@ -1,7 +1,21 @@
 import { BlendMode, Jimp, JimpMime, loadFont } from 'jimp';
+import { MAX_WATERMARK_PIXELS, safeImageSize } from '../../utils/safeImageSize';
 
 const { SANS_128_WHITE } = require('jimp/fonts') as {
   SANS_128_WHITE: string;
+};
+
+let cachedFontPromise: Promise<Awaited<ReturnType<typeof loadFont>>> | null = null;
+
+const getWatermarkFont = () => {
+  if (!cachedFontPromise) {
+    cachedFontPromise = loadFont(SANS_128_WHITE).catch((error) => {
+      // Clear rejected loads so future calls can retry after a transient failure.
+      cachedFontPromise = null;
+      throw error;
+    });
+  }
+  return cachedFontPromise;
 };
 
 const getOutputMime = (buffer: Buffer) => {
@@ -15,6 +29,8 @@ const getOutputMime = (buffer: Buffer) => {
 };
 
 export const addWaterMarkToIMG = async (srcImage: Buffer, waterMarkText: string) => {
+  safeImageSize(srcImage, { maxPixels: MAX_WATERMARK_PIXELS });
+
   // 水印距离右下角百分比
   const LOGO_MARGIN_PERCENTAGE = 5 / 100;
   const logo = await generateWaterMark(waterMarkText);
@@ -24,10 +40,10 @@ export const addWaterMarkToIMG = async (srcImage: Buffer, waterMarkText: string)
   // logo.resize(inputGif.width / 10, Jimp.AUTO);
 
   const xMargin = image.bitmap.width * LOGO_MARGIN_PERCENTAGE;
-  const yMargin = image.bitmap.width * LOGO_MARGIN_PERCENTAGE;
+  const yMargin = image.bitmap.height * LOGO_MARGIN_PERCENTAGE;
 
-  const X = image.bitmap.width - logo.bitmap.width - xMargin;
-  const Y = image.bitmap.height - logo.bitmap.height - yMargin;
+  const X = Math.max(0, image.bitmap.width - logo.bitmap.width - xMargin);
+  const Y = Math.max(0, image.bitmap.height - logo.bitmap.height - yMargin);
 
   //@ts-ignore
   const newImage = image.composite(logo, X, Y, {
@@ -40,7 +56,7 @@ export const addWaterMarkToIMG = async (srcImage: Buffer, waterMarkText: string)
 };
 
 export const generateWaterMark: any = async (waterMark: string) => {
-  const font = await loadFont(SANS_128_WHITE);
+  const font = await getWatermarkFont();
   const logo = new Jimp({ width: 500, height: 150, color: 0x00000000 });
   logo.print({ font, x: 0, y: 0, text: waterMark, maxWidth: 500 });
   logo.color([{ apply: 'mix', params: [{ r: 167, g: 167, b: 167 }, 100] }]);

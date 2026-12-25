@@ -852,12 +852,12 @@ export class StructuredDataService implements OnModuleInit {
     return await this.articlesRepo.deleteAllArticles();
   }
 
-  async getArticleById(id: number) {
-    return await this.articlesRepo.getArticleById(id);
+  async getArticleById(id: number, options?: { includeContent?: boolean }) {
+    return await this.articlesRepo.getArticleById(id, options);
   }
 
-  async getArticleByPathname(pathname: string) {
-    return await this.articlesRepo.getArticleByPathname(pathname);
+  async getArticleByPathname(pathname: string, options?: { includeContent?: boolean }) {
+    return await this.articlesRepo.getArticleByPathname(pathname, options);
   }
 
   async getArticleByTitle(title: string) {
@@ -1016,8 +1016,13 @@ export class StructuredDataService implements OnModuleInit {
     return await this.articlesRepo.searchTags(keyword, limit);
   }
 
-  async searchArticles(keyword: string, includeHidden: boolean, limit = 200) {
-    return await this.articlesRepo.searchArticles(keyword, includeHidden, limit);
+  async searchArticles(
+    keyword: string,
+    includeHidden: boolean,
+    limit = 200,
+    options?: { excludePrivate?: boolean },
+  ) {
+    return await this.articlesRepo.searchArticles(keyword, includeHidden, limit, options);
   }
 
   async upsertCategory(category: any) {
@@ -1243,8 +1248,8 @@ export class StructuredDataService implements OnModuleInit {
     return await this.contentRepo.listDocuments(options);
   }
 
-  async searchDocuments(keyword: string) {
-    return await this.contentRepo.searchDocuments(keyword);
+  async searchDocuments(keyword: string, limit = 200) {
+    return await this.contentRepo.searchDocuments(keyword, limit);
   }
 
   private async replaceMoments(moments: any[]) {

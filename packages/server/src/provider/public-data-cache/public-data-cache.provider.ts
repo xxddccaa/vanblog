@@ -21,6 +21,9 @@ export class PublicDataCacheProvider {
       this.cacheProvider.del('public:category:all'),
       this.cacheProvider.del('public:category:summary'),
       this.cacheProvider.del('public:tag:all'),
+      this.cacheProvider.delPattern('public:archive:*'),
+      this.cacheProvider.delPattern('public:category:archive:*'),
+      this.cacheProvider.delPattern('public:tag:archive:*'),
       this.cacheProvider.delPattern('public:timeline*'),
       this.cacheProvider.delPattern('public:article:engagement:*'),
       this.cacheProvider.delPattern('public:article:fragments:*'),
@@ -36,6 +39,9 @@ export class PublicDataCacheProvider {
       this.cacheProvider.del('public:meta'),
       this.cacheProvider.del('public:site-stats'),
       this.cacheProvider.del('public:tag:all'),
+      this.cacheProvider.delPattern('public:archive:*'),
+      this.cacheProvider.delPattern('public:category:archive:*'),
+      this.cacheProvider.delPattern('public:tag:archive:*'),
       this.cacheProvider.delPattern('tag:*'),
       this.cacheProvider.delPattern('analysis:*'),
     ]);
@@ -57,12 +63,19 @@ export class PublicDataCacheProvider {
     ]);
   }
 
-  async clearViewerData() {
+  async clearViewerData(articleKeys?: Array<string | number>) {
+    const normalizedArticleKeys = Array.from(
+      new Set(
+        (articleKeys || [])
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean),
+      ),
+    );
     await Promise.all([
       this.cacheProvider.del('public:meta'),
-      this.cacheProvider.del('public:site-stats'),
-      this.cacheProvider.delPattern('public:article:engagement:*'),
-      this.cacheProvider.delPattern('public:article:fragments:*'),
+      ...normalizedArticleKeys.map((key) =>
+        this.cacheProvider.del(`public:article:engagement:${key}`),
+      ),
       this.cacheProvider.delPattern('analysis:*'),
       this.cacheProvider.delPattern('welcome:insights:*'),
     ]);
