@@ -22,14 +22,91 @@ const rewites =
 const getAllowDomains = () => {
   const domainsInEnv = process.env.VAN_BLOG_ALLOW_DOMAINS || "";
   if (domainsInEnv && domainsInEnv != "") {
-    const arr = domainsInEnv.split(",");
-    return arr;
+    return domainsInEnv
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
   } else {
     if (isDev) {
-      return ["pic.mereith.com",'localhost','127.0.0.1'];
+      return ["pic.mereith.com", "localhost", "127.0.0.1"];
     }
     return [];
   }
+};
+
+const toRemotePattern = (value) => {
+  if (!value) {
+    return null;
+  }
+
+  const trimmed = String(value).trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const protocol = parsed.protocol.replace(/:$/, "");
+      if (!parsed.hostname || (protocol !== "http" && protocol !== "https")) {
+        return null;
+      }
+      return {
+        protocol,
+        hostname: parsed.hostname,
+        ...(parsed.port ? { port: parsed.port } : {}),
+      };
+    } catch (error) {
+      return null;
+    }
+  }
+
+  const hostWithPort = trimmed.split("/")[0];
+  if (!hostWithPort) {
+    return null;
+  }
+
+  const ipv6Match = hostWithPort.match(/^\[([^\]]+)\](?::(\d{1,5}))?$/);
+  if (ipv6Match) {
+    return {
+      hostname: ipv6Match[1],
+      ...(ipv6Match[2] ? { port: ipv6Match[2] } : {}),
+    };
+  }
+
+  const colonIndex = hostWithPort.lastIndexOf(":");
+  if (colonIndex !== -1) {
+    const hostname = hostWithPort.slice(0, colonIndex);
+    const port = hostWithPort.slice(colonIndex + 1);
+    if (!hostname || !/^\d{1,5}$/.test(port)) {
+      return null;
+    }
+    return { hostname, port };
+  }
+
+  return {
+    hostname: hostWithPort,
+  };
+};
+
+const getRemotePatterns = () => {
+  const seen = new Set();
+  const patterns = [];
+
+  for (const domain of getAllowDomains()) {
+    const pattern = toRemotePattern(domain);
+    if (!pattern) {
+      continue;
+    }
+    const key = `${pattern.protocol || ""}|${pattern.hostname}|${pattern.port || ""}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    patterns.push(pattern);
+  }
+
+  return patterns;
 };
 
 const normalizeOriginHost = (value) => {
@@ -100,9 +177,6 @@ module.exports = withBundleAnalyzer({
   // Append ?dpl= to dev static assets so browsers bypass any previously cached immutable Turbopack chunk URLs.
   deploymentId: isDev && !process.env.NEXT_DEPLOYMENT_ID ? DEV_ASSET_DEPLOYMENT_ID : undefined,
   allowedDevOrigins: isDev ? getAllowedDevOrigins() : undefined,
-  experimental: {
-    largePageDataBytes: 1024 * 1024 * 10,
-  },
   async redirects() {
     return [
       {
@@ -405,7 +479,7 @@ module.exports = withBundleAnalyzer({
     ];
   },
   images: {
-    domains: getAllowDomains(),
+    remotePatterns: getRemotePatterns(),
   },
   ...getCdnUrl(),
   ...rewites,

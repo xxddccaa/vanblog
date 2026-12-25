@@ -548,11 +548,10 @@ describe('ISRProvider', () => {
     expect(activeUrl).not.toHaveBeenCalledWith('/post/stable-post', true);
   });
 
-  it('revalidates archive/category/tag/post groups during a full-site ISR run', async () => {
+  it('uses layout-level whole-site revalidation during a full-site ISR run without serially scanning all URLs', async () => {
+    const getById = jest.fn().mockResolvedValue(null);
     const provider = new ISRProvider(
-      {
-        getById: jest.fn().mockResolvedValue(null),
-      } as any,
+      { getById } as any,
       {} as any,
       {} as any,
       { getISRSetting: jest.fn().mockResolvedValue({ mode: 'immediate' }) } as any,
@@ -560,20 +559,115 @@ describe('ISRProvider', () => {
       {} as any,
       createCloudflareCacheProvider() as any,
     );
+    const revalidateWholeSite = jest
+      .spyOn(provider, 'revalidateWholeSite')
+      .mockResolvedValue(undefined);
     const activeUrls = jest.spyOn(provider, 'activeUrls').mockResolvedValue(undefined);
     const activePath = jest.spyOn(provider, 'activePath').mockResolvedValue(undefined);
 
     await provider.activeAllFn('manual');
 
-    expect(activeUrls).toHaveBeenCalledWith(
-      ['/', '/works', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'],
-      false,
+    expect(revalidateWholeSite).toHaveBeenCalledTimes(1);
+    expect(getById).not.toHaveBeenCalled();
+    expect(activeUrls).not.toHaveBeenCalled();
+    expect(activePath).not.toHaveBeenCalled();
+  });
+
+  it('forwards activeConfig.postId in activeAllFn and revalidates only the targeted post alongside whole-site layout invalidation', async () => {
+    const getById = jest.fn().mockResolvedValue(createArticle({ id: 42, pathname: 'custom-slug' }));
+    const provider = new ISRProvider(
+      { getById } as any,
+      {} as any,
+      {} as any,
+      { getISRSetting: jest.fn().mockResolvedValue({ mode: 'immediate' }) } as any,
+      {} as any,
+      {} as any,
+      createCloudflareCacheProvider() as any,
     );
-    expect(activePath).toHaveBeenCalledWith('post', undefined);
-    expect(activePath).toHaveBeenCalledWith('archive');
-    expect(activePath).toHaveBeenCalledWith('category');
-    expect(activePath).toHaveBeenCalledWith('tag');
-    expect(activePath).not.toHaveBeenCalledWith('page');
+    const callOrder: string[] = [];
+    const revalidateWholeSite = jest
+      .spyOn(provider, 'revalidateWholeSite')
+      .mockImplementation(async () => {
+        callOrder.push('whole-site');
+      });
+    const activeUrls = jest.spyOn(provider, 'activeUrls').mockImplementation(async () => {
+      callOrder.push('targeted-post');
+    });
+    const activePath = jest.spyOn(provider, 'activePath').mockResolvedValue(undefined);
+
+    await provider.activeAllFn('targeted-refresh', { postId: 42 });
+
+    expect(revalidateWholeSite).toHaveBeenCalledTimes(1);
+    expect(getById).toHaveBeenCalledWith(42, 'list');
+    expect(activeUrls).toHaveBeenCalledWith(['/post/custom-slug', '/post/42'], false);
+    expect(callOrder).toEqual(['whole-site', 'targeted-post']);
+    expect(activePath).not.toHaveBeenCalled();
+  });
+
+  it('falls back to /post/:postId when activeConfig.postId is not found in article storage', async () => {
+    const getById = jest.fn().mockResolvedValue(null);
+    const provider = new ISRProvider(
+      { getById } as any,
+      {} as any,
+      {} as any,
+      { getISRSetting: jest.fn().mockResolvedValue({ mode: 'immediate' }) } as any,
+      {} as any,
+      {} as any,
+      createCloudflareCacheProvider() as any,
+    );
+    const revalidateWholeSite = jest
+      .spyOn(provider, 'revalidateWholeSite')
+      .mockResolvedValue(undefined);
+    const activeUrls = jest.spyOn(provider, 'activeUrls').mockResolvedValue(undefined);
+    const activePath = jest.spyOn(provider, 'activePath').mockResolvedValue(undefined);
+
+    await provider.activeAllFn('deleted-post-refresh', { postId: 99 });
+
+    expect(revalidateWholeSite).toHaveBeenCalledTimes(1);
+    expect(getById).toHaveBeenCalledWith(99, 'list');
+    expect(activeUrls).toHaveBeenCalledWith(['/post/99'], false);
+    expect(activePath).not.toHaveBeenCalled();
+  });
+
+  it('preserves pending postId across debounced activeAll calls while keeping Cloudflare purge hooks', async () => {
+    let pending: (() => void) | null = null;
+    global.setTimeout = ((fn: () => void) => {
+      pending = fn;
+      return 1 as any;
+    }) as any;
+    try {
+      const cloudflareCacheProvider = createCloudflareCacheProvider();
+      const provider = new ISRProvider(
+        {} as any,
+        { generateRssFeed: jest.fn() } as any,
+        { generateSiteMap: jest.fn() } as any,
+        {} as any,
+        { generateSearchIndex: jest.fn() } as any,
+        { clearAllPublicData: jest.fn().mockResolvedValue(undefined) } as any,
+        cloudflareCacheProvider as any,
+      );
+      const activeWithRetry = jest
+        .spyOn(provider, 'activeWithRetry')
+        .mockImplementation(async (fn: any) => fn());
+      const activeAllFn = jest.spyOn(provider, 'activeAllFn').mockResolvedValue(undefined);
+
+      await provider.activeAll('post-change', 1000, { postId: 42 });
+      await provider.activeAll('follow-up', 1000);
+      pending!();
+
+      expect(activeWithRetry).toHaveBeenCalledTimes(1);
+      expect(activeAllFn).toHaveBeenCalledWith(
+        'follow-up',
+        expect.objectContaining({ postId: 42, forceActice: false }),
+      );
+      expect(cloudflareCacheProvider.purgeByTagsAndUrls).toHaveBeenCalledWith(
+        expect.arrayContaining(['html-public', 'html-post']),
+        expect.arrayContaining(['/sitemap.xml']),
+        'follow-up',
+      );
+    } finally {
+      global.setTimeout = originalSetTimeout;
+    }
   });
 
   it('still clears public caches and refreshes derived artifacts when website is disabled', async () => {
