@@ -231,4 +231,93 @@ describe('DraftController', () => {
     expect(docCreate).not.toHaveBeenCalled();
     expect(deleteById).not.toHaveBeenCalled();
   });
+
+  it('allows draft update and strips expectedUpdatedAt when timestamp matches', async () => {
+    const updatedAt = '2026-12-25T10:00:00.000Z';
+    const { controller, draftProvider, pipelineProvider } = createController({
+      draftProvider: {
+        findById: jest.fn().mockResolvedValue({ id: 80, title: 'draft title', updatedAt }),
+      },
+    });
+    const res = { status: jest.fn() };
+
+    const result = await controller.update(
+      '80' as any,
+      {
+        content: 'updated draft content',
+        expectedUpdatedAt: updatedAt,
+      } as any,
+      res as any,
+    );
+
+    expect(result).toEqual({
+      statusCode: 200,
+      data: { acknowledged: true, matchedCount: 1, modifiedCount: 1 },
+    });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(pipelineProvider.dispatchEvent).toHaveBeenCalledWith('beforeUpdateDraft', {
+      content: 'updated draft content',
+    });
+    expect(draftProvider.updateById).toHaveBeenCalledWith(80, {
+      content: 'updated draft content',
+    });
+  });
+
+  it('returns 409 conflict without mutating when draft expectedUpdatedAt mismatches', async () => {
+    const serverUpdatedAt = '2026-12-25T12:00:00.000Z';
+    const { controller, draftProvider, pipelineProvider, searchIndexProvider } = createController({
+      draftProvider: {
+        findById: jest.fn().mockResolvedValue({
+          id: 80,
+          title: 'draft title',
+          updatedAt: serverUpdatedAt,
+        }),
+      },
+    });
+    const res = { status: jest.fn() };
+
+    const result = await controller.update(
+      '80' as any,
+      {
+        content: 'stale draft content',
+        expectedUpdatedAt: '2026-12-25T10:00:00.000Z',
+      } as any,
+      res as any,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(result).toEqual({
+      statusCode: 409,
+      message: 'Draft was modified by another session',
+      data: {
+        updatedAt: serverUpdatedAt,
+      },
+    });
+    expect(pipelineProvider.dispatchEvent).not.toHaveBeenCalled();
+    expect(draftProvider.updateById).not.toHaveBeenCalled();
+    expect(searchIndexProvider.syncSource).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when draft expectedUpdatedAt is not a valid timestamp', async () => {
+    const { controller, draftProvider, pipelineProvider } = createController();
+    const res = { status: jest.fn() };
+
+    const result = await controller.update(
+      '80' as any,
+      {
+        content: 'edited draft',
+        expectedUpdatedAt: 'invalid-ts',
+      } as any,
+      res as any,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(result).toEqual({
+      statusCode: 400,
+      message: 'Invalid expectedUpdatedAt timestamp',
+    });
+    expect(draftProvider.findById).not.toHaveBeenCalled();
+    expect(pipelineProvider.dispatchEvent).not.toHaveBeenCalled();
+    expect(draftProvider.updateById).not.toHaveBeenCalled();
+  });
 });

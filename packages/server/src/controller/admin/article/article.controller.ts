@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiHeader, ApiSecurity, ApiTags } from '@nestjs/swagger';
+import { Response } from 'express';
 import { config } from 'src/config';
 import { CreateArticleDto, UpdateArticleDto } from 'src/types/article.dto';
 import { SortOrder } from 'src/types/sort';
@@ -212,7 +213,11 @@ export class ArticleController {
   }
 
   @Put('/:id')
-  async updateArticle(@Param('id') id: number, @Body() updateArticleDto: UpdateArticleDto) {
+  async updateArticle(
+    @Param('id') id: number,
+    @Body() updateArticleDto: UpdateArticleDto,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,
@@ -228,8 +233,23 @@ export class ArticleController {
       };
     }
 
+    const { expectedUpdatedAt, ...updatePayload } = updateArticleDto || ({} as UpdateArticleDto);
+    const hasExpectedUpdatedAt =
+      expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== '';
+    let expectedUpdatedAtTime: number | null = null;
+    if (hasExpectedUpdatedAt) {
+      expectedUpdatedAtTime = new Date(expectedUpdatedAt).getTime();
+      if (Number.isNaN(expectedUpdatedAtTime)) {
+        res?.status(400);
+        return {
+          statusCode: 400,
+          message: 'Invalid expectedUpdatedAt timestamp',
+        };
+      }
+    }
+
     // 验证自定义路径名不能为纯数字
-    if (updateArticleDto.pathname && /^\d+$/.test(updateArticleDto.pathname.trim())) {
+    if (updatePayload.pathname && /^\d+$/.test(updatePayload.pathname.trim())) {
       return {
         statusCode: 400,
         message: '自定义路径名不能为纯数字，避免与文章ID冲突',
@@ -237,22 +257,37 @@ export class ArticleController {
     }
 
     // 验证自定义路径名的唯一性
-    if (updateArticleDto.pathname && updateArticleDto.pathname.trim()) {
+    if (updatePayload.pathname && updatePayload.pathname.trim()) {
       const existingArticle = await this.articleProvider.getByPathName(
-        updateArticleDto.pathname.trim(),
+        updatePayload.pathname.trim(),
         'admin',
       );
       if (existingArticle && existingArticle.id !== articleId) {
         return {
           statusCode: 400,
-          message: `自定义路径名 "${updateArticleDto.pathname.trim()}" 已被其他文章使用，请使用不同的路径名`,
+          message: `自定义路径名 "${updatePayload.pathname.trim()}" 已被其他文章使用，请使用不同的路径名`,
         };
       }
     }
 
     // 获取更新前的文章信息，用于增量渲染比较
     const beforeObj = await this.articleProvider.getById(articleId, 'admin');
-    const data = await this.articleProvider.updateById(articleId, updateArticleDto);
+    if (expectedUpdatedAtTime !== null) {
+      const currentUpdatedAt = beforeObj?.updatedAt ?? null;
+      const currentUpdatedAtTime = currentUpdatedAt ? new Date(currentUpdatedAt).getTime() : NaN;
+      if (!beforeObj || Number.isNaN(currentUpdatedAtTime) || currentUpdatedAtTime !== expectedUpdatedAtTime) {
+        res?.status(409);
+        return {
+          statusCode: 409,
+          message: 'Article was modified by another session',
+          data: {
+            updatedAt: currentUpdatedAt,
+          },
+        };
+      }
+    }
+
+    const data = await this.articleProvider.updateById(articleId, updatePayload);
 
     // 使用精确的增量渲染，而不是全量渲染
     this.triggerIsrAsync(this.isrProvider.activeArticleById(articleId, 'update', beforeObj), '文章更新');

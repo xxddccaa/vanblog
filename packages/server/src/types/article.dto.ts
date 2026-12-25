@@ -35,6 +35,7 @@ export class UpdateArticleDto {
   viewer?: number;
   visited?: number;
   updatedAt?: Date;
+  expectedUpdatedAt?: string | Date;
   author?: string;
   copyright?: string;
   pathname?: string;
