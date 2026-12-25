@@ -23,18 +23,20 @@ export async function getArticlesForTagging() {
 }
 
 // 生成AI标签
-export async function generateAITags(data) {
+export async function generateAITags(data, options = {}) {
   return request('/api/admin/ai-tagging/generate', {
     method: 'POST',
     data,
+    ...options,
   });
 }
 
 // 更新文章标签
-export async function updateArticleTags(articleId, tags, skipISR = false) {
+export async function updateArticleTags(articleId, tags, skipISR = false, options = {}) {
   return request(`/api/admin/ai-tagging/article/${articleId}/tags`, {
     method: 'PUT',
     data: { tags, skipISR },
+    ...options,
   });
 }
 

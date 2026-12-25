@@ -82,7 +82,7 @@ export class NavCategoryController {
 
     try {
       const category = await this.navCategoryProvider.createCategory(categoryDto);
-      this.isrProvider.activeAll('创建导航分类触发增量渲染！');
+      await this.isrProvider.activeNav('创建导航分类触发增量渲染！');
       return {
         statusCode: 200,
         data: category,
@@ -104,7 +104,7 @@ export class NavCategoryController {
 
     try {
       const category = await this.navCategoryProvider.updateCategory(id, categoryDto);
-      this.isrProvider.activeAll('更新导航分类触发增量渲染！');
+      await this.isrProvider.activeNav('更新导航分类触发增量渲染！');
       return {
         statusCode: 200,
         data: category,
@@ -126,7 +126,7 @@ export class NavCategoryController {
 
     try {
       await this.navCategoryProvider.deleteCategory(id);
-      this.isrProvider.activeAll('删除导航分类触发增量渲染！');
+      await this.isrProvider.activeNav('删除导航分类触发增量渲染！');
       return {
         statusCode: 200,
         message: '分类删除成功',
@@ -147,7 +147,7 @@ export class NavCategoryController {
 
     try {
       await this.navCategoryProvider.updateCategoriesSort(body.categories);
-      this.isrProvider.activeAll('更新导航分类排序触发增量渲染！');
+      await this.isrProvider.activeNav('更新导航分类排序触发增量渲染！');
       return {
         statusCode: 200,
         message: '排序更新成功',

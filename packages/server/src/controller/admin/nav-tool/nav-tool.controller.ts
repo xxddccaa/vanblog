@@ -91,7 +91,7 @@ export class NavToolController {
 
     try {
       const tool = await this.navToolProvider.createTool(toolDto);
-      this.isrProvider.activeAll('创建导航工具触发增量渲染！');
+      await this.isrProvider.activeNav('创建导航工具触发增量渲染！');
       return {
         statusCode: 200,
         data: tool,
@@ -113,7 +113,7 @@ export class NavToolController {
 
     try {
       const tool = await this.navToolProvider.updateTool(id, toolDto);
-      this.isrProvider.activeAll('更新导航工具触发增量渲染！');
+      await this.isrProvider.activeNav('更新导航工具触发增量渲染！');
       return {
         statusCode: 200,
         data: tool,
@@ -135,7 +135,7 @@ export class NavToolController {
 
     try {
       await this.navToolProvider.deleteTool(id);
-      this.isrProvider.activeAll('删除导航工具触发增量渲染！');
+      await this.isrProvider.activeNav('删除导航工具触发增量渲染！');
       return {
         statusCode: 200,
         message: '工具删除成功',
@@ -156,7 +156,7 @@ export class NavToolController {
 
     try {
       await this.navToolProvider.updateToolsSort(body.tools);
-      this.isrProvider.activeAll('更新导航工具排序触发增量渲染！');
+      await this.isrProvider.activeNav('更新导航工具排序触发增量渲染！');
       return {
         statusCode: 200,
         message: '排序更新成功',

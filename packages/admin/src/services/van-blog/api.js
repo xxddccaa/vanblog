@@ -576,9 +576,10 @@ export async function getAbout() {
     method: 'GET',
   });
 }
-export async function getArticleById(id) {
+export async function getArticleById(id, options = {}) {
   return request(`/api/admin/article/${id}`, {
     method: 'GET',
+    ...options,
   });
 }
 export async function getArticleRevisions(id, limit = 30) {

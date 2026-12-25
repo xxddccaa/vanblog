@@ -69,6 +69,21 @@ describe('PublicDataCacheProvider', () => {
     expect(cacheProvider.del).toHaveBeenCalledWith('public:site-stats');
   });
 
+  it('clears public and admin nav caches without touching other keys', async () => {
+    const cacheProvider = {
+      del: jest.fn().mockResolvedValue(undefined),
+      delPattern: jest.fn().mockResolvedValue(undefined),
+    };
+    const provider = new PublicDataCacheProvider(cacheProvider as any);
+
+    await provider.clearNavData();
+
+    expect(cacheProvider.del).toHaveBeenCalledTimes(2);
+    expect(cacheProvider.del).toHaveBeenCalledWith('public:nav:data');
+    expect(cacheProvider.del).toHaveBeenCalledWith('public:nav:admin-data');
+    expect(cacheProvider.delPattern).not.toHaveBeenCalled();
+  });
+
   it('clears viewer and analysis cache together', async () => {
     const cacheProvider = {
       del: jest.fn().mockResolvedValue(undefined),

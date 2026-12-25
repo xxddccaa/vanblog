@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ArticleProvider } from '../article/article.provider';
 import { encodeQuerystring, washUrl } from 'src/utils/washUrl';
 import { CustomPageProvider } from '../customPage/customPage.provider';
@@ -22,9 +22,9 @@ const safeDecode = (value: string) => {
 };
 
 @Injectable()
-export class SiteMapProvider {
+export class SiteMapProvider implements OnModuleDestroy {
   logger = new Logger(SiteMapProvider.name);
-  timer = null;
+  timer: NodeJS.Timeout | null = null;
   constructor(
     private readonly articleProvider: ArticleProvider,
     private readonly categoryProvider: CategoryProvider,
@@ -41,10 +41,19 @@ export class SiteMapProvider {
     }
     this.timer = setTimeout(
       () => {
+        this.timer = null;
         this.generateSiteMapFn(info);
       },
       delay || 60 * 1000,
     );
+    this.timer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
   }
 
   async generateSiteMapFn(info?: string) {

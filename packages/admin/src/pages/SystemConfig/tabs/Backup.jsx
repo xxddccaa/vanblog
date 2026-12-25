@@ -122,15 +122,25 @@ export default function BackupTab() {
 
   const handleOutPut = async () => {
     setLoading(true);
+    let url;
+    let scheduledRevoke = false;
     try {
       const data = await exportAll();
-      const url = URL.createObjectURL(data);
+      url = URL.createObjectURL(data);
       const link = document.createElement('a');
       link.href = url;
       link.download = `vanblog-backup-${dayjs().format('YYYY-MM-DD-HHmmss')}.json`;
       link.click();
+      // Delay revocation so the browser finishes initiating large backup downloads.
+      window.setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 1000);
+      scheduledRevoke = true;
       message.success('备份文件导出成功！');
     } catch (error) {
+      if (url && !scheduledRevoke) {
+        URL.revokeObjectURL(url);
+      }
       message.error('导出失败：' + (error?.message || '未知错误'));
     }
     setLoading(false);

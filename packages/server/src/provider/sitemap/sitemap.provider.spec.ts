@@ -197,4 +197,49 @@ describe('SiteMapProvider', () => {
     expect(publicUrls).toContain('/series/public-guide');
     expect(publicUrls).not.toContain('/series/internal-series-roadmap');
   });
+
+  it('calls unref on its debounce timer and clears pending work on destroy', async () => {
+    const originalSetTimeout = global.setTimeout;
+    const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
+    const unrefFirst = jest.fn();
+    const unrefSecond = jest.fn();
+    const firstTimer = { unref: unrefFirst } as unknown as NodeJS.Timeout;
+    const secondTimer = { unref: unrefSecond } as unknown as NodeJS.Timeout;
+    let callCount = 0;
+    global.setTimeout = jest.fn(() => {
+      callCount += 1;
+      return callCount === 1 ? firstTimer : secondTimer;
+    }) as any;
+
+    try {
+      const provider = new SiteMapProvider(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+      const generateSpy = jest.spyOn(provider, 'generateSiteMapFn').mockResolvedValue(undefined);
+
+      await provider.generateSiteMap('first', 1000);
+      await provider.generateSiteMap('second', 1000);
+
+      expect(unrefFirst).toHaveBeenCalledTimes(1);
+      expect(unrefSecond).toHaveBeenCalledTimes(1);
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(firstTimer);
+      expect(provider.timer).toBe(secondTimer);
+
+      provider.onModuleDestroy();
+
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(secondTimer);
+      expect(provider.timer).toBeNull();
+      expect(generateSpy).not.toHaveBeenCalled();
+
+      provider.onModuleDestroy();
+      expect(clearTimeoutSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      global.setTimeout = originalSetTimeout;
+      clearTimeoutSpy.mockRestore();
+    }
+  });
 });

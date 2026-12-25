@@ -636,7 +636,7 @@ export default function AutoBackup() {
                 <Button
                   type="primary"
                   icon={<LinkOutlined />}
-                  onClick={() => window.open(loginUrl, '_blank')}
+                  onClick={() => window.open(loginUrl, '_blank', 'noopener,noreferrer')}
                 >
                   打开
                 </Button>

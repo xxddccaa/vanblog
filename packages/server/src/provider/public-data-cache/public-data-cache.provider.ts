@@ -50,6 +50,13 @@ export class PublicDataCacheProvider {
     ]);
   }
 
+  async clearNavData() {
+    await Promise.all([
+      this.cacheProvider.del('public:nav:data'),
+      this.cacheProvider.del('public:nav:admin-data'),
+    ]);
+  }
+
   async clearViewerData() {
     await Promise.all([
       this.cacheProvider.del('public:meta'),

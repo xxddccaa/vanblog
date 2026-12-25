@@ -101,18 +101,37 @@ const assertSuccessResponse = (response, fallbackMessage, dataType) => {
   return response.data;
 };
 
-const resolveArticleContent = async (article) => {
+const resolveArticleContent = async (article, options = {}) => {
   if (typeof article?.content === 'string') {
     return article.content;
   }
 
-  const response = await getArticleById(article.id);
+  const response = await getArticleById(article.id, options);
   const data = assertSuccessResponse(response, '获取文章详情失败', 'object');
   if (!data) {
     throw new Error('获取文章详情失败');
   }
   return data.content || '';
 };
+
+const sleepWithSignal = (ms, signal) =>
+  new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+
+const isAbortError = (error, signal) => Boolean(signal?.aborted || error?.name === 'AbortError');
 
 export default function AITagging() {
   const [form] = Form.useForm();
@@ -127,11 +146,17 @@ export default function AITagging() {
   const [batchCancelled, setBatchCancelled] = useState(false);
   const [isrLoading, setIsrLoading] = useState(false);
   const batchCancelledRef = useRef(false);
+  const batchAbortControllerRef = useRef(null);
+  const isMountedRef = useRef(true);
+  const refreshTimersRef = useRef([]);
 
   // 获取配置
   const fetchConfig = useCallback(async () => {
     try {
       const response = await getAITaggingConfig();
+      if (!isMountedRef.current) {
+        return;
+      }
       if (response?.statusCode !== 200) {
         throw new Error(getResponseMessage(response, '获取配置失败'));
       }
@@ -146,6 +171,9 @@ export default function AITagging() {
       }
     } catch (error) {
       console.error('获取配置失败:', error);
+      if (!isMountedRef.current) {
+        return;
+      }
       setConfig(defaultConfig);
       form.setFieldsValue(defaultConfig);
     }
@@ -154,15 +182,39 @@ export default function AITagging() {
   // 获取文章列表
   const fetchArticles = useCallback(async () => {
     try {
-      setLoading(true);
+      if (isMountedRef.current) {
+        setLoading(true);
+      }
       const response = await getArticlesForTagging();
+      if (!isMountedRef.current) {
+        return;
+      }
       const data = assertSuccessResponse(response, '获取文章列表失败');
       setArticles(data);
     } catch (error) {
-      message.error(error.message || '获取文章列表失败');
+      if (isMountedRef.current) {
+        message.error(error.message || '获取文章列表失败');
+      }
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
+  }, []);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      // Stop queued LLM calls and abort in-flight requests when leaving this tab.
+      isMountedRef.current = false;
+      batchCancelledRef.current = true;
+      if (batchAbortControllerRef.current) {
+        batchAbortControllerRef.current.abort();
+        batchAbortControllerRef.current = null;
+      }
+      refreshTimersRef.current.forEach((timerId) => clearTimeout(timerId));
+      refreshTimersRef.current = [];
+    };
   }, []);
 
   useEffect(() => {
@@ -242,14 +294,19 @@ export default function AITagging() {
       message.success(`为文章"${article.title}"生成标签成功`);
       
       // 延迟刷新文章列表以确保数据同步
-      setTimeout(() => {
-        fetchArticles();
+      const refreshTimer = setTimeout(() => {
+        if (isMountedRef.current) {
+          fetchArticles();
+        }
       }, 1000);
+      refreshTimersRef.current.push(refreshTimer);
     } catch (error) {
       message.error('AI标签生成失败：' + (error.message || '未知错误'));
     } finally {
-      setGeneratingTags(false);
-      setSelectedArticle(null);
+      if (isMountedRef.current) {
+        setGeneratingTags(false);
+        setSelectedArticle(null);
+      }
     }
   };
 
@@ -282,9 +339,12 @@ export default function AITagging() {
       message.success('标签保存成功');
       
       // 延迟刷新文章列表以确保数据同步
-      setTimeout(() => {
-        fetchArticles();
+      const refreshTimer = setTimeout(() => {
+        if (isMountedRef.current) {
+          fetchArticles();
+        }
       }, 1000);
+      refreshTimersRef.current.push(refreshTimer);
     } catch (error) {
       message.error(error.message || '标签保存失败');
     }
@@ -301,6 +361,10 @@ export default function AITagging() {
   const handleCancelBatch = () => {
     batchCancelledRef.current = true;
     setBatchCancelled(true);
+    if (batchAbortControllerRef.current) {
+      batchAbortControllerRef.current.abort();
+      batchAbortControllerRef.current = null;
+    }
   };
 
   // 手动触发ISR渲染
@@ -347,78 +411,127 @@ export default function AITagging() {
       ),
       width: 500,
       onOk: async () => {
-        setBatchGenerating(true);
+        const abortController = new AbortController();
+        const requestOptions = { signal: abortController.signal };
+        batchAbortControllerRef.current = abortController;
+        if (isMountedRef.current) {
+          setBatchGenerating(true);
+          setBatchCancelled(false);
+          setBatchProgress({ current: 0, total: articlesWithoutTags.length });
+        }
         batchCancelledRef.current = false;
-        setBatchCancelled(false);
-        setBatchProgress({ current: 0, total: articlesWithoutTags.length });
         let successCount = 0;
         let failCount = 0;
 
         for (let i = 0; i < articlesWithoutTags.length; i++) {
-          // 检查是否用户取消了操作
-          if (batchCancelledRef.current) {
-            message.info(`批量打标已取消。已处理 ${successCount} 篇文章。`);
+          if (batchCancelledRef.current || abortController.signal.aborted || !isMountedRef.current) {
+            if (isMountedRef.current) {
+              message.info(`批量打标已取消。已处理 ${successCount} 篇文章。`);
+            }
             break;
           }
-          
+
           const article = articlesWithoutTags[i];
-          setBatchProgress({ current: i + 1, total: articlesWithoutTags.length });
+          if (isMountedRef.current) {
+            setBatchProgress({ current: i + 1, total: articlesWithoutTags.length });
+          }
           try {
-            const articleContent = await resolveArticleContent(article);
-            // 构造请求内容
+            const articleContent = await resolveArticleContent(article, requestOptions);
+            if (batchCancelledRef.current || abortController.signal.aborted || !isMountedRef.current) {
+              break;
+            }
             const conversations = config.conversations.map(conv => ({
               ...conv,
               content: conv.content.replace('{content}', `标题：${article.title}\n内容：${articleContent}`)
             }));
 
-            const response = await generateAITags({
-              baseUrl: config.baseUrl,
-              apiKey: config.apiKey,
-              model: config.model,
-              temperature: config.temperature,
-              topP: config.topP,
-              maxTokens: config.maxTokens,
-              conversations
-            });
+            const response = await generateAITags(
+              {
+                baseUrl: config.baseUrl,
+                apiKey: config.apiKey,
+                model: config.model,
+                temperature: config.temperature,
+                topP: config.topP,
+                maxTokens: config.maxTokens,
+                conversations,
+              },
+              requestOptions,
+            );
+            if (batchCancelledRef.current || abortController.signal.aborted || !isMountedRef.current) {
+              break;
+            }
             const data = assertSuccessResponse(response, 'AI标签生成失败', 'string');
 
-            // 解析标签，去除前后空格并过滤空字符串
             const tags = data.split(',').map(tag => tag.trim()).filter(tag => tag && tag.length > 0);
-            
-            // 更新文章标签（批量操作时跳过ISR）
-            const updateResponse = await updateArticleTags(article.id, tags, true);
+
+            // Preserve skipISR=true per article and trigger one rollup ISR after the batch.
+            const updateResponse = await updateArticleTags(article.id, tags, true, requestOptions);
             assertSuccessResponse(updateResponse, '标签保存失败');
-            
-            // 更新本地状态
-            setArticles(prevArticles => 
-              prevArticles.map(a => 
-                a.id === article.id ? { ...a, tags } : a
-              )
-            );
-            
+
+            if (isMountedRef.current) {
+              setArticles(prevArticles =>
+                prevArticles.map(a =>
+                  a.id === article.id ? { ...a, tags } : a
+                )
+              );
+            }
+
             successCount++;
-            
-            // 添加延迟避免频繁请求
-            await new Promise(resolve => setTimeout(resolve, 1000));
-            
+
+            if (i < articlesWithoutTags.length - 1) {
+              await sleepWithSignal(1000, abortController.signal);
+            }
           } catch (error) {
+            if (
+              isAbortError(error, abortController.signal) ||
+              batchCancelledRef.current ||
+              !isMountedRef.current
+            ) {
+              if (isMountedRef.current && batchCancelledRef.current) {
+                message.info(`批量打标已取消。已处理 ${successCount} 篇文章。`);
+              }
+              break;
+            }
             console.error(`文章 ${article.id} 打标失败:`, error);
             failCount++;
           }
         }
 
-        const wasCancelled = batchCancelledRef.current;
+        const wasCancelled = batchCancelledRef.current || abortController.signal.aborted;
+        if (batchAbortControllerRef.current === abortController) {
+          batchAbortControllerRef.current = null;
+        }
+        batchCancelledRef.current = false;
+
+        if (!isMountedRef.current) {
+          return;
+        }
+
         setBatchGenerating(false);
         setBatchProgress({ current: 0, total: 0 });
-        batchCancelledRef.current = false;
         setBatchCancelled(false);
-        
-        if (!wasCancelled) {
+
+        if (successCount > 0) {
+          try {
+            const isrResponse = await triggerISR();
+            assertSuccessResponse(isrResponse, '触发渲染失败');
+            if (!wasCancelled && isMountedRef.current) {
+              message.success(`批量打标完成！成功：${successCount} 篇，失败：${failCount} 篇，已触发一次页面渲染`);
+            }
+          } catch (error) {
+            if (isMountedRef.current) {
+              message.warning(
+                `已更新 ${successCount} 篇文章标签，但自动触发渲染失败：${error?.message || '未知错误'}，请手动触发渲染`,
+              );
+            }
+          }
+        } else if (!wasCancelled && isMountedRef.current) {
           message.success(`批量打标完成！成功：${successCount} 篇，失败：${failCount} 篇`);
         }
-        
-        // 刷新文章列表
-        fetchArticles();
+
+        if (isMountedRef.current) {
+          fetchArticles();
+        }
       },
     });
   };
@@ -537,7 +650,7 @@ export default function AITagging() {
                     配置好 AI 服务后，可为文章智能生成标签并手动微调；请确保 API 密钥有效且额度充足。
                   </p>
                   <p>
-                    <strong>性能优化：</strong>批量打标过程中不会触发页面渲染，以避免性能开销；批量完成后请点击“手动触发渲染”更新前台页面。
+                    <strong>性能优化：</strong>批量打标过程中不会逐篇触发页面渲染，以避免性能开销；批量完成后会自动触发一次页面渲染，若触发失败可点击“手动触发渲染”重试。
                   </p>
                 </div>
               }

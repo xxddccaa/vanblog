@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import axios from 'axios';
 import { Article } from 'src/scheme/article.schema';
 import { sleep } from 'src/utils/sleep';
@@ -19,7 +19,7 @@ export interface ActiveConfig {
   forceActice?: boolean;
 }
 @Injectable()
-export class ISRProvider {
+export class ISRProvider implements OnModuleDestroy {
   urlList = ['/', '/works', '/series', '/archive', '/category', '/tag', '/timeline', '/about', '/link', '/moment', '/nav'];
   base =
     process.env['VANBLOG_WEBSITE_ISR_BASE'] ||
@@ -28,7 +28,7 @@ export class ISRProvider {
       : 'http://127.0.0.1:3001/api/revalidate?path=');
   private readonly isrToken = process.env['VANBLOG_ISR_TOKEN'] || getSharedSecret();
   logger = new Logger(ISRProvider.name);
-  timer = null;
+  timer: NodeJS.Timeout | null = null;
   // A forced refresh must survive the debounce even if a later, non-forced call
   // replaces the pending timer.
   private pendingForceActive = false;
@@ -128,6 +128,7 @@ export class ISRProvider {
       this.pendingPostId = activeConfig.postId;
     }
     this.timer = setTimeout(() => {
+      this.timer = null;
       const effectiveConfig: ActiveConfig = {
         ...(activeConfig || {}),
         forceActice: this.pendingForceActive,
@@ -147,6 +148,15 @@ export class ISRProvider {
         info || 'full-site-refresh',
       );
     }, 1000);
+    // Avoid keeping the event loop alive during graceful shutdown or test exit.
+    this.timer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
   }
 
   /**
@@ -728,6 +738,17 @@ export class ISRProvider {
       ['/link'],
       'link-page-update',
     );
+  }
+
+  async activeNav(info = 'nav-update') {
+    await this.publicDataCacheProvider.clearNavData();
+    if (process.env['VANBLOG_DISABLE_WEBSITE'] !== 'true') {
+      this.activeWithRetry(() => {
+        this.logger.log(info);
+        void this.activeUrl('/nav', false);
+      }, info);
+    }
+    await this.cloudflareCacheProvider.purgeByTagsAndUrls(['nav-public'], ['/nav'], info);
   }
 
   async activeUrl(url: string, log: boolean) {

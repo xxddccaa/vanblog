@@ -10,6 +10,7 @@ type RequestOptions = {
   data?: any;
   headers?: Record<string, string>;
   responseType?: 'blob';
+  signal?: AbortSignal;
   skipErrorHandler?: boolean;
   skipAuthExpiredHandler?: boolean;
 };
@@ -50,6 +51,7 @@ export async function request(url: string, options: RequestOptions = {}) {
   const init: RequestInit = {
     method,
     headers,
+    ...(options.signal ? { signal: options.signal } : {}),
   };
 
   if (options.data !== undefined) {

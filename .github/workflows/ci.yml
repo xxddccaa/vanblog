@@ -13,7 +13,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  full-regression:
+  fast-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.22.2
+          cache: pnpm
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+          run_install: true
+
+      - name: Audit reachable production dependencies
+        run: pnpm audit:prod
+
+      - name: Run CLI, package, server, website, and admin unit checks
+        run: |
+          pnpm --filter vanblog-cli test
+          pnpm build:style-engine
+          pnpm test:style-engine
+          pnpm build:markdown-plugins
+          pnpm test:markdown-plugins
+          pnpm test:mcp
+          pnpm --filter @vanblog/server test
+          pnpm --filter @vanblog/theme-default exec vitest run
+          pnpm --filter @vanblog/admin test
+          pnpm --filter @vanblog/admin tsc
+
+  compose-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -39,8 +76,5 @@ jobs:
           docker pull node:22.22.2
           docker pull node:22.22.2-alpine
 
-      - name: Audit reachable production dependencies
-        run: pnpm audit:prod
-
-      - name: Run full regression suite
-        run: pnpm test:full
+      - name: Run Compose blog-flow E2E suite
+        run: pnpm test:blog-flow

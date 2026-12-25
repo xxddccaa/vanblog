@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 
 import { ArticleProvider } from '../article/article.provider';
 import { Feed } from 'feed';
@@ -20,9 +20,9 @@ export const RSS_HTML_ARTICLE_NOTICE =
   '<div class="html-preview-placeholder"><p>本文为单页交互 HTML 作品，RSS 中暂无法运行，请查看原文。</p></div>';
 
 @Injectable()
-export class RssProvider {
+export class RssProvider implements OnModuleDestroy {
   logger = new Logger(RssProvider.name);
-  timer = null;
+  timer: NodeJS.Timeout | null = null;
   constructor(
     private readonly articleProvider: ArticleProvider,
     private readonly metaProvider: MetaProvider,
@@ -50,10 +50,19 @@ export class RssProvider {
     }
     this.timer = setTimeout(
       () => {
+        this.timer = null;
         this.generateRssFeedFn(info);
       },
       delay || 3 * 60 * 1000,
     );
+    this.timer.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
   }
 
   async generateRssFeedFn(info?: string) {

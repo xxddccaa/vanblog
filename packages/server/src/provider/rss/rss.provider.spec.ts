@@ -316,4 +316,43 @@ describe('RssProvider', () => {
     expect(feedInstance.addItem).toHaveBeenCalledTimes(2);
     expect(feedInstance.addItem.mock.calls[0][0].description).toBe(RSS_HTML_ARTICLE_NOTICE);
   });
+
+  it('calls unref on its debounce timer and clears pending work on destroy', async () => {
+    const originalSetTimeout = global.setTimeout;
+    const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
+    const unrefFirst = jest.fn();
+    const unrefSecond = jest.fn();
+    const firstTimer = { unref: unrefFirst } as unknown as NodeJS.Timeout;
+    const secondTimer = { unref: unrefSecond } as unknown as NodeJS.Timeout;
+    let callCount = 0;
+    global.setTimeout = jest.fn(() => {
+      callCount += 1;
+      return callCount === 1 ? firstTimer : secondTimer;
+    }) as any;
+
+    try {
+      const { provider } = createProvider();
+      const generateSpy = jest.spyOn(provider, 'generateRssFeedFn').mockResolvedValue(undefined);
+
+      await provider.generateRssFeed('first', 1000);
+      await provider.generateRssFeed('second', 1000);
+
+      expect(unrefFirst).toHaveBeenCalledTimes(1);
+      expect(unrefSecond).toHaveBeenCalledTimes(1);
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(firstTimer);
+      expect(provider.timer).toBe(secondTimer);
+
+      provider.onModuleDestroy();
+
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(secondTimer);
+      expect(provider.timer).toBeNull();
+      expect(generateSpy).not.toHaveBeenCalled();
+
+      provider.onModuleDestroy();
+      expect(clearTimeoutSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      global.setTimeout = originalSetTimeout;
+      clearTimeoutSpy.mockRestore();
+    }
+  });
 });

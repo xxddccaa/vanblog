@@ -909,4 +909,109 @@ describe('ISRProvider', () => {
       expect.anything(),
     );
   });
+
+  describe('timer cleanup and targeted nav invalidation', () => {
+    it('calls unref on debounce timers and clears the pending timer in onModuleDestroy', async () => {
+      const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
+      const unref = jest.fn();
+      const fakeTimer = { unref } as unknown as NodeJS.Timeout;
+      global.setTimeout = jest.fn(() => fakeTimer) as any;
+
+      try {
+        const provider = new ISRProvider(
+          {} as any,
+          { generateRssFeed: jest.fn() } as any,
+          { generateSiteMap: jest.fn() } as any,
+          {} as any,
+          { generateSearchIndex: jest.fn() } as any,
+          { clearAllPublicData: jest.fn().mockResolvedValue(undefined) } as any,
+          createCloudflareCacheProvider() as any,
+        );
+
+        await provider.activeAll('pending-refresh');
+
+        expect(unref).toHaveBeenCalledTimes(1);
+        expect(provider.timer).toBe(fakeTimer);
+
+        provider.onModuleDestroy();
+
+        expect(clearTimeoutSpy).toHaveBeenCalledWith(fakeTimer);
+        expect(provider.timer).toBeNull();
+
+        provider.onModuleDestroy();
+        expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        global.setTimeout = originalSetTimeout;
+      }
+    });
+
+    it('clears nav caches and revalidates only /nav without triggering full-site rebuilds', async () => {
+      const rssProvider = { generateRssFeed: jest.fn() };
+      const sitemapProvider = { generateSiteMap: jest.fn() };
+      const searchIndexProvider = { generateSearchIndex: jest.fn() };
+      const publicDataCacheProvider = {
+        clearNavData: jest.fn().mockResolvedValue(undefined),
+        clearAllPublicData: jest.fn().mockResolvedValue(undefined),
+      };
+      const cloudflareCacheProvider = createCloudflareCacheProvider();
+      const provider = new ISRProvider(
+        {} as any,
+        rssProvider as any,
+        sitemapProvider as any,
+        {} as any,
+        searchIndexProvider as any,
+        publicDataCacheProvider as any,
+        cloudflareCacheProvider as any,
+      );
+      const revalidateWholeSite = jest.spyOn(provider, 'revalidateWholeSite').mockResolvedValue(undefined);
+      const activeUrl = jest.spyOn(provider, 'activeUrl').mockResolvedValue(undefined);
+      const activeWithRetry = jest
+        .spyOn(provider, 'activeWithRetry')
+        .mockImplementation(async (fn: any) => fn());
+
+      await provider.activeNav('nav-tool-updated');
+
+      expect(publicDataCacheProvider.clearNavData).toHaveBeenCalledTimes(1);
+      expect(publicDataCacheProvider.clearAllPublicData).not.toHaveBeenCalled();
+      expect(activeWithRetry).toHaveBeenCalledTimes(1);
+      expect(activeUrl).toHaveBeenCalledWith('/nav', false);
+      expect(revalidateWholeSite).not.toHaveBeenCalled();
+      expect(rssProvider.generateRssFeed).not.toHaveBeenCalled();
+      expect(sitemapProvider.generateSiteMap).not.toHaveBeenCalled();
+      expect(searchIndexProvider.generateSearchIndex).not.toHaveBeenCalled();
+      expect(cloudflareCacheProvider.purgeByTagsAndUrls).toHaveBeenCalledWith(
+        ['nav-public'],
+        ['/nav'],
+        'nav-tool-updated',
+      );
+    });
+
+    it('skips website retry probing during activeNav when website is disabled', async () => {
+      process.env['VANBLOG_DISABLE_WEBSITE'] = 'true';
+      const publicDataCacheProvider = {
+        clearNavData: jest.fn().mockResolvedValue(undefined),
+      };
+      const cloudflareCacheProvider = createCloudflareCacheProvider();
+      const provider = new ISRProvider(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        publicDataCacheProvider as any,
+        cloudflareCacheProvider as any,
+      );
+      const activeWithRetry = jest.spyOn(provider, 'activeWithRetry').mockResolvedValue(undefined);
+
+      await provider.activeNav('nav-disabled-mode');
+
+      expect(publicDataCacheProvider.clearNavData).toHaveBeenCalledTimes(1);
+      expect(activeWithRetry).not.toHaveBeenCalled();
+      expect(cloudflareCacheProvider.purgeByTagsAndUrls).toHaveBeenCalledWith(
+        ['nav-public'],
+        ['/nav'],
+        'nav-disabled-mode',
+      );
+    });
+  });
 });
