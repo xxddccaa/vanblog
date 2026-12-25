@@ -68,11 +68,19 @@ const deniedCache = new Map<string, AccessCacheEntry>();
 
 const normalizePathname = (pathname: string): string | null => {
   try {
-    const collapsed = pathname.replace(/\/{2,}/g, "/");
-    const decoded = decodeURIComponent(collapsed);
-    const resolved = new URL(decoded.startsWith("/") ? decoded : `/${decoded}`, "http://localhost")
-      .pathname;
-    return resolved.replace(/\/{2,}/g, "/");
+    const decoded = decodeURIComponent(pathname);
+    // Reject decoded delimiters so percent-encoded tricks fail closed.
+    if (decoded.includes("\0") || decoded.includes("?") || decoded.includes("#")) {
+      return null;
+    }
+    // Collapse slashes and backslashes after decoding so //post or /\post never become protocol-relative URLs.
+    const slashed = decoded.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
+    const candidate = slashed.startsWith("/") ? slashed : `/${slashed}`;
+    const url = new URL(candidate, "http://localhost");
+    if (url.origin !== "http://localhost") {
+      return null;
+    }
+    return url.pathname.replace(/\/{2,}/g, "/");
   } catch {
     return null;
   }
@@ -100,7 +108,7 @@ export const isPrivateSitePagePath = (pathname: string) => {
   if (!normalized) {
     return true;
   }
-  const rawLower = pathname.replace(/\/{2,}/g, "/").toLowerCase();
+  const rawLower = pathname.replace(/\\/g, "/").replace(/\/{2,}/g, "/").toLowerCase();
   const normalizedLower = normalized.toLowerCase();
   // Never exempt content routes even when a slug contains a dot (e.g. /post/node.js, /tag/Next.js).
   if (matchesContentPrefix(rawLower) || matchesContentPrefix(normalizedLower)) {

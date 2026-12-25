@@ -21,8 +21,17 @@ describe('pipeline sandbox', () => {
               allowedRead: fs.readFileSync(__filename, 'utf8').includes('allowedRead'),
               allowedEsmPath: false,
               httpBlocked: false,
+              cjsUnderscoreHttpClientBlocked: false,
               esmNodeHttpBlocked: false,
               esmHttpBlocked: false,
+              esmNodeHttpUpperPrefixBlocked: false,
+              esmNodeUnderscoreHttpClientBlocked: false,
+              esmNodeUnderscoreHttpAgentBlocked: false,
+              esmNodeUnderscoreHttpServerBlocked: false,
+              esmNodeUnderscoreTlsWrapBlocked: false,
+              esmNodeUnderscoreTlsCommonBlocked: false,
+              esmNodeUnderscoreStreamWrapBlocked: false,
+              esmNodeReplBlocked: false,
               esmNodeNetBlocked: false,
               esmNodeDnsPromisesBlocked: false,
               esmNodeInspectorBlocked: false,
@@ -40,8 +49,17 @@ describe('pipeline sandbox', () => {
               result.allowedEsmPath = false;
             }
             try { require('node:http'); } catch { result.httpBlocked = true; }
+            try { require('_http_client'); } catch { result.cjsUnderscoreHttpClientBlocked = true; }
             try { await import('node:http'); } catch { result.esmNodeHttpBlocked = true; }
             try { await import('http'); } catch { result.esmHttpBlocked = true; }
+            try { await import('NODE:http'); } catch { result.esmNodeHttpUpperPrefixBlocked = true; }
+            try { await import('node:_http_client'); } catch { result.esmNodeUnderscoreHttpClientBlocked = true; }
+            try { await import('node:_http_agent'); } catch { result.esmNodeUnderscoreHttpAgentBlocked = true; }
+            try { await import('node:_http_server'); } catch { result.esmNodeUnderscoreHttpServerBlocked = true; }
+            try { await import('node:_tls_wrap'); } catch { result.esmNodeUnderscoreTlsWrapBlocked = true; }
+            try { await import('node:_tls_common'); } catch { result.esmNodeUnderscoreTlsCommonBlocked = true; }
+            try { await import('node:_stream_wrap'); } catch { result.esmNodeUnderscoreStreamWrapBlocked = true; }
+            try { await import('node:repl'); } catch { result.esmNodeReplBlocked = true; }
             try { await import('node:net'); } catch { result.esmNodeNetBlocked = true; }
             try { await import('node:dns/promises'); } catch { result.esmNodeDnsPromisesBlocked = true; }
             try { await import('node:inspector'); } catch { result.esmNodeInspectorBlocked = true; }
@@ -86,8 +104,17 @@ describe('pipeline sandbox', () => {
         allowedRead: true,
         allowedEsmPath: true,
         httpBlocked: true,
+        cjsUnderscoreHttpClientBlocked: true,
         esmNodeHttpBlocked: true,
         esmHttpBlocked: true,
+        esmNodeHttpUpperPrefixBlocked: true,
+        esmNodeUnderscoreHttpClientBlocked: true,
+        esmNodeUnderscoreHttpAgentBlocked: true,
+        esmNodeUnderscoreHttpServerBlocked: true,
+        esmNodeUnderscoreTlsWrapBlocked: true,
+        esmNodeUnderscoreTlsCommonBlocked: true,
+        esmNodeUnderscoreStreamWrapBlocked: true,
+        esmNodeReplBlocked: true,
         esmNodeNetBlocked: true,
         esmNodeDnsPromisesBlocked: true,
         esmNodeInspectorBlocked: true,

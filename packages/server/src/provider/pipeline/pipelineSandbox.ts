@@ -2,15 +2,17 @@ export const PIPELINE_SANDBOX_PRELOAD = `
   'use strict';
   const Module = require('node:module');
   const blocked = new Set([
+    '_http_agent', '_http_client', '_http_common', '_http_incoming', '_http_outgoing',
+    '_http_server', '_stream_wrap', '_tls_common', '_tls_wrap',
     'child_process', 'cluster', 'dgram', 'dns', 'dns/promises', 'http', 'http2', 'https',
-    'inspector', 'inspector/promises', 'module', 'net', 'tls', 'vm', 'worker_threads'
+    'inspector', 'inspector/promises', 'module', 'net', 'repl', 'tls', 'vm', 'worker_threads'
   ]);
   const blockedBindings = new Set([
     'cares_wrap', 'http_parser', 'inspector', 'pipe_wrap', 'process_wrap', 'spawn_sync',
     'stream_wrap', 'tcp_wrap', 'udp_wrap'
   ]);
   const normalize = (request) =>
-    String(request || '').replace(/^node:/, '').split(/[?#]/, 1)[0];
+    String(request || '').replace(/^node:/i, '').split(/[?#]/, 1)[0];
   const isBlocked = (request) => blocked.has(normalize(request));
   const originalLoad = Module._load;
   Module._load = function(request, parent, isMain) {
@@ -41,7 +43,7 @@ export const PIPELINE_SANDBOX_PRELOAD = `
       if (
         resolved &&
         typeof resolved.url === 'string' &&
-        resolved.url.startsWith('node:') &&
+        /^node:/i.test(resolved.url) &&
         isBlocked(resolved.url)
       ) {
         throw new Error('Pipeline sandbox blocks module: ' + resolved.url);
@@ -49,7 +51,7 @@ export const PIPELINE_SANDBOX_PRELOAD = `
       return resolved;
     },
     load(url, context, nextLoad) {
-      if (typeof url === 'string' && url.startsWith('node:') && isBlocked(url)) {
+      if (typeof url === 'string' && /^node:/i.test(url) && isBlocked(url)) {
         throw new Error('Pipeline sandbox blocks module: ' + url);
       }
       return nextLoad(url, context);

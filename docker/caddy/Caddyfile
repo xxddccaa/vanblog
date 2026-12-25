@@ -108,10 +108,9 @@
   handle /swagger* {
     respond "Not Found" 404
   }
-  handle /api/admin/caddy/ask* {
-    respond "Not Found" 404
-  }
   handle /api/* {
+    @caddyAsk path_regexp caddyAsk (?i)^/+api/+admin/+caddy/+ask(?:/|$)
+    respond @caddyAsk "Not Found" 404
     reverse_proxy server:3000 {
       import strip_internal_headers
     }

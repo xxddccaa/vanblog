@@ -841,7 +841,29 @@ test('Caddy only exposes blog, admin, and api routes', () => {
     assert.doesNotMatch(file, /\/api\/admin\/ai-qa\/terminal\/auth/, label);
     assert.doesNotMatch(file, /server:7681/, label);
     assert.match(file, /handle \/swagger\* \{\s*respond "Not Found" 404/s, label);
-    assert.match(file, /handle \/api\/admin\/caddy\/ask\* \{\s*respond "Not Found" 404/s, label);
+    const apiHandleMatch = file.match(/handle \/api\/\* \{([\s\S]*?)\n  \}/);
+    assert.ok(apiHandleMatch, `${label} must define handle /api/*`);
+    const caddyAskMatch = apiHandleMatch[1].match(
+      /@caddyAsk path_regexp caddyAsk \(\?i\)(\S+)\s+respond @caddyAsk "Not Found" 404/,
+    );
+    assert.ok(caddyAskMatch, `${label} must block /api/admin/caddy/ask case-insensitively inside handle /api/*`);
+    const caddyAskRegex = new RegExp(caddyAskMatch[1], 'i');
+    for (const blockedPath of [
+      '/api/admin/caddy/ask',
+      '/api/admin/caddy/ask/',
+      '/api/admin/caddy/ASK',
+      '/api/Admin/Caddy/Ask',
+      '/api//admin//caddy//ask',
+    ]) {
+      assert.match(blockedPath, caddyAskRegex, `${label} must block ${blockedPath}`);
+    }
+    for (const allowedPath of [
+      '/api/admin/caddy/config',
+      '/api/admin/caddy/log',
+      '/api/admin/caddy/https',
+    ]) {
+      assert.doesNotMatch(allowedPath, caddyAskRegex, `${label} must allow ${allowedPath}`);
+    }
     assert.match(
       file,
       new RegExp(
@@ -1216,9 +1238,9 @@ test('no Caddy config routes to Waline any more', () => {
     assert.doesNotMatch(content, /"\/(?:api\/)?(?:ui|user|token|db|comment|oauth)\*?"/, label);
   }
   // /api/comment* and friends now fall through to the server, everything else to the website.
-  assert.match(caddyfile, /handle \/api\/\* \{\s*reverse_proxy server:3000/);
-  assert.match(caddyfileHttps, /handle \/api\/\* \{\s*reverse_proxy server:3000/);
-  assert.match(allInOneCaddyfile, /handle \/api\/\* \{\s*reverse_proxy 127\.0\.0\.1:3000/);
+  assert.match(caddyfile, /handle \/api\/\* \{[\s\S]*?reverse_proxy server:3000/);
+  assert.match(caddyfileHttps, /handle \/api\/\* \{[\s\S]*?reverse_proxy server:3000/);
+  assert.match(allInOneCaddyfile, /handle \/api\/\* \{[\s\S]*?reverse_proxy 127\.0\.0\.1:3000/);
 });
 
 test('Waline images, package, patch, and scripts are removed', () => {
