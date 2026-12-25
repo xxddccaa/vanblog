@@ -41,6 +41,7 @@ export class UpdateDraftDto {
   scheduleError?: string | null;
   coverImage?: string | null;
   summary?: string | null;
+  expectedUpdatedAt?: string | Date;
 }
 export class SearchDraftOption {
   page: number;

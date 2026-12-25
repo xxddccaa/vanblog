@@ -470,4 +470,97 @@ describe('ArticleController', () => {
     });
     expect(isrProvider.activeArticleById).not.toHaveBeenCalled();
   });
+
+  it('allows article update and strips expectedUpdatedAt when timestamp matches', async () => {
+    const updatedAt = '2026-12-25T10:00:00.000Z';
+    const beforeObj = {
+      id: 7,
+      pathname: 'stable-post',
+      title: 'old title',
+      updatedAt,
+    };
+    const { controller, articleProvider, isrProvider } = createController({
+      articleProvider: {
+        getById: jest.fn().mockResolvedValue(beforeObj),
+        updateById: jest.fn().mockResolvedValue({ acknowledged: true, modifiedCount: 1 }),
+      },
+    });
+    const res = { status: jest.fn() };
+
+    const result = await controller.updateArticle(
+      7,
+      {
+        content: 'fresh content',
+        expectedUpdatedAt: updatedAt,
+      } as any,
+      res as any,
+    );
+
+    expect(result).toEqual({
+      statusCode: 200,
+      data: { acknowledged: true, modifiedCount: 1 },
+    });
+    expect(res.status).not.toHaveBeenCalled();
+    expect(articleProvider.updateById).toHaveBeenCalledWith(7, { content: 'fresh content' });
+    expect(isrProvider.activeArticleById).toHaveBeenCalledWith(7, 'update', beforeObj);
+  });
+
+  it('returns 409 conflict without mutating when article expectedUpdatedAt mismatches', async () => {
+    const serverUpdatedAt = '2026-12-25T12:00:00.000Z';
+    const beforeObj = {
+      id: 7,
+      pathname: 'stable-post',
+      title: 'remote title',
+      updatedAt: serverUpdatedAt,
+    };
+    const { controller, articleProvider, isrProvider } = createController({
+      articleProvider: {
+        getById: jest.fn().mockResolvedValue(beforeObj),
+      },
+    });
+    const res = { status: jest.fn() };
+
+    const result = await controller.updateArticle(
+      7,
+      {
+        content: 'stale local content',
+        expectedUpdatedAt: '2026-12-25T10:00:00.000Z',
+      } as any,
+      res as any,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(result).toEqual({
+      statusCode: 409,
+      message: 'Article was modified by another session',
+      data: {
+        updatedAt: serverUpdatedAt,
+      },
+    });
+    expect(articleProvider.updateById).not.toHaveBeenCalled();
+    expect(isrProvider.activeArticleById).not.toHaveBeenCalled();
+    expect(isrProvider.activeUrl).not.toHaveBeenCalled();
+  });
+
+  it('returns 400 when article expectedUpdatedAt is not a valid timestamp', async () => {
+    const { controller, articleProvider } = createController();
+    const res = { status: jest.fn() };
+
+    const result = await controller.updateArticle(
+      7,
+      {
+        content: 'edited',
+        expectedUpdatedAt: 'not-a-date',
+      } as any,
+      res as any,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(result).toEqual({
+      statusCode: 400,
+      message: 'Invalid expectedUpdatedAt timestamp',
+    });
+    expect(articleProvider.getById).not.toHaveBeenCalled();
+    expect(articleProvider.updateById).not.toHaveBeenCalled();
+  });
 });

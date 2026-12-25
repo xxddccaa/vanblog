@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Response } from 'express';
 import { CreateDraftDto, PublishDraftDto, ScheduleDraftDto, UpdateDraftDto } from 'src/types/draft.dto';
 import { SortOrder } from 'src/types/sort';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
@@ -130,7 +131,11 @@ export class DraftController {
   }
 
   @Put('/:id')
-  async update(@Param('id') id: number, @Body() updateDto: UpdateDraftDto) {
+  async update(
+    @Param('id') id: number,
+    @Body() updateDto: UpdateDraftDto,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
     const draftId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
     if (!draftId) {
       return {
@@ -138,15 +143,48 @@ export class DraftController {
         message: '草稿 ID 无效',
       };
     }
-    const result = await this.pipelineProvider.dispatchEvent('beforeUpdateDraft', updateDto);
+
+    const { expectedUpdatedAt, ...initialPayload } = updateDto || ({} as UpdateDraftDto);
+    const hasExpectedUpdatedAt =
+      expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== '';
+    if (hasExpectedUpdatedAt) {
+      const expectedUpdatedAtTime = new Date(expectedUpdatedAt).getTime();
+      if (Number.isNaN(expectedUpdatedAtTime)) {
+        res?.status(400);
+        return {
+          statusCode: 400,
+          message: 'Invalid expectedUpdatedAt timestamp',
+        };
+      }
+      const existingDraft = await this.draftProvider.findById(draftId);
+      const currentUpdatedAt = existingDraft?.updatedAt ?? null;
+      const currentUpdatedAtTime = currentUpdatedAt ? new Date(currentUpdatedAt).getTime() : NaN;
+      if (
+        !existingDraft ||
+        Number.isNaN(currentUpdatedAtTime) ||
+        currentUpdatedAtTime !== expectedUpdatedAtTime
+      ) {
+        res?.status(409);
+        return {
+          statusCode: 409,
+          message: 'Draft was modified by another session',
+          data: {
+            updatedAt: currentUpdatedAt,
+          },
+        };
+      }
+    }
+
+    let updatePayload: UpdateDraftDto = initialPayload;
+    const result = await this.pipelineProvider.dispatchEvent('beforeUpdateDraft', updatePayload);
     if (result.length > 0) {
       const lastResult = result[result.length - 1];
       const lastOuput = lastResult.output;
       if (lastOuput) {
-        updateDto = lastOuput;
+        updatePayload = lastOuput;
       }
     }
-    const data = await this.draftProvider.updateById(draftId, updateDto);
+    const data = await this.draftProvider.updateById(draftId, updatePayload);
     const updated = await this.draftProvider.findById(draftId);
     this.pipelineProvider.dispatchEvent('afterUpdateDraft', updated);
     if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
