@@ -1,6 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import Redis from 'ioredis';
 import { config } from 'src/config';
+
+export const DEFAULT_MEMORY_MAX_ENTRIES = 10_000;
+export const DEFAULT_MEMORY_CLEANUP_INTERVAL_MS = 60_000;
+export const DEFAULT_REDIS_RECONNECT_BASE_MS = 5_000;
+export const DEFAULT_REDIS_RECONNECT_MAX_MS = 60_000;
+const REDIS_QUIT_TIMEOUT_MS = 2_000;
 
 interface CacheItem {
   value: any;
@@ -8,48 +14,141 @@ interface CacheItem {
 }
 
 @Injectable()
-export class CacheProvider {
+export class CacheProvider implements OnApplicationShutdown {
   private readonly logger = new Logger(CacheProvider.name);
   private readonly memory = new Map<string, CacheItem>();
   private readonly memoryHashes = new Map<string, Map<string, string>>();
+  private memoryMaxEntries = DEFAULT_MEMORY_MAX_ENTRIES;
+  private redisReconnectBaseMs = DEFAULT_REDIS_RECONNECT_BASE_MS;
+  private redisReconnectMaxMs = DEFAULT_REDIS_RECONNECT_MAX_MS;
+  private cleanupTimer: NodeJS.Timeout | null = null;
   private redis: Redis | null = null;
   private redisReady = false;
+  // Retained as a manual kill-switch for isolated unit tests; runtime connection
+  // errors use exponential backoff cooldown instead of flipping this flag.
   private redisFailed = false;
+  private redisFailureCount = 0;
+  private redisRetryAfter = 0;
   private redisConnectPromise: Promise<void> | null = null;
+  private isShuttingDown = false;
+
+  constructor() {
+    this.cleanupTimer = setInterval(() => {
+      this.cleanup();
+    }, DEFAULT_MEMORY_CLEANUP_INTERVAL_MS);
+    this.cleanupTimer.unref?.();
+  }
+
+  private scheduleRedisReconnect(): number {
+    this.redisFailureCount += 1;
+    const backoffMs = Math.min(
+      this.redisReconnectBaseMs * 2 ** (this.redisFailureCount - 1),
+      this.redisReconnectMaxMs,
+    );
+    this.redisRetryAfter = Date.now() + backoffMs;
+    return backoffMs;
+  }
+
+  private handleRedisDisconnect(client: Redis) {
+    if (this.redis !== client || this.isShuttingDown) {
+      return;
+    }
+    // Let the active connect() catch block handle initial connection failures so
+    // backoff is not incremented twice.
+    if (this.redisConnectPromise) {
+      return;
+    }
+    this.redis = null;
+    this.redisReady = false;
+    this.scheduleRedisReconnect();
+  }
+
+  private createRedisClient(): Redis {
+    // Disable ioredis's internal retry loop so reconnects follow this provider's
+    // bounded cooldown window and do not leak timers during fallback.
+    const client = new Redis(config.redisUrl, {
+      lazyConnect: true,
+      maxRetriesPerRequest: 1,
+      retryStrategy: () => null,
+    });
+    client.on('error', (error) => {
+      this.logger.warn(`Redis runtime error: ${error?.message || error}`);
+    });
+    client.on('ready', () => {
+      if (this.redis === client) {
+        this.redisReady = true;
+        this.redisFailureCount = 0;
+        this.redisRetryAfter = 0;
+      }
+    });
+    client.on('close', () => {
+      this.handleRedisDisconnect(client);
+    });
+    client.on('end', () => {
+      this.handleRedisDisconnect(client);
+    });
+    return client;
+  }
 
   private async getRedis() {
-    if (this.redisFailed || !config.redisUrl) {
+    if (this.isShuttingDown || this.redisFailed || !config.redisUrl) {
+      return null;
+    }
+    if (this.redisReady && this.redis) {
+      return this.redis;
+    }
+    if (this.redisRetryAfter > Date.now()) {
       return null;
     }
     if (!this.redis) {
-      this.redis = new Redis(config.redisUrl, {
-        lazyConnect: true,
-        maxRetriesPerRequest: 1,
-      });
-      this.redis.on('error', (error) => {
-        this.logger.warn(`Redis runtime error: ${error?.message || error}`);
-      });
+      this.redis = this.createRedisClient();
     }
-    if (!this.redisReady) {
-      if (!this.redisConnectPromise) {
-        this.redisConnectPromise = this.redis.connect().then(() => {
+    const client = this.redis;
+    let connectPromise = this.redisConnectPromise;
+    if (!connectPromise) {
+      connectPromise = client.connect().then(() => {
+        if (this.redis === client) {
           this.redisReady = true;
-        });
+          this.redisFailureCount = 0;
+          this.redisRetryAfter = 0;
+        }
+      });
+      this.redisConnectPromise = connectPromise;
+    }
+    try {
+      await connectPromise;
+    } catch (error) {
+      if (this.redis === client) {
+        const backoffMs = this.scheduleRedisReconnect();
+        this.redis = null;
+        this.redisReady = false;
+        client.disconnect?.();
+        this.logger.warn(
+          `Redis unavailable, falling back to memory cache (retry in ${backoffMs}ms): ${error?.message || error}`,
+        );
       }
-      try {
-        await this.redisConnectPromise;
-      } catch (error) {
-        this.redisFailed = true;
-        this.logger.warn(`Redis 不可用，回退到内存缓存: ${error?.message || error}`);
-        return null;
-      } finally {
+      return null;
+    } finally {
+      if (this.redisConnectPromise === connectPromise) {
         this.redisConnectPromise = null;
       }
     }
-    return this.redis;
+    return this.redisReady && this.redis ? this.redis : null;
   }
 
   private storeInMemory(key: string, value: any, ttlSeconds?: number) {
+    if (this.memory.has(key)) {
+      this.memory.delete(key);
+    } else if (this.memory.size >= this.memoryMaxEntries) {
+      this.cleanup();
+      while (this.memory.size >= this.memoryMaxEntries) {
+        const oldestKey = this.memory.keys().next().value;
+        if (oldestKey === undefined) {
+          break;
+        }
+        this.memory.delete(oldestKey);
+      }
+    }
     this.memory.set(key, {
       value,
       expireTime: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined,
@@ -65,6 +164,9 @@ export class CacheProvider {
       this.memory.delete(key);
       return null;
     }
+    // Refresh Map insertion order so eviction drops the least recently used entry.
+    this.memory.delete(key);
+    this.memory.set(key, item);
     return item.value;
   }
 
@@ -81,17 +183,17 @@ export class CacheProvider {
   }
 
   async set(key: string, value: any, ttlSeconds?: number) {
-    this.storeInMemory(key, value, ttlSeconds);
     const redis = await this.getRedis();
-    if (!redis) {
+    if (redis) {
+      const payload = JSON.stringify(value);
+      if (ttlSeconds) {
+        await redis.set(key, payload, 'EX', ttlSeconds);
+        return;
+      }
+      await redis.set(key, payload);
       return;
     }
-    const payload = JSON.stringify(value);
-    if (ttlSeconds) {
-      await redis.set(key, payload, 'EX', ttlSeconds);
-      return;
-    }
-    await redis.set(key, payload);
+    this.storeInMemory(key, value, ttlSeconds);
   }
 
   async setIfAbsent(key: string, value: any, ttlSeconds?: number) {
@@ -101,9 +203,7 @@ export class CacheProvider {
       const result = ttlSeconds
         ? await redis.set(key, payload, 'EX', ttlSeconds, 'NX')
         : await redis.set(key, payload, 'NX');
-      if (result !== 'OK') return false;
-      this.storeInMemory(key, value, ttlSeconds);
-      return true;
+      return result === 'OK';
     }
     if (this.readFromMemory(key) !== null) return false;
     this.storeInMemory(key, value, ttlSeconds);
@@ -479,11 +579,13 @@ export class CacheProvider {
 
   async getStats() {
     this.cleanup();
+    const usingMemory =
+      this.redisFailed || !config.redisUrl || (!this.redisReady && this.redisRetryAfter > Date.now());
     return {
       total: this.memory.size,
       active: this.memory.size,
       expired: 0,
-      backend: this.redisFailed || !config.redisUrl ? 'memory' : 'redis',
+      backend: usingMemory ? 'memory' : 'redis',
     };
   }
 
@@ -493,6 +595,49 @@ export class CacheProvider {
     const redis = await this.getRedis();
     if (redis) {
       await redis.flushdb();
+    }
+  }
+
+  async onApplicationShutdown() {
+    this.isShuttingDown = true;
+    if (this.cleanupTimer) {
+      clearInterval(this.cleanupTimer);
+      this.cleanupTimer = null;
+    }
+    const client = this.redis;
+    this.redis = null;
+    this.redisReady = false;
+    this.redisConnectPromise = null;
+    if (!client) {
+      return;
+    }
+    try {
+      if (typeof client.quit === 'function' && client.status !== 'end' && client.status !== 'wait') {
+        let quitTimer: NodeJS.Timeout | undefined;
+        try {
+          await Promise.race([
+            client.quit(),
+            new Promise<void>((_, reject) => {
+              quitTimer = setTimeout(
+                () => reject(new Error('Redis quit timed out')),
+                REDIS_QUIT_TIMEOUT_MS,
+              );
+              quitTimer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (quitTimer) {
+            clearTimeout(quitTimer);
+          }
+        }
+      } else {
+        client.disconnect?.();
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Failed to close Redis gracefully, forcing disconnect: ${error?.message || error}`,
+      );
+      client.disconnect?.();
     }
   }
 }

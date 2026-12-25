@@ -1,8 +1,67 @@
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
-import { Pool, PoolClient, QueryResult } from 'pg';
+import { Pool, PoolClient, PoolConfig, QueryResult } from 'pg';
 import { randomUUID } from 'crypto';
 import { config } from 'src/config';
+import { loadConfig } from 'src/utils/loadConfig';
 import { deepClone, isPlainObject } from './storage.utils';
+
+export const DEFAULT_PG_POOL_MAX = 10;
+export const DEFAULT_PG_IDLE_TIMEOUT_MS = 30_000;
+export const DEFAULT_PG_CONNECTION_TIMEOUT_MS = 10_000;
+export const DEFAULT_PG_STATEMENT_TIMEOUT_MS = 30_000;
+
+export interface PostgresPoolOverrides {
+  connectionString?: string;
+  max?: number | string;
+  idleTimeoutMillis?: number | string;
+  connectionTimeoutMillis?: number | string;
+  statementTimeout?: number | string;
+}
+
+const parsePoolInt = (raw: unknown, fallback: number, min: number): number => {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+    return fallback;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < min) {
+    return fallback;
+  }
+  return Math.trunc(parsed);
+};
+
+export const buildPostgresPoolConfig = (overrides: PostgresPoolOverrides = {}): PoolConfig => {
+  const max = parsePoolInt(
+    overrides.max ?? loadConfig('database.poolMax', DEFAULT_PG_POOL_MAX),
+    DEFAULT_PG_POOL_MAX,
+    1,
+  );
+  const idleTimeoutMillis = parsePoolInt(
+    overrides.idleTimeoutMillis ??
+      loadConfig('database.idleTimeoutMillis', DEFAULT_PG_IDLE_TIMEOUT_MS),
+    DEFAULT_PG_IDLE_TIMEOUT_MS,
+    0,
+  );
+  const connectionTimeoutMillis = parsePoolInt(
+    overrides.connectionTimeoutMillis ??
+      loadConfig('database.connectionTimeoutMillis', DEFAULT_PG_CONNECTION_TIMEOUT_MS),
+    DEFAULT_PG_CONNECTION_TIMEOUT_MS,
+    0,
+  );
+  const statementTimeout = parsePoolInt(
+    overrides.statementTimeout ??
+      loadConfig('database.statementTimeout', DEFAULT_PG_STATEMENT_TIMEOUT_MS),
+    DEFAULT_PG_STATEMENT_TIMEOUT_MS,
+    0,
+  );
+
+  return {
+    connectionString: overrides.connectionString ?? config.databaseUrl,
+    max,
+    idleTimeoutMillis,
+    connectionTimeoutMillis,
+    ...(statementTimeout > 0 ? { statement_timeout: statementTimeout } : {}),
+  };
+};
 
 export interface StorageQueryPlan {
   whereSql: string;
@@ -264,11 +323,7 @@ export const compileStorageSortPlan = (
 @Injectable()
 export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(PostgresStoreService.name);
-  private readonly pool = new Pool({
-    connectionString: config.databaseUrl,
-    max: 10,
-    idleTimeoutMillis: 30000,
-  });
+  private readonly pool = new Pool(buildPostgresPoolConfig());
   private readyPromise: Promise<void> | null = null;
 
   constructor() {

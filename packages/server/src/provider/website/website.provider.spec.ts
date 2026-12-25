@@ -1,4 +1,8 @@
+import { EventEmitter } from 'events';
+import { Injectable, OnApplicationShutdown, OnModuleDestroy, ShutdownSignal } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
 import axios from 'axios';
+import { registerGracefulShutdown } from 'src/utils/gracefulShutdown';
 import { WebsiteProvider } from './website.provider';
 
 jest.mock('axios');
@@ -229,4 +233,198 @@ describe('WebsiteProvider', () => {
       expect(payloadEnv.env).not.toHaveProperty('WALINE_JWT_TOKEN');
     },
   );
+
+  it('stops external website controller with a single bounded request on application shutdown', async () => {
+    mockedAxios.post.mockRejectedValueOnce(new Error('website already stopped'));
+    process.env['VANBLOG_ISR_TOKEN'] = 'website-control-secret';
+
+    const provider = new WebsiteProvider(
+      { getAll: jest.fn() } as any,
+      { getISRSetting: jest.fn() } as any,
+    );
+
+    await provider.onApplicationShutdown();
+
+    expect(mockedAxios.post).toHaveBeenCalledTimes(1);
+    expect(mockedAxios.post).toHaveBeenCalledWith(
+      'http://website:3011/stop',
+      {},
+      expect.objectContaining({
+        headers: {
+          'x-vanblog-control-token': 'website-control-secret',
+        },
+        timeout: 3000,
+      }),
+    );
+  });
+
+  it('stops local website child process on shutdown without respawning on exit', async () => {
+    delete process.env['VANBLOG_WEBSITE_CONTROL_URL'];
+
+    const provider = new WebsiteProvider(
+      { getAll: jest.fn() } as any,
+      { getISRSetting: jest.fn() } as any,
+    );
+    const fakeChild = Object.assign(new EventEmitter(), {
+      pid: 43210,
+      unref: jest.fn(),
+    });
+    provider.ctx = fakeChild as any;
+
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation(() => true);
+    const restoreSpy = jest.spyOn(provider, 'restore').mockResolvedValue(undefined);
+
+    try {
+      await provider.onApplicationShutdown();
+      fakeChild.emit('exit', 0, 'SIGTERM');
+
+      expect(fakeChild.unref).toHaveBeenCalledTimes(1);
+      expect(killSpy).toHaveBeenCalledWith(-43210);
+      expect(provider.ctx).toBeNull();
+      expect(restoreSpy).not.toHaveBeenCalled();
+    } finally {
+      killSpy.mockRestore();
+      restoreSpy.mockRestore();
+    }
+  });
+});
+
+describe('registerGracefulShutdown', () => {
+  it('enables shutdown hooks and closes the app once on SIGTERM or SIGINT', async () => {
+    const emitter = new EventEmitter();
+    const exit = jest.fn();
+    const processRef = {
+      on: emitter.on.bind(emitter),
+      off: emitter.off.bind(emitter),
+      exit,
+    } as any;
+    const close = jest.fn().mockResolvedValue(undefined);
+    const enableShutdownHooks = jest.fn();
+    const logger = { log: jest.fn(), error: jest.fn() };
+
+    const unregister = registerGracefulShutdown(
+      { close, enableShutdownHooks },
+      { processRef, timeoutMs: 5_000, logger },
+    );
+
+    expect(enableShutdownHooks).toHaveBeenCalledWith([
+      ShutdownSignal.SIGHUP,
+      ShutdownSignal.SIGQUIT,
+    ]);
+
+    emitter.emit('SIGTERM');
+    emitter.emit('SIGINT');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(0);
+    unregister();
+  });
+
+  it('forces exit with code 1 when app.close exceeds the shutdown timeout', () => {
+    jest.useFakeTimers();
+    try {
+      const emitter = new EventEmitter();
+      const exit = jest.fn();
+      const processRef = {
+        on: emitter.on.bind(emitter),
+        off: emitter.off.bind(emitter),
+        exit,
+      } as any;
+      const close = jest.fn(() => new Promise<void>(() => undefined));
+      const enableShutdownHooks = jest.fn();
+      const logger = { log: jest.fn(), error: jest.fn() };
+
+      const unregister = registerGracefulShutdown(
+        { close, enableShutdownHooks },
+        { processRef, timeoutMs: 2_000, logger },
+      );
+
+      emitter.emit('SIGINT');
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(exit).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(2_000);
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('timed out after 2000ms'),
+      );
+      unregister();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('exits with code 1 when app.close rejects', async () => {
+    const emitter = new EventEmitter();
+    const exit = jest.fn();
+    const processRef = {
+      on: emitter.on.bind(emitter),
+      off: emitter.off.bind(emitter),
+      exit,
+    } as any;
+    const close = jest.fn().mockRejectedValue(new Error('close failure'));
+    const enableShutdownHooks = jest.fn();
+    const logger = { log: jest.fn(), error: jest.fn() };
+
+    const unregister = registerGracefulShutdown(
+      { close, enableShutdownHooks },
+      { processRef, timeoutMs: 5_000, logger },
+    );
+
+    emitter.emit('SIGTERM');
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('close failure'));
+    unregister();
+  });
+
+  it('triggers Nest onModuleDestroy hooks before onApplicationShutdown hooks on SIGTERM', async () => {
+    const events: string[] = [];
+
+    @Injectable()
+    class StubStatsBuffer implements OnModuleDestroy {
+      async onModuleDestroy() {
+        events.push('stats:onModuleDestroy');
+      }
+    }
+
+    @Injectable()
+    class StubPostgresStore implements OnApplicationShutdown {
+      async onApplicationShutdown() {
+        events.push('postgres:onApplicationShutdown');
+      }
+    }
+
+    const moduleRef = await Test.createTestingModule({
+      providers: [StubStatsBuffer, StubPostgresStore],
+    }).compile();
+    const app = moduleRef.createNestApplication();
+    await app.init();
+
+    const emitter = new EventEmitter();
+    const exit = jest.fn();
+    const processRef = {
+      on: emitter.on.bind(emitter),
+      off: emitter.off.bind(emitter),
+      exit,
+    } as any;
+    const logger = { log: jest.fn(), error: jest.fn() };
+
+    const unregister = registerGracefulShutdown(app, {
+      processRef,
+      timeoutMs: 5_000,
+      logger,
+    });
+
+    emitter.emit('SIGTERM');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(events).toEqual(['stats:onModuleDestroy', 'postgres:onApplicationShutdown']);
+    expect(exit).toHaveBeenCalledWith(0);
+    unregister();
+  });
 });

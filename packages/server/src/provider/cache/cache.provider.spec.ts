@@ -1,8 +1,56 @@
+import { EventEmitter } from 'events';
+import Redis from 'ioredis';
+import { config } from 'src/config';
 import { CacheProvider } from './cache.provider';
 
+jest.mock('ioredis');
+
+class FakeRedisClient extends EventEmitter {
+  status = 'wait';
+  connect = jest.fn(async () => {
+    this.status = 'ready';
+    this.emit('ready');
+  });
+  get = jest.fn();
+  set = jest.fn();
+  del = jest.fn();
+  quit = jest.fn(async () => {
+    this.status = 'end';
+    return 'OK';
+  });
+  disconnect = jest.fn(() => {
+    this.status = 'end';
+  });
+}
+
+const MockedRedis = Redis as unknown as jest.Mock;
+
 describe('CacheProvider', () => {
-  it('increments a fallback counter without a check-then-set race', async () => {
+  const originalRedisUrl = config.redisUrl;
+  const providersToCleanup: CacheProvider[] = [];
+
+  const createProvider = () => {
     const provider = new CacheProvider();
+    providersToCleanup.push(provider);
+    return provider;
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    config.redisUrl = 'redis://127.0.0.1:6379';
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    while (providersToCleanup.length > 0) {
+      const provider = providersToCleanup.pop();
+      await provider?.onApplicationShutdown();
+    }
+    config.redisUrl = originalRedisUrl;
+  });
+
+  it('increments a fallback counter without a check-then-set race', async () => {
+    const provider = createProvider();
     (provider as any).redisFailed = true;
 
     const values = await Promise.all(
@@ -16,7 +64,7 @@ describe('CacheProvider', () => {
   });
 
   it('atomically pops hashes and toggles buffered comment like state in memory fallback', async () => {
-    const provider = new CacheProvider();
+    const provider = createProvider();
     (provider as any).redisFailed = true;
 
     await provider.applyHashBatch([
@@ -49,5 +97,185 @@ describe('CacheProvider', () => {
       '2026-12-14T00:00:02.000Z',
     );
     expect(like2).toEqual({ liked: false, countDelta: 0 });
+  });
+
+  it('recovers Redis automatically after the backoff cooldown window instead of staying failed forever', async () => {
+    let now = 100_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const firstClient = new FakeRedisClient();
+    firstClient.connect.mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    const secondClient = new FakeRedisClient();
+    secondClient.get.mockResolvedValueOnce(JSON.stringify({ ok: true }));
+
+    MockedRedis.mockImplementationOnce(() => firstClient).mockImplementationOnce(
+      () => secondClient,
+    );
+
+    const provider = createProvider();
+    (provider as any).redisReconnectBaseMs = 5_000;
+
+    // First attempt fails and falls back to memory.
+    await provider.set('fallback-key', 'local-val', 60);
+    expect(firstClient.connect).toHaveBeenCalledTimes(1);
+    expect(firstClient.disconnect).toHaveBeenCalledTimes(1);
+    expect((provider as any).redisFailed).toBe(false);
+    expect((await provider.getStats()).backend).toBe('memory');
+
+    // Within cooldown window, Redis is not retried and reads come from memory.
+    now += 2_000;
+    expect(await provider.get('fallback-key')).toBe('local-val');
+    expect(MockedRedis).toHaveBeenCalledTimes(1);
+
+    // After cooldown expires, a fresh Redis client connects and serves traffic.
+    now += 4_000;
+    expect(await provider.get('recovered-key')).toEqual({ ok: true });
+    expect(MockedRedis).toHaveBeenCalledTimes(2);
+    expect(secondClient.connect).toHaveBeenCalledTimes(1);
+    expect((await provider.getStats()).backend).toBe('redis');
+  });
+
+  it('does not dual-write to the local memory Map when Redis is healthy', async () => {
+    const client = new FakeRedisClient();
+    client.set.mockResolvedValue('OK');
+    MockedRedis.mockImplementationOnce(() => client);
+
+    const provider = createProvider();
+
+    await provider.set('article:1', { title: 'hello' }, 120);
+    const acquired = await provider.setIfAbsent('lock:1', 'owner-a', 30);
+
+    expect(acquired).toBe(true);
+    expect(client.set).toHaveBeenNthCalledWith(
+      1,
+      'article:1',
+      JSON.stringify({ title: 'hello' }),
+      'EX',
+      120,
+    );
+    expect(client.set).toHaveBeenNthCalledWith(
+      2,
+      'lock:1',
+      JSON.stringify('owner-a'),
+      'EX',
+      30,
+      'NX',
+    );
+    expect((provider as any).memory.size).toBe(0);
+  });
+
+  it('evicts expired and least-recently-used entries when memory fallback reaches capacity', async () => {
+    let now = 50_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const provider = createProvider();
+    (provider as any).redisFailed = true;
+    (provider as any).memoryMaxEntries = 3;
+
+    await provider.set('k1', 'v1', 60);
+    await provider.set('k2', 'v2', 60);
+    await provider.set('k3', 'v3', 10);
+
+    // Refresh k1 so k2 becomes the least-recently-used live key.
+    expect(await provider.get('k1')).toBe('v1');
+
+    // Expire k3 first; adding k4 should purge expired k3 without evicting live k1/k2.
+    now += 15_000;
+    await provider.set('k4', 'v4', 60);
+    expect(await provider.get('k1')).toBe('v1');
+    expect(await provider.get('k2')).toBe('v2');
+    expect(await provider.get('k3')).toBeNull();
+    expect(await provider.get('k4')).toBe('v4');
+
+    // Now at capacity (k1, k2, k4 with k1 accessed before k2 and k4); adding k5 evicts k1.
+    await provider.set('k5', 'v5', 60);
+    expect((provider as any).memory.size).toBe(3);
+    expect(await provider.get('k1')).toBeNull();
+    expect(await provider.get('k2')).toBe('v2');
+    expect(await provider.get('k4')).toBe('v4');
+    expect(await provider.get('k5')).toBe('v5');
+  });
+
+  it('registers an unrefed periodic cleanup timer and disconnects Redis on application shutdown', async () => {
+    let now = 200_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    let scheduledCleanup: (() => void) | undefined;
+    const unrefSpy = jest.fn();
+    const fakeTimer = { unref: unrefSpy } as unknown as NodeJS.Timeout;
+    const setIntervalSpy = jest
+      .spyOn(global, 'setInterval')
+      .mockImplementation((callback: (...args: any[]) => void) => {
+        scheduledCleanup = () => callback();
+        return fakeTimer;
+      });
+    const clearIntervalSpy = jest
+      .spyOn(global, 'clearInterval')
+      .mockImplementation(() => undefined);
+
+    const client = new FakeRedisClient();
+    client.set.mockResolvedValue('OK');
+    MockedRedis.mockImplementationOnce(() => client);
+
+    const provider = createProvider();
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(unrefSpy).toHaveBeenCalledTimes(1);
+
+    // Populate memory fallback directly and verify the periodic timer purges expired keys.
+    (provider as any).storeInMemory('ephemeral', 'value', 5);
+    now += 10_000;
+    scheduledCleanup?.();
+    expect((provider as any).memory.size).toBe(0);
+
+    await provider.set('alive', 1, 60);
+    await provider.onApplicationShutdown();
+
+    expect(clearIntervalSpy).toHaveBeenCalledWith(fakeTimer);
+    expect(client.quit).toHaveBeenCalledTimes(1);
+    expect((provider as any).redis).toBeNull();
+  });
+
+  it('reconnects after an established Redis connection closes unexpectedly', async () => {
+    let now = 300_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+
+    const firstClient = new FakeRedisClient();
+    firstClient.get.mockResolvedValueOnce(JSON.stringify('first'));
+    const secondClient = new FakeRedisClient();
+    secondClient.get.mockResolvedValueOnce(JSON.stringify('second'));
+    MockedRedis.mockImplementationOnce(() => firstClient).mockImplementationOnce(
+      () => secondClient,
+    );
+
+    const provider = createProvider();
+    (provider as any).redisReconnectBaseMs = 5_000;
+
+    expect(await provider.get('a')).toBe('first');
+    firstClient.emit('close');
+
+    // During cooldown after disconnect, falls back to memory.
+    expect((await provider.getStats()).backend).toBe('memory');
+    await provider.set('during-outage', 'mem', 60);
+    expect(await provider.get('during-outage')).toBe('mem');
+    expect(MockedRedis).toHaveBeenCalledTimes(1);
+
+    // After cooldown expires, reconnects automatically.
+    now += 6_000;
+    expect(await provider.get('b')).toBe('second');
+    expect(MockedRedis).toHaveBeenCalledTimes(2);
+    expect((await provider.getStats()).backend).toBe('redis');
+  });
+
+  it('falls back to force disconnect when Redis quit fails during shutdown', async () => {
+    const client = new FakeRedisClient();
+    client.set.mockResolvedValue('OK');
+    client.quit.mockRejectedValueOnce(new Error('socket closed'));
+    MockedRedis.mockImplementationOnce(() => client);
+
+    const provider = createProvider();
+    await provider.set('k', 'v');
+    await provider.onApplicationShutdown();
+
+    expect(client.quit).toHaveBeenCalledTimes(1);
+    expect(client.disconnect).toHaveBeenCalledTimes(1);
   });
 });

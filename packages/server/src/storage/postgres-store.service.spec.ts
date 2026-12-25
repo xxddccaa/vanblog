@@ -1,6 +1,11 @@
 import {
+  buildPostgresPoolConfig,
   compileStorageQueryPlan,
   compileStorageSortPlan,
+  DEFAULT_PG_CONNECTION_TIMEOUT_MS,
+  DEFAULT_PG_IDLE_TIMEOUT_MS,
+  DEFAULT_PG_POOL_MAX,
+  DEFAULT_PG_STATEMENT_TIMEOUT_MS,
 } from './postgres-store.service';
 
 describe('PostgresStoreService query plans', () => {
@@ -102,5 +107,72 @@ describe('PostgresStoreService query plans', () => {
     expect(exact.orderBySql).toContain('NULLS LAST');
     expect(exact.params).toEqual([['sort'], ['createdAt']]);
     expect(fallback).toMatchObject({ exact: false, orderBySql: '' });
+  });
+});
+
+describe('buildPostgresPoolConfig', () => {
+  const envKeys = [
+    'VAN_BLOG_DATABASE_POOL_MAX',
+    'VAN_BLOG_DATABASE_IDLE_TIMEOUT_MILLIS',
+    'VAN_BLOG_DATABASE_CONNECTION_TIMEOUT_MILLIS',
+    'VAN_BLOG_DATABASE_STATEMENT_TIMEOUT',
+  ] as const;
+  const savedEnv = new Map<string, string | undefined>();
+
+  beforeEach(() => {
+    for (const key of envKeys) {
+      savedEnv.set(key, process.env[key]);
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    for (const key of envKeys) {
+      const value = savedEnv.get(key);
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
+
+  it('uses backward-compatible pool defaults when env variables are unset', () => {
+    const poolConfig = buildPostgresPoolConfig();
+
+    expect(poolConfig).toMatchObject({
+      max: DEFAULT_PG_POOL_MAX,
+      idleTimeoutMillis: DEFAULT_PG_IDLE_TIMEOUT_MS,
+      connectionTimeoutMillis: DEFAULT_PG_CONNECTION_TIMEOUT_MS,
+      statement_timeout: DEFAULT_PG_STATEMENT_TIMEOUT_MS,
+    });
+  });
+
+  it('reads max, idleTimeoutMillis, connectionTimeoutMillis, and statement_timeout from env', () => {
+    process.env['VAN_BLOG_DATABASE_POOL_MAX'] = '25';
+    process.env['VAN_BLOG_DATABASE_IDLE_TIMEOUT_MILLIS'] = '45000';
+    process.env['VAN_BLOG_DATABASE_CONNECTION_TIMEOUT_MILLIS'] = '5000';
+    process.env['VAN_BLOG_DATABASE_STATEMENT_TIMEOUT'] = '15000';
+
+    const poolConfig = buildPostgresPoolConfig();
+
+    expect(poolConfig).toMatchObject({
+      max: 25,
+      idleTimeoutMillis: 45000,
+      connectionTimeoutMillis: 5000,
+      statement_timeout: 15000,
+    });
+  });
+
+  it('omits statement_timeout when explicitly set to 0 and falls back on invalid or blank values', () => {
+    process.env['VAN_BLOG_DATABASE_POOL_MAX'] = '0';
+    process.env['VAN_BLOG_DATABASE_CONNECTION_TIMEOUT_MILLIS'] = '   ';
+    process.env['VAN_BLOG_DATABASE_STATEMENT_TIMEOUT'] = '0';
+
+    const poolConfig = buildPostgresPoolConfig();
+
+    expect(poolConfig.max).toBe(DEFAULT_PG_POOL_MAX);
+    expect(poolConfig.connectionTimeoutMillis).toBe(DEFAULT_PG_CONNECTION_TIMEOUT_MS);
+    expect(poolConfig).not.toHaveProperty('statement_timeout');
   });
 });

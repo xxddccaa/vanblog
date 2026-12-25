@@ -25,6 +25,7 @@ import {
   createPublicApiGuardMiddleware,
   createPublicRssGuard,
 } from './provider/public-api-guard/public-api-guard.middleware';
+import { registerGracefulShutdown } from './utils/gracefulShutdown';
 import fs from 'fs';
 
 const STDIO_TEE_FLAG = Symbol.for('vanblog.stdio-tee-enabled');
@@ -136,6 +137,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: [...resolveNestLogLevels(globalConfig.logLevel)],
   });
+  registerGracefulShutdown(app);
   app.disable('x-powered-by');
   app.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
 
@@ -235,11 +237,6 @@ async function bootstrap() {
     await settingProvider.washDefaultMenu();
     const metaProvider = app.get(MetaProvider);
     metaProvider.updateTotalWords('首次启动');
-    process.on('SIGINT', async () => {
-      await websiteProvider.stop();
-      console.log('检测到关闭信号，优雅退出！');
-      process.exit();
-    });
     // 触发增量渲染生成静态页面，防止升级后内容为空
     const isrProvider = app.get(ISRProvider);
     const searchIndexProvider = app.get(SearchIndexProvider);
@@ -251,11 +248,12 @@ async function bootstrap() {
       console.warn(`[SearchIndex] Initial search chunk sync failed: ${error?.message || error}`);
     });
   }
-  setTimeout(() => {
+  const startupBannerTimer = setTimeout(() => {
     console.log('应用已启动，端口: 3000');
     console.log('API 端点地址: http://<domain>/api');
     console.log('swagger 地址: http://<domain>/swagger');
     console.log('开源地址: https://github.com/xxddccaa/vanblog');
   }, 3000);
+  startupBannerTimer.unref?.();
 }
 bootstrap();

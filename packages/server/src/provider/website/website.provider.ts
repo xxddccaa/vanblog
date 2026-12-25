@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import axios from 'axios';
 import { ChildProcess, spawn } from 'node:child_process';
 import path from 'node:path';
@@ -17,15 +17,21 @@ const ignoreWebsiteWarnings = [
 ];
 
 @Injectable()
-export class WebsiteProvider {
+export class WebsiteProvider implements OnApplicationShutdown {
   // constructor() {}
   ctx: ChildProcess = null;
   logger = new Logger(WebsiteProvider.name);
   private readonly controlUrl = process.env['VANBLOG_WEBSITE_CONTROL_URL'];
+  private isShuttingDown = false;
   constructor(
     private metaProvider: MetaProvider,
     private settingProvider: SettingProvider,
   ) {}
+
+  async onApplicationShutdown() {
+    this.isShuttingDown = true;
+    await this.stop();
+  }
   private maskEnvForLog(target: Record<string, any>) {
     const sensitiveKeyPattern = /(PASS|PASSWORD|TOKEN|SECRET|KEY)/i;
     return Object.fromEntries(
@@ -112,16 +118,29 @@ export class WebsiteProvider {
   async stop(noMessage?: boolean) {
     if (this.isExternalControlMode()) {
       try {
-        await this.postToExternalControl('/stop');
+        await this.postToExternalControl(
+          '/stop',
+          {},
+          this.isShuttingDown ? { attempts: 1, timeoutMs: 3000 } : undefined,
+        );
       } catch (err) {
         this.logger.error(`停止外部 website 失败: ${err?.message || err}`);
       }
       return;
     }
     if (this.ctx) {
-      this.ctx.unref();
-      process.kill(-this.ctx.pid);
+      const child = this.ctx;
       this.ctx = null;
+      child.unref();
+      if (child.pid) {
+        try {
+          process.kill(-child.pid);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code !== 'ESRCH') {
+            this.logger.error(`Failed to stop website child process: ${err?.message || err}`);
+          }
+        }
+      }
       if (noMessage) return;
       this.logger.log('website 停止成功！');
     }
@@ -139,7 +158,11 @@ export class WebsiteProvider {
       getSharedSecret()
     );
   }
-  private async postToExternalControl(pathname: string, payload: Record<string, any> = {}) {
+  private async postToExternalControl(
+    pathname: string,
+    payload: Record<string, any> = {},
+    options?: { attempts?: number; timeoutMs?: number },
+  ) {
     const controlToken = this.getControlToken();
     if (!controlToken) {
       throw new Error('未配置 website 控制令牌，拒绝同步外部 website');
@@ -150,10 +173,11 @@ export class WebsiteProvider {
           headers: {
             'x-vanblog-control-token': controlToken,
           },
+          ...(options?.timeoutMs ? { timeout: options.timeoutMs } : {}),
         });
       },
       {
-        attempts: 20,
+        attempts: options?.attempts ?? 20,
         delayMs: 3000,
         logger: this.logger,
         description: `同步外部 website 控制器 ${pathname}`,
@@ -161,6 +185,9 @@ export class WebsiteProvider {
     );
   }
   async run(): Promise<any> {
+    if (this.isShuttingDown) {
+      return;
+    }
     if (this.isExternalControlMode()) {
       const loadEnvs = await this.loadEnv();
       try {
@@ -184,6 +211,9 @@ export class WebsiteProvider {
       args = ['./packages/website/server.js'];
     }
     const loadEnvs = await this.loadEnv();
+    if (this.isShuttingDown) {
+      return;
+    }
     this.logger.log(JSON.stringify(this.maskEnvForLog(loadEnvs), null, 2));
     if (this.ctx == null) {
       this.ctx = spawn(cmd, args, {
@@ -200,6 +230,10 @@ export class WebsiteProvider {
         this.logger.log(message);
       });
       this.ctx.on('exit', async () => {
+        // Do not respawn the child process when shutdown intentionally terminated it.
+        if (this.isShuttingDown) {
+          return;
+        }
         await this.restore('website 进程退出，自动重启');
       });
       this.ctx.stdout.on('data', (data) => {

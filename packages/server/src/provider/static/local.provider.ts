@@ -7,8 +7,7 @@ import { formatBytes } from 'src/utils/size';
 import { ImgMeta } from 'src/types/img';
 import { isProd } from './isProd';
 import dayjs from 'dayjs';
-import { checkOrCreate, checkOrCreateByFilePath } from 'src/utils/checkFolder';
-import { rmDir } from './deleteFolder';
+import { checkOrCreate } from 'src/utils/checkFolder';
 import { readDirs } from './readFileList';
 import { checkOrCreateFile } from './checkFile';
 import { getSafeUploadFileName } from 'src/utils/uploadFileName';
@@ -65,8 +64,8 @@ export class LocalProvider {
       // 创建文件夹。
       const byteLength = buffer.byteLength;
       const realPath = `/static/${storagePath}/${realName}`;
-      checkOrCreateByFilePath(srcPath);
-      fs.writeFileSync(srcPath, buffer);
+      await fs.promises.mkdir(path.dirname(srcPath), { recursive: true });
+      await fs.promises.writeFile(srcPath, buffer);
       const meta = { size: formatBytes(byteLength) };
       return {
         meta,
@@ -82,11 +81,10 @@ export class LocalProvider {
         }
       }
 
-      // 确保目录存在（音乐 / 字体等扁平静态资源）
-      checkOrCreateByFilePath(srcPath);
+      await fs.promises.mkdir(path.dirname(srcPath), { recursive: true });
 
       const byteLength = buffer.byteLength;
-      fs.writeFileSync(srcPath, buffer);
+      await fs.promises.writeFile(srcPath, buffer);
 
       const meta = { size: formatBytes(byteLength) };
       return {
@@ -112,12 +110,12 @@ export class LocalProvider {
   async getFileContent(p: string, subPath: string) {
     const absPath = this.resolveCustomPageChildPath(p, subPath);
 
-    const r = fs.readFileSync(absPath, { encoding: 'utf-8' });
+    const r = await fs.promises.readFile(absPath, { encoding: 'utf-8' });
     return r;
   }
   async updateCustomPageFileContent(pathname: string, filePath: string, content: string) {
     const absPath = this.resolveCustomPageChildPath(pathname, filePath);
-    fs.writeFileSync(absPath, content, { encoding: 'utf-8' });
+    await fs.promises.writeFile(absPath, content, { encoding: 'utf-8' });
   }
 
   async saveImg(fileName: string, buffer: Buffer, type: StaticType, toRootPath?: boolean) {
@@ -132,7 +130,7 @@ export class LocalProvider {
     const result = safeImageSize(buffer);
     const byteLength = buffer.byteLength;
 
-    fs.writeFileSync(srcPath, buffer);
+    await fs.promises.writeFile(srcPath, buffer);
     const meta: ImgMeta = { ...result, size: formatBytes(byteLength) };
     return {
       meta,
@@ -143,7 +141,7 @@ export class LocalProvider {
   async deleteCustomPageFolder(name: string) {
     const srcPath = this.resolveCustomPagePath(name);
     try {
-      rmDir(srcPath);
+      await fs.promises.rm(srcPath, { recursive: true, force: true });
     } catch (err) {
       console.log('删除实际文件夹失败：', name);
     }
@@ -152,7 +150,7 @@ export class LocalProvider {
   async deleteFile(fileName: string, type: StaticType) {
     try {
       const { srcPath } = this.resolveFlatStaticFile(type, fileName);
-      fs.rmSync(srcPath);
+      await fs.promises.rm(srcPath);
     } catch (err) {
       console.log('删除实际文件失败：', fileName, '可能是更新版本后没映射静态文件目录导致的');
     }
