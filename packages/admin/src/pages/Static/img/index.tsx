@@ -9,8 +9,24 @@ import {
 } from '@/services/van-blog/api';
 import { useNum } from '@/services/van-blog/useNum';
 import { PageContainer } from '@ant-design/pro-layout';
-import { Button, Empty, Image, message, Modal, Pagination, Space, Spin, Table, Typography } from 'antd';
+import {
+  Button,
+  Checkbox,
+  Empty,
+  Image,
+  Input,
+  message,
+  Modal,
+  Pagination,
+  Select,
+  Space,
+  Spin,
+  Table,
+  Tag,
+  Typography,
+} from 'antd';
 import RcResizeObserver from 'rc-resize-observer';
+import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Item, Menu, Separator, useContextMenu } from 'react-contexify';
 import 'react-contexify/dist/ReactContexify.css';
@@ -19,13 +35,30 @@ import { history, useModel } from '@umijs/max';
 import TipTitle from '../../../components/TipTitle';
 import { useTab } from '../../../services/van-blog/useTab';
 import type { StaticItem } from '../type';
-import { copyImgLink, downloadImg, getImgLink, mergeMetaInfo } from './tools';
+import {
+  batchDeleteImgsBySigns,
+  copyImgLink,
+  downloadImg,
+  filterStaticImgs,
+  getImgLink,
+  IMG_ERROR_PLACEHOLDER,
+  isDeleteResponseFailure,
+  mergeMetaInfo,
+  type StorageTypeFilter,
+} from './tools';
 const MENU_ID = 'static-img';
-export const errorImg =
-  'data:image/png;base64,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';
+export const errorImg = IMG_ERROR_PLACEHOLDER;
 
-function Portal({ children }) {
-  return createPortal(children, document.querySelector('#root'));
+const STORAGE_TYPE_OPTIONS: Array<{ label: string; value: StorageTypeFilter }> = [
+  { label: '全部存储', value: 'all' },
+  { label: '本地存储', value: 'local' },
+  { label: 'OSS 图床', value: 'picgo' },
+];
+
+function Portal({ children }: { children: ReactNode }) {
+  const container =
+    typeof document !== 'undefined' ? document.querySelector('#root') || document.body : null;
+  return container ? createPortal(children, container) : null;
 }
 
 type ArticleLinkHit = {
@@ -47,6 +80,10 @@ const ImgPage = () => {
   const [responsive, setResponsive] = useState(false);
   const [pageSize, setPageSize] = useNum(responsive ? 9 : 15, 'static-img-page-size');
   const [clickItem, setClickItem] = useState<StaticItem>();
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [storageTypeFilter, setStorageTypeFilter] = useState<StorageTypeFilter>('all');
+  const [selectedSigns, setSelectedSigns] = useState<string[]>([]);
+  const [batchDeleting, setBatchDeleting] = useState(false);
   const { initialState } = useModel('@@initialState');
 
   const showDelBtn = useMemo(() => {
@@ -72,21 +109,42 @@ const ImgPage = () => {
     id: MENU_ID,
   });
   async function deleteImg(sign: string) {
+    if (!sign) {
+      return;
+    }
+    const targetItem = data.find((item) => item.sign === sign);
     try {
       setLoading(true);
-      await deleteImgBySign(clickItem.sign);
-      setLoading(false);
+      const response = await deleteImgBySign(sign);
+      if (isDeleteResponseFailure(response)) {
+        const errMsg =
+          typeof (response as { message?: unknown })?.message === 'string'
+            ? (response as { message: string }).message
+            : '删除失败！';
+        message.error(errMsg);
+        return;
+      }
+      setSelectedSigns((prev) => prev.filter((itemSign) => itemSign !== sign));
       message.success(
         `删除成功！${
-          clickItem.storageType == 'picgo' ? '但是 OSS 存储中并未删除哦' : '已彻底删除'
+          targetItem?.storageType == 'picgo' ? '但是 OSS 存储中并未删除哦' : '已彻底删除'
         }`,
       );
-    } catch (err) {
+    } catch {
       message.error('删除失败！');
+    } finally {
+      setLoading(false);
     }
-    fetchData();
+    try {
+      await fetchData();
+    } catch {
+      message.error('刷新图片列表失败！');
+    }
   }
   async function handleItemClick({ event, props, triggerEvent, data }) {
+    if (!clickItem) {
+      return;
+    }
     switch (data) {
       case 'info':
         Modal.info({
@@ -107,14 +165,15 @@ const ImgPage = () => {
       case 'copyMarkdownAbsolutely':
         copyImgLink(clickItem.realPath, true, undefined, true);
         break;
-      case 'delete':
+      case 'delete': {
+        // Capture sign when the menu action fires so a later right-click cannot retarget confirmation.
+        const targetSign = clickItem.sign;
         Modal.confirm({
           title: '确定删除该图片吗？删除后不可恢复！',
-          onOk: () => {
-            deleteImg(clickItem.sign);
-          },
+          onOk: () => deleteImg(targetSign),
         });
         break;
+      }
       case 'download':
         downloadImg(clickItem.name, clickItem.realPath);
         break;
@@ -171,8 +230,8 @@ const ImgPage = () => {
     setLoading(true);
     try {
       const { data: res } = await getImgs(page, pageSize as number);
-      setTotal(res.total || 0);
-      setData(res.data);
+      setTotal(res?.total || 0);
+      setData(res?.data || []);
     } catch (err) {
       throw err;
     } finally {
@@ -182,6 +241,117 @@ const ImgPage = () => {
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  useEffect(() => {
+    const validSigns = new Set(data.map((item) => item.sign));
+    setSelectedSigns((prev) => {
+      const next = prev.filter((sign) => validSigns.has(sign));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [data]);
+
+  const filteredData = useMemo(
+    () =>
+      filterStaticImgs(data, {
+        keyword: searchKeyword,
+        storageType: storageTypeFilter,
+      }),
+    [data, searchKeyword, storageTypeFilter],
+  );
+
+  const selectedSignSet = useMemo(() => new Set(selectedSigns), [selectedSigns]);
+
+  const visibleSelectedItems = useMemo(
+    () => filteredData.filter((item) => selectedSignSet.has(item.sign)),
+    [filteredData, selectedSignSet],
+  );
+
+  const visibleUniqueSigns = useMemo(
+    () => Array.from(new Set(filteredData.map((item) => item.sign).filter(Boolean))),
+    [filteredData],
+  );
+
+  const visibleSelectedCount = useMemo(
+    () => new Set(visibleSelectedItems.map((item) => item.sign)).size,
+    [visibleSelectedItems],
+  );
+
+  const isFiltered = searchKeyword.trim() !== '' || storageTypeFilter !== 'all';
+
+  const toggleSelectSign = useCallback((sign: string, checked: boolean) => {
+    setSelectedSigns((prev) => {
+      if (checked) {
+        return prev.includes(sign) ? prev : [...prev, sign];
+      }
+      return prev.filter((itemSign) => itemSign !== sign);
+    });
+  }, []);
+
+  const toggleSelectAllVisible = useCallback(
+    (checked: boolean) => {
+      if (checked) {
+        setSelectedSigns((prev) => Array.from(new Set([...prev, ...visibleUniqueSigns])));
+        return;
+      }
+      const visibleSet = new Set(visibleUniqueSigns);
+      setSelectedSigns((prev) => prev.filter((sign) => !visibleSet.has(sign)));
+    },
+    [visibleUniqueSigns],
+  );
+
+  const handleBatchDelete = useCallback(() => {
+    const seen = new Set<string>();
+    const targets = visibleSelectedItems.filter((item) => {
+      if (!item.sign || seen.has(item.sign)) {
+        return false;
+      }
+      seen.add(item.sign);
+      return true;
+    });
+    if (targets.length === 0) {
+      return;
+    }
+    const hasPicgoTarget = targets.some((item) => item.storageType === 'picgo');
+    Modal.confirm({
+      title: `确定删除选中的 ${targets.length} 张图片吗？删除后不可恢复！`,
+      content: hasPicgoTarget
+        ? '注意：OSS 图床图片仅删除站点记录，OSS 存储中的原文件不会被删除。'
+        : undefined,
+      onOk: async () => {
+        setBatchDeleting(true);
+        setLoading(true);
+        try {
+          const result = await batchDeleteImgsBySigns(targets, deleteImgBySign);
+          const succeededSet = new Set(result.succeededSigns);
+          if (succeededSet.size > 0) {
+            setSelectedSigns((prev) => prev.filter((sign) => !succeededSet.has(sign)));
+          }
+          if (result.failedSigns.length === 0) {
+            message.success(
+              `成功删除 ${result.succeededSigns.length} 张图片！${
+                result.hasPicgoSucceeded ? '（OSS 存储中的文件不会被删除）' : ''
+              }`,
+            );
+          } else if (result.succeededSigns.length > 0) {
+            message.warning(
+              `已删除 ${result.succeededSigns.length} 张图片，${result.failedSigns.length} 张删除失败，请重试。`,
+            );
+          } else {
+            message.error(`批量删除失败（共 ${result.failedSigns.length} 张），请稍后重试！`);
+          }
+          if (result.succeededSigns.length > 0) {
+            await fetchData();
+          }
+        } catch {
+          message.error('刷新图片列表失败！');
+        } finally {
+          setBatchDeleting(false);
+          setLoading(false);
+        }
+      },
+    });
+  }, [visibleSelectedItems, fetchData]);
+
   const showDelAllBtn = useMemo(() => {
     if (initialState?.version && initialState?.version == 'dev') {
       return true;
@@ -335,10 +505,86 @@ const ImgPage = () => {
           setResponsive(offset.width < 601);
         }}
       >
-        <Spin spinning={loading}>
-          {data.length == 0 && (
-            <Empty description="暂无图片，快上传呀~" style={{ marginTop: 100 }} />
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            marginBottom: 16,
+          }}
+        >
+          <Space wrap>
+            <Input
+              allowClear
+              aria-label="按文件名搜索"
+              placeholder="按文件名搜索"
+              style={{ width: 220 }}
+              value={searchKeyword}
+              onChange={(e) => setSearchKeyword(e.target.value)}
+            />
+            <Select<StorageTypeFilter>
+              aria-label="按存储类型筛选"
+              style={{ width: 140 }}
+              value={storageTypeFilter}
+              options={STORAGE_TYPE_OPTIONS}
+              onChange={(val) => setStorageTypeFilter(val)}
+            />
+            {isFiltered && (
+              <>
+                <Typography.Text type="secondary">
+                  当前页匹配 {filteredData.length} / {data.length} 张
+                </Typography.Text>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setSearchKeyword('');
+                    setStorageTypeFilter('all');
+                  }}
+                >
+                  重置筛选
+                </Button>
+              </>
+            )}
+          </Space>
+          {showDelBtn && (
+            <Space wrap>
+              <Checkbox
+                checked={
+                  visibleUniqueSigns.length > 0 &&
+                  visibleSelectedCount === visibleUniqueSigns.length
+                }
+                indeterminate={
+                  visibleSelectedCount > 0 && visibleSelectedCount < visibleUniqueSigns.length
+                }
+                disabled={visibleUniqueSigns.length === 0 || batchDeleting}
+                onChange={(e) => toggleSelectAllVisible(e.target.checked)}
+              >
+                全选当前
+              </Checkbox>
+              {visibleSelectedCount > 0 && (
+                <Button size="small" disabled={batchDeleting} onClick={() => setSelectedSigns([])}>
+                  取消选择
+                </Button>
+              )}
+              <Button
+                danger
+                disabled={visibleSelectedCount === 0 || batchDeleting}
+                loading={batchDeleting}
+                onClick={handleBatchDelete}
+              >
+                {visibleSelectedCount > 0 ? `批量删除 (${visibleSelectedCount})` : '批量删除'}
+              </Button>
+            </Space>
           )}
+        </div>
+        <Spin spinning={loading}>
+          {data.length === 0 ? (
+            <Empty description="暂无图片，快上传呀~" style={{ marginTop: 100 }} />
+          ) : filteredData.length === 0 ? (
+            <Empty description="未找到匹配的图片" style={{ marginTop: 100 }} />
+          ) : null}
           <Image.PreviewGroup>
             <div
               style={{
@@ -353,63 +599,121 @@ const ImgPage = () => {
                 minHeight: '400px',
               }}
             >
-              {data.map((item: StaticItem) => {
+              {filteredData.map((item: StaticItem) => {
+                const isSelected = selectedSignSet.has(item.sign);
                 return (
                   <div
                     onContextMenu={(e) => {
                       displayMenu(e, item);
                     }}
                     key={item.sign + item.realPath}
-                    // className="hover-gray"
+                    data-testid={`static-img-card-${item.sign}`}
                     style={{
-                      // height: responsive ? 150 : 200,
-                      // width: responsive ? 150 : 200,
+                      position: 'relative',
                       display: 'flex',
-                      justifyContent: 'center',
+                      flexDirection: 'column',
+                      justifyContent: 'space-between',
                       alignItems: 'center',
                       height: '100%',
                       width: '100%',
+                      padding: 8,
+                      borderRadius: 8,
+                      border: isSelected
+                        ? '2px solid #1677ff'
+                        : '1px solid rgba(148, 163, 184, 0.25)',
+                      background: isSelected ? 'rgba(22, 119, 255, 0.04)' : 'transparent',
+                      boxSizing: 'border-box',
                     }}
                   >
-                    {item.exists === false ? (
+                    {showDelBtn && (
                       <div
                         style={{
-                          width: '100%',
-                          minHeight: 180,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          justifyContent: 'center',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: 12,
-                          border: '1px dashed rgba(148, 163, 184, 0.45)',
-                          borderRadius: 10,
-                          background: 'rgba(148, 163, 184, 0.06)',
+                          position: 'absolute',
+                          top: 8,
+                          left: 8,
+                          zIndex: 2,
+                          background: 'rgba(255, 255, 255, 0.88)',
+                          borderRadius: 4,
+                          padding: '0 4px',
                         }}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        <Image
-                          preview={false}
-                          fallback={errorImg}
-                          src={errorImg}
-                          style={{ maxHeight: '96px', objectFit: 'contain' }}
+                        <Checkbox
+                          aria-label={`选择图片 ${item.name || item.sign}`}
+                          checked={isSelected}
+                          disabled={batchDeleting}
+                          onChange={(e) => toggleSelectSign(item.sign, e.target.checked)}
                         />
-                        <Typography.Text type="secondary" style={{ textAlign: 'center' }}>
-                          原图文件不存在，已用占位图代替
-                        </Typography.Text>
                       </div>
-                    ) : (
-                      <Image
-                        fallback={errorImg}
-                        // style={{
-                        //   maxHeight: responsive ? 150 : 200,
-                        //   maxWidth: responsive ? 150 : 200,
-                        // }}
-                        style={{ maxHeight: '200px' }}
-                        width={'auto'}
-                        height={'auto'}
-                        src={`${item.realPath}`}
-                      />
                     )}
+                    <div
+                      style={{
+                        flex: 1,
+                        width: '100%',
+                        display: 'flex',
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                      }}
+                    >
+                      {item.exists === false ? (
+                        <div
+                          style={{
+                            width: '100%',
+                            minHeight: 180,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            justifyContent: 'center',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: 12,
+                            border: '1px dashed rgba(148, 163, 184, 0.45)',
+                            borderRadius: 10,
+                            background: 'rgba(148, 163, 184, 0.06)',
+                          }}
+                        >
+                          <Image
+                            preview={false}
+                            fallback={errorImg}
+                            src={errorImg}
+                            style={{ maxHeight: '96px', objectFit: 'contain' }}
+                          />
+                          <Typography.Text type="secondary" style={{ textAlign: 'center' }}>
+                            原图文件不存在，已用占位图代替
+                          </Typography.Text>
+                        </div>
+                      ) : (
+                        <Image
+                          fallback={errorImg}
+                          style={{ maxHeight: '200px' }}
+                          width={'auto'}
+                          height={'auto'}
+                          src={`${item.realPath}`}
+                        />
+                      )}
+                    </div>
+                    <div
+                      style={{
+                        width: '100%',
+                        marginTop: 8,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                      }}
+                    >
+                      <Typography.Text
+                        ellipsis={{ tooltip: item.name }}
+                        style={{ fontSize: 12, flex: 1, minWidth: 0 }}
+                      >
+                        {item.name}
+                      </Typography.Text>
+                      <Tag
+                        style={{ marginInlineEnd: 0, flexShrink: 0 }}
+                        color={item.storageType === 'picgo' ? 'blue' : 'default'}
+                      >
+                        {item.storageType === 'picgo' ? 'OSS' : '本地'}
+                      </Tag>
+                    </div>
                   </div>
                 );
               })}
