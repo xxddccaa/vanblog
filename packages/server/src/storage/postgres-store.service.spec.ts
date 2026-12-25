@@ -145,9 +145,14 @@ describe('PostgresStoreService query plans', () => {
 
     expect(stringRange).toMatchObject({ exact: true, hasCandidate: true });
     expect(stringRange.whereSql).toContain("jsonb_typeof((payload #> $2::text[])) = 'string'");
-    expect(stringRange.whereSql).toContain('(payload #> $2::text[]) >= $3::jsonb');
-    expect(stringRange.whereSql).toContain('(payload #> $4::text[]) < $5::jsonb');
-    expect(stringRange.params).toEqual([['date'], '"2026-01-01"', ['date'], '"2026-02-01"']);
+    expect(stringRange.whereSql).toContain('(payload #>> $2::text[]) !~');
+    expect(stringRange.whereSql).toContain(
+      '(payload #>> $2::text[]) COLLATE "C" >= $3::text COLLATE "C"',
+    );
+    expect(stringRange.whereSql).toContain(
+      '(payload #>> $4::text[]) COLLATE "C" < $5::text COLLATE "C"',
+    );
+    expect(stringRange.params).toEqual([['date'], '2026-01-01', ['date'], '2026-02-01']);
 
     expect(booleanBound).toMatchObject({ exact: true, hasCandidate: true });
     expect(booleanBound.whereSql).toContain("jsonb_typeof((payload #> $2::text[])) = 'boolean'");

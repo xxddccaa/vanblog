@@ -1,4 +1,6 @@
 import { StorageQuery } from './query';
+import { matchesQuery } from './query-engine';
+import { compileStorageQueryPlan } from './postgres-store.service';
 
 const wrapDocument = (value: any) => ({ wrapped: true, ...value });
 
@@ -234,5 +236,72 @@ describe('StorageQuery', () => {
     expect(store.countRecords).not.toHaveBeenCalled();
     expect(store.getRecords).not.toHaveBeenCalled();
     expect(store.getAll).toHaveBeenCalledWith('items');
+  });
+
+  it('maintains strict same-type non-null parity between matchesQuery and SQL range pushdown', () => {
+    // Rejects null, missing fields, NaN, Infinity, and cross-type coercion on numeric/boolean ranges.
+    expect(matchesQuery({ top: null }, { top: { $lte: 0 } })).toBe(false);
+    expect(matchesQuery({}, { top: { $lte: 0 } })).toBe(false);
+    expect(matchesQuery({ top: false }, { top: { $lte: 0 } })).toBe(false);
+    expect(matchesQuery({ top: '' }, { top: { $lte: 0 } })).toBe(false);
+    expect(matchesQuery({ score: '5' }, { score: { $gt: 3 } })).toBe(false);
+    expect(matchesQuery({ score: 10 }, { score: { $gt: NaN } })).toBe(false);
+    expect(matchesQuery({ score: NaN }, { score: { $lte: 10 } })).toBe(false);
+    expect(matchesQuery({ score: 0 }, { score: { $gte: null } })).toBe(false);
+    expect(matchesQuery({ score: null }, { score: { $gte: null } })).toBe(false);
+    expect(matchesQuery({ flag: 1 }, { flag: { $gt: false } })).toBe(false);
+    expect(matchesQuery({ flag: 'true' }, { flag: { $gt: false } })).toBe(false);
+    expect(matchesQuery({ flag: null }, { flag: { $lte: true } })).toBe(false);
+
+    // Keeps valid same-type comparisons and Date/ISO-8601 timestamp comparisons working.
+    expect(matchesQuery({ top: 0 }, { top: { $lte: 0 } })).toBe(true);
+    expect(matchesQuery({ top: -1 }, { top: { $lte: 0 } })).toBe(true);
+    expect(matchesQuery({ top: 1 }, { top: { $lte: 0 } })).toBe(false);
+    expect(matchesQuery({ flag: true }, { flag: { $gt: false } })).toBe(true);
+    expect(matchesQuery({ flag: false }, { flag: { $lt: true } })).toBe(true);
+    expect(
+      matchesQuery(
+        { createdAt: '2026-01-15T08:00:00.000Z' },
+        { createdAt: { $gte: new Date('2026-01-15T00:00:00.000Z') } },
+      ),
+    ).toBe(true);
+    expect(
+      matchesQuery(
+        { createdAt: '2026-01-15T08:00:00+08:00' },
+        { createdAt: { $lte: '2026-01-15T00:00:00.000Z' } },
+      ),
+    ).toBe(true);
+
+    // Plain-string ranges exclude ISO-8601 stored strings in both JS and SQL and use C code-point order.
+    const stringRange = { date: { $gte: '2026-01-01', $lt: '2026-02-01' } };
+    const plan = compileStorageQueryPlan(stringRange);
+    expect(plan).toMatchObject({ exact: true, hasCandidate: true });
+    expect(plan.whereSql).toContain('COLLATE "C"');
+    expect(plan.whereSql).toContain('!~');
+
+    const isoRegexMatch = plan.whereSql.match(/!~ '([^']+)'/);
+    expect(isoRegexMatch).not.toBeNull();
+    const sqlIsoRegex = new RegExp(isoRegexMatch![1]);
+
+    const stringSamples = [
+      { value: '2026-01-15', expectedMatch: true },
+      { value: '2026-01-15T08:00:00.000Z', expectedMatch: false },
+      { value: '2026-01-15T08:00:00+08:00', expectedMatch: false },
+      { value: '2026-01-15T24:00:00Z', expectedMatch: false },
+      { value: '2026-01-15Tnot-a-date', expectedMatch: true },
+      { value: '2026-02-01', expectedMatch: false },
+    ];
+    for (const sample of stringSamples) {
+      const jsMatch = matchesQuery({ date: sample.value }, stringRange);
+      const sqlSimulatedMatch =
+        !sqlIsoRegex.test(sample.value) &&
+        sample.value >= '2026-01-01' &&
+        sample.value < '2026-02-01';
+      expect(jsMatch).toBe(sample.expectedMatch);
+      expect(sqlSimulatedMatch).toBe(jsMatch);
+    }
+
+    expect(matchesQuery({ name: 'B' }, { name: { $lt: 'a' } })).toBe(true);
+    expect(matchesQuery({ name: 'a' }, { name: { $lt: 'B' } })).toBe(false);
   });
 });

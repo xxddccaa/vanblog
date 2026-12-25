@@ -127,6 +127,10 @@ const COMPARISON_SQL_OPERATORS: Record<string, string> = {
   $lte: '<=',
 };
 
+// Matches ISO-8601 datetime strings that maybeDateValue coerces to epoch ms so plain-string ranges exclude them.
+const ISO_DATETIME_SQL_PATTERN =
+  '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T(([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?|24:00(:00([.]0+)?)?)([Zz]|[+-]([01][0-9]|2[0-3]):?[0-5][0-9])?$';
+
 const getComparableJsonbType = (value: any): 'number' | 'string' | 'boolean' | null => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return 'number';
@@ -194,8 +198,9 @@ export const compileStorageQueryPlan = (
     params.push(value);
     return `$${existingParameterCount + params.length}`;
   };
+  const addPathParam = (path: string) => addParam(path.split('.'));
   const pathExpression = (path: string) => {
-    const pathParam = addParam(path.split('.'));
+    const pathParam = addPathParam(path);
     return `(payload #> ${pathParam}::text[])`;
   };
   const scalarPredicate = (path: string, expected: any): CompiledFragment => {
@@ -281,6 +286,23 @@ export const compileStorageQueryPlan = (
           const jsonbType = getComparableJsonbType(operatorValue);
           if (!jsonbType) {
             exact = false;
+            continue;
+          }
+          if (jsonbType === 'string') {
+            const pathParam = addPathParam(path);
+            const valueExpression = `(payload #> ${pathParam}::text[])`;
+            const textExpression = `(payload #>> ${pathParam}::text[])`;
+            const valueParam = addParam(operatorValue);
+            // Use C collation for JS code-point order and exclude ISO-8601 values coerced to numbers by maybeDateValue.
+            fragments.push({
+              sql: `(
+                jsonb_typeof(${valueExpression}) = 'string'
+                AND ${textExpression} !~ '${ISO_DATETIME_SQL_PATTERN}'
+                AND ${textExpression} COLLATE "C" ${sqlOperator} ${valueParam}::text COLLATE "C"
+              )`,
+              exact: true,
+              hasCandidate: true,
+            });
             continue;
           }
           const valueExpression = pathExpression(path);

@@ -47,6 +47,11 @@ const matchesScalar = (value: any, expected: any) => {
   return value === expected;
 };
 
+const isComparableValue = (value: unknown): value is number | string | boolean =>
+  typeof value === 'string' ||
+  typeof value === 'boolean' ||
+  (typeof value === 'number' && Number.isFinite(value));
+
 const matchesOperatorObject = (value: any, condition: Record<string, any>) => {
   for (const [operator, expected] of Object.entries(condition)) {
     switch (operator) {
@@ -76,6 +81,10 @@ const matchesOperatorObject = (value: any, condition: Record<string, any>) => {
       case '$lt': {
         const left = maybeDateValue(value);
         const right = maybeDateValue(expected);
+        // Require same-type non-null operands so in-memory ranges match SQL jsonb_typeof pushdown.
+        if (!isComparableValue(left) || !isComparableValue(right) || typeof left !== typeof right) {
+          return false;
+        }
         if (operator === '$gte' && !(left >= right)) return false;
         if (operator === '$gt' && !(left > right)) return false;
         if (operator === '$lte' && !(left <= right)) return false;
