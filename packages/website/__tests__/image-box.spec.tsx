@@ -42,5 +42,6 @@ describe("ImageBox", () => {
     expect(html).toContain('src="/logo.svg"');
     expect(html).toContain('alt="author logo"');
     expect(html).toContain('loading="lazy"');
+    expect(html).toContain('decoding="async"');
   });
 });

@@ -65,6 +65,8 @@ describe('Nav directory', () => {
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['/edit', '/colors']);
     const icon = links[0].querySelector('img')!;
     expect(icon.getAttribute('src')).toBe('/custom.png');
+    expect(icon.getAttribute('loading')).toBe('lazy');
+    expect(icon.getAttribute('decoding')).toBe('async');
     icon.dispatchEvent(new Event('error'));
     expect(icon.getAttribute('src')).toBe('/yly_tools_logo.png');
   });

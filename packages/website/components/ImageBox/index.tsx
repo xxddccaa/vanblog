@@ -46,6 +46,7 @@ export default function (props: {
             height={props.height}
             style={props.style}
             loading={props.lazyLoad ? "lazy" : undefined}
+            decoding="async"
           />
         {/* </PhotoView> */}
       </>
@@ -62,6 +63,7 @@ export default function (props: {
         style={props.style}
         title={`图片加载失败: ${normalizedSrc}`}
         loading={props.lazyLoad ? "lazy" : undefined}
+        decoding="async"
       />
     );
   }

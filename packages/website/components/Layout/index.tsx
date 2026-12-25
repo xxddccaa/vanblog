@@ -2,7 +2,6 @@
 
 import React from "react";
 import dynamic from "next/dynamic";
-import Head from "next/head";
 import BackToTopBtn from "../BackToTop";
 import NavBar from "../NavBar";
 import {
@@ -32,20 +31,7 @@ const MusicPlayer = dynamic(() => import("../MusicPlayer"), {
   ssr: false,
 });
 
-const MANAGED_DESCRIPTION_META = "meta[name='description'][data-vanblog-managed='true']";
-const MANAGED_ROBOTS_META = "meta[name='robots'][data-vanblog-managed='true']";
 const MANAGED_ICON_LINK = "link[rel='icon'][data-vanblog-managed='true']";
-
-const upsertHeadMeta = (selector: string, name: string, content: string) => {
-  let element = document.head.querySelector(selector) as HTMLMetaElement | null;
-  if (!element) {
-    element = document.createElement("meta");
-    element.setAttribute("name", name);
-    element.setAttribute("data-vanblog-managed", "true");
-    document.head.appendChild(element);
-  }
-  element.setAttribute("content", content);
-};
 
 const upsertHeadLink = (
   selector: string,
@@ -158,20 +144,11 @@ export default function (props: {
   useEffect(() => {
     document.title = props.title;
 
+    // SEO metadata (robots, description) is owned solely by App Router generateMetadata.
     upsertHeadLink(
       MANAGED_ICON_LINK,
       "icon",
       props.option.favicon || "/logo.svg",
-    );
-    upsertHeadMeta(
-      MANAGED_DESCRIPTION_META,
-      "description",
-      props.option.description || props.option.siteDesc || "",
-    );
-    upsertHeadMeta(
-      MANAGED_ROBOTS_META,
-      "robots",
-      props.preview ? "noindex, nofollow" : "index, follow",
     );
 
     const root = document.documentElement;
@@ -185,38 +162,15 @@ export default function (props: {
         ? `url("${props.option.backgroundImageDark || props.option.backgroundImage}")`
         : "none",
     );
-
   }, [
     props.option.backgroundImage,
     props.option.backgroundImageDark,
-    props.option.description,
     props.option.favicon,
-    props.option.siteDesc,
-    props.preview,
     props.title,
   ]);
 
   return (
     <>
-      <Head>
-        <title>{props.title}</title>
-        <link rel="icon" href={props.option.favicon}></link>
-        <meta name="description" content={props.option.description}></meta>
-        <meta
-          name="robots"
-          content={props.preview ? "noindex, nofollow" : "index, follow"}
-        ></meta>
-        <style>{`
-          :root {
-            --bg-image: ${props.option.backgroundImage ? `url('${props.option.backgroundImage}')` : 'none'};
-            --bg-image-dark: ${
-              props.option.backgroundImageDark || props.option.backgroundImage
-                ? `url('${props.option.backgroundImageDark || props.option.backgroundImage}')`
-                : 'none'
-            };
-          }
-        `}</style>
-      </Head>
       <a
         href="#main-content"
         className="sr-only fixed left-4 top-4 z-[120] rounded-vb-sm border border-vb-border-strong bg-vb-surface px-3 py-2 text-sm text-vb-ink shadow-vb-md focus:not-sr-only"

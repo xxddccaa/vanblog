@@ -39,6 +39,7 @@ describe("Series list and detail pages", () => {
             slug: "frontend-visual-craft",
             title: "Visual Craft",
             description: "Design tokens and motion notes",
+            coverImage: "/static/img/series-cover.png",
             publishedCount: 5,
             status: "published",
           } as any,
@@ -47,6 +48,9 @@ describe("Series list and detail pages", () => {
     );
 
     expect(html).toContain('data-title="专栏"');
+    expect(html).toContain('src="/static/img/series-cover.png"');
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('decoding="async"');
     expect(html).toContain('data-section="series"');
     expect(html).toContain('data-visually-hidden="true"');
     expect(html).toContain(">专栏<");

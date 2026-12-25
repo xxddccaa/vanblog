@@ -353,8 +353,7 @@ export async function getAllCustomPages(): Promise<CustomPageList[]> {
     }
   } catch (err) {
     if (process.env.isBuild == "t") {
-      console.log("鏃犳硶杩炴帴锛岄噰鐢ㄩ粯璁ゅ€�");
-      // 缁欎竴涓�榛樿�ょ殑鍚с€�
+      console.log("Failed to connect, using default values");
       return [];
     } else {
       throw err;
@@ -375,8 +374,7 @@ export async function getCustomPageByPath(
     }
   } catch (err) {
     if (process.env.isBuild == "t") {
-      console.log("鏃犳硶杩炴帴锛岄噰鐢ㄩ粯璁ゅ€�");
-      // 缁欎竴涓�榛樿�ょ殑鍚с€�
+      console.log("Failed to connect, using default values");
       return null;
     } else {
       throw err;
@@ -398,7 +396,7 @@ export interface IconItem {
 
 export async function getAllIcons(): Promise<IconItem[]> {
   try {
-    const url = `/api/public/icon`;
+    const url = `${config.baseUrl}api/public/icon`;
     const res = await fetch(url, getServerFetchOptions());
     const { statusCode, data } = await res.json();
     if (statusCode == 200) {
@@ -418,7 +416,7 @@ export async function getAllIcons(): Promise<IconItem[]> {
 
 export async function getIconByName(name: string): Promise<IconItem | null> {
   try {
-    const url = `/api/public/icon/${name}`;
+    const url = `${config.baseUrl}api/public/icon/${encodeURIComponent(name)}`;
     const res = await fetch(url, getServerFetchOptions());
     const { statusCode, data } = await res.json();
     if (statusCode == 200) {

@@ -36,6 +36,7 @@ function LinkCard({ link }: { link: LinkItem }) {
             src={link.logo.trim()}
             alt=""
             loading="lazy"
+            decoding="async"
             onError={(event) => {
               event.currentTarget.hidden = true;
             }}
