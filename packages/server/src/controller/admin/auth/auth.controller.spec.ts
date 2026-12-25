@@ -253,4 +253,8 @@ describe('AuthController', () => {
       jest.useRealTimers();
     }
   });
+
+  it('registers the auth Swagger tag on AuthController', () => {
+    expect(Reflect.getMetadata('swagger/apiUseTags', AuthController)).toEqual(['auth']);
+  });
 });

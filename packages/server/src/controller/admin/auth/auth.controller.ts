@@ -38,7 +38,7 @@ export function isTimingSafeStringEqual(provided: unknown, expected: unknown): b
   return crypto.timingSafeEqual(providedBuf, expectedBuf);
 }
 
-@ApiTags('tag')
+@ApiTags('auth')
 @Controller('/api/admin/auth/')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);

@@ -1,4 +1,4 @@
-import { Controller, Get, Put, Post, Body, Param, UseGuards, Optional } from '@nestjs/common';
+import { Controller, Get, Put, Post, Body, Param, UseGuards, Optional, Logger } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { ApiToken } from 'src/provider/swagger/token';
@@ -12,6 +12,8 @@ import { config } from 'src/config';
 @ApiToken
 @Controller('/api/admin/ai-tagging')
 export class AITaggingController {
+  private readonly logger = new Logger(AITaggingController.name);
+
   constructor(
     private readonly aiTaggingProvider: AITaggingProvider,
     private readonly isrProvider: ISRProvider,
@@ -110,10 +112,12 @@ export class AITaggingController {
       try {
         this.isrProvider.activeUrl('/tag', false);
         this.isrProvider.activePath('tag');
-        console.log(`[${operation}] 标签页刷新已触发`);
+        this.logger.log(`[${operation}] Tag page refresh triggered`);
       } catch (error) {
-        console.error(`[${operation}] 标签页刷新失败:`, error.message);
-        console.error('标签页刷新错误详情:', error.stack);
+        this.logger.error(
+          `[${operation}] Tag page refresh failed: ${(error as any)?.message || error}`,
+          (error as any)?.stack,
+        );
       }
     }, 500);
   }

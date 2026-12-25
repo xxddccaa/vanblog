@@ -1,5 +1,8 @@
+import { Logger } from '@nestjs/common';
 import { Model } from 'src/storage/mongoose-compat';
 import { ArticleDocument } from 'src/scheme/article.schema';
+
+const logger = new Logger('ArticleMaintenanceHelper');
 
 export type RefreshStructuredArticles = (reason: string) => Promise<void>;
 
@@ -17,7 +20,7 @@ export async function reorderArticleIds(
   revisionHooks?: ArticleRevisionMaintenanceHooks,
 ) {
   try {
-    console.log('开始执行文章序号重排...');
+    logger.log('Starting article ID reorder...');
 
     const articles = await articleModel
       .find({
@@ -52,9 +55,9 @@ export async function reorderArticleIds(
     }
 
     const customPathCount = reorderItems.filter((item) => item.hasCustomPath).length;
-    console.log(`准备重排 ${articles.length} 篇文章，其中 ${customPathCount} 篇有自定义路径`);
+    logger.log(`Preparing to reorder ${articles.length} articles (${customPathCount} with custom paths)`);
 
-    console.log('预检查：验证目标ID范围...');
+    logger.debug('Pre-checking target article ID range...');
     const maxTargetId = articles.length;
     const conflictingArticles = await articleModel
       .find({
@@ -65,7 +68,9 @@ export async function reorderArticleIds(
     const conflictingOriginalIds = conflictingArticles.map((article) => article.id);
 
     if (conflictingArticles.length > 0) {
-      console.log(`发现 ${conflictingArticles.length} 篇可能冲突的文章，先将它们移动到安全位置`);
+      logger.log(
+        `Found ${conflictingArticles.length} conflicting articles, relocating to temporary safe range`,
+      );
       const SAFE_ID_START = 50000;
       for (let i = 0; i < conflictingArticles.length; i++) {
         await articleModel.updateOne(
@@ -75,7 +80,7 @@ export async function reorderArticleIds(
             updatedAt: new Date(),
           },
         );
-        console.log(`移动冲突文章: ${conflictingArticles[i].id} -> ${SAFE_ID_START + i}`);
+        logger.debug(`Relocated conflicting article: ${conflictingArticles[i].id} -> ${SAFE_ID_START + i}`);
       }
     }
 
@@ -93,8 +98,8 @@ export async function reorderArticleIds(
         if (newReferencedId && newReferencedId !== oldReferencedId) {
           contentChanged = true;
           updatedReferences++;
-          console.log(
-            `更新引用链接: ${match} -> /post/${newReferencedId} (在文章 ${article.id} 中)`,
+          logger.debug(
+            `Updated internal link: ${match} -> /post/${newReferencedId} (article ${article.id})`,
           );
           return `/post/${newReferencedId}`;
         }
@@ -114,7 +119,7 @@ export async function reorderArticleIds(
 
     const TEMP_ID_OFFSET = 100000;
 
-    console.log('第一阶段：将所有文章移动到临时ID范围...');
+    logger.log('Phase 1: moving articles to temporary ID range...');
     for (let i = 0; i < reorderItems.length; i++) {
       const item = reorderItems[i];
       await articleModel.updateOne(
@@ -124,10 +129,10 @@ export async function reorderArticleIds(
           updatedAt: new Date(),
         },
       );
-      console.log(`移动到临时ID: ${item.oldId} -> ${TEMP_ID_OFFSET + i}`);
+      logger.debug(`Moved to temporary ID: ${item.oldId} -> ${TEMP_ID_OFFSET + i}`);
     }
 
-    console.log('第二阶段：将文章移动到最终ID...');
+    logger.log('Phase 2: moving articles to final IDs...');
     for (let i = 0; i < reorderItems.length; i++) {
       const item = reorderItems[i];
       await articleModel.updateOne(
@@ -137,21 +142,21 @@ export async function reorderArticleIds(
           updatedAt: new Date(),
         },
       );
-      console.log(`移动到最终ID: ${TEMP_ID_OFFSET + i} -> ${item.newId}`);
+      logger.debug(`Moved to final ID: ${TEMP_ID_OFFSET + i} -> ${item.newId}`);
     }
 
-    console.log('清理冲突文章...');
+    logger.log('Cleaning up conflicting articles...');
     if (conflictingArticles.length > 0) {
       const SAFE_ID_START = 50000;
       for (let i = 0; i < conflictingArticles.length; i++) {
         const safeId = SAFE_ID_START + i;
         await articleModel.deleteOne({ id: safeId });
-        console.log(`删除冲突文章: ID ${safeId}`);
+        logger.debug(`Deleted conflicting article: ID ${safeId}`);
       }
     }
 
-    console.log('文章序号重排完成');
-    console.log('提示: 文章ID变更后，可能需要手动清理浏览量统计缓存');
+    logger.log('Completed article ID reorder');
+    logger.log('Note: viewer statistics cache may need manual refresh after article ID changes');
 
     await refreshStructuredArticles('article-reorder');
     await revisionHooks?.remapArticleIds?.(idMapping, conflictingOriginalIds);
@@ -163,7 +168,7 @@ export async function reorderArticleIds(
       message: '文章序号重排成功完成',
     };
   } catch (error) {
-    console.error('文章序号重排失败:', error);
+    logger.error(`Failed to reorder article IDs: ${error?.message || error}`, error?.stack);
     throw new Error(`文章序号重排失败: ${error.message}`);
   }
 }
@@ -174,7 +179,7 @@ export async function fixNegativeIds(
   revisionHooks?: ArticleRevisionMaintenanceHooks,
 ) {
   try {
-    console.log('开始修复负数ID...');
+    logger.log('Starting negative article ID repair...');
 
     const negativeIdArticles = await articleModel
       .find({ id: { $lt: 0 } })
@@ -188,7 +193,7 @@ export async function fixNegativeIds(
       };
     }
 
-    console.log(`找到 ${negativeIdArticles.length} 篇负数ID文章`);
+    logger.log(`Found ${negativeIdArticles.length} articles with negative IDs`);
 
     const maxPositiveIdResult = await articleModel
       .find({ id: { $gt: 0 } })
@@ -207,11 +212,11 @@ export async function fixNegativeIds(
         },
       );
       idMapping.set(article.id, nextId);
-      console.log(`修复文章ID: ${article.id} -> ${nextId} (${article.title})`);
+      logger.debug(`Repaired article ID: ${article.id} -> ${nextId} (${article.title})`);
       nextId++;
     }
 
-    console.log('负数ID修复完成');
+    logger.log('Completed negative article ID repair');
     await refreshStructuredArticles('article-fix-negative-ids');
     await revisionHooks?.remapArticleIds?.(idMapping);
 
@@ -220,7 +225,7 @@ export async function fixNegativeIds(
       message: '负数ID修复成功完成',
     };
   } catch (error) {
-    console.error('修复负数ID失败:', error);
+    logger.error(`Failed to repair negative article IDs: ${error?.message || error}`, error?.stack);
     throw new Error(`修复负数ID失败: ${error.message}`);
   }
 }
@@ -231,7 +236,7 @@ export async function cleanupTempIds(
   revisionHooks?: ArticleRevisionMaintenanceHooks,
 ) {
   try {
-    console.log('开始清理临时ID文章...');
+    logger.log('Starting temporary article ID cleanup...');
 
     const tempIdArticles = await articleModel.find({ id: { $gte: 50000 } }).exec();
 
@@ -242,14 +247,14 @@ export async function cleanupTempIds(
       };
     }
 
-    console.log(`找到 ${tempIdArticles.length} 篇临时ID文章`);
+    logger.log(`Found ${tempIdArticles.length} articles with temporary IDs`);
 
     let cleanedCount = 0;
     const cleanedIds: number[] = [];
     for (const article of tempIdArticles) {
       await articleModel.deleteOne({ id: article.id });
       cleanedIds.push(article.id);
-      console.log(`删除临时ID文章: ${article.id} - ${article.title}`);
+      logger.debug(`Deleted temporary ID article: ${article.id} - ${article.title}`);
       cleanedCount++;
     }
 
@@ -261,7 +266,7 @@ export async function cleanupTempIds(
       message: `成功清理 ${cleanedCount} 篇临时ID文章`,
     };
   } catch (error) {
-    console.error('清理临时ID失败:', error);
+    logger.error(`Failed to clean temporary article IDs: ${error?.message || error}`, error?.stack);
     throw new Error(`清理临时ID失败: ${error.message}`);
   }
 }
@@ -270,7 +275,7 @@ export async function cleanupDuplicatePathnames(
   articleModel: Model<ArticleDocument>,
   refreshStructuredArticles: RefreshStructuredArticles,
 ) {
-  console.log('开始清理重复的自定义路径名...');
+  logger.log('Starting duplicate custom pathname cleanup...');
 
   const articlesWithPathname = await articleModel
     .find({
@@ -285,7 +290,7 @@ export async function cleanupDuplicatePathnames(
     .exec();
 
   if (articlesWithPathname.length === 0) {
-    console.log('没有找到带有自定义路径名的文章');
+    logger.log('No articles with custom pathnames found');
     return { cleanedCount: 0 };
   }
 
@@ -302,12 +307,12 @@ export async function cleanupDuplicatePathnames(
 
   for (const [pathname, articles] of pathnameGroups) {
     if (articles.length > 1) {
-      console.log(`发现重复路径名 "${pathname}"，共 ${articles.length} 篇文章`);
+      logger.log(`Found duplicate pathname "${pathname}" across ${articles.length} articles`);
 
       for (let i = 1; i < articles.length; i++) {
         const article = articles[i];
         await articleModel.updateOne({ id: article.id }, { $unset: { pathname: '' } });
-        console.log(`  清除了文章 ID ${article.id} ("${article.title}") 的重复路径名`);
+        logger.debug(`Cleared duplicate pathname on article ID ${article.id} ("${article.title}")`);
         cleanedCount++;
       }
     }
@@ -316,6 +321,6 @@ export async function cleanupDuplicatePathnames(
   if (cleanedCount > 0) {
     await refreshStructuredArticles('article-cleanup-duplicate-pathnames');
   }
-  console.log(`清理完成，共处理了 ${cleanedCount} 篇文章的重复路径名`);
+  logger.log(`Duplicate pathname cleanup completed (${cleanedCount} articles updated)`);
   return { cleanedCount };
 }
