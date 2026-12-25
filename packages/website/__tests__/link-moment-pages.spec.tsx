@@ -72,6 +72,8 @@ describe('App Router link and moment pages', () => {
     };
     const html = renderToStaticMarkup(<LinkPage {...linkProps} links={[link]} />);
     expect(html).toContain('src="/atlas.svg"');
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('decoding="async"');
     expect(html).toContain('>Field notes<');
   });
 

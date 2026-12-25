@@ -123,6 +123,8 @@ describe("/works API and gallery page", () => {
     expect(unfilteredHtml).not.toContain("进入交互体验");
     expect(unfilteredHtml).not.toContain('href="/works?tag=svg"');
     expect(unfilteredHtml).toContain('src="/static/img/c.png"');
+    expect(unfilteredHtml).toContain('loading="lazy"');
+    expect(unfilteredHtml).toContain('decoding="async"');
     expect(unfilteredHtml).toContain("Custom work description");
     expect(unfilteredHtml).toContain('data-section="works"');
     expect(unfilteredHtml).toContain('data-visually-hidden="true"');

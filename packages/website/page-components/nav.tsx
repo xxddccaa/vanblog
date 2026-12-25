@@ -250,6 +250,7 @@ export default function NavPage({ initialNavData, authorCardProps, layoutProps }
                         width="42"
                         height="42"
                         loading="lazy"
+                        decoding="async"
                         onError={({ currentTarget }) => {
                           if (currentTarget.getAttribute('src') !== defaultIcon)
                             currentTarget.src = defaultIcon;

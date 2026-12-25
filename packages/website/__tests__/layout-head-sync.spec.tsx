@@ -1,16 +1,13 @@
 // @vitest-environment jsdom
-import React from "react";
-import { act } from "react-dom/test-utils";
-import { createRoot } from "react-dom/client";
+import React, { act } from "react";
+import { createRoot, hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_STYLE_CONFIG } from "@vanblog/style-engine";
 import { ThemeContext } from "../utils/themeContext";
+import { buildPostMetadata } from "../utils/seoMetadata";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-
-vi.mock("next/head", () => ({
-  default: () => null,
-}));
 
 vi.mock("next/router", () => ({
   useRouter: () => ({
@@ -128,7 +125,7 @@ describe("layout head sync", () => {
     document.documentElement.style.removeProperty("--bg-image-dark");
   });
 
-  it("syncs the favicon, title, description, and background CSS variables after hydration", async () => {
+  it("syncs the favicon, title, and background CSS variables without injecting SEO meta tags", async () => {
     const { default: Layout } = await import("../components/Layout");
     const container = document.createElement("div");
     document.body.appendChild(container);
@@ -160,9 +157,8 @@ describe("layout head sync", () => {
     expect(
       document.head.querySelector("link[rel='icon'][data-vanblog-managed='true']")?.getAttribute("href"),
     ).toBe("https://www.dong-blog.fun/static/img/favicon.webp");
-    expect(
-      document.head.querySelector("meta[name='description'][data-vanblog-managed='true']")?.getAttribute("content"),
-    ).toBe("Dong blog");
+    expect(document.head.querySelector("meta[name='description']")).toBeNull();
+    expect(document.head.querySelector("meta[name='robots']")).toBeNull();
     expect(document.documentElement.style.getPropertyValue("--bg-image")).toContain("bg.webp");
     expect(document.documentElement.style.getPropertyValue("--bg-image-dark")).toContain(
       "bg-dark.webp",
@@ -176,6 +172,88 @@ describe("layout head sync", () => {
 
     await act(async () => {
       root.unmount();
+    });
+  });
+
+  it("preserves noindex robots metadata after hydrating a private or non-discoverable post", async () => {
+    const publicMeta = {
+      version: "1.0.0",
+      tags: [],
+      totalArticles: 1,
+      totalWordCount: 100,
+      menus: [],
+      meta: {
+        links: [],
+        socials: [],
+        rewards: [],
+        categories: [],
+        about: { updatedAt: "", content: "" },
+        siteInfo: {
+          siteName: "Dong",
+          siteDesc: "Private site description",
+          baseUrl: "https://blog.example.com",
+          favicon: "/logo.svg",
+          privateSite: "false",
+        },
+      },
+    } as any;
+    const privateArticle = {
+      id: 42,
+      title: "Secret Draft",
+      content: "Confidential details",
+      private: true,
+      publicDiscoverable: false,
+      hidden: true,
+    } as any;
+    const metadata = buildPostMetadata(publicMeta, privateArticle);
+    expect(metadata.robots).toEqual({ index: false, follow: false });
+
+    const robotsMeta = document.createElement("meta");
+    robotsMeta.setAttribute("name", "robots");
+    robotsMeta.setAttribute("content", "noindex, nofollow");
+    document.head.appendChild(robotsMeta);
+
+    const descMeta = document.createElement("meta");
+    descMeta.setAttribute("name", "description");
+    descMeta.setAttribute("content", String(metadata.description));
+    document.head.appendChild(descMeta);
+
+    const { default: Layout } = await import("../components/Layout");
+    const element = React.createElement(
+      Layout,
+      {
+        title: "Secret Draft",
+        sideBar: React.createElement("aside", null, "side-bar"),
+        option: createLayoutOption({
+          description: "Site-wide fallback description",
+          siteDesc: "Site-wide fallback description",
+        }),
+      } as any,
+      React.createElement("main", null, "private-post"),
+    );
+
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(element);
+    document.body.appendChild(container);
+
+    let root: ReturnType<typeof hydrateRoot>;
+    await act(async () => {
+      root = hydrateRoot(container, element);
+    });
+
+    const robotsTags = Array.from(document.head.querySelectorAll("meta[name='robots']"));
+    expect(robotsTags).toHaveLength(1);
+    expect(robotsTags[0].getAttribute("content")).toBe("noindex, nofollow");
+    expect(
+      robotsTags.some((tag) => (tag.getAttribute("content") || "").includes("index, follow")),
+    ).toBe(false);
+
+    const descTags = Array.from(document.head.querySelectorAll("meta[name='description']"));
+    expect(descTags).toHaveLength(1);
+    expect(descTags[0].getAttribute("content")).toBe("Private site description");
+
+    await act(async () => {
+      root!.unmount();
     });
   });
 
