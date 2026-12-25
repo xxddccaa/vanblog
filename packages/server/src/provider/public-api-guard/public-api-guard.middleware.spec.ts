@@ -149,6 +149,7 @@ describe('public api guard middleware', () => {
     ['GET', '/api/public/timeline/2026/articles'],
     ['GET', '/api/public/category/System%20Design/articles'],
     ['GET', '/api/admin/article'],
+    ['GET', '/api/health'],
     ['GET', '/sitemap/sitemap.xml'],
   ])('keeps interactive or non-public-raw route %s %s open', async (method, url) => {
     const provider = createProvider();
@@ -224,20 +225,24 @@ describe('public api guard middleware', () => {
     }
   });
 
-  it('blocks /rss by default and allows it only when VANBLOG_PUBLIC_RSS_ENABLED=true', () => {
+  it('blocks /rss feeds by default and allows them only when VANBLOG_PUBLIC_RSS_ENABLED=true', () => {
     const middleware = createPublicRssGuard();
 
-    const res1 = createResponse();
-    const next1 = jest.fn();
-    middleware({} as any, res1, next1);
-    expect(next1).not.toHaveBeenCalled();
-    expect(res1.statusCode).toBe(404);
+    for (const feedPath of ['/feed.xml', '/atom.xml', '/feed.json']) {
+      const res1 = createResponse();
+      const next1 = jest.fn();
+      middleware({ path: feedPath, originalUrl: `/rss${feedPath}` } as any, res1, next1);
+      expect(next1).not.toHaveBeenCalled();
+      expect(res1.statusCode).toBe(404);
+    }
 
     process.env[PUBLIC_RSS_ENABLED_ENV] = 'true';
-    const res2 = createResponse();
-    const next2 = jest.fn();
-    middleware({} as any, res2, next2);
-    expect(next2).toHaveBeenCalled();
+    for (const feedPath of ['/feed.xml', '/atom.xml', '/feed.json']) {
+      const res2 = createResponse();
+      const next2 = jest.fn();
+      middleware({ path: feedPath, originalUrl: `/rss${feedPath}` } as any, res2, next2);
+      expect(next2).toHaveBeenCalled();
+    }
   });
 
   it('requires content:read or admin:full scopes for API tokens on blocked raw routes', async () => {

@@ -249,10 +249,21 @@ test('all-in-one compose defines a single non-AI service', () => {
   assert.match(composeAllInOne, /docker\/all-in-one\.Dockerfile/);
   assert.match(composeAllInOneImage, /vanblog-all-in-one-\$\{VANBLOG_RELEASE_SUFFIX:-latest\}/);
   assert.match(composeAllInOneLatest, /vanblog-all-in-one-latest/);
-  assert.match(composeAllInOneLatest, /POSTGRES_SHARED_BUFFERS:\s+\$\{POSTGRES_SHARED_BUFFERS:-8GB\}/);
-  assert.match(composeAllInOneLatest, /POSTGRES_EFFECTIVE_CACHE_SIZE:\s+\$\{POSTGRES_EFFECTIVE_CACHE_SIZE:-24GB\}/);
+  assert.match(composeAllInOneLatest, /shm_size:\s+\$\{VANBLOG_SHM_SIZE:-256m\}/);
+  assert.match(composeAllInOneLatest, /POSTGRES_SHARED_BUFFERS:\s+\$\{POSTGRES_SHARED_BUFFERS:-\}/);
+  assert.match(
+    composeAllInOneLatest,
+    /POSTGRES_EFFECTIVE_CACHE_SIZE:\s+\$\{POSTGRES_EFFECTIVE_CACHE_SIZE:-\}/,
+  );
   assert.match(composeAllInOneLatest, /REDIS_SAVE_POLICY:\s+\$\{REDIS_SAVE_POLICY:-900 1 300 10 60 10000\}/);
-  assert.match(composeAllInOneLatest, /REDIS_MAXMEMORY:\s+\$\{REDIS_MAXMEMORY:-4gb\}/);
+  assert.match(composeAllInOneLatest, /REDIS_MAXMEMORY:\s+\$\{REDIS_MAXMEMORY:-\}/);
+  assert.match(
+    composeAllInOneLatest,
+    /VANBLOG_PUBLIC_RSS_ENABLED:\s+\$\{VANBLOG_PUBLIC_RSS_ENABLED:-false\}/,
+  );
+  assert.doesNotMatch(composeAllInOneLatest, /POSTGRES_SHARED_BUFFERS:.*8GB/i);
+  assert.doesNotMatch(composeAllInOneLatest, /POSTGRES_EFFECTIVE_CACHE_SIZE:.*24GB/i);
+  assert.doesNotMatch(composeAllInOneLatest, /REDIS_MAXMEMORY:.*4gb/i);
 });
 
 test('all-in-one runtime uses localhost fan-out and no AI terminal flags', () => {
@@ -262,10 +273,13 @@ test('all-in-one runtime uses localhost fan-out and no AI terminal flags', () =>
   assert.match(allInOneDockerfile, /COPY docker\/all-in-one\/Caddyfile \/etc\/caddy\/Caddyfile/);
   assert.match(allInOneDockerfile, /COPY docker\/all-in-one\/entrypoint\.sh/);
   assert.match(allInOneDockerfile, /COPY docker\/all-in-one\/healthcheck\.sh/);
-  assert.match(allInOneDockerfile, /ENV POSTGRES_SHARED_BUFFERS=8GB/);
-  assert.match(allInOneDockerfile, /ENV POSTGRES_EFFECTIVE_CACHE_SIZE=24GB/);
+  assert.match(allInOneDockerfile, /ENV POSTGRES_SHARED_BUFFERS=""/);
+  assert.match(allInOneDockerfile, /ENV POSTGRES_EFFECTIVE_CACHE_SIZE=""/);
   assert.match(allInOneDockerfile, /ENV REDIS_SAVE_POLICY="900 1 300 10 60 10000"/);
-  assert.match(allInOneDockerfile, /ENV REDIS_MAXMEMORY=4gb/);
+  assert.match(allInOneDockerfile, /ENV REDIS_MAXMEMORY=""/);
+  assert.doesNotMatch(allInOneDockerfile, /ENV POSTGRES_SHARED_BUFFERS=8GB/i);
+  assert.doesNotMatch(allInOneDockerfile, /ENV POSTGRES_EFFECTIVE_CACHE_SIZE=24GB/i);
+  assert.doesNotMatch(allInOneDockerfile, /ENV REDIS_MAXMEMORY=4gb/i);
   assert.match(allInOneDockerfile, /ENV VAN_BLOG_SERVER_URL="http:\/\/127\.0\.0\.1:3000"/);
   assert.doesNotMatch(allInOneDockerfile, /terminal-shell/);
 
@@ -276,6 +290,7 @@ test('all-in-one runtime uses localhost fan-out and no AI terminal flags', () =>
   assert.doesNotMatch(allInOneCaddyfile, /ai-terminal/);
 
   assert.match(allInOneEntrypoint, /127\.0\.0\.1:2019/);
+  assert.match(allInOneEntrypoint, /apply_memory_defaults/);
   assert.match(allInOneEntrypoint, /ensure_postgres_database/);
   assert.match(allInOneEntrypoint, /ensure_postgres_password/);
   assert.match(allInOneEntrypoint, /redis-server/);
@@ -298,7 +313,125 @@ test('all-in-one runtime uses localhost fan-out and no AI terminal flags', () =>
 
   assert.match(allInOneHealthcheck, /pg_isready -h 127\.0\.0\.1/);
   assert.match(allInOneHealthcheck, /redis-cli -h 127\.0\.0\.1/);
+  assert.match(allInOneHealthcheck, /http:\/\/127\.0\.0\.1:3000\/api\/health/);
   assert.match(allInOneHealthcheck, /http:\/\/127\.0\.0\.1:3002\/admin\//);
+  assert.match(compose, /http:\/\/127\.0\.0\.1:3000\/api\/health/);
+  assert.match(compose, /VANBLOG_PUBLIC_RSS_ENABLED:\s+\$\{VANBLOG_PUBLIC_RSS_ENABLED:-false\}/);
+});
+
+test('all-in-one entrypoint auto-sizes PostgreSQL and Redis memory tiers and honors overrides', () => {
+  const resolveMemoryTier = (env) => {
+    const result = spawnSync(
+      '/bin/bash',
+      [
+        '-c',
+        `source docker/all-in-one/entrypoint.sh
+apply_memory_defaults >/dev/null
+printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \
+  "$POSTGRES_SHARED_BUFFERS" \
+  "$POSTGRES_WORK_MEM" \
+  "$POSTGRES_MAINTENANCE_WORK_MEM" \
+  "$POSTGRES_EFFECTIVE_CACHE_SIZE" \
+  "$POSTGRES_MAX_CONNECTIONS" \
+  "$POSTGRES_MAX_WAL_SIZE" \
+  "$REDIS_MAXMEMORY" \
+  "$REDIS_MAXMEMORY_POLICY"`,
+      ],
+      {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          ...env,
+        },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const [
+      sharedBuffers,
+      workMem,
+      maintenanceWorkMem,
+      effectiveCacheSize,
+      maxConnections,
+      maxWalSize,
+      redisMaxmemory,
+      redisMaxmemoryPolicy,
+    ] = result.stdout.trim().split('\t');
+    return {
+      sharedBuffers,
+      workMem,
+      maintenanceWorkMem,
+      effectiveCacheSize,
+      maxConnections,
+      maxWalSize,
+      redisMaxmemory,
+      redisMaxmemoryPolicy,
+    };
+  };
+
+  assert.deepEqual(resolveMemoryTier({ VANBLOG_MEMORY_TOTAL_MB: '1024' }), {
+    sharedBuffers: '128MB',
+    workMem: '4MB',
+    maintenanceWorkMem: '32MB',
+    effectiveCacheSize: '256MB',
+    maxConnections: '40',
+    maxWalSize: '512MB',
+    redisMaxmemory: '64mb',
+    redisMaxmemoryPolicy: 'allkeys-lru',
+  });
+
+  assert.deepEqual(resolveMemoryTier({ VANBLOG_MEMORY_TOTAL_MB: '2048' }), {
+    sharedBuffers: '256MB',
+    workMem: '8MB',
+    maintenanceWorkMem: '64MB',
+    effectiveCacheSize: '768MB',
+    maxConnections: '60',
+    maxWalSize: '1GB',
+    redisMaxmemory: '128mb',
+    redisMaxmemoryPolicy: 'allkeys-lru',
+  });
+
+  assert.deepEqual(resolveMemoryTier({ VANBLOG_MEMORY_TOTAL_MB: '4096' }), {
+    sharedBuffers: '512MB',
+    workMem: '16MB',
+    maintenanceWorkMem: '128MB',
+    effectiveCacheSize: '1536MB',
+    maxConnections: '100',
+    maxWalSize: '2GB',
+    redisMaxmemory: '256mb',
+    redisMaxmemoryPolicy: 'allkeys-lru',
+  });
+
+  assert.deepEqual(resolveMemoryTier({ VANBLOG_MEMORY_TOTAL_MB: '8192' }), {
+    sharedBuffers: '1GB',
+    workMem: '16MB',
+    maintenanceWorkMem: '256MB',
+    effectiveCacheSize: '3GB',
+    maxConnections: '120',
+    maxWalSize: '2GB',
+    redisMaxmemory: '512mb',
+    redisMaxmemoryPolicy: 'allkeys-lru',
+  });
+
+  // Explicit environment variables override auto-sized defaults.
+  assert.deepEqual(
+    resolveMemoryTier({
+      VANBLOG_MEMORY_TOTAL_MB: '1024',
+      POSTGRES_SHARED_BUFFERS: '384MB',
+      POSTGRES_EFFECTIVE_CACHE_SIZE: '1GB',
+      REDIS_MAXMEMORY: '192mb',
+    }),
+    {
+      sharedBuffers: '384MB',
+      workMem: '4MB',
+      maintenanceWorkMem: '32MB',
+      effectiveCacheSize: '1GB',
+      maxConnections: '40',
+      maxWalSize: '512MB',
+      redisMaxmemory: '192mb',
+      redisMaxmemoryPolicy: 'allkeys-lru',
+    },
+  );
 });
 
 test('all-in-one image keeps dependency installation ahead of source copies', () => {
@@ -696,25 +829,59 @@ test('split server image includes the patched production dependency graph', () =
 });
 
 test('Caddy only exposes blog, admin, and api routes', () => {
-  for (const file of [caddyfile, caddyfileHttps, allInOneCaddyfile]) {
-    assert.match(file, /redir @adminNoSlash \/admin\/ 308/);
-    assert.match(file, /handle \/admin\*/);
-    assert.match(file, /handle \/api\/\*/);
-    assert.doesNotMatch(file, /ai-terminal/);
-    assert.doesNotMatch(file, /\/api\/admin\/ai-qa\/terminal\/auth/);
-    assert.doesNotMatch(file, /server:7681/);
-    assert.match(file, /handle \/swagger\* \{\s*respond "Not Found" 404/s);
-    assert.match(file, /handle \/feed\.json \{\s*respond "Not Found" 404/s);
-    assert.match(file, /handle \/feed\.xml \{\s*respond "Not Found" 404/s);
-    assert.match(file, /handle \/atom\.xml \{\s*respond "Not Found" 404/s);
-    assert.match(file, /handle \/rss\/\* \{\s*respond "Not Found" 404/s);
-    assert.match(file, /handle \/sitemap\.xml \{\s*uri replace \/sitemap\.xml \/sitemap\/sitemap\.xml/s);
-    assert.match(file, /header_up -X-Vanblog-Internal-Token/);
-    assert.match(file, /header_up -X-Vanblog-Isr-Token/);
-    assert.match(file, /X-Content-Type-Options "nosniff"/);
-    assert.match(file, /X-Frame-Options "SAMEORIGIN"/);
-    assert.match(file, /\?Content-Security-Policy "default-src 'self'; script-src 'self';/);
-    assert.doesNotMatch(file, /script-src[^;"]*'unsafe-inline'/);
+  for (const [label, file, upstream] of [
+    ['docker/caddy/Caddyfile', caddyfile, 'server:3000'],
+    ['docker/caddy/Caddyfile.https', caddyfileHttps, 'server:3000'],
+    ['docker/all-in-one/Caddyfile', allInOneCaddyfile, '127\\.0\\.0\\.1:3000'],
+  ]) {
+    assert.match(file, /redir @adminNoSlash \/admin\/ 308/, label);
+    assert.match(file, /handle \/admin\*/, label);
+    assert.match(file, /handle \/api\/\*/, label);
+    assert.doesNotMatch(file, /ai-terminal/, label);
+    assert.doesNotMatch(file, /\/api\/admin\/ai-qa\/terminal\/auth/, label);
+    assert.doesNotMatch(file, /server:7681/, label);
+    assert.match(file, /handle \/swagger\* \{\s*respond "Not Found" 404/s, label);
+    assert.match(
+      file,
+      new RegExp(
+        `handle \\/feed\\.json \\{\\s*uri replace \\/feed\\.json \\/rss\\/feed\\.json\\s*reverse_proxy ${upstream}`,
+        's',
+      ),
+      `${label} should proxy /feed.json to backend RSS guard`,
+    );
+    assert.match(
+      file,
+      new RegExp(
+        `handle \\/feed\\.xml \\{\\s*uri replace \\/feed\\.xml \\/rss\\/feed\\.xml\\s*reverse_proxy ${upstream}`,
+        's',
+      ),
+      `${label} should proxy /feed.xml to backend RSS guard`,
+    );
+    assert.match(
+      file,
+      new RegExp(
+        `handle \\/atom\\.xml \\{\\s*uri replace \\/atom\\.xml \\/rss\\/atom\\.xml\\s*reverse_proxy ${upstream}`,
+        's',
+      ),
+      `${label} should proxy /atom.xml to backend RSS guard`,
+    );
+    assert.match(
+      file,
+      new RegExp(`handle \\/rss\\/\\* \\{\\s*reverse_proxy ${upstream}`, 's'),
+      `${label} should proxy /rss/* to backend RSS guard`,
+    );
+    assert.doesNotMatch(
+      file,
+      /handle \/(?:feed\.json|feed\.xml|atom\.xml|rss\/\*)\s*\{\s*respond "Not Found" 404/s,
+      `${label} must not hardcode 404 for RSS routes`,
+    );
+    assert.match(file, /handle \/sitemap\.xml \{\s*uri replace \/sitemap\.xml \/sitemap\/sitemap\.xml/s, label);
+    assert.match(file, /header_up -X-Vanblog-Internal-Token/, label);
+    assert.match(file, /header_up -X-Vanblog-Isr-Token/, label);
+    assert.match(file, /X-Content-Type-Options "nosniff"/, label);
+    assert.match(file, /X-Frame-Options "SAMEORIGIN"/, label);
+    assert.match(file, /\?Content-Security-Policy "default-src 'self'; script-src 'self';/, label);
+    assert.doesNotMatch(file, /script-src[^;"]*'unsafe-inline'/, label);
   }
   for (const file of [caddyfile, caddyfileHttps]) {
     assert.match(file, /reverse_proxy website:3001/);

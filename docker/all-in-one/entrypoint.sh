@@ -109,6 +109,134 @@ initialize_runtime_secrets() {
   export POSTGRES_PASSWORD REDIS_PASSWORD
 }
 
+read_cgroup_memory_mb() {
+  local raw=""
+  local file
+  for file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+    if [[ -r "${file}" ]]; then
+      raw="$(tr -d '[:space:]' < "${file}")"
+      break
+    fi
+  done
+
+  # Ignore non-numeric values ("max") or >18-digit cgroup v1 sentinel limits so
+  # 64-bit bash arithmetic cannot overflow.
+  if [[ ! "${raw}" =~ ^[0-9]+$ ]] || (( ${#raw} > 18 )); then
+    printf '0'
+    return
+  fi
+
+  local mb=$(( raw / 1048576 ))
+  if (( mb > 0 )); then
+    printf '%s' "${mb}"
+  else
+    printf '0'
+  fi
+}
+
+read_host_memory_mb() {
+  if [[ ! -r /proc/meminfo ]]; then
+    printf '0'
+    return
+  fi
+  local kb
+  kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)"
+  if [[ "${kb}" =~ ^[0-9]+$ ]] && (( kb > 0 )); then
+    printf '%s' "$(( kb / 1024 ))"
+  else
+    printf '0'
+  fi
+}
+
+detect_memory_limit_mb() {
+  if [[ "${VANBLOG_MEMORY_TOTAL_MB:-}" =~ ^[0-9]+$ ]] && (( VANBLOG_MEMORY_TOTAL_MB > 0 )); then
+    printf '%s' "${VANBLOG_MEMORY_TOTAL_MB}"
+    return
+  fi
+
+  local cgroup_mb host_mb
+  cgroup_mb="$(read_cgroup_memory_mb)"
+  host_mb="$(read_host_memory_mb)"
+
+  if (( cgroup_mb > 0 && host_mb > 0 )); then
+    if (( cgroup_mb < host_mb )); then
+      printf '%s' "${cgroup_mb}"
+    else
+      printf '%s' "${host_mb}"
+    fi
+  elif (( cgroup_mb > 0 )); then
+    printf '%s' "${cgroup_mb}"
+  elif (( host_mb > 0 )); then
+    printf '%s' "${host_mb}"
+  else
+    printf '0'
+  fi
+}
+
+apply_memory_defaults() {
+  local mem_mb
+  mem_mb="$(detect_memory_limit_mb)"
+
+  local default_shared_buffers default_work_mem default_maint_work_mem
+  local default_effective_cache default_max_conn default_max_wal default_redis_maxmem
+
+  # Tier defaults to keep single-container PostgreSQL + Redis safe on 1-8GB VPS
+  # hosts; unknown memory falls back to the smallest 1GB tier.
+  if (( mem_mb == 0 || mem_mb <= 1536 )); then
+    default_shared_buffers="128MB"
+    default_work_mem="4MB"
+    default_maint_work_mem="32MB"
+    default_effective_cache="256MB"
+    default_max_conn="40"
+    default_max_wal="512MB"
+    default_redis_maxmem="64mb"
+  elif (( mem_mb <= 3072 )); then
+    default_shared_buffers="256MB"
+    default_work_mem="8MB"
+    default_maint_work_mem="64MB"
+    default_effective_cache="768MB"
+    default_max_conn="60"
+    default_max_wal="1GB"
+    default_redis_maxmem="128mb"
+  elif (( mem_mb <= 6144 )); then
+    default_shared_buffers="512MB"
+    default_work_mem="16MB"
+    default_maint_work_mem="128MB"
+    default_effective_cache="1536MB"
+    default_max_conn="100"
+    default_max_wal="2GB"
+    default_redis_maxmem="256mb"
+  elif (( mem_mb <= 12288 )); then
+    default_shared_buffers="1GB"
+    default_work_mem="16MB"
+    default_maint_work_mem="256MB"
+    default_effective_cache="3GB"
+    default_max_conn="120"
+    default_max_wal="2GB"
+    default_redis_maxmem="512mb"
+  else
+    default_shared_buffers="2GB"
+    default_work_mem="32MB"
+    default_maint_work_mem="512MB"
+    default_effective_cache="6GB"
+    default_max_conn="200"
+    default_max_wal="4GB"
+    default_redis_maxmem="1gb"
+  fi
+
+  POSTGRES_SHARED_BUFFERS="${POSTGRES_SHARED_BUFFERS:-${default_shared_buffers}}"
+  POSTGRES_WORK_MEM="${POSTGRES_WORK_MEM:-${default_work_mem}}"
+  POSTGRES_MAINTENANCE_WORK_MEM="${POSTGRES_MAINTENANCE_WORK_MEM:-${default_maint_work_mem}}"
+  POSTGRES_EFFECTIVE_CACHE_SIZE="${POSTGRES_EFFECTIVE_CACHE_SIZE:-${default_effective_cache}}"
+  POSTGRES_MAX_CONNECTIONS="${POSTGRES_MAX_CONNECTIONS:-${default_max_conn}}"
+  POSTGRES_CHECKPOINT_TIMEOUT="${POSTGRES_CHECKPOINT_TIMEOUT:-15min}"
+  POSTGRES_MAX_WAL_SIZE="${POSTGRES_MAX_WAL_SIZE:-${default_max_wal}}"
+  REDIS_MAXMEMORY="${REDIS_MAXMEMORY:-${default_redis_maxmem}}"
+  REDIS_MAXMEMORY_POLICY="${REDIS_MAXMEMORY_POLICY:-allkeys-lru}"
+
+  log "memory tuning (detected=${mem_mb}MB): pg_shared_buffers=${POSTGRES_SHARED_BUFFERS} pg_effective_cache=${POSTGRES_EFFECTIVE_CACHE_SIZE} pg_max_conn=${POSTGRES_MAX_CONNECTIONS} redis_maxmemory=${REDIS_MAXMEMORY}"
+}
+
 write_postgres_runtime_config() {
   local main_config="${POSTGRES_DATA_DIR}/postgresql.conf"
   local tuning_config="${POSTGRES_DATA_DIR}/vanblog-tuning.conf"
@@ -293,7 +421,7 @@ start_apps() {
   nginx -g 'daemon off;' &
   admin_pid=$!
 
-  wait_for_http "server" "http://127.0.0.1:3000/"
+  wait_for_http "server" "http://127.0.0.1:3000/api/health"
   wait_for_http "website" "http://127.0.0.1:${WEBSITE_CONTROL_PORT}/health"
   wait_for_http "admin" "http://127.0.0.1:3002/admin/"
 }
@@ -321,10 +449,16 @@ cleanup() {
   wait || true
 }
 
+# Allow tests to source helper functions without starting services or traps.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
+
 trap cleanup EXIT INT TERM
 
 ensure_directories
 initialize_runtime_secrets
+apply_memory_defaults
 init_postgres
 write_postgres_runtime_config
 start_postgres

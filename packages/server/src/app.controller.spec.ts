@@ -1,16 +1,47 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { AppController } from './app.controller';
+import { AppController, HEALTH_CHECK_TIMEOUT_MS } from './app.controller';
 import { AppService } from './app.service';
+import { CacheProvider } from './provider/cache/cache.provider';
 import { MetaProvider } from './provider/meta/meta.provider';
+import { PostgresStoreService } from './storage/postgres-store.service';
+
+const createHealthResponse = () => {
+  const headers = new Map<string, string>();
+  const res: any = {
+    statusCode: 200,
+    body: undefined,
+    headers,
+    setHeader: jest.fn((name: string, value: string) => {
+      headers.set(name.toLowerCase(), value);
+    }),
+    status: jest.fn(function (this: any, code: number) {
+      this.statusCode = code;
+      return this;
+    }),
+    json: jest.fn(function (this: any, payload: any) {
+      this.body = payload;
+      return this;
+    }),
+  };
+  return res;
+};
 
 describe('AppController', () => {
   let appController: AppController;
   const metaProvider = {
     getSiteInfo: jest.fn(),
   };
+  const postgresStore = {
+    query: jest.fn(),
+  };
+  const cacheProvider = {
+    ping: jest.fn(),
+  };
 
   beforeEach(async () => {
     metaProvider.getSiteInfo.mockReset();
+    postgresStore.query.mockReset();
+    cacheProvider.ping.mockReset();
     const app: TestingModule = await Test.createTestingModule({
       controllers: [AppController],
       providers: [
@@ -19,15 +50,143 @@ describe('AppController', () => {
           provide: MetaProvider,
           useValue: metaProvider,
         },
+        {
+          provide: PostgresStoreService,
+          useValue: postgresStore,
+        },
+        {
+          provide: CacheProvider,
+          useValue: cacheProvider,
+        },
       ],
     }).compile();
 
     appController = app.get<AppController>(AppController);
   });
 
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   describe('root', () => {
     it('should return "Hello World!"', () => {
       expect(appController.getHello()).toBe('Hello World!');
+    });
+  });
+
+  describe('health', () => {
+    it('returns 200 when PostgreSQL SELECT 1 and Redis ping both succeed', async () => {
+      postgresStore.query.mockResolvedValue({ rows: [{ '?column?': 1 }] });
+      cacheProvider.ping.mockResolvedValue(true);
+      const res = createHealthResponse();
+
+      await appController.getHealth(res);
+
+      expect(postgresStore.query).toHaveBeenCalledWith('SELECT 1');
+      expect(cacheProvider.ping).toHaveBeenCalledTimes(1);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toEqual({
+        status: 'ok',
+        checks: {
+          postgres: 'up',
+          redis: 'up',
+        },
+      });
+    });
+
+    it('returns 503 without leaking connection strings or passwords when PostgreSQL fails', async () => {
+      postgresStore.query.mockRejectedValue(
+        new Error('connect failed for postgresql://postgres:super-secret-pass@postgres:5432/vanblog'),
+      );
+      cacheProvider.ping.mockResolvedValue(true);
+      const res = createHealthResponse();
+
+      await appController.getHealth(res);
+
+      expect(res.statusCode).toBe(503);
+      expect(res.body).toEqual({
+        status: 'error',
+        checks: {
+          postgres: 'down',
+          redis: 'up',
+        },
+      });
+      const serialized = JSON.stringify(res.body);
+      expect(serialized).not.toContain('super-secret-pass');
+      expect(serialized).not.toContain('postgresql://');
+      expect(serialized).not.toContain('5432');
+    });
+
+    it('returns 503 without leaking credentials when Redis is down or throws', async () => {
+      postgresStore.query.mockResolvedValue({ rows: [{ '?column?': 1 }] });
+      cacheProvider.ping.mockResolvedValueOnce(false);
+      const resDown = createHealthResponse();
+
+      await appController.getHealth(resDown);
+
+      expect(resDown.statusCode).toBe(503);
+      expect(resDown.body).toEqual({
+        status: 'error',
+        checks: {
+          postgres: 'up',
+          redis: 'down',
+        },
+      });
+
+      cacheProvider.ping.mockRejectedValueOnce(
+        new Error('NOAUTH failed on redis://:redis-secret-pass@127.0.0.1:6379'),
+      );
+      const resThrow = createHealthResponse();
+
+      await appController.getHealth(resThrow);
+
+      expect(resThrow.statusCode).toBe(503);
+      expect(resThrow.body).toEqual({
+        status: 'error',
+        checks: {
+          postgres: 'up',
+          redis: 'down',
+        },
+      });
+      const serialized = JSON.stringify(resThrow.body);
+      expect(serialized).not.toContain('redis-secret-pass');
+      expect(serialized).not.toContain('redis://');
+      expect(serialized).not.toContain('6379');
+    });
+
+    it('returns 503 when dependencies are missing or a probe times out', async () => {
+      const bareController = new AppController(new AppService(), metaProvider as any);
+      const resBare = createHealthResponse();
+      await bareController.getHealth(resBare);
+      expect(resBare.statusCode).toBe(503);
+      expect(resBare.body).toEqual({
+        status: 'error',
+        checks: {
+          postgres: 'down',
+          redis: 'down',
+        },
+      });
+
+      jest.useFakeTimers();
+      postgresStore.query.mockImplementation(() => new Promise(() => undefined));
+      cacheProvider.ping.mockResolvedValue(true);
+      const resTimeout = createHealthResponse();
+      const pending = appController.getHealth(resTimeout);
+      // Flush already-resolved Redis probe microtasks before advancing the PG timeout.
+      await Promise.resolve();
+      await Promise.resolve();
+      jest.advanceTimersByTime(HEALTH_CHECK_TIMEOUT_MS + 10);
+      await pending;
+
+      expect(resTimeout.statusCode).toBe(503);
+      expect(resTimeout.body).toEqual({
+        status: 'error',
+        checks: {
+          postgres: 'down',
+          redis: 'up',
+        },
+      });
     });
   });
 
