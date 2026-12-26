@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import React, { act } from "react";
-import { createRoot, hydrateRoot, type Root } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicSeriesChapterItem, PublicSeriesSummary } from "../api/series";
@@ -87,6 +89,42 @@ function parseHtml(html: string): HTMLDivElement {
   const container = document.createElement("div");
   container.innerHTML = html;
   return container;
+}
+
+const timezoneRunnerPath = fileURLToPath(
+  new URL("./helpers/series-timezone-runner.mjs", import.meta.url),
+);
+
+interface SsrTimezoneResult {
+  offset: number;
+  listHtml: string;
+  detailHtml: string;
+}
+
+interface HydrationTimezoneResult {
+  offset: number;
+  list: { errors: string[]; text: string };
+  detail: { errors: string[]; text: string };
+}
+
+function runTimezoneChild<T>(mode: "ssr" | "hydrate", timezone: string, input?: unknown): T {
+  const result = spawnSync(process.execPath, [timezoneRunnerPath, mode], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    env: { ...process.env, TZ: timezone },
+    input: input === undefined ? undefined : JSON.stringify(input),
+    encoding: "utf8",
+    maxBuffer: 10 * 1024 * 1024,
+    timeout: 15000,
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(
+      `Series timezone ${mode} child failed for ${timezone}: ${result.stderr || result.stdout}`,
+    );
+  }
+  return JSON.parse(result.stdout) as T;
 }
 
 async function setInputValue(input: HTMLInputElement, value: string) {
@@ -543,93 +581,36 @@ describe("Series list and detail pages", () => {
     expect(container.querySelector('[data-testid="series-chapter-link-1"]')?.textContent).toContain("Chapter Alpha");
   });
 
-  it("keeps series dates identical across SSR and cross-timezone hydration", async () => {
-    const SeriesListPage = await loadListPage();
-    const SeriesDetailPage = await loadDetailPage();
-    const series = makeSeries({
-      id: 10,
-      slug: "cross-timezone-series",
-      title: "Cross Timezone",
-      updatedAt: "2026-12-10T00:00:00.000Z",
-      publishedCount: 1,
-    });
-    const chapter = makeChapter({
-      id: 201,
-      title: "Timezone Chapter",
-      pathname: "timezone-chapter",
-      position: 1,
-      createdAt: "2026-12-08T00:00:00.000Z",
-    });
-    const listElement = (
-      <SeriesListPage layoutProps={layoutProps} authorCardProps={{} as any} items={[series]} />
-    );
-    const detailElement = (
-      <SeriesDetailPage
-        layoutProps={layoutProps}
-        authorCardProps={{} as any}
-        series={series}
-        items={[chapter]}
-        total={1}
-        page={1}
-        pageSize={30}
-      />
-    );
+  it(
+    "keeps series dates identical across SSR and cross-timezone hydration",
+    () => {
+      const ssr = runTimezoneChild<SsrTimezoneResult>("ssr", "Asia/Shanghai");
+      expect(ssr.offset).toBe(-480);
+      const ssrListText = parseHtml(ssr.listHtml).textContent ?? "";
+      const ssrDetailText = parseHtml(ssr.detailHtml).textContent ?? "";
+      expect(ssrListText).toContain("更新于 2026-12-10");
+      expect(ssrListText).not.toContain("2026-12-09");
+      expect(ssrDetailText).toContain("更新于 2026-12-10");
+      expect(ssrDetailText).toContain("2026-12-08");
+      expect(ssrDetailText).not.toContain("2026-12-09");
 
-    const originalTimezone = process.env.TZ;
-    try {
-      process.env.TZ = "Asia/Shanghai";
-      const listHtml = renderToStaticMarkup(listElement);
-      const detailHtml = renderToStaticMarkup(detailElement);
-      const listHtmlText = parseHtml(listHtml).textContent ?? "";
-      const detailHtmlText = parseHtml(detailHtml).textContent ?? "";
-      expect(listHtmlText).toContain("更新于 2026-12-10");
-      expect(listHtmlText).not.toContain("2026-12-09");
-      expect(detailHtmlText).toContain("更新于 2026-12-10");
-      expect(detailHtmlText).toContain("2026-12-08");
-      expect(detailHtmlText).not.toContain("2026-12-09");
-
-      process.env.TZ = "America/Los_Angeles";
-      expect(renderToStaticMarkup(listElement)).toBe(listHtml);
-      expect(renderToStaticMarkup(detailElement)).toBe(detailHtml);
-
-      const listErrors = vi.fn();
-      const listContainer = document.createElement("div");
-      listContainer.innerHTML = listHtml;
-      document.body.appendChild(listContainer);
-      let listRoot: Root | null = null;
-      await act(async () => {
-        listRoot = hydrateRoot(listContainer, listElement, { onRecoverableError: listErrors });
-      });
-      expect(listErrors).not.toHaveBeenCalled();
-      expect(listContainer.textContent).toContain("更新于 2026-12-10");
-      await act(async () => {
-        listRoot?.unmount();
-      });
-      listContainer.remove();
-
-      const detailErrors = vi.fn();
-      const detailContainer = document.createElement("div");
-      detailContainer.innerHTML = detailHtml;
-      document.body.appendChild(detailContainer);
-      let detailRoot: Root | null = null;
-      await act(async () => {
-        detailRoot = hydrateRoot(detailContainer, detailElement, { onRecoverableError: detailErrors });
-      });
-      expect(detailErrors).not.toHaveBeenCalled();
-      expect(detailContainer.textContent).toContain("更新于 2026-12-10");
-      expect(detailContainer.textContent).toContain("2026-12-08");
-      await act(async () => {
-        detailRoot?.unmount();
-      });
-      detailContainer.remove();
-    } finally {
-      if (originalTimezone === undefined) {
-        delete process.env.TZ;
-      } else {
-        process.env.TZ = originalTimezone;
-      }
-    }
-  });
+      const hydration = runTimezoneChild<HydrationTimezoneResult>(
+        "hydrate",
+        "America/Los_Angeles",
+        { listHtml: ssr.listHtml, detailHtml: ssr.detailHtml },
+      );
+      expect(hydration.offset).toBe(480);
+      expect(hydration.offset).not.toBe(ssr.offset);
+      expect(hydration.list.errors).toEqual([]);
+      expect(hydration.detail.errors).toEqual([]);
+      expect(hydration.list.text).toContain("更新于 2026-12-10");
+      expect(hydration.list.text).not.toContain("2026-12-09");
+      expect(hydration.detail.text).toContain("更新于 2026-12-10");
+      expect(hydration.detail.text).toContain("2026-12-08");
+      expect(hydration.detail.text).not.toContain("2026-12-09");
+    },
+    30000,
+  );
 
   it("resets chapter filtering when navigating to a one-chapter last page", async () => {
     const SeriesDetailPage = await loadDetailPage();
