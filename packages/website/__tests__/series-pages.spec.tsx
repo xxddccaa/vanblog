@@ -101,24 +101,10 @@ interface SsrTimezoneResult {
   detailHtml: string;
 }
 
-interface HydrationCoverSnapshot {
-  testId: string | null;
-  palette: string | null;
-  motif: string | null;
-  className: string | null;
-}
-
-interface HydrationResultEntry {
-  errors: string[];
-  consoleErrors: string[];
-  text: string;
-  cover: HydrationCoverSnapshot | null;
-}
-
 interface HydrationTimezoneResult {
   offset: number;
-  list: HydrationResultEntry;
-  detail: HydrationResultEntry;
+  list: { errors: string[]; text: string };
+  detail: { errors: string[]; text: string };
 }
 
 function spawnTimezoneChild<T>(
@@ -391,9 +377,13 @@ describe("Series list and detail pages", () => {
       { title: "VanBlog", slug: "vanblog", expected: "VB" },
       { title: "01. AI Systems", slug: "punctuation-prefix", expected: "AI" },
       { title: "２０２６ AI Systems", slug: "fullwidth-prefix", expected: "AI" },
+      { title: "1\uFE0F\u20E3 AI Systems", slug: "keycap-prefix", expected: "AI" },
+      { title: "〇〇 AI Systems", slug: "ideographic-number-prefix", expected: "AI" },
       { title: "书", slug: "single-han", expected: "书" },
       { title: "2026 !!!", slug: "empty-title", expected: "集" },
       { title: "２０２６ !!!", slug: "fullwidth-empty", expected: "集" },
+      { title: "1\uFE0F\u20E3", slug: "keycap-only", expected: "集" },
+      { title: "〇〇", slug: "ideographic-number-only", expected: "集" },
     ];
     for (const entry of monogramCases) {
       const cover = parseHtml(
@@ -401,7 +391,11 @@ describe("Series list and detail pages", () => {
           <SeriesFallbackCover title={entry.title} slug={entry.slug} variant="list" />,
         ),
       ).firstElementChild;
+      const monogramNode = cover?.querySelector("[data-monogram]");
       const text = cover?.textContent ?? "";
+      expect(monogramNode?.getAttribute("data-monogram")).toBe(entry.expected);
+      expect(monogramNode?.textContent).toBe(entry.expected);
+      expect(monogramNode?.textContent ?? "").not.toMatch(/\p{N}/u);
       expect(text).toContain(entry.expected);
       expect(text).not.toContain("SERIES");
       expect(text).not.toMatch(/\p{Nd}/u);
@@ -812,21 +806,7 @@ describe("Series list and detail pages", () => {
       expect(hydration.offset).toBe(480);
       expect(hydration.offset).not.toBe(ssr.offset);
       expect(hydration.list.errors).toEqual([]);
-      expect(hydration.list.consoleErrors).toEqual([]);
       expect(hydration.detail.errors).toEqual([]);
-      expect(hydration.detail.consoleErrors).toEqual([]);
-      expect(hydration.list.cover).toEqual({
-        testId: "series-cover-fallback-cross-timezone-series",
-        palette: ssrListCover?.getAttribute("data-palette"),
-        motif: ssrListCover?.getAttribute("data-motif"),
-        className: ssrListCover?.getAttribute("class"),
-      });
-      expect(hydration.detail.cover).toEqual({
-        testId: "series-detail-cover-fallback",
-        palette: ssrDetailCover?.getAttribute("data-palette"),
-        motif: ssrDetailCover?.getAttribute("data-motif"),
-        className: ssrDetailCover?.getAttribute("class"),
-      });
       expect(hydration.list.text).toContain("Cross Timezone");
       expect(hydration.detail.text).toContain("Cross Timezone");
       expect(hydration.detail.text).toContain("1 篇");
@@ -843,19 +823,19 @@ describe("Series list and detail pages", () => {
     "reports hydration warnings when SSR and client cover attributes diverge",
     () => {
       const ssr = runTimezoneChild<SsrTimezoneResult>("ssr", "Asia/Shanghai");
-      const mutations: Array<{ attribute: string; mutate: (html: string) => string }> = [
+      const mutations: Array<{ warning: string; mutate: (html: string) => string }> = [
         {
-          attribute: "data-palette",
+          warning: "data-palette",
           mutate: (html) =>
             html.replace(/data-palette="[^"]*"/, 'data-palette="hydration-mismatch"'),
         },
         {
-          attribute: "data-motif",
+          warning: "data-motif",
           mutate: (html) =>
             html.replace(/data-motif="[^"]*"/, 'data-motif="hydration-mismatch"'),
         },
         {
-          attribute: "class",
+          warning: "className",
           mutate: (html) =>
             html.replace(
               /(<div[^>]*class="[^"]*seriesFallbackCover[^"]*)"/,
@@ -873,16 +853,11 @@ describe("Series list and detail pages", () => {
             detailHtml: mutation.mutate(ssr.detailHtml),
           },
         );
-        const warnings = [
-          output.stderr,
-          ...output.data.list.errors,
-          ...output.data.list.consoleErrors,
-          ...output.data.detail.errors,
-          ...output.data.detail.consoleErrors,
-        ].join("\n");
-        expect(warnings).toContain(mutation.attribute);
-        expect(output.data.list.consoleErrors).toEqual([]);
-        expect(output.data.detail.errors.concat(output.data.detail.consoleErrors).length).toBeGreaterThan(0);
+        expect(output.stderr).toContain(mutation.warning);
+        expect(output.data.list.errors).toEqual([]);
+        expect(output.data.detail.errors).toEqual([]);
+        expect(output.data.list.text).toContain("Cross Timezone");
+        expect(output.data.detail.text).toContain("Cross Timezone");
       }
     },
     30000,

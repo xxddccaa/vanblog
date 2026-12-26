@@ -27,7 +27,9 @@ const MOTIFS: readonly SeriesCoverMotif[] = ["arcs", "grid", "waves", "facets"];
 const PALETTE_SALT = 0x9e3779b9;
 const MOTIF_SALT = 0x85ebca6b;
 const HAN_CHARACTER_PATTERN = /\p{Script=Han}/u;
+const UNICODE_NUMBER_PATTERN = /\p{N}/u;
 const NON_LETTER_PATTERN = /[^\p{L}\p{M}]+/u;
+const HAS_LETTER_PATTERN = /\p{L}/u;
 
 function hashString(value: string, salt: number): number {
   let hash = (0x811c9dc5 ^ salt) >>> 0;
@@ -54,8 +56,9 @@ function getMotif(slug: string): SeriesCoverMotif {
 function getLatinMonogram(value: string): string {
   const tokens = String(value ?? "")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/(^|[^\p{L}\p{M}])[\p{M}]+/gu, "$1")
     .split(NON_LETTER_PATTERN)
-    .filter((token) => token.length > 0);
+    .filter((token) => HAS_LETTER_PATTERN.test(token));
 
   if (tokens.length === 0) return "";
 
@@ -74,7 +77,9 @@ function getLatinMonogram(value: string): string {
 function getMonogram(title: string): string {
   const hanCharacters: string[] = [];
   for (const character of Array.from(String(title ?? ""))) {
-    if (!HAN_CHARACTER_PATTERN.test(character)) continue;
+    if (!HAN_CHARACTER_PATTERN.test(character) || UNICODE_NUMBER_PATTERN.test(character)) {
+      continue;
+    }
     hanCharacters.push(character);
     if (hanCharacters.length === 2) break;
   }
@@ -241,6 +246,7 @@ export default function SeriesFallbackCover({
         <div className="relative z-10 flex h-full w-full flex-col items-center justify-between p-2 pt-2.5 text-center sm:p-2.5 sm:pt-3">
           <span aria-hidden="true" className={`h-[2px] w-6 rounded-full ${styles.seriesAccentBar}`} />
           <span
+            data-monogram={monogram}
             className={`w-full truncate font-vb-heading text-[22px] font-semibold leading-none tracking-[-0.02em] sm:text-[25px] ${styles.seriesMonogram}`}
           >
             {monogram}
