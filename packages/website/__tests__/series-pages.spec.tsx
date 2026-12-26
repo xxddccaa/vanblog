@@ -101,13 +101,31 @@ interface SsrTimezoneResult {
   detailHtml: string;
 }
 
-interface HydrationTimezoneResult {
-  offset: number;
-  list: { errors: string[]; text: string };
-  detail: { errors: string[]; text: string };
+interface HydrationCoverSnapshot {
+  testId: string | null;
+  palette: string | null;
+  motif: string | null;
+  className: string | null;
 }
 
-function runTimezoneChild<T>(mode: "ssr" | "hydrate", timezone: string, input?: unknown): T {
+interface HydrationResultEntry {
+  errors: string[];
+  consoleErrors: string[];
+  text: string;
+  cover: HydrationCoverSnapshot | null;
+}
+
+interface HydrationTimezoneResult {
+  offset: number;
+  list: HydrationResultEntry;
+  detail: HydrationResultEntry;
+}
+
+function spawnTimezoneChild<T>(
+  mode: "ssr" | "hydrate",
+  timezone: string,
+  input?: unknown,
+): { data: T; stderr: string } {
   const result = spawnSync(process.execPath, [timezoneRunnerPath, mode], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: { ...process.env, TZ: timezone },
@@ -119,12 +137,23 @@ function runTimezoneChild<T>(mode: "ssr" | "hydrate", timezone: string, input?: 
   if (result.error) {
     throw result.error;
   }
+  const stderr = (result.stderr || "").trim();
   if (result.status !== 0) {
     throw new Error(
-      `Series timezone ${mode} child failed for ${timezone}: ${result.stderr || result.stdout}`,
+      `Series timezone ${mode} child failed for ${timezone}: ${stderr || result.stdout}`,
     );
   }
-  return JSON.parse(result.stdout) as T;
+  return { data: JSON.parse(result.stdout) as T, stderr };
+}
+
+function runTimezoneChild<T>(mode: "ssr" | "hydrate", timezone: string, input?: unknown): T {
+  const output = spawnTimezoneChild<T>(mode, timezone, input);
+  if (output.stderr) {
+    throw new Error(
+      `Series timezone ${mode} child wrote to stderr for ${timezone}: ${output.stderr}`,
+    );
+  }
+  return output.data;
 }
 
 async function setInputValue(input: HTMLInputElement, value: string) {
@@ -316,7 +345,7 @@ describe("Series list and detail pages", () => {
       expect(motifs).toContain(motif);
       expect(cover?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
       expect(cover?.textContent ?? "").not.toContain("SERIES");
-      expect(cover?.textContent ?? "").not.toMatch(/\d/);
+      expect(cover?.textContent ?? "").not.toMatch(/\p{Nd}/u);
       seenPalettes.add(palette);
       seenMotifs.add(motif);
     }
@@ -357,11 +386,14 @@ describe("Series list and detail pages", () => {
     const monogramCases = [
       { title: "前端视觉工艺", slug: "frontend-visual", expected: "前端" },
       { title: "2026 系统笔记", slug: "systems-notes", expected: "系统" },
+      { title: "𠮷野家", slug: "extended-han", expected: "𠮷野" },
       { title: "Visual Craft", slug: "visual-craft", expected: "VC" },
       { title: "VanBlog", slug: "vanblog", expected: "VB" },
-      { title: "01. AI Systems", slug: "ai-systems", expected: "AI" },
+      { title: "01. AI Systems", slug: "punctuation-prefix", expected: "AI" },
+      { title: "２０２６ AI Systems", slug: "fullwidth-prefix", expected: "AI" },
       { title: "书", slug: "single-han", expected: "书" },
       { title: "2026 !!!", slug: "empty-title", expected: "集" },
+      { title: "２０２６ !!!", slug: "fullwidth-empty", expected: "集" },
     ];
     for (const entry of monogramCases) {
       const cover = parseHtml(
@@ -372,8 +404,7 @@ describe("Series list and detail pages", () => {
       const text = cover?.textContent ?? "";
       expect(text).toContain(entry.expected);
       expect(text).not.toContain("SERIES");
-      expect(text).not.toContain("2026");
-      expect(text).not.toContain("01");
+      expect(text).not.toMatch(/\p{Nd}/u);
       expect(cover?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     }
   });
@@ -647,6 +678,36 @@ describe("Series list and detail pages", () => {
     expect(singleContainer.querySelector('[data-testid="series-chapter-link-1"]')?.textContent).toContain("01");
   });
 
+  it("wraps long unbroken fallback cover titles while keeping the three-line clamp", async () => {
+    const SeriesDetailPage = await loadDetailPage();
+    const longTitle = "KubernetesObservability";
+    const html = renderToStaticMarkup(
+      <SeriesDetailPage
+        layoutProps={layoutProps}
+        authorCardProps={{} as any}
+        series={makeSeries({
+          slug: "kubernetes-observability",
+          title: longTitle,
+          coverImage: null,
+          publishedCount: 2,
+        })}
+        total={2}
+        page={1}
+        pageSize={30}
+        items={[makeChapter({ id: 201, position: 1 })]}
+      />,
+    );
+    const container = parseHtml(html);
+    const fallback = container.querySelector('[data-testid="series-detail-cover-fallback"]');
+    const titleNode = Array.from(fallback?.querySelectorAll("span") ?? []).find(
+      (node) => node.textContent === longTitle,
+    );
+    expect(titleNode).toBeTruthy();
+    expect(titleNode?.className).toContain("line-clamp-3");
+    expect(titleNode?.className).toContain("[overflow-wrap:anywhere]");
+    expect(fallback?.textContent).toContain(longTitle);
+  });
+
   it("filters the current chapter page by title and tags and supports clearing", async () => {
     const SeriesDetailPage = await loadDetailPage();
     const items = [
@@ -751,7 +812,21 @@ describe("Series list and detail pages", () => {
       expect(hydration.offset).toBe(480);
       expect(hydration.offset).not.toBe(ssr.offset);
       expect(hydration.list.errors).toEqual([]);
+      expect(hydration.list.consoleErrors).toEqual([]);
       expect(hydration.detail.errors).toEqual([]);
+      expect(hydration.detail.consoleErrors).toEqual([]);
+      expect(hydration.list.cover).toEqual({
+        testId: "series-cover-fallback-cross-timezone-series",
+        palette: ssrListCover?.getAttribute("data-palette"),
+        motif: ssrListCover?.getAttribute("data-motif"),
+        className: ssrListCover?.getAttribute("class"),
+      });
+      expect(hydration.detail.cover).toEqual({
+        testId: "series-detail-cover-fallback",
+        palette: ssrDetailCover?.getAttribute("data-palette"),
+        motif: ssrDetailCover?.getAttribute("data-motif"),
+        className: ssrDetailCover?.getAttribute("class"),
+      });
       expect(hydration.list.text).toContain("Cross Timezone");
       expect(hydration.detail.text).toContain("Cross Timezone");
       expect(hydration.detail.text).toContain("1 篇");
@@ -760,6 +835,55 @@ describe("Series list and detail pages", () => {
       expect(hydration.detail.text).toContain("更新于 2026-12-10");
       expect(hydration.detail.text).toContain("2026-12-08");
       expect(hydration.detail.text).not.toContain("2026-12-09");
+    },
+    30000,
+  );
+
+  it(
+    "reports hydration warnings when SSR and client cover attributes diverge",
+    () => {
+      const ssr = runTimezoneChild<SsrTimezoneResult>("ssr", "Asia/Shanghai");
+      const mutations: Array<{ attribute: string; mutate: (html: string) => string }> = [
+        {
+          attribute: "data-palette",
+          mutate: (html) =>
+            html.replace(/data-palette="[^"]*"/, 'data-palette="hydration-mismatch"'),
+        },
+        {
+          attribute: "data-motif",
+          mutate: (html) =>
+            html.replace(/data-motif="[^"]*"/, 'data-motif="hydration-mismatch"'),
+        },
+        {
+          attribute: "class",
+          mutate: (html) =>
+            html.replace(
+              /(<div[^>]*class="[^"]*seriesFallbackCover[^"]*)"/,
+              '$1 hydration-mismatch"',
+            ),
+        },
+      ];
+
+      for (const mutation of mutations) {
+        const output = spawnTimezoneChild<HydrationTimezoneResult>(
+          "hydrate",
+          "America/Los_Angeles",
+          {
+            listHtml: ssr.listHtml,
+            detailHtml: mutation.mutate(ssr.detailHtml),
+          },
+        );
+        const warnings = [
+          output.stderr,
+          ...output.data.list.errors,
+          ...output.data.list.consoleErrors,
+          ...output.data.detail.errors,
+          ...output.data.detail.consoleErrors,
+        ].join("\n");
+        expect(warnings).toContain(mutation.attribute);
+        expect(output.data.list.consoleErrors).toEqual([]);
+        expect(output.data.detail.errors.concat(output.data.detail.consoleErrors).length).toBeGreaterThan(0);
+      }
     },
     30000,
   );

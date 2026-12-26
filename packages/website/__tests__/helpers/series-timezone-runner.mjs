@@ -164,20 +164,42 @@ async function hydrateOne(React, hydrateRoot, element, html) {
   container.innerHTML = html;
   document.body.appendChild(container);
   const errors = [];
+  const consoleErrors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => {
+    consoleErrors.push(
+      args
+        .map((value) => (value instanceof Error ? value.message : String(value)))
+        .join(" "),
+    );
+  };
   let root = null;
-  await React.act(async () => {
-    root = hydrateRoot(container, element, {
-      onRecoverableError: (error) => {
-        errors.push(error instanceof Error ? error.message : String(error));
-      },
+  try {
+    await React.act(async () => {
+      root = hydrateRoot(container, element, {
+        onRecoverableError: (error) => {
+          errors.push(error instanceof Error ? error.message : String(error));
+        },
+      });
     });
-  });
+  } finally {
+    console.error = originalConsoleError;
+  }
   const text = container.textContent ?? "";
+  const coverNode = container.querySelector("[data-palette]");
+  const cover = coverNode
+    ? {
+        testId: coverNode.getAttribute("data-testid"),
+        palette: coverNode.getAttribute("data-palette"),
+        motif: coverNode.getAttribute("data-motif"),
+        className: coverNode.getAttribute("class"),
+      }
+    : null;
   await React.act(async () => {
     root.unmount();
   });
   container.remove();
-  return { errors, text };
+  return { errors, consoleErrors, text, cover };
 }
 
 async function runHydration() {

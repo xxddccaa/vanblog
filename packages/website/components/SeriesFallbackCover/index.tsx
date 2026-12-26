@@ -26,8 +26,8 @@ const MOTIFS: readonly SeriesCoverMotif[] = ["arcs", "grid", "waves", "facets"];
 
 const PALETTE_SALT = 0x9e3779b9;
 const MOTIF_SALT = 0x85ebca6b;
-const HAN_CHARACTER_PATTERN = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
-const NON_WORD_PATTERN = /[^\p{L}\p{N}]+/u;
+const HAN_CHARACTER_PATTERN = /\p{Script=Han}/u;
+const NON_LETTER_PATTERN = /[^\p{L}\p{M}]+/u;
 
 function hashString(value: string, salt: number): number {
   let hash = (0x811c9dc5 ^ salt) >>> 0;
@@ -53,9 +53,8 @@ function getMotif(slug: string): SeriesCoverMotif {
 
 function getLatinMonogram(value: string): string {
   const tokens = String(value ?? "")
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .split(NON_WORD_PATTERN)
-    .map((token) => token.replace(/[0-9]+/g, ""))
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .split(NON_LETTER_PATTERN)
     .filter((token) => token.length > 0);
 
   if (tokens.length === 0) return "";
@@ -65,7 +64,7 @@ function getLatinMonogram(value: string): string {
     return firstToken.slice(0, 2).join("").toUpperCase();
   }
 
-  if (/^[A-Z]{2}$/.test(tokens[0])) {
+  if (firstToken.length === 2 && /^\p{Lu}{2}$/u.test(tokens[0])) {
     return tokens[0];
   }
 
@@ -225,7 +224,7 @@ export default function SeriesFallbackCover({
             </span>
           </div>
           <span
-            className={`line-clamp-3 font-vb-heading text-[15px] font-semibold leading-snug tracking-tight sm:text-base ${styles.seriesTitle}`}
+            className={`line-clamp-3 [overflow-wrap:anywhere] font-vb-heading text-[15px] font-semibold leading-snug tracking-tight sm:text-base ${styles.seriesTitle}`}
           >
             {safeTitle || "专栏合集"}
           </span>
