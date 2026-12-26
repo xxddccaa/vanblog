@@ -83,11 +83,6 @@ export default function SeriesListPage(props: SeriesListPageProps) {
     [props.items],
   );
 
-  const sourceIndexByItem = useMemo(
-    () => new Map(props.items.map((item, index) => [item, index])),
-    [props.items],
-  );
-
   const visibleItems = useMemo(() => {
     const filtered = normalizedKeyword
       ? props.items.filter((series) => {
@@ -225,7 +220,6 @@ export default function SeriesListPage(props: SeriesListPageProps) {
               const updatedLabel = formatSeriesDate(series.updatedAt);
               const publishedCount = toFiniteNumber(series.publishedCount);
               const hasChapters = publishedCount > 0;
-              const sourceIndex = sourceIndexByItem.get(series) ?? 0;
 
               return (
                 <li key={series.id}>
@@ -239,7 +233,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                       className="absolute inset-y-3 left-0 w-[3px] rounded-full bg-vb-accent opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100"
                     />
 
-                    <div className="relative w-20 h-24 shrink-0 overflow-hidden rounded-lg border border-vb-border bg-vb-surface-muted shadow-sm sm:w-28 sm:h-20">
+                    <div className="relative w-[72px] h-[94px] shrink-0 overflow-hidden rounded-lg border border-vb-border bg-vb-surface-muted shadow-sm sm:w-[80px] sm:h-[104px]">
                       {series.coverImage ? (
                         <img
                           src={series.coverImage}
@@ -250,7 +244,10 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                         />
                       ) : (
                         <SeriesFallbackCover
-                          ordinal={sourceIndex + 1}
+                          title={series.title}
+                          slug={series.slug}
+                          articleCount={series.publishedCount}
+                          variant="list"
                           testId={`series-cover-fallback-${series.slug}`}
                         />
                       )}

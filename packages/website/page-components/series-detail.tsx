@@ -33,12 +33,6 @@ function formatSeriesDate(raw?: string | null): string {
   return parsed.isValid() ? parsed.format("YYYY-MM-DD") : "";
 }
 
-function getSeriesOrdinal(series: PublicSeriesSummary): number {
-  const raw = Number(series.sortOrder);
-  if (Number.isFinite(raw) && raw >= 0) return Math.trunc(raw) + 1;
-  return 1;
-}
-
 export default function SeriesDetailPage(props: SeriesDetailPageProps) {
   const { series, items, total, page, pageSize } = props;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -55,7 +49,6 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
   const publishedCount = Number.isFinite(Number(series.publishedCount))
     ? Number(series.publishedCount)
     : 0;
-  const seriesOrdinal = getSeriesOrdinal(series);
 
   const chapterEntries = useMemo(
     () => items.map((item, index) => ({ item, position: item.position || index + 1 })),
@@ -100,7 +93,13 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 className="h-full w-full object-cover"
               />
             ) : (
-              <SeriesFallbackCover ordinal={seriesOrdinal} testId="series-detail-cover-fallback" />
+              <SeriesFallbackCover
+                title={series.title}
+                slug={series.slug}
+                articleCount={publishedCount}
+                variant="detail"
+                testId="series-detail-cover-fallback"
+              />
             )}
           </div>
 
