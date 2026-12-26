@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
 import Link from "../components/Link";
 import { getTarget } from "../components/Link/tools";
 import AuthorCard, { type AuthorCardProps } from "../components/AuthorCard";
@@ -12,6 +13,8 @@ import type { LayoutProps } from "../utils/getLayoutProps";
 import { getArticlePath } from "../utils/getArticlePath";
 import type { PublicSeriesChapterItem, PublicSeriesSummary } from "../api/series";
 import styles from "../styles/directory.module.css";
+
+dayjs.extend(utc);
 
 export interface SeriesDetailPageProps {
   layoutProps: LayoutProps;
@@ -24,8 +27,9 @@ export interface SeriesDetailPageProps {
 }
 
 function formatSeriesDate(raw?: string | null): string {
-  if (!raw) return "";
-  const parsed = dayjs(raw);
+  const value = raw?.trim();
+  if (!value) return "";
+  const parsed = dayjs.utc(value);
   return parsed.isValid() ? parsed.format("YYYY-MM-DD") : "";
 }
 
@@ -39,7 +43,12 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
   const { series, items, total, page, pageSize } = props;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const linkTarget = getTarget(props.layoutProps.openArticleLinksInNewWindow === "true");
-  const [chapterKeyword, setChapterKeyword] = useState("");
+  const filterScope = `${series.id}:${series.slug}:${page}`;
+  const [chapterFilter, setChapterFilter] = useState(() => ({ scope: filterScope, keyword: "" }));
+  const chapterKeyword = chapterFilter.scope === filterScope ? chapterFilter.keyword : "";
+  const updateChapterKeyword = (keyword: string) => {
+    setChapterFilter({ scope: filterScope, keyword });
+  };
   const normalizedChapterKeyword = chapterKeyword.trim().toLowerCase();
 
   const updatedLabel = formatSeriesDate(series.updatedAt);
@@ -106,7 +115,8 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                   </span>
                   {updatedLabel && (
                     <span>
-                      <span aria-hidden="true">·</span> 更新于{" "}
+                      <span aria-hidden="true">·</span>
+                      {" 更新于 "}
                       <span className="tabular-nums">{updatedLabel}</span>
                     </span>
                   )}
@@ -141,7 +151,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
             <h2 className="text-base font-semibold text-vb-ink">章节目录</h2>
             {normalizedChapterKeyword && (
               <p className="mt-0.5 text-xs text-vb-ink-muted tabular-nums" aria-live="polite">
-                匹配 {filteredEntries.length} 篇章节
+                {`匹配 ${filteredEntries.length} 篇章节`}
               </p>
             )}
           </div>
@@ -164,7 +174,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
               <input
                 type="search"
                 value={chapterKeyword}
-                onChange={(event) => setChapterKeyword(event.target.value)}
+                onChange={(event) => updateChapterKeyword(event.target.value)}
                 placeholder="筛选本专栏章节"
                 aria-label="筛选本专栏章节"
                 data-testid="series-chapter-filter-input"
@@ -173,7 +183,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 <button
                   type="button"
                   aria-label="清空章节筛选"
-                  onClick={() => setChapterKeyword("")}
+                  onClick={() => updateChapterKeyword("")}
                 >
                   <svg
                     aria-hidden="true"
@@ -213,7 +223,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
               {items.length > 0 && normalizedChapterKeyword && (
                 <button
                   type="button"
-                  onClick={() => setChapterKeyword("")}
+                  onClick={() => updateChapterKeyword("")}
                   className="rounded-full border border-vb-border bg-vb-surface px-4 py-1.5 text-xs font-medium text-vb-ink transition-colors hover:border-vb-accent hover:text-vb-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60"
                 >
                   清空筛选
@@ -295,7 +305,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
               </span>
             )}
             <span className="tabular-nums text-xs sm:text-sm">
-              第 {page} / {totalPages} 页
+              {`第 ${page} / ${totalPages} 页`}
             </span>
             {page < totalPages ? (
               <Link

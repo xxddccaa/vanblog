@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot, hydrateRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicSeriesChapterItem, PublicSeriesSummary } from "../api/series";
@@ -541,5 +541,219 @@ describe("Series list and detail pages", () => {
     expect(filterInput.value).toBe("");
     expect(container.querySelectorAll('[data-testid^="series-chapter-link-"]')).toHaveLength(3);
     expect(container.querySelector('[data-testid="series-chapter-link-1"]')?.textContent).toContain("Chapter Alpha");
+  });
+
+  it("keeps series dates identical across SSR and cross-timezone hydration", async () => {
+    const SeriesListPage = await loadListPage();
+    const SeriesDetailPage = await loadDetailPage();
+    const series = makeSeries({
+      id: 10,
+      slug: "cross-timezone-series",
+      title: "Cross Timezone",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+      publishedCount: 1,
+    });
+    const chapter = makeChapter({
+      id: 201,
+      title: "Timezone Chapter",
+      pathname: "timezone-chapter",
+      position: 1,
+      createdAt: "2026-12-08T00:00:00.000Z",
+    });
+    const listElement = (
+      <SeriesListPage layoutProps={layoutProps} authorCardProps={{} as any} items={[series]} />
+    );
+    const detailElement = (
+      <SeriesDetailPage
+        layoutProps={layoutProps}
+        authorCardProps={{} as any}
+        series={series}
+        items={[chapter]}
+        total={1}
+        page={1}
+        pageSize={30}
+      />
+    );
+
+    const originalTimezone = process.env.TZ;
+    try {
+      process.env.TZ = "Asia/Shanghai";
+      const listHtml = renderToStaticMarkup(listElement);
+      const detailHtml = renderToStaticMarkup(detailElement);
+      const listHtmlText = parseHtml(listHtml).textContent ?? "";
+      const detailHtmlText = parseHtml(detailHtml).textContent ?? "";
+      expect(listHtmlText).toContain("更新于 2026-12-10");
+      expect(listHtmlText).not.toContain("2026-12-09");
+      expect(detailHtmlText).toContain("更新于 2026-12-10");
+      expect(detailHtmlText).toContain("2026-12-08");
+      expect(detailHtmlText).not.toContain("2026-12-09");
+
+      process.env.TZ = "America/Los_Angeles";
+      expect(renderToStaticMarkup(listElement)).toBe(listHtml);
+      expect(renderToStaticMarkup(detailElement)).toBe(detailHtml);
+
+      const listErrors = vi.fn();
+      const listContainer = document.createElement("div");
+      listContainer.innerHTML = listHtml;
+      document.body.appendChild(listContainer);
+      let listRoot: Root | null = null;
+      await act(async () => {
+        listRoot = hydrateRoot(listContainer, listElement, { onRecoverableError: listErrors });
+      });
+      expect(listErrors).not.toHaveBeenCalled();
+      expect(listContainer.textContent).toContain("更新于 2026-12-10");
+      await act(async () => {
+        listRoot?.unmount();
+      });
+      listContainer.remove();
+
+      const detailErrors = vi.fn();
+      const detailContainer = document.createElement("div");
+      detailContainer.innerHTML = detailHtml;
+      document.body.appendChild(detailContainer);
+      let detailRoot: Root | null = null;
+      await act(async () => {
+        detailRoot = hydrateRoot(detailContainer, detailElement, { onRecoverableError: detailErrors });
+      });
+      expect(detailErrors).not.toHaveBeenCalled();
+      expect(detailContainer.textContent).toContain("更新于 2026-12-10");
+      expect(detailContainer.textContent).toContain("2026-12-08");
+      await act(async () => {
+        detailRoot?.unmount();
+      });
+      detailContainer.remove();
+    } finally {
+      if (originalTimezone === undefined) {
+        delete process.env.TZ;
+      } else {
+        process.env.TZ = originalTimezone;
+      }
+    }
+  });
+
+  it("resets chapter filtering when navigating to a one-chapter last page", async () => {
+    const SeriesDetailPage = await loadDetailPage();
+    const series = makeSeries({
+      id: 77,
+      slug: "long-series",
+      title: "Long Series",
+      publishedCount: 31,
+    });
+    const firstPageItems = [
+      makeChapter({ id: 1, title: "Chapter Alpha", pathname: "alpha", position: 1 }),
+      makeChapter({ id: 2, title: "Chapter Beta", pathname: "beta", position: 2 }),
+    ];
+    const { container, root } = await mount(
+      <SeriesDetailPage
+        layoutProps={layoutProps}
+        authorCardProps={{} as any}
+        series={series}
+        items={firstPageItems}
+        total={31}
+        page={1}
+        pageSize={30}
+      />,
+    );
+    const filterInput = container.querySelector('input[aria-label="筛选本专栏章节"]') as HTMLInputElement;
+    await setInputValue(filterInput, "alpha");
+    expect(container.querySelector('[data-testid="series-chapter-link-1"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="series-chapter-link-2"]')).toBeNull();
+
+    await act(async () => {
+      root.render(
+        <SeriesDetailPage
+          layoutProps={layoutProps}
+          authorCardProps={{} as any}
+          series={series}
+          items={[
+            makeChapter({
+              id: 31,
+              title: "Chapter Omega",
+              pathname: "omega",
+              position: 31,
+              createdAt: "2026-12-20T00:00:00.000Z",
+            }),
+          ]}
+          total={31}
+          page={2}
+          pageSize={30}
+        />,
+      );
+    });
+
+    expect(container.querySelector('input[aria-label="筛选本专栏章节"]')).toBeNull();
+    expect(container.querySelector('[data-testid="series-chapter-link-31"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="series-chapter-empty"]')).toBeNull();
+    expect(container.textContent).toContain("Chapter Omega");
+    expect(container.textContent).toContain("第 2 / 2 页");
+  });
+
+  it("isolates chapter filtering across page and series changes", async () => {
+    const SeriesDetailPage = await loadDetailPage();
+    const series = makeSeries({ id: 80, slug: "series-a", title: "Series A", publishedCount: 2 });
+    const pageOne = [
+      makeChapter({ id: 1, title: "Chapter Alpha", pathname: "alpha", position: 1 }),
+      makeChapter({ id: 2, title: "Chapter Beta", pathname: "beta", position: 2 }),
+    ];
+    const pageTwo = [
+      makeChapter({ id: 3, title: "Chapter Gamma", pathname: "gamma", position: 3 }),
+      makeChapter({ id: 4, title: "Chapter Delta", pathname: "delta", position: 4 }),
+    ];
+    const { container, root } = await mount(
+      <SeriesDetailPage
+        layoutProps={layoutProps}
+        authorCardProps={{} as any}
+        series={series}
+        items={pageOne}
+        total={4}
+        page={1}
+        pageSize={2}
+      />,
+    );
+    const filterInput = container.querySelector('input[aria-label="筛选本专栏章节"]') as HTMLInputElement;
+    await setInputValue(filterInput, "beta");
+    expect(container.querySelector('[data-testid="series-chapter-link-1"]')).toBeNull();
+    expect(container.querySelector('[data-testid="series-chapter-link-2"]')).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <SeriesDetailPage
+          layoutProps={layoutProps}
+          authorCardProps={{} as any}
+          series={series}
+          items={pageTwo}
+          total={4}
+          page={2}
+          pageSize={2}
+        />,
+      );
+    });
+    const nextPageFilter = container.querySelector('input[aria-label="筛选本专栏章节"]') as HTMLInputElement;
+    expect(nextPageFilter.value).toBe("");
+    expect(container.querySelector('[data-testid="series-chapter-link-3"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="series-chapter-link-4"]')).toBeTruthy();
+
+    await setInputValue(nextPageFilter, "delta");
+    expect(container.querySelector('[data-testid="series-chapter-link-3"]')).toBeNull();
+    await act(async () => {
+      root.render(
+        <SeriesDetailPage
+          layoutProps={layoutProps}
+          authorCardProps={{} as any}
+          series={makeSeries({ id: 81, slug: "series-b", title: "Series B", publishedCount: 4 })}
+          items={[
+            makeChapter({ id: 5, title: "Other Three", pathname: "other-three", position: 3 }),
+            makeChapter({ id: 6, title: "Other Four", pathname: "other-four", position: 4 }),
+          ]}
+          total={4}
+          page={2}
+          pageSize={2}
+        />,
+      );
+    });
+    const nextSeriesFilter = container.querySelector('input[aria-label="筛选本专栏章节"]') as HTMLInputElement;
+    expect(nextSeriesFilter.value).toBe("");
+    expect(container.querySelector('[data-testid="series-chapter-link-3"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="series-chapter-link-4"]')).toBeTruthy();
   });
 });

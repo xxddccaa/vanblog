@@ -21,7 +21,7 @@ export default function SeriesFallbackCover({ ordinal, testId }: SeriesFallbackC
       <span className="relative font-vb-mono text-[9px] font-semibold uppercase tracking-[0.2em] text-vb-ink-muted">
         SERIES
       </span>
-      <span className="relative self-end font-vb-mono text-2xl font-semibold leading-none tracking-tight text-vb-ink/85 tabular-nums sm:text-[26px]">
+      <span className="relative self-end font-vb-mono text-2xl font-semibold leading-none tracking-tight text-vb-ink tabular-nums sm:text-[26px]">
         {label}
       </span>
     </div>

@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
 import Link from "../components/Link";
 import AuthorCard, { type AuthorCardProps } from "../components/AuthorCard";
 import Layout from "../components/Layout";
@@ -10,6 +11,8 @@ import SeriesFallbackCover from "../components/SeriesFallbackCover";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import type { PublicSeriesSummary } from "../api/series";
 import styles from "../styles/directory.module.css";
+
+dayjs.extend(utc);
 
 export interface SeriesListPageProps {
   layoutProps: LayoutProps;
@@ -27,14 +30,16 @@ const SORT_OPTIONS: ReadonlyArray<{ value: SeriesSortMode; label: string }> = [
 ];
 
 function formatSeriesDate(raw?: string | null): string {
-  if (!raw) return "";
-  const parsed = dayjs(raw);
+  const value = raw?.trim();
+  if (!value) return "";
+  const parsed = dayjs.utc(value);
   return parsed.isValid() ? parsed.format("YYYY-MM-DD") : "";
 }
 
 function toTimestamp(raw?: string | null): number {
-  if (!raw) return Number.NEGATIVE_INFINITY;
-  const parsed = dayjs(raw);
+  const value = raw?.trim();
+  if (!value) return Number.NEGATIVE_INFINITY;
+  const parsed = dayjs.utc(value);
   return parsed.isValid() ? parsed.valueOf() : Number.NEGATIVE_INFINITY;
 }
 
@@ -111,8 +116,11 @@ export default function SeriesListPage(props: SeriesListPageProps) {
             title="专栏"
             meta={
               <span>
-                共 <span className="tabular-nums">{props.items.length}</span> 个专栏 · 累计{" "}
-                <span className="tabular-nums">{totalChapters}</span> 篇公开章节
+                {"共 "}
+                <span className="tabular-nums">{props.items.length}</span>
+                {" 个专栏 · 累计 "}
+                <span className="tabular-nums">{totalChapters}</span>
+                {" 篇公开章节"}
               </span>
             }
           />
@@ -258,8 +266,8 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                         </p>
                       )}
                       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-vb-ink-muted sm:mt-3">
-                        <span className="tabular-nums">共 {publishedCount} 篇章节</span>
-                        {updatedLabel && <span className="tabular-nums">更新于 {updatedLabel}</span>}
+                        <span className="tabular-nums">{`共 ${publishedCount} 篇章节`}</span>
+                        {updatedLabel && <span className="tabular-nums">{`更新于 ${updatedLabel}`}</span>}
                         <span
                           className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${
                             hasChapters
@@ -274,7 +282,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                           {hasChapters ? "连载中" : "筹备更新中"}
                         </span>
                         <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-vb-ink-secondary transition-colors group-hover:text-vb-accent sm:hidden">
-                          阅读目录{" "}
+                          {"阅读目录 "}
                           <span
                             aria-hidden="true"
                             className="transition-transform duration-200 group-hover:translate-x-0.5"
@@ -286,7 +294,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                     </div>
 
                     <span className="hidden shrink-0 items-center gap-1 rounded-full border border-vb-border bg-vb-surface px-3 py-1.5 text-xs font-medium text-vb-ink-secondary transition-colors duration-200 group-hover:border-vb-accent/50 group-hover:text-vb-accent sm:inline-flex">
-                      阅读目录{" "}
+                      {"阅读目录 "}
                       <span
                         aria-hidden="true"
                         className="transition-transform duration-200 group-hover:translate-x-0.5"
