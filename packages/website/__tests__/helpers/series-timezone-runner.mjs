@@ -1,3 +1,4 @@
+import { createServer as createHttpServer } from "node:http";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -87,12 +88,14 @@ function buildPayload() {
 }
 
 async function loadRunner() {
+  // Attach HMR to an unlistened server so middleware mode does not bind port 24678.
+  const hmrServer = createHttpServer();
   const server = await createServer({
     root: websiteRoot,
     configFile: false,
     appType: "custom",
     logLevel: "error",
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, hmr: { server: hmrServer } },
     plugins: [testStubsPlugin],
   });
   try {
@@ -129,13 +132,14 @@ function buildElements(React, listPage, detailPage, data) {
 async function runSsr() {
   const { server, React, listPage, detailPage } = await loadRunner();
   try {
-    const { renderToStaticMarkup } = requireFromWebsite("react-dom/server");
+    // renderToString keeps adjacent text separators needed for hydration.
+    const { renderToString } = requireFromWebsite("react-dom/server");
     const data = buildPayload();
     const { listElement, detailElement } = buildElements(React, listPage, detailPage, data);
     return {
       offset: new Date(data.series.updatedAt).getTimezoneOffset(),
-      listHtml: renderToStaticMarkup(listElement),
-      detailHtml: renderToStaticMarkup(detailElement),
+      listHtml: renderToString(listElement),
+      detailHtml: renderToString(detailElement),
     };
   } finally {
     await server.close();
