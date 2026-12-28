@@ -316,8 +316,8 @@ describe('HTML sandbox protocol and route handler', () => {
     async () => {
       const websiteDir = path.resolve(__dirname, '..');
       const cssPath = path.resolve(websiteDir, 'styles/html-preview.css');
-      const entrySource = `
-        import React, { useEffect, useLayoutEffect } from 'react';
+        const entrySource = `
+        import React from 'react';
         import { createRoot } from 'react-dom/client';
         import HtmlArticleViewer from './components/HtmlArticleViewer/index.tsx';
         import { ThemeContext } from './utils/themeContext';
@@ -336,36 +336,70 @@ describe('HTML sandbox protocol and route handler', () => {
           '</body></html>',
         ].join('');
 
-        function DelayProbe({ busyMs }) {
-          const startedAt = React.useRef(0);
-          useLayoutEffect(() => {
-            if (!busyMs) return;
-            startedAt.current = performance.now();
-            window.__layoutStartedAt = startedAt.current;
-            while (performance.now() - startedAt.current < busyMs) {
-              // Simulate high-priority React work blocking passive effects after DOM commit.
-            }
-          }, [busyMs]);
-          useEffect(() => {
-            if (!busyMs) return;
-            window.__passiveDelayMs = performance.now() - startedAt.current;
-          }, [busyMs]);
-          return null;
-        }
-
-        const busyMs = Number(new URLSearchParams(window.location.search).get('busy') || '0');
         createRoot(document.getElementById('app')).render(
           React.createElement(
             ThemeContext.Provider,
             { value: { theme: 'light', setTheme: () => {} } },
-            React.createElement(
-              React.Fragment,
-              null,
-              React.createElement(HtmlArticleViewer, { html: artworkHtml, title: 'Warm Viewer' }),
-              React.createElement(DelayProbe, { busyMs }),
-            ),
+            React.createElement(HtmlArticleViewer, { html: artworkHtml, title: 'Warm Viewer' }),
           ),
         );
+      `;
+
+      const preScript = `
+        const origAdd = window.addEventListener.bind(window);
+        window.__bootAt = null;
+        window.__listenerAt = null;
+        window.__commitAt = null;
+        origAdd('message', (ev) => {
+          if (ev.data && ev.data.type === 'vb-sandbox-boot' && window.__bootAt === null) {
+            window.__bootAt = performance.now();
+          }
+        });
+        window.addEventListener = function(type, fn, opts) {
+          if (type === 'message' && window.__listenerAt === null) {
+            window.__listenerAt = performance.now();
+          }
+          return origAdd(type, fn, opts);
+        };
+        const chunkMs = Number(new URLSearchParams(window.location.search).get('chunks') || '0');
+        let windowEnd = 0;
+        let delayDone = chunkMs <= 0;
+        // Yield between short chunks on React Scheduler's MessageChannel so cached iframe postMessage
+        // dispatches before passive effects flush, reproducing the real warm-cache race.
+        const OrigMC = window.MessageChannel;
+        let patchedScheduler = false;
+        window.MessageChannel = class extends OrigMC {
+          constructor() {
+            super();
+            if (!patchedScheduler) {
+              patchedScheduler = true;
+              const origPost = this.port2.postMessage.bind(this.port2);
+              this.port2.postMessage = (msg, transfer) => {
+                if (delayDone || !document.querySelector('iframe.vb-html-preview-iframe')) {
+                  origPost(msg, transfer);
+                  return;
+                }
+                if (!windowEnd) {
+                  window.__commitAt = performance.now();
+                  windowEnd = window.__commitAt + chunkMs;
+                }
+                const step = () => {
+                  if (performance.now() >= windowEnd) {
+                    delayDone = true;
+                    origPost(msg, transfer);
+                    return;
+                  }
+                  const sliceStart = performance.now();
+                  while (performance.now() - sliceStart < 10) {
+                    // Simulate a short high-priority frame slice, then yield to the event loop.
+                  }
+                  setTimeout(step, 0);
+                };
+                setTimeout(step, 0);
+              };
+            }
+          }
+        };
       `;
 
       const built = await esbuild.build({
@@ -424,6 +458,11 @@ describe('HTML sandbox protocol and route handler', () => {
           await sendRouteResponse(routeRes, res);
           return;
         }
+        if (reqUrl.pathname === '/pre.js') {
+          res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+          res.end(preScript);
+          return;
+        }
         if (reqUrl.pathname === '/viewer.js') {
           res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
           res.end(bundleJs);
@@ -439,7 +478,7 @@ describe('HTML sandbox protocol and route handler', () => {
           'Content-Security-Policy': websiteCsp,
         });
         res.end(
-          `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/html-preview.css"></head><body><div id="app"></div><script type="module" nonce="${nonce}" src="/viewer.js"></script></body></html>`,
+          `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/html-preview.css"></head><body><div id="app"></div><script nonce="${nonce}" src="/pre.js"></script><script type="module" nonce="${nonce}" src="/viewer.js"></script></body></html>`,
         );
       });
 
@@ -515,15 +554,21 @@ describe('HTML sandbox protocol and route handler', () => {
         ]);
         expect(consoleErrors).toEqual([]);
 
-        // Warm cached load with a ~500ms layout-phase block delaying passive useEffect.
-        await page.goto(`${baseUrl}/viewer?busy=500`);
-        await verifyViewerReady('warm-busy');
-        const passiveDelayMs = await page.evaluate(() => (window as any).__passiveDelayMs as number);
-        expect(passiveDelayMs).toBeGreaterThanOrEqual(450);
+        // Warm cached load with yielding chunked slices delaying passive effects ~350ms while
+        // keeping the event loop open so an early vb-sandbox-boot would actually dispatch.
+        await page.goto(`${baseUrl}/viewer?chunks=350`);
+        await verifyViewerReady('warm-chunked');
+        const warmTiming = await page.evaluate(() => ({
+          commitAt: (window as any).__commitAt as number,
+          listenerAt: (window as any).__listenerAt as number,
+          bootAt: (window as any).__bootAt as number,
+        }));
+        expect(warmTiming.listenerAt - warmTiming.commitAt).toBeGreaterThanOrEqual(300);
+        expect(warmTiming.bootAt).toBeGreaterThanOrEqual(warmTiming.listenerAt);
         expect(counts).toEqual({ host: 1, runner: 1 });
         expect(consoleErrors).toEqual([]);
 
-        // Clicking Reset must mount a fresh cached sandbox iframe with zero extra HTTP requests.
+        // Clicking Reset must mount a fresh cached iframe with zero extra HTTP requests.
         const iframeBeforeReset = await page.$('iframe.vb-html-preview-iframe');
         await page.click('button[data-vb-action="reset"]');
         await pollUntil(
