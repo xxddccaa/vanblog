@@ -61,6 +61,8 @@ const mockState = {
   updateDraftResult: { statusCode: 200 } as any,
   updateDraftImpl: undefined as undefined | ((id: any, payload: any) => Promise<any>),
   publishBeforeHook: undefined as undefined | (() => Promise<boolean | void>),
+  publishOnFinish: undefined as undefined | ((result?: any) => void),
+  historyBlockImpl: undefined as undefined | ((blocker: any) => () => void),
 };
 
 const historyMock = {
@@ -68,7 +70,7 @@ const historyMock = {
   replace: vi.fn(),
   go: vi.fn(),
   listen: () => () => {},
-  block: () => () => {},
+  block: (blocker: any) => (mockState.historyBlockImpl ? mockState.historyBlockImpl(blocker) : () => {}),
 };
 
 vi.mock('@umijs/max', () => ({
@@ -138,8 +140,9 @@ vi.mock('@/components/EditorProfileModal', () => ({
   },
 }));
 vi.mock('@/components/PublishDraftModal', () => ({
-  default: ({ onBeforePublish }: any) => {
+  default: ({ onBeforePublish, onFinish }: any) => {
     mockState.publishBeforeHook = onBeforePublish;
+    mockState.publishOnFinish = onFinish;
     return <button type="button" data-testid="mock-publish-draft-trigger">Publish</button>;
   },
 }));
@@ -256,6 +259,8 @@ beforeEach(() => {
   mockState.updateDraftResult = { statusCode: 200 };
   mockState.updateDraftImpl = undefined;
   mockState.publishBeforeHook = undefined;
+  mockState.publishOnFinish = undefined;
+  mockState.historyBlockImpl = undefined;
   historyMock.push.mockClear();
   historyMock.replace.mockClear();
   historyMock.go.mockClear();
@@ -1343,12 +1348,112 @@ describe('Editor draft cache, unsaved guard, hotkeys, export, and 409 conflict h
       'Initial Moment Body + Mid-flight Edit',
     );
 
+    // Trailing edits before the route commits must be preserved without resurrecting an orphaned moment-0 entry.
+    fireEvent.change(input, { target: { value: 'Initial Moment Body + Trailing Edit' } });
     mockState.search = '?type=moment&id=42';
     rerender(<EditorPage />);
 
     await waitFor(() => {
-      expect(input.value).toBe('Initial Moment Body + Mid-flight Edit');
+      expect(input.value).toBe('Initial Moment Body + Trailing Edit');
     });
+    expect(window.localStorage.getItem('moment-0')).toBeNull();
+  });
+
+  it('keeps the unsaved guard armed and re-arms bypass after a no-op navigation while still dirty', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useUnsavedGuard } = await import('./useUnsavedGuard');
+    const confirmSpy = vi
+      .spyOn(Modal, 'confirm')
+      .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
+    const unblockSpy = vi.fn();
+    let capturedBlocker: ((tx: { retry: () => void }) => void) | null = null;
+    mockState.historyBlockImpl = (blocker) => {
+      capturedBlocker = blocker;
+      return unblockSpy;
+    };
+
+    vi.useFakeTimers();
+    try {
+      const { result, unmount } = renderHook(
+        ({ isDirty, guardKey }) => useUnsavedGuard({ isDirty, guardKey }),
+        { initialProps: { isDirty: true, guardKey: 'moment-0' } },
+      );
+      expect(typeof capturedBlocker).toBe('function');
+
+      // Calling allowNavigation for a no-op navigation must not destroy the blocker.
+      act(() => {
+        result.current.allowNavigation();
+      });
+      expect(unblockSpy).not.toHaveBeenCalled();
+
+      // If no navigation fires within 1000ms while still dirty, the guard must re-arm.
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      const blockedRetry = vi.fn();
+      act(() => {
+        capturedBlocker?.({ retry: blockedRetry });
+      });
+      expect(blockedRetry).not.toHaveBeenCalled();
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(confirmSpy.mock.calls[0][0].title).toBe('有未保存的修改');
+
+      // A single transition within 1000ms of allowNavigation bypasses without prompting.
+      act(() => {
+        result.current.allowNavigation();
+      });
+      const allowedRetry = vi.fn();
+      act(() => {
+        capturedBlocker?.({ retry: allowedRetry });
+      });
+      expect(allowedRetry).toHaveBeenCalledTimes(1);
+      expect(unblockSpy).toHaveBeenCalledTimes(1);
+
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('preserves unsaved edits when PublishDraftModal schedules a draft', async () => {
+    mockState.search = '?type=draft&id=202';
+    mockState.draftData = {
+      id: 202,
+      title: 'Schedule Draft',
+      content: '# Server Draft',
+      category: 'Tech',
+      tags: [],
+      contentFormat: 'markdown',
+      updatedAt: '2026-12-25T09:00:00.000Z',
+    };
+
+    render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('# Server Draft');
+    });
+
+    const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
+    fireEvent.click(dropdownBtn);
+    await waitFor(() => {
+      expect(typeof mockState.publishOnFinish).toBe('function');
+    });
+
+    fireEvent.change(input, { target: { value: '# Server Draft + Unsaved Schedule Edit' } });
+    window.localStorage.removeItem('draft-202');
+
+    await act(async () => {
+      mockState.publishOnFinish!({ mode: 'schedule' });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(JSON.parse(window.localStorage.getItem('draft-202') || 'null')?.content).toBe(
+        '# Server Draft + Unsaved Schedule Edit',
+      );
+    });
+    expect(input.value).toBe('# Server Draft + Unsaved Schedule Edit');
   });
 
   it('updates currObj.updatedAt and preserves mid-flight edits in PublishDraftModal onBeforePublish', async () => {

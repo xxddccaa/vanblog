@@ -8,10 +8,13 @@ export interface UseUnsavedGuardOptions {
   guardKey?: string;
 }
 
+const BYPASS_REARM_MS = 1000;
+
 export function useUnsavedGuard({ isDirty, onBeforeUnload, guardKey }: UseUnsavedGuardOptions) {
   const isDirtyRef = useRef(isDirty);
   const onBeforeUnloadRef = useRef(onBeforeUnload);
   const bypassRef = useRef(false);
+  const bypassTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const unblockRef = useRef<(() => void) | null>(null);
   const confirmModalRef = useRef<ReturnType<typeof Modal.confirm> | null>(null);
 
@@ -23,22 +26,41 @@ export function useUnsavedGuard({ isDirty, onBeforeUnload, guardKey }: UseUnsave
     onBeforeUnloadRef.current = onBeforeUnload;
   }, [onBeforeUnload]);
 
-  const clearBlocker = useCallback(() => {
+  const clearBypassTimer = useCallback(() => {
+    if (bypassTimerRef.current !== null) {
+      clearTimeout(bypassTimerRef.current);
+      bypassTimerRef.current = null;
+    }
+  }, []);
+
+  const clearConfirmModal = useCallback(() => {
     if (confirmModalRef.current) {
       confirmModalRef.current.destroy();
       confirmModalRef.current = null;
     }
+  }, []);
+
+  const clearBlocker = useCallback(() => {
+    clearBypassTimer();
+    clearConfirmModal();
     if (unblockRef.current) {
       unblockRef.current();
       unblockRef.current = null;
     }
-  }, []);
+  }, [clearBypassTimer, clearConfirmModal]);
 
-  // Unblock immediately so both sync push/replace and async history.go(-1) bypass the prompt.
+  // Allow a single transition without destroying the blocker so no-op go(-1) calls re-arm automatically.
   const allowNavigation = useCallback(() => {
+    clearBypassTimer();
+    clearConfirmModal();
     bypassRef.current = true;
-    clearBlocker();
-  }, [clearBlocker]);
+    bypassTimerRef.current = setTimeout(() => {
+      bypassTimerRef.current = null;
+      if (isDirtyRef.current) {
+        bypassRef.current = false;
+      }
+    }, BYPASS_REARM_MS);
+  }, [clearBypassTimer, clearConfirmModal]);
 
   useEffect(() => {
     const handleBeforeUnload = (ev: BeforeUnloadEvent) => {
@@ -58,6 +80,7 @@ export function useUnsavedGuard({ isDirty, onBeforeUnload, guardKey }: UseUnsave
   }, []);
 
   useEffect(() => {
+    clearBypassTimer();
     bypassRef.current = false;
     if (!isDirty || typeof history?.block !== 'function') {
       clearBlocker();
@@ -66,6 +89,7 @@ export function useUnsavedGuard({ isDirty, onBeforeUnload, guardKey }: UseUnsave
 
     const unblock = history.block((tx) => {
       if (!isDirtyRef.current || bypassRef.current) {
+        clearBypassTimer();
         bypassRef.current = false;
         unblock();
         if (unblockRef.current === unblock) {
@@ -85,6 +109,7 @@ export function useUnsavedGuard({ isDirty, onBeforeUnload, guardKey }: UseUnsave
         cancelText: '继续编辑',
         onOk: () => {
           confirmModalRef.current = null;
+          clearBypassTimer();
           unblock();
           if (unblockRef.current === unblock) {
             unblockRef.current = null;
@@ -99,16 +124,14 @@ export function useUnsavedGuard({ isDirty, onBeforeUnload, guardKey }: UseUnsave
     unblockRef.current = unblock;
 
     return () => {
-      if (confirmModalRef.current) {
-        confirmModalRef.current.destroy();
-        confirmModalRef.current = null;
-      }
+      clearBypassTimer();
+      clearConfirmModal();
       unblock();
       if (unblockRef.current === unblock) {
         unblockRef.current = null;
       }
     };
-  }, [clearBlocker, guardKey, isDirty]);
+  }, [clearBlocker, clearBypassTimer, clearConfirmModal, guardKey, isDirty]);
 
   return { allowNavigation };
 }

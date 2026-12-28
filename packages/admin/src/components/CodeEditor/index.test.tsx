@@ -201,4 +201,25 @@ describe('CodeEditor (CodeMirror 6)', () => {
     expect(view.state.selection.main.anchor).toBe(2);
     expect(view.state.selection.main.head).toBe(2);
   });
+
+  it('keeps UTF-16 surrogate pairs intact during external diff sync and selection clamping', () => {
+    const { container, rerender } = render(
+      <CodeEditor value="a😀" onChange={vi.fn()} language="javascript" height={200} />,
+    );
+
+    const cmEditor = container.querySelector('.cm-editor') as HTMLElement;
+    const view = EditorView.findFromDOM(cmEditor)!;
+
+    // Replacing emoji sharing a high surrogate must replace the full surrogate pair.
+    rerender(<CodeEditor value="a😁" onChange={vi.fn()} language="javascript" height={200} />);
+    expect(view.state.doc.toString()).toBe('a😁');
+
+    // Shrinking text when selection lands inside a boundary emoji must snap back off the low surrogate.
+    rerender(<CodeEditor value="ab😀cd" onChange={vi.fn()} language="javascript" height={200} />);
+    view.dispatch({ selection: { anchor: 3, head: 5 } });
+    rerender(<CodeEditor value="ab😀" onChange={vi.fn()} language="javascript" height={200} />);
+    expect(view.state.doc.toString()).toBe('ab😀');
+    expect(view.state.selection.main.anchor).toBe(2);
+    expect(view.state.selection.main.head).toBe(4);
+  });
 });

@@ -47,6 +47,9 @@ export default function BackupTab() {
     const pollSeq = pollSeqRef.current;
     const isActivePoll = () => mountedRef.current && pollSeqRef.current === pollSeq;
     setImportProgressVisible(true);
+    const MAX_CONSECUTIVE_POLL_ERRORS = 3;
+    const POLL_RETRY_BACKOFF_MS = 1500;
+    let consecutiveErrors = 0;
 
     const poll = async () => {
       if (!isActivePoll()) {
@@ -60,6 +63,7 @@ export default function BackupTab() {
         if (result?.statusCode !== 200 || !result?.data) {
           throw new Error(result?.message || '无法获取导入进度');
         }
+        consecutiveErrors = 0;
 
         const job = result.data;
         setImportProgress(job);
@@ -121,6 +125,13 @@ export default function BackupTab() {
         }, 1500);
       } catch (error) {
         if (!isActivePoll()) {
+          return;
+        }
+        consecutiveErrors += 1;
+        if (consecutiveErrors <= MAX_CONSECUTIVE_POLL_ERRORS) {
+          pollTimerRef.current = window.setTimeout(() => {
+            void poll();
+          }, POLL_RETRY_BACKOFF_MS * consecutiveErrors);
           return;
         }
         stopPolling();

@@ -32,6 +32,7 @@ export interface UseEditorDraftCacheResult {
   ) => void;
   flushDraftCache: () => void;
   clearDraftCache: () => void;
+  invalidateDraftCacheKey: (key: string) => void;
 }
 
 interface PendingDraftWrite {
@@ -76,6 +77,7 @@ export function useEditorDraftCache({
 }: UseEditorDraftCacheOptions): UseEditorDraftCacheResult {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingWriteRef = useRef<PendingDraftWrite | null>(null);
+  const invalidatedKeysRef = useRef<Set<string>>(new Set());
   const enabledRef = useRef(enabled);
   // Keep enabledRef current during render so callbacks never observe a stale toggle value.
   enabledRef.current = enabled;
@@ -121,7 +123,7 @@ export function useEditorDraftCache({
     cancelPendingTimer();
     const pending = pendingWriteRef.current;
     pendingWriteRef.current = null;
-    if (pending) {
+    if (pending && !invalidatedKeysRef.current.has(pending.key)) {
       writeEntry(pending);
     }
   }, [cancelPendingTimer, writeEntry]);
@@ -145,7 +147,7 @@ export function useEditorDraftCache({
 
   const scheduleDraftCache = useCallback(
     (content: string, contentFormat: EditorContentFormat) => {
-      if (!enabledRef.current) {
+      if (!enabledRef.current || invalidatedKeysRef.current.has(cacheKey)) {
         return;
       }
       // Capture the active cacheKey at edit time so flushing during route switches writes to the edited target.
@@ -168,6 +170,18 @@ export function useEditorDraftCache({
     pendingWriteRef.current = null;
     safeRemoveStorageItem(cacheKey);
   }, [cacheKey, cancelPendingTimer]);
+
+  const invalidateDraftCacheKey = useCallback(
+    (key: string) => {
+      invalidatedKeysRef.current.add(key);
+      if (pendingWriteRef.current?.key === key) {
+        cancelPendingTimer();
+        pendingWriteRef.current = null;
+      }
+      safeRemoveStorageItem(key);
+    },
+    [cancelPendingTimer],
+  );
 
   const resolveCachedDraft = useCallback(
     (serverData?: ServerDraftSnapshot | null): CachedDraftEntry | null => {
@@ -266,6 +280,7 @@ export function useEditorDraftCache({
   );
 
   useEffect(() => {
+    invalidatedKeysRef.current.delete(cacheKey);
     return () => {
       flushDraftCache();
     };
@@ -277,5 +292,6 @@ export function useEditorDraftCache({
     persistDraftCacheNow,
     flushDraftCache,
     clearDraftCache,
+    invalidateDraftCacheKey,
   };
 }

@@ -277,6 +277,7 @@ export default function EditorPage() {
     persistDraftCacheNow,
     flushDraftCache,
     clearDraftCache,
+    invalidateDraftCacheKey,
   } = useEditorDraftCache({
     cacheKey,
     enabled: editorConfig?.useLocalCache === 'open',
@@ -590,8 +591,8 @@ export default function EditorPage() {
             if (hasNewEdits) {
               const latestContent = valueRef.current;
               const nextKey = `moment-${newMoment.id}`;
-              // Clear moment-0 pending writes and carry mid-flight edits across the ID redirect.
-              clearDraftCache();
+              // Invalidate moment-0 so cleanup flushes cannot resurrect an orphan entry during redirect.
+              invalidateDraftCacheKey(cacheKey);
               persistDraftCacheNow(latestContent, 'markdown', nextKey);
               pendingRedirectPreserveRef.current = {
                 cacheKey: nextKey,
@@ -599,7 +600,7 @@ export default function EditorPage() {
                 contentFormat: 'markdown',
               };
             } else {
-              clearDraftCache();
+              invalidateDraftCacheKey(cacheKey);
             }
             setSavedSnapshot({ content: submittedValue, contentFormat: 'markdown' });
             message.success('发布成功！');
@@ -644,6 +645,7 @@ export default function EditorPage() {
       editorConfig?.afterSave,
       ensureSuccess,
       fetchData,
+      invalidateDraftCacheKey,
       persistDraftCacheNow,
       supportsHtmlFormat,
       type,
@@ -890,7 +892,11 @@ export default function EditorPage() {
                   }}
                   onFinish={(result: any) => {
                     if (result?.mode === 'schedule') {
-                      void fetchData({ noMessage: true, ignoreCache: true });
+                      void fetchData({
+                        noMessage: true,
+                        ignoreCache: true,
+                        preserveUnsavedContent: isDirty,
+                      });
                     } else {
                       allowNavigation();
                       history.push('/article');

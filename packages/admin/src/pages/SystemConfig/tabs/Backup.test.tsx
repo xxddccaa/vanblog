@@ -251,4 +251,109 @@ describe('SystemConfig BackupTab', () => {
       vi.useRealTimers();
     }
   });
+
+  it('tolerates up to 3 consecutive polling errors with backoff, resets on recovery, and aborts on the 4th error', async () => {
+    vi.useFakeTimers();
+    const originalXHR = window.XMLHttpRequest;
+    const modalSuccessSpy = vi.spyOn(Modal, 'success').mockImplementation((() => ({})) as any);
+    const modalErrorSpy = vi.spyOn(Modal, 'error').mockImplementation((() => ({})) as any);
+
+    class FakeXHR {
+      status = 200;
+      responseText = JSON.stringify({ statusCode: 202, data: { jobId: 'job-retry' } });
+      response = this.responseText;
+      upload: Record<string, any> = {};
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      open() {}
+      setRequestHeader() {}
+      getAllResponseHeaders() {
+        return 'content-type: application/json\r\n';
+      }
+      send() {
+        this.onload?.();
+      }
+      abort() {}
+    }
+
+    (window as any).XMLHttpRequest = FakeXHR;
+
+    mockState.getBackupImportStatus
+      .mockRejectedValueOnce(new Error('blip 1'))
+      .mockRejectedValueOnce(new Error('blip 2'))
+      .mockRejectedValueOnce(new Error('blip 3'))
+      .mockResolvedValueOnce({
+        statusCode: 200,
+        data: { status: 'running', progress: 50, message: 'recovered' },
+      })
+      .mockRejectedValueOnce(new Error('fail 1'))
+      .mockRejectedValueOnce(new Error('fail 2'))
+      .mockRejectedValueOnce(new Error('fail 3'))
+      .mockRejectedValueOnce(new Error('fail 4'));
+
+    try {
+      const { container } = render(<BackupTab />);
+      const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+      const backupFile = new File(['{}'], 'backup.json', { type: 'application/json' });
+
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [backupFile] } });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(1);
+      expect(message.error).not.toHaveBeenCalled();
+
+      // Retry delays scale as 1500ms, 3000ms, 4500ms across the 3 tolerated failures.
+      for (const [delay, expectedCalls] of [
+        [1500, 2],
+        [3000, 3],
+        [4500, 4],
+      ] as const) {
+        await act(async () => {
+          vi.advanceTimersByTime(delay - 1);
+          await Promise.resolve();
+        });
+        expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(expectedCalls - 1);
+
+        await act(async () => {
+          vi.advanceTimersByTime(1);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(expectedCalls);
+        expect(message.error).not.toHaveBeenCalled();
+      }
+
+      // Call #4 succeeded and reset the error counter, so the next poll runs after 1500ms.
+      for (const [delay, expectedCalls] of [
+        [1500, 5],
+        [1500, 6],
+        [3000, 7],
+        [4500, 8],
+      ] as const) {
+        await act(async () => {
+          vi.advanceTimersByTime(delay);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(expectedCalls);
+      }
+
+      expect(message.error).toHaveBeenCalledTimes(1);
+      expect(message.error).toHaveBeenCalledWith('fail 4');
+
+      // Polling must stop after the 4th consecutive failure.
+      await act(async () => {
+        vi.advanceTimersByTime(10000);
+        await Promise.resolve();
+      });
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(8);
+    } finally {
+      (window as any).XMLHttpRequest = originalXHR;
+      modalSuccessSpy.mockRestore();
+      modalErrorSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -100,11 +100,45 @@ export function getLanguageExtension(language?: string): Extension {
   }
 }
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function clampUtf16Offset(text: string, offset: number): number {
+  const clamped = Math.min(Math.max(0, offset), text.length);
+  if (
+    clamped > 0 &&
+    clamped < text.length &&
+    isLowSurrogate(text.charCodeAt(clamped)) &&
+    isHighSurrogate(text.charCodeAt(clamped - 1))
+  ) {
+    return clamped - 1;
+  }
+  return clamped;
+}
+
 function computeTextDiff(current: string, next: string) {
   let start = 0;
   const minLength = Math.min(current.length, next.length);
   while (start < minLength && current.charCodeAt(start) === next.charCodeAt(start)) {
     start += 1;
+  }
+
+  // Never split a UTF-16 surrogate pair at the prefix boundary.
+  if (
+    start > 0 &&
+    ((start < current.length &&
+      isHighSurrogate(current.charCodeAt(start - 1)) &&
+      isLowSurrogate(current.charCodeAt(start))) ||
+      (start < next.length &&
+        isHighSurrogate(next.charCodeAt(start - 1)) &&
+        isLowSurrogate(next.charCodeAt(start))))
+  ) {
+    start -= 1;
   }
 
   let currentEnd = current.length;
@@ -116,6 +150,21 @@ function computeTextDiff(current: string, next: string) {
   ) {
     currentEnd -= 1;
     nextEnd -= 1;
+  }
+
+  // Never split a UTF-16 surrogate pair at the suffix boundary.
+  if (
+    (currentEnd > 0 &&
+      currentEnd < current.length &&
+      isHighSurrogate(current.charCodeAt(currentEnd - 1)) &&
+      isLowSurrogate(current.charCodeAt(currentEnd))) ||
+    (nextEnd > 0 &&
+      nextEnd < next.length &&
+      isHighSurrogate(next.charCodeAt(nextEnd - 1)) &&
+      isLowSurrogate(next.charCodeAt(nextEnd)))
+  ) {
+    currentEnd += 1;
+    nextEnd += 1;
   }
 
   return {
@@ -202,13 +251,12 @@ export default function CodeEditor({
       return;
     }
     const change = computeTextDiff(currentValue, normalizedValue);
-    const nextLength = normalizedValue.length;
     const { anchor, head } = view.state.selection.main;
     view.dispatch({
       changes: change,
       selection: {
-        anchor: Math.min(anchor, nextLength),
-        head: Math.min(head, nextLength),
+        anchor: clampUtf16Offset(normalizedValue, anchor),
+        head: clampUtf16Offset(normalizedValue, head),
       },
       annotations: ExternalSyncAnnotation.of(true),
     });
