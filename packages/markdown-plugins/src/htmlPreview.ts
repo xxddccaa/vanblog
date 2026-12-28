@@ -2,7 +2,6 @@ import type { MarkdownBytemdPlugin } from './types.js';
 import { visitTree } from './unist.js';
 import {
   HTML_PREVIEW_LANGUAGE,
-  HTML_SANDBOX_HOST_PATH,
   type MarkdownParser,
   type SandboxDarkAdaptMode,
   type SandboxThemeMode,
@@ -15,6 +14,7 @@ import {
   normalizeSandboxTheme,
   parseHtmlPreviewMeta,
 } from './htmlPreviewMeta.js';
+import { HTML_SANDBOX_HOST_URL } from './htmlSandbox.js';
 
 export * from './htmlPreviewMeta.js';
 
@@ -414,7 +414,7 @@ function createHtmlPreviewCard(
     iframe.setAttribute('loading', 'lazy');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.setAttribute('title', title || '交互式 HTML 预览');
-    iframe.src = HTML_SANDBOX_HOST_PATH;
+    iframe.src = HTML_SANDBOX_HOST_URL;
     if (options.manageFocusOrder) {
       iframe.tabIndex = -1;
     }

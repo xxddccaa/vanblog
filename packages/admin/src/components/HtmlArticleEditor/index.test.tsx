@@ -1,3 +1,4 @@
+import { HTML_SANDBOX_HOST_URL } from '@vanblog/markdown-plugins/html-sandbox';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Modal } from 'antd';
 import type React from 'react';
@@ -44,7 +45,7 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
 
     const initialIframe = document.querySelector('iframe.vb-html-editor-iframe') as HTMLIFrameElement;
     expect(initialIframe).toBeTruthy();
-    expect(initialIframe.getAttribute('src')).toBe('/sandbox/html-host');
+    expect(initialIframe.getAttribute('src')).toBe(HTML_SANDBOX_HOST_URL);
 
     const updatedHtml = '<h1>Updated Live Work</h1>';
     rerender(<HtmlArticleEditor value={updatedHtml} onChange={onChange} />);

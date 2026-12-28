@@ -5,7 +5,7 @@ import React, { useCallback, useContext, useEffect, useRef, useState } from 'rea
 import { normalizeMermaidThemeMode } from '../Markdown/themeMode';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
 import {
-  HTML_SANDBOX_HOST_PATH,
+  HTML_SANDBOX_HOST_URL,
   SandboxDarkAdaptMode,
   SandboxThemeMode,
   clampSandboxHeight,
@@ -310,7 +310,7 @@ export default function HtmlArticleViewer(props: {
             className="vb-html-preview-iframe"
             referrerPolicy="no-referrer"
             title={title || '单页交互 HTML 作品'}
-            src={HTML_SANDBOX_HOST_PATH}
+            src={HTML_SANDBOX_HOST_URL}
           />
         </div>
       </div>

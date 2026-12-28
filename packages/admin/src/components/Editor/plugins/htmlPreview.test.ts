@@ -5,6 +5,20 @@ import path from 'node:path';
 import gfm from '@bytemd/plugin-gfm';
 import { chromium } from '@playwright/test';
 import { syncHtmlPreviewTheme } from '@vanblog/markdown-plugins/html-preview';
+import {
+  HTML_SANDBOX_HOST_PATH,
+  HTML_SANDBOX_HOST_URL,
+  HTML_SANDBOX_HOST_VERSION,
+  HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+  HTML_SANDBOX_RUNNER_PATH,
+  HTML_SANDBOX_RUNNER_URL,
+  HTML_SANDBOX_RUNNER_VERSION,
+  buildHtmlSandboxCacheControl,
+  buildHtmlSandboxContentSecurityPolicy,
+  buildHtmlSandboxHostContentSecurityPolicy,
+  buildHtmlSandboxHostDocument,
+  buildHtmlSandboxRunnerDocument,
+} from '@vanblog/markdown-plugins/html-sandbox';
 import { waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { getProcessor } from 'bytemd';
@@ -1932,6 +1946,331 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
           const iframe = document.querySelector('#hidden-parent iframe.vb-html-preview-iframe');
           return Boolean(slot && slot.tabIndex === 0 && card && !card.hidden && iframe);
         });
+      } finally {
+        await browser.close();
+        server.close();
+      }
+    },
+  );
+
+  it.skipIf(!chromiumExecutablePath)(
+    'runs inline script and onclick under strict website/admin CSP, enforces opaque origin and host navigation lock, and reuses versioned cache with zero duplicate requests',
+    async () => {
+      const esmDir = path.resolve(__dirname, '../../../../../markdown-plugins/dist/esm');
+      const cssPath = path.resolve(__dirname, '../../../style/html-preview.css');
+      const nonce = 'YWJjZGVmMDEyMzQ1Njc4OQ==';
+      const websiteCsp = [
+        "default-src 'self'",
+        `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+        "style-src 'self' 'unsafe-inline' https:",
+        "img-src 'self' data: blob: https:",
+        "font-src 'self' data: https:",
+        "connect-src 'self' https: wss:",
+        "media-src 'self' blob: https:",
+        "worker-src 'self' blob:",
+        "frame-src 'self' https:",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "frame-ancestors 'self'",
+        "form-action 'self'",
+      ].join('; ');
+      const adminCsp =
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: wss:; media-src 'self' blob: https:; worker-src 'self' blob:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'";
+
+      const requestCounts = {
+        host: 0,
+        runner: 0,
+        probe: 0,
+        navTrapChild: 0,
+        navTrapSelf: 0,
+      };
+      const cacheHeadersSeen: string[] = [];
+
+      const makeCardHtml = (label: string) =>
+        `<!doctype html><html><body>` +
+        `<button id="btn-${label}" onclick="window.__btnClicks=(window.__btnClicks||0)+1;document.getElementById('status').textContent='clicked:'+window.__btnClicks;">Click ${label}</button>` +
+        `<div id="status">init</div>` +
+        `<pre id="probe-state">pending</pre>` +
+        `<script>` +
+        `window.__scriptRan=true;` +
+        `window.__origin=window.origin;` +
+        `try{void window.parent.document;window.__parentDomBlocked=false;}catch(_){window.__parentDomBlocked=true;}` +
+        `try{void document.cookie;window.__cookieBlocked=false;}catch(_){window.__cookieBlocked=true;}` +
+        `document.getElementById('status').textContent='script-ok';` +
+        `</script></body></html>`;
+
+      const escapePre = (html: string) =>
+        html.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+      const websitePage = (title: string, cardLabels: string[]) =>
+        `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title><link rel="stylesheet" href="/html-preview.css"></head><body>` +
+        `<div id="root" class="markdown-body">` +
+        cardLabels
+          .map(
+            (label) =>
+              `<pre class="vb-html-preview-pre"><code data-vb-html-preview="true" data-vb-html-title="${label}">${escapePre(makeCardHtml(label))}</code></pre>`,
+          )
+          .join('') +
+        `</div>` +
+        `<script type="module" nonce="${nonce}" src="/boot.js"></script>` +
+        `</body></html>`;
+
+      const adminPage = `<!doctype html><html><head><meta charset="utf-8"><title>Admin</title><link rel="stylesheet" href="/html-preview.css"></head><body>` +
+        `<div id="root" class="markdown-body">` +
+        `<pre class="vb-html-preview-pre"><code data-vb-html-preview="true" data-vb-html-title="adm">${escapePre(makeCardHtml('adm'))}</code></pre>` +
+        `</div>` +
+        `<script type="module" src="/boot.js"></script>` +
+        `</body></html>`;
+
+      const bootJs = `import { enhanceHtmlPreviewBlocks } from '/esm/htmlPreview.js';
+enhanceHtmlPreviewBlocks(document.getElementById('root'), 'light', {
+  lazy: false,
+  debounceMs: 0,
+  enableSourceAndCopy: false,
+});
+window.__booted = true;
+`;
+
+      const server = http.createServer((req, res) => {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        if (reqUrl.pathname === HTML_SANDBOX_HOST_PATH) {
+          requestCounts.host += 1;
+          const cc = buildHtmlSandboxCacheControl(req.url, HTML_SANDBOX_HOST_VERSION);
+          cacheHeadersSeen.push(`host:${cc}`);
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': buildHtmlSandboxHostContentSecurityPolicy(),
+            'X-Robots-Tag': 'noindex, nofollow',
+            'Referrer-Policy': 'no-referrer',
+            'Cache-Control': cc,
+          });
+          res.end(buildHtmlSandboxHostDocument());
+          return;
+        }
+        if (reqUrl.pathname === HTML_SANDBOX_RUNNER_PATH) {
+          requestCounts.runner += 1;
+          const cc = buildHtmlSandboxCacheControl(req.url, HTML_SANDBOX_RUNNER_VERSION);
+          cacheHeadersSeen.push(`runner:${cc}`);
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': buildHtmlSandboxContentSecurityPolicy(),
+            'X-Robots-Tag': 'noindex, nofollow',
+            'Referrer-Policy': 'no-referrer',
+            'Cache-Control': cc,
+          });
+          res.end(buildHtmlSandboxRunnerDocument());
+          return;
+        }
+        if (reqUrl.pathname === '/probe') {
+          requestCounts.probe += 1;
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('probe-hit');
+          return;
+        }
+        if (reqUrl.pathname === '/nav-trap-child') {
+          requestCounts.navTrapChild += 1;
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<html><body>trap-child</body></html>');
+          return;
+        }
+        if (reqUrl.pathname === '/nav-trap-self') {
+          requestCounts.navTrapSelf += 1;
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<html><body>trap-self</body></html>');
+          return;
+        }
+        if (reqUrl.pathname === '/boot.js') {
+          res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+          res.end(bootJs);
+          return;
+        }
+        if (reqUrl.pathname === '/html-preview.css') {
+          res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+          res.end(fs.readFileSync(cssPath));
+          return;
+        }
+        if (reqUrl.pathname.startsWith('/esm/') && reqUrl.pathname.endsWith('.js')) {
+          const target = path.join(esmDir, path.basename(reqUrl.pathname));
+          if (fs.existsSync(target)) {
+            res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+            res.end(fs.readFileSync(target));
+            return;
+          }
+        }
+        if (reqUrl.pathname === '/admin') {
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': adminCsp,
+          });
+          res.end(adminPage);
+          return;
+        }
+        if (reqUrl.pathname === '/page-2') {
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': websiteCsp,
+          });
+          res.end(websitePage('Page 2', ['p2']));
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': websiteCsp,
+        });
+        res.end(websitePage('Website', ['w1', 'w2']));
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      const baseUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+      const browser = await chromium.launch({ executablePath: chromiumExecutablePath });
+      try {
+        const context = await browser.newContext();
+        const page = await context.newPage();
+        await context.addCookies([
+          { name: 'vanblog_token', value: 'secret-session', url: baseUrl },
+        ]);
+
+        const consoleErrors: string[] = [];
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') {
+            consoleErrors.push(msg.text());
+          }
+        });
+
+        const pollUntil = async (check: () => Promise<boolean>, label: string, timeoutMs = 5000) => {
+          const deadline = Date.now() + timeoutMs;
+          while (Date.now() < deadline) {
+            if (await check()) return;
+            await page.waitForTimeout(25);
+          }
+          throw new Error(`Timed out waiting for: ${label}`);
+        };
+
+        const waitForSandboxFrames = async (expectedCount: number, label: string) => {
+          await pollUntil(
+            () =>
+              page.evaluate((count) => {
+                const frames = Array.from(document.querySelectorAll('iframe.vb-html-preview-iframe'));
+                return (
+                  frames.length === count &&
+                  frames.every((f) => {
+                    const doc = (f as HTMLIFrameElement).contentDocument;
+                    return (
+                      Boolean(doc?.querySelector('iframe[sandbox="allow-scripts"]')) &&
+                      Array.from(
+                        doc?.querySelectorAll('meta[http-equiv="Content-Security-Policy"]') || [],
+                      ).some((m) => m.getAttribute('content') === "frame-src 'none'")
+                    );
+                  })
+                );
+              }, expectedCount),
+            label,
+          );
+        };
+
+        const getInnerFrame = async (index: number) => {
+          const hosts = await page.$$('iframe.vb-html-preview-iframe');
+          const hostFrame = await hosts[index].contentFrame();
+          const innerHandle = await hostFrame!.$('iframe[sandbox="allow-scripts"]');
+          return (await innerHandle!.contentFrame())!;
+        };
+
+        const assertInteractiveAndIsolated = async (index: number, label: string) => {
+          const inner = await getInnerFrame(index);
+          await pollUntil(
+            () => inner.evaluate(() => (window as any).__scriptRan === true),
+            `${label} inline script execution`,
+          );
+          const isolation = await inner.evaluate(() => ({
+            origin: window.origin,
+            parentDomBlocked: (window as any).__parentDomBlocked,
+            cookieBlocked: (window as any).__cookieBlocked,
+            status: document.getElementById('status')?.textContent,
+          }));
+          expect(isolation).toEqual({
+            origin: 'null',
+            parentDomBlocked: true,
+            cookieBlocked: true,
+            status: 'script-ok',
+          });
+          await inner.click(`#btn-${label}`);
+          await pollUntil(
+            () => inner.evaluate(() => document.getElementById('status')?.textContent === 'clicked:1'),
+            `${label} inline onclick handler`,
+          );
+          return inner;
+        };
+
+        // Website strict CSP: 2 cards on first load -> 1 host + 1 runner HTTP fetch, both 2/2 interactive.
+        await page.goto(`${baseUrl}/website`);
+        await waitForSandboxFrames(2, 'website sandbox frames');
+        const w1Inner = await assertInteractiveAndIsolated(0, 'w1');
+        await assertInteractiveAndIsolated(1, 'w2');
+        expect(consoleErrors).toEqual([]);
+        expect(requestCounts.host).toBe(1);
+        expect(requestCounts.runner).toBe(1);
+        expect(cacheHeadersSeen).toEqual([
+          `host:${HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL}`,
+          `runner:${HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL}`,
+        ]);
+
+        // Cross-page navigation under Website CSP must reuse cached host & runner (0 duplicate requests).
+        await page.goto(`${baseUrl}/page-2`);
+        await waitForSandboxFrames(1, 'page-2 sandbox frame');
+        await assertInteractiveAndIsolated(0, 'p2');
+        expect(consoleErrors).toEqual([]);
+        expect(requestCounts.host).toBe(1);
+        expect(requestCounts.runner).toBe(1);
+
+        // Admin/Caddy strict CSP (script-src 'self'): 2/2 interactive + still 0 duplicate host/runner requests.
+        await page.goto(`${baseUrl}/admin`);
+        await waitForSandboxFrames(1, 'admin sandbox frame');
+        const adminInner = await assertInteractiveAndIsolated(0, 'adm');
+        expect(consoleErrors).toEqual([]);
+        expect(requestCounts.host).toBe(1);
+        expect(requestCounts.runner).toBe(1);
+
+        // Verify connect-src 'none' and post-boot host frame-src 'none' navigation lock block egress and redirects.
+        const hostFrameEl = await page.$('iframe.vb-html-preview-iframe');
+        const hostLockApplied = await page.evaluate((el) => {
+          const doc = (el as HTMLIFrameElement).contentDocument!;
+          const metas = Array.from(doc.querySelectorAll('meta[http-equiv="Content-Security-Policy"]')).map(
+            (m) => m.getAttribute('content'),
+          );
+          const innerSrc = doc.querySelector('iframe')?.getAttribute('src');
+          return { metas, innerSrc };
+        }, hostFrameEl!);
+        expect(hostLockApplied.innerSrc).toBe(HTML_SANDBOX_RUNNER_URL);
+        expect(hostLockApplied.metas).toContain(`frame-src ${baseUrl}${HTML_SANDBOX_RUNNER_PATH}`);
+        expect(hostLockApplied.metas).toContain("frame-src 'none'");
+
+        await adminInner.evaluate(async (url) => {
+          try {
+            await fetch(`${url}/probe`);
+          } catch (_) {
+            // Expected CSP block.
+          }
+          const nested = document.createElement('iframe');
+          nested.src = `${url}/nav-trap-child`;
+          document.body.appendChild(nested);
+          try {
+            window.location.href = `${url}/nav-trap-self`;
+          } catch (_) {
+            // Expected navigation lock.
+          }
+        }, baseUrl);
+        await page.waitForTimeout(250);
+        expect(requestCounts.probe).toBe(0);
+        expect(requestCounts.navTrapChild).toBe(0);
+        expect(requestCounts.navTrapSelf).toBe(0);
+        // Verify hostFrameUrl reference didn't navigate away from versioned host.
+        const hostHrefAfterTrap = await page.evaluate(
+          (el) => (el as HTMLIFrameElement).contentWindow?.location.pathname + (el as HTMLIFrameElement).contentWindow!.location.search,
+          hostFrameEl!,
+        );
+        expect(hostHrefAfterTrap).toBe(HTML_SANDBOX_HOST_URL);
+        void w1Inner;
       } finally {
         await browser.close();
         server.close();

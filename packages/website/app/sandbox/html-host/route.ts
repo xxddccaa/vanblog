@@ -1,22 +1,22 @@
 import type { NextRequest } from 'next/server';
 import {
+  HTML_SANDBOX_HOST_VERSION,
+  buildHtmlSandboxCacheControl,
   buildHtmlSandboxHostContentSecurityPolicy,
   buildHtmlSandboxHostDocument,
-  sanitizeSandboxNonce,
 } from '../../../utils/htmlSandbox';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request?: NextRequest | Request) {
-  const nonce = sanitizeSandboxNonce(request?.headers?.get('x-nonce'));
-  return new Response(buildHtmlSandboxHostDocument(nonce), {
+  return new Response(buildHtmlSandboxHostDocument(), {
     status: 200,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': buildHtmlSandboxHostContentSecurityPolicy(nonce),
+      'Content-Security-Policy': buildHtmlSandboxHostContentSecurityPolicy(),
       'X-Robots-Tag': 'noindex, nofollow',
       'Referrer-Policy': 'no-referrer',
-      'Cache-Control': 'no-store',
+      'Cache-Control': buildHtmlSandboxCacheControl(request?.url, HTML_SANDBOX_HOST_VERSION),
     },
   });
 }

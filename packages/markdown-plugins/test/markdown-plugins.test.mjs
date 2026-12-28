@@ -1,12 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 
 import * as esmPlugins from '../dist/esm/index.js';
+import * as esmSandbox from '../dist/esm/htmlSandbox.js';
 import { compileAdminStyleConfig, compileStyleConfig, STYLE_PRESETS } from '@vanblog/style-engine';
 
 const require = createRequire(import.meta.url);
 const cjsPlugins = require('../dist/cjs/index.js');
+const cjsSandbox = require('../dist/cjs/htmlSandbox.js');
 
 // Resolve workspace test harness packages without adding offline-uncached devDependencies to this library.
 const adminRequire = createRequire(new URL('../../admin/package.json', import.meta.url));
@@ -356,10 +359,96 @@ test('htmlPreview enforces VB-02 security boundary, parses metadata, and handles
       assert.ok(card.querySelector('button[data-vb-action="copy"]'));
       const iframe = card.querySelector('iframe.vb-html-preview-iframe');
       assert.equal(iframe.getAttribute('referrerpolicy'), 'no-referrer');
-      assert.ok(iframe.getAttribute('src')?.endsWith('/sandbox/html-host'));
+      assert.equal(iframe.getAttribute('src'), esmSandbox.HTML_SANDBOX_HOST_URL);
 
       cleanup();
     },
+  );
+});
+
+test('htmlSandbox exports deterministic SHA-256 hash CSP and versioned immutable cache rules across ESM and CJS', () => {
+  assert.equal(esmSandbox.HTML_SANDBOX_HOST_PATH, '/sandbox/html-host');
+  assert.equal(esmSandbox.HTML_SANDBOX_RUNNER_PATH, '/sandbox/html-runner');
+  assert.equal(esmSandbox.HTML_SANDBOX_HOST_URL, cjsSandbox.HTML_SANDBOX_HOST_URL);
+  assert.equal(esmSandbox.HTML_SANDBOX_RUNNER_URL, cjsSandbox.HTML_SANDBOX_RUNNER_URL);
+  assert.equal(esmSandbox.HTML_SANDBOX_HOST_SCRIPT_HASH, cjsSandbox.HTML_SANDBOX_HOST_SCRIPT_HASH);
+  assert.equal(
+    esmSandbox.buildHtmlSandboxHostContentSecurityPolicy(),
+    cjsSandbox.buildHtmlSandboxHostContentSecurityPolicy(),
+  );
+  assert.equal(esmSandbox.buildHtmlSandboxHostDocument(), cjsSandbox.buildHtmlSandboxHostDocument());
+  assert.equal(
+    esmSandbox.buildHtmlSandboxContentSecurityPolicy(),
+    cjsSandbox.buildHtmlSandboxContentSecurityPolicy(),
+  );
+  assert.equal(
+    esmSandbox.buildHtmlSandboxRunnerDocument(),
+    cjsSandbox.buildHtmlSandboxRunnerDocument(),
+  );
+
+  const hostDoc = esmSandbox.buildHtmlSandboxHostDocument();
+  const scriptMatch = hostDoc.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(scriptMatch, 'host document must contain a single deterministic inline script');
+  const expectedScriptHash =
+    'sha256-' + crypto.createHash('sha256').update(scriptMatch[1], 'utf8').digest('base64');
+  assert.equal(esmSandbox.HTML_SANDBOX_HOST_SCRIPT_HASH, expectedScriptHash);
+  assert.doesNotMatch(hostDoc, /nonce=/);
+  assert.ok(scriptMatch[1].includes(esmSandbox.HTML_SANDBOX_RUNNER_URL));
+
+  const hostCsp = esmSandbox.buildHtmlSandboxHostContentSecurityPolicy();
+  assert.ok(hostCsp.includes(`script-src '${expectedScriptHash}'`));
+  assert.doesNotMatch(hostCsp, /script-src[^;]*nonce-/);
+  assert.doesNotMatch(hostCsp, /script-src[^;]*'unsafe-inline'/);
+
+  const expectedHostVer = crypto
+    .createHash('sha256')
+    .update(`${hostCsp}\0${hostDoc}`, 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+  const runnerCsp = esmSandbox.buildHtmlSandboxContentSecurityPolicy();
+  const runnerDoc = esmSandbox.buildHtmlSandboxRunnerDocument();
+  const expectedRunnerVer = crypto
+    .createHash('sha256')
+    .update(`${runnerCsp}\0${runnerDoc}`, 'utf8')
+    .digest('hex')
+    .slice(0, 16);
+
+  assert.equal(esmSandbox.HTML_SANDBOX_HOST_VERSION, expectedHostVer);
+  assert.equal(esmSandbox.HTML_SANDBOX_RUNNER_VERSION, expectedRunnerVer);
+  assert.equal(
+    esmSandbox.buildHtmlSandboxCacheControl(
+      `https://example.com${esmSandbox.HTML_SANDBOX_HOST_URL}`,
+      esmSandbox.HTML_SANDBOX_HOST_VERSION,
+    ),
+    'public, max-age=31536000, immutable',
+  );
+  assert.equal(
+    esmSandbox.buildHtmlSandboxCacheControl(
+      `https://example.com${esmSandbox.HTML_SANDBOX_HOST_PATH}`,
+      esmSandbox.HTML_SANDBOX_HOST_VERSION,
+    ),
+    'no-store',
+  );
+  assert.equal(
+    esmSandbox.buildHtmlSandboxCacheControl(
+      `https://example.com${esmSandbox.HTML_SANDBOX_HOST_PATH}?v=stale`,
+      esmSandbox.HTML_SANDBOX_HOST_VERSION,
+    ),
+    'no-store',
+  );
+  assert.equal(
+    esmSandbox.buildHtmlSandboxCacheControl(
+      `https://example.com${esmSandbox.HTML_SANDBOX_HOST_URL}&v=extra`,
+      esmSandbox.HTML_SANDBOX_HOST_VERSION,
+    ),
+    'no-store',
+  );
+  assert.equal(
+    esmSandbox.buildHtmlSandboxCacheControl(
+      `https://example.com${esmSandbox.HTML_SANDBOX_HOST_URL}&foo=bar`,
+      esmSandbox.HTML_SANDBOX_HOST_VERSION,
+    ),
+    'no-store',
   );
 });
 

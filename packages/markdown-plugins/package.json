@@ -64,6 +64,12 @@
       "require": "./dist/cjs/htmlPreview.js",
       "default": "./dist/esm/htmlPreview.js"
     },
+    "./html-sandbox": {
+      "types": "./dist/types/htmlSandbox.d.ts",
+      "import": "./dist/esm/htmlSandbox.js",
+      "require": "./dist/cjs/htmlSandbox.js",
+      "default": "./dist/esm/htmlSandbox.js"
+    },
     "./diagrams": {
       "types": "./dist/types/diagrams.d.ts",
       "import": "./dist/esm/diagrams.js",

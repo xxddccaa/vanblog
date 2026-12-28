@@ -1,4 +1,5 @@
 import { useModel } from '@umijs/max';
+import { HTML_SANDBOX_HOST_URL } from '@vanblog/markdown-plugins/html-sandbox';
 import { Button, Dropdown, Modal, Segmented, Space, Spin, Typography, message } from 'antd';
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -28,7 +29,6 @@ interface SandboxErrorEntry {
 
 const MAX_SANDBOX_ERRORS = 100;
 const MAX_SANDBOX_ERROR_MESSAGE_LEN = 512;
-const HTML_SANDBOX_HOST_PATH = '/sandbox/html-host';
 
 function createHandshakeToken(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -544,7 +544,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                   className="vb-html-editor-iframe"
                   referrerPolicy="no-referrer"
                   title="单页 HTML 作品实时预览"
-                  src={HTML_SANDBOX_HOST_PATH}
+                  src={HTML_SANDBOX_HOST_URL}
                 />
               </div>
             </div>

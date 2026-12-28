@@ -1,5 +1,13 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
+  HTML_SANDBOX_HOST_SCRIPT_HASH,
+  HTML_SANDBOX_HOST_URL,
+  HTML_SANDBOX_HOST_VERSION,
+  HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+  HTML_SANDBOX_RUNNER_URL,
+  HTML_SANDBOX_RUNNER_VERSION,
+  buildHtmlSandboxCacheControl,
   buildHtmlSandboxContentSecurityPolicy,
   buildHtmlSandboxHostContentSecurityPolicy,
   buildHtmlSandboxHostDocument,
@@ -56,7 +64,7 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(fragment).toContain('<body><div>Hello</div><script>window.x=1</script></body></html>');
   });
 
-  it('serves a self-guarding runner route with strict CSP and noindex headers', async () => {
+  it('serves a self-guarding runner route with strict CSP, noindex, and versioned immutable caching', async () => {
     const res = await getHtmlRunner();
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
@@ -67,6 +75,16 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(res.headers.get('referrer-policy')).toBe('no-referrer');
     expect(res.headers.get('cache-control')).toBe('no-store');
 
+    const staleRes = await getHtmlRunner(
+      new Request('http://127.0.0.1:3001/sandbox/html-runner?v=stale'),
+    );
+    expect(staleRes.headers.get('cache-control')).toBe('no-store');
+
+    const versionedRes = await getHtmlRunner(
+      new Request(`http://127.0.0.1:3001${HTML_SANDBOX_RUNNER_URL}`),
+    );
+    expect(versionedRes.headers.get('cache-control')).toBe(HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL);
+
     const body = await res.text();
     expect(body).toContain('window.self===window.top');
     expect(body).toContain('vb-sandbox-boot');
@@ -76,29 +94,53 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(buildHtmlSandboxRunnerDocument()).toBe(body);
   });
 
-  it('serves a strict nonce-protected host shell that locks child navigation to html-runner and then none', async () => {
-    const validNonce = 'YWJjZGVmMDEyMzQ1Njc4OQ==';
-    const hostReq = new Request('http://127.0.0.1:3001/sandbox/html-host', {
-      headers: { 'x-nonce': validNonce },
-    });
-    const hostRes = await getHtmlHost(hostReq);
-
-    expect(hostRes.status).toBe(200);
-    expect(hostRes.headers.get('content-security-policy')).toBe(
-      buildHtmlSandboxHostContentSecurityPolicy(validNonce),
+  it('serves a deterministic hash-CSP host shell with versioned runner URL, navigation lock, and immutable caching', async () => {
+    const unversionedRes = await getHtmlHost(
+      new Request('http://127.0.0.1:3001/sandbox/html-host'),
     );
-    expect(hostRes.headers.get('content-security-policy')).toContain(`script-src 'nonce-${validNonce}'`);
-    expect(hostRes.headers.get('content-security-policy')).toContain("frame-src 'self'");
-    expect(hostRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
-    expect(hostRes.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(hostRes.headers.get('cache-control')).toBe('no-store');
+    expect(unversionedRes.status).toBe(200);
+    expect(unversionedRes.headers.get('content-security-policy')).toBe(
+      buildHtmlSandboxHostContentSecurityPolicy(),
+    );
+    expect(unversionedRes.headers.get('content-security-policy')).toContain(
+      `script-src '${HTML_SANDBOX_HOST_SCRIPT_HASH}'`,
+    );
+    expect(unversionedRes.headers.get('content-security-policy')).not.toContain('nonce-');
+    expect(unversionedRes.headers.get('content-security-policy')).toContain("frame-src 'self'");
+    expect(unversionedRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+    expect(unversionedRes.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(unversionedRes.headers.get('cache-control')).toBe('no-store');
+
+    const staleRes = await getHtmlHost(
+      new Request('http://127.0.0.1:3001/sandbox/html-host?v=deadbeefdeadbeef'),
+    );
+    expect(staleRes.headers.get('cache-control')).toBe('no-store');
+
+    const dupRes = await getHtmlHost(
+      new Request(`http://127.0.0.1:3001${HTML_SANDBOX_HOST_URL}&v=other`),
+    );
+    expect(dupRes.headers.get('cache-control')).toBe('no-store');
+
+    const hostRes = await getHtmlHost(new Request(`http://127.0.0.1:3001${HTML_SANDBOX_HOST_URL}`));
+    expect(hostRes.headers.get('cache-control')).toBe(HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL);
 
     const hostBody = await hostRes.text();
-    expect(hostBody).toContain(`<script nonce="${validNonce}">`);
+    const scriptMatch = hostBody.match(/<script>([\s\S]*?)<\/script>/);
+    expect(scriptMatch).toBeTruthy();
+    const computedHash = `sha256-${createHash('sha256').update(scriptMatch![1], 'utf8').digest('base64')}`;
+    expect(HTML_SANDBOX_HOST_SCRIPT_HASH).toBe(computedHash);
+    expect(hostBody).not.toContain('nonce=');
+    expect(hostBody).toContain(`var RUNNER_URL="${HTML_SANDBOX_RUNNER_URL}"`);
     expect(hostBody).toContain('sandbox","allow-scripts"');
     expect(hostBody).toContain('frame-src "+selfOrigin+RUNNER_PATH');
     expect(hostBody).toContain("frame-src 'none'");
     expect(hostBody).toContain('event.origin===selfOrigin');
+    expect(buildHtmlSandboxCacheControl(HTML_SANDBOX_HOST_URL, HTML_SANDBOX_HOST_VERSION)).toBe(
+      HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+    );
+    expect(buildHtmlSandboxCacheControl(HTML_SANDBOX_RUNNER_URL, HTML_SANDBOX_RUNNER_VERSION)).toBe(
+      HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+    );
 
     const badNonce = sanitizeSandboxNonce('bad\r\nContent-Security-Policy: script-src *');
     expect(badNonce).not.toContain('Content-Security-Policy');
@@ -106,7 +148,7 @@ describe('HTML sandbox protocol and route handler', () => {
 
     const prelude = injectSandboxPrelude('<p>Hi</p>', 'light', '0123456789abcdef');
     expect(prelude).toContain('vb-sandbox-escape');
-    expect(buildHtmlSandboxHostDocument(validNonce)).toBe(hostBody);
+    expect(buildHtmlSandboxHostDocument()).toBe(hostBody);
   });
 
   it('ignores fake head/html tags inside leading HTML comments in both prelude injector and runner document', async () => {

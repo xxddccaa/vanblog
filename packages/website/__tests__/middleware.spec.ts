@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildContentSecurityPolicy, proxy, config } from "../proxy";
+import {
+  HTML_SANDBOX_HOST_URL,
+  HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+  HTML_SANDBOX_RUNNER_URL,
+} from "../utils/htmlSandbox";
 import { resetPrivateSiteGateCache } from "../utils/privateSiteGate";
 
 const stubPrivateSiteAccess = (data: { privateSite: boolean; allowed: boolean }) =>
@@ -326,6 +331,24 @@ describe("website proxy private site gate", () => {
     expect(result.headers.get("referrer-policy")).toBe("no-referrer");
     expect(result.headers.get("cache-control")).toBe("no-store");
 
+    const versionedResult = await proxy({
+      method: "GET",
+      url: `https://example.com${HTML_SANDBOX_RUNNER_URL}`,
+      nextUrl: new URL(`https://example.com${HTML_SANDBOX_RUNNER_URL}`),
+      headers: new Headers(),
+    } as any);
+    expect(versionedResult.headers.get("cache-control")).toBe(
+      HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+    );
+
+    const staleResult = await proxy({
+      method: "GET",
+      url: "https://example.com/sandbox/html-runner?v=stale",
+      nextUrl: new URL("https://example.com/sandbox/html-runner?v=stale"),
+      headers: new Headers(),
+    } as any);
+    expect(staleResult.headers.get("cache-control")).toBe("no-store");
+
     const homeResult = await proxy({
       method: "GET",
       url: "https://example.com/",
@@ -337,7 +360,7 @@ describe("website proxy private site gate", () => {
     expect(homeCsp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
   });
 
-  it("serves /sandbox/html-host with nonce frame-src 'self' CSP and bypasses private-site redirect", async () => {
+  it("serves /sandbox/html-host with deterministic sha256 CSP, versioned caching, and bypasses private-site redirect", async () => {
     stubPrivateSiteAccess({ privateSite: true, allowed: false });
     const result = await proxy({
       method: "GET",
@@ -349,13 +372,32 @@ describe("website proxy private site gate", () => {
     expect(result.status).toBe(200);
     const csp = result.headers.get("content-security-policy") || "";
     expect(csp).toContain("default-src 'none'");
-    expect(csp).toMatch(/script-src 'nonce-[A-Za-z0-9+/=_-]+'/);
+    expect(csp).toMatch(/script-src 'sha256-[A-Za-z0-9+/=]+'/);
+    expect(csp).not.toMatch(/script-src[^;]*'nonce-/);
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/);
     expect(csp).toContain("frame-src 'self'");
     expect(csp).not.toMatch(/frame-src[^;]*https:/);
     expect(result.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     expect(result.headers.get("referrer-policy")).toBe("no-referrer");
     expect(result.headers.get("cache-control")).toBe("no-store");
+
+    const versionedResult = await proxy({
+      method: "GET",
+      url: `https://example.com${HTML_SANDBOX_HOST_URL}`,
+      nextUrl: new URL(`https://example.com${HTML_SANDBOX_HOST_URL}`),
+      headers: new Headers(),
+    } as any);
+    expect(versionedResult.headers.get("cache-control")).toBe(
+      HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+    );
+
+    const staleResult = await proxy({
+      method: "GET",
+      url: "https://example.com/sandbox/html-host?v=stale",
+      nextUrl: new URL("https://example.com/sandbox/html-host?v=stale"),
+      headers: new Headers(),
+    } as any);
+    expect(staleResult.headers.get("cache-control")).toBe("no-store");
   });
 
   it("passes /og/* image routes directly through without login redirect or tracking query redirects", async () => {
