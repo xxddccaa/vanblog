@@ -44,6 +44,8 @@ const ALIYUNPAN_SYNC_FALLBACK_LOCK_FILE = '.aliyunpan-sync.lock';
 const DEFAULT_FALLBACK_LOCK_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_FALLBACK_LOCK_CORRUPT_GRACE_MS = 5 * 1000;
 const DEFAULT_FALLBACK_RECLAIM_GUARD_TTL_MS = 30 * 1000;
+const SCHEDULE_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
+export const PRE_RESTORE_RETENTION_COUNT = 5;
 
 interface FallbackLockMetadata {
   instanceId: string;
@@ -157,16 +159,36 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private scheduleNextBackup(backupTime: string) {
-    const [hour, minute] = backupTime.split(':').map(Number);
-    const now = dayjs();
-    let nextRun = now.hour(hour).minute(minute).second(0).millisecond(0);
+  private parseScheduleTime(rawTime: unknown, label: string): { hour: number; minute: number } | null {
+    if (typeof rawTime !== 'string') {
+      this.logger.warn(
+        `Instance ${this.instanceId} - invalid ${label} schedule time (${String(rawTime)}); expected HH:mm`,
+      );
+      return null;
+    }
+    const match = SCHEDULE_TIME_PATTERN.exec(rawTime.trim());
+    if (!match) {
+      this.logger.warn(
+        `Instance ${this.instanceId} - invalid ${label} schedule time "${rawTime}"; expected HH:mm`,
+      );
+      return null;
+    }
+    return { hour: Number(match[1]), minute: Number(match[2]) };
+  }
 
-    if (nextRun.isBefore(now)) {
+  private scheduleNextBackup(backupTime: string) {
+    const parsed = this.parseScheduleTime(backupTime, 'backup');
+    if (!parsed) {
+      return;
+    }
+    const now = dayjs();
+    let nextRun = now.hour(parsed.hour).minute(parsed.minute).second(0).millisecond(0);
+
+    if (!nextRun.isAfter(now)) {
       nextRun = nextRun.add(1, 'day');
     }
 
-    const delay = nextRun.diff(now);
+    const delay = Math.max(1_000, nextRun.diff(now));
     this.logger.log(
       `Instance ${this.instanceId} - next backup at ${nextRun.format(
         'YYYY-MM-DD HH:mm:ss',
@@ -210,15 +232,18 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
   }
 
   private scheduleNextAliyunpanSync(syncTime: string) {
-    const [hour, minute] = syncTime.split(':').map(Number);
+    const parsed = this.parseScheduleTime(syncTime, 'Aliyunpan sync');
+    if (!parsed) {
+      return;
+    }
     const now = dayjs();
-    let nextRun = now.hour(hour).minute(minute).second(0).millisecond(0);
+    let nextRun = now.hour(parsed.hour).minute(parsed.minute).second(0).millisecond(0);
 
-    if (nextRun.isBefore(now)) {
+    if (!nextRun.isAfter(now)) {
       nextRun = nextRun.add(1, 'day');
     }
 
-    const delay = nextRun.diff(now);
+    const delay = Math.max(1_000, nextRun.diff(now));
     this.logger.log(
       `Instance ${this.instanceId} - next Aliyunpan sync at ${nextRun.format(
         'YYYY-MM-DD HH:mm:ss',
@@ -686,38 +711,84 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async cleanupOldBackups() {
-    try {
-      const backupSetting = await this.getAutoBackupSetting();
-      const entries = await readdir(this.backupDir);
-      const candidates = entries.filter(
-        (file) =>
-          file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
-      );
-      const files: Array<{ name: string; path: string; mtime: Date }> = [];
-      for (const file of candidates) {
-        const filePath = path.join(this.backupDir, file);
+  private async collectExistingBackupFiles(candidates: string[]) {
+    const files: Array<{ name: string; path: string; mtime: Date }> = [];
+    for (const file of candidates) {
+      const filePath = path.join(this.backupDir, file);
+      try {
         const fileStat = await stat(filePath);
         files.push({
           name: file,
           path: filePath,
           mtime: fileStat.mtime,
         });
+      } catch (error: any) {
+        if (error?.code === 'ENOENT') {
+          this.logger.warn(`Skipping vanished backup file or broken symlink: ${file}`);
+          continue;
+        }
+        throw error;
       }
-      files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+    }
+    files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+    return files;
+  }
 
-      const filesToDelete = files.slice(backupSetting.retentionCount);
+  private async deleteExpiredBackupFiles(
+    files: Array<{ name: string; path: string; mtime: Date }>,
+    retentionCount: number,
+    label: string,
+  ) {
+    const safeKeep = Math.max(0, Math.trunc(retentionCount));
+    const filesToDelete = files.slice(safeKeep);
+    let deletedCount = 0;
 
-      for (const file of filesToDelete) {
+    for (const file of filesToDelete) {
+      try {
         await unlink(file.path);
-        this.logger.log(`Deleted expired backup: ${file.name}`);
+        deletedCount += 1;
+        this.logger.log(`Deleted expired ${label}: ${file.name}`);
+      } catch (error: any) {
+        if (error?.code === 'ENOENT') {
+          continue;
+        }
+        throw error;
       }
+    }
 
-      if (filesToDelete.length > 0) {
-        this.logger.log(
-          `Cleaned up ${filesToDelete.length} expired backup(s), keeping latest ${backupSetting.retentionCount}`,
-        );
-      }
+    if (deletedCount > 0) {
+      this.logger.log(
+        `Cleaned up ${deletedCount} expired ${label}(s), keeping latest ${safeKeep}`,
+      );
+    }
+  }
+
+  private async cleanupOldBackups() {
+    try {
+      const backupSetting = await this.getAutoBackupSetting();
+      const entries = await readdir(this.backupDir);
+      const regularCandidates = entries.filter(
+        (file) =>
+          file.startsWith('vanblog-backup-') && (file.endsWith('.vbe') || file.endsWith('.json')),
+      );
+      const preRestoreCandidates = entries.filter(
+        (file) => file.startsWith('pre-restore-') && file.endsWith('.vbe'),
+      );
+
+      const regularFiles = await this.collectExistingBackupFiles(regularCandidates);
+      await this.deleteExpiredBackupFiles(
+        regularFiles,
+        Number(backupSetting.retentionCount ?? 10),
+        'backup',
+      );
+
+      // Retain pre-restore snapshots under a separate cap so restores cannot fill disk unbounded.
+      const preRestoreFiles = await this.collectExistingBackupFiles(preRestoreCandidates);
+      await this.deleteExpiredBackupFiles(
+        preRestoreFiles,
+        PRE_RESTORE_RETENTION_COUNT,
+        'pre-restore snapshot',
+      );
     } catch (error: any) {
       this.logger.error(`Failed to clean up expired backups: ${error?.message || error}`);
     }

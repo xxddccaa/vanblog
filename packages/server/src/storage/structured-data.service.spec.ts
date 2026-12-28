@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import {
   FORCE_STRUCTURED_REPLAY_ENV,
   HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION,
@@ -749,18 +750,33 @@ describe('StructuredDataService', () => {
     expect(countParams).toEqual([2024, 2]);
   });
 
-  it('idempotently restores article_id foreign keys with orphan cleanup on vanblog_article_revisions and vanblog_series_items', async () => {
+  it('defers article_id foreign keys and orphan cleanup until ensureForeignKeys and guards DDL with an advisory lock', async () => {
+    const withAdvisoryLock = jest.fn(async (_k1: number, _k2: number, fn: () => Promise<any>) => await fn());
     const store = {
-      query: jest.fn().mockResolvedValue({ rows: [] }),
+      query: jest.fn(async (sql: string) => {
+        if (String(sql).includes('DELETE FROM vanblog_article_revisions')) {
+          return { rows: [], rowCount: 3 };
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+      withAdvisoryLock,
     };
     const service = new StructuredDataService(store as any);
 
     await expect(service.ensureSchema()).resolves.toBeUndefined();
-    await expect(service.ensureSchema()).resolves.toBeUndefined();
+    const schemaOnlyJoined = store.query.mock.calls.map(([sql]) => String(sql)).join('\n');
+    expect(withAdvisoryLock).toHaveBeenCalledWith(12686, 4, expect.any(Function));
+    expect(schemaOnlyJoined).not.toContain('ADD CONSTRAINT vanblog_article_revisions_article_id_fkey');
+    expect(schemaOnlyJoined).not.toContain('ADD CONSTRAINT vanblog_series_items_article_id_fkey');
+
+    await expect(service.ensureForeignKeys()).resolves.toBeUndefined();
+    expect(withAdvisoryLock).toHaveBeenCalledTimes(2);
 
     const queries = store.query.mock.calls.map(([sql]) => String(sql));
     const joined = queries.join('\n');
     expect(joined).not.toContain('DROP CONSTRAINT IF EXISTS vanblog_article_revisions_article_id_fkey');
+    expect(joined).toContain('DELETE FROM vanblog_article_revisions r');
+    expect(joined).toContain('DELETE FROM vanblog_series_items si');
 
     const revisionsFkSql = queries.find(
       (sql) =>
@@ -768,8 +784,6 @@ describe('StructuredDataService', () => {
         sql.includes('ADD CONSTRAINT vanblog_article_revisions_article_id_fkey'),
     );
     expect(revisionsFkSql).toBeDefined();
-    expect(revisionsFkSql).toContain('IF NOT EXISTS');
-    expect(revisionsFkSql).toContain('DELETE FROM vanblog_article_revisions r');
     expect(revisionsFkSql).toContain('REFERENCES vanblog_articles(id)');
     expect(revisionsFkSql).toContain('ON DELETE CASCADE');
     expect(revisionsFkSql).toContain('DEFERRABLE INITIALLY DEFERRED');
@@ -780,8 +794,6 @@ describe('StructuredDataService', () => {
         sql.includes('ADD CONSTRAINT vanblog_series_items_article_id_fkey'),
     );
     expect(seriesFkSql).toBeDefined();
-    expect(seriesFkSql).toContain('IF NOT EXISTS');
-    expect(seriesFkSql).toContain('DELETE FROM vanblog_series_items si');
     expect(seriesFkSql).toContain('REFERENCES vanblog_articles(id)');
     expect(seriesFkSql).toContain('ON DELETE CASCADE');
     expect(seriesFkSql).toContain('DEFERRABLE INITIALLY DEFERRED');
@@ -1229,17 +1241,27 @@ describe('StructuredDataService', () => {
       };
     };
 
-    it('replays once on cold start, records the cold-init migration, and skips replay on subsequent restarts', async () => {
+    it('replays once on cold start, adds FKs after replay, records cold-init migration, and skips replay on subsequent restarts', async () => {
       const { store, appliedMigrations } = createMigrationStore();
       const firstBoot = new StructuredDataService(store as any);
+      const callOrder: string[] = [];
       const firstReplaySpy = jest
         .spyOn(firstBoot, 'refreshAllFromRecordStore')
-        .mockResolvedValue(undefined);
+        .mockImplementation(async () => {
+          callOrder.push('replay');
+        });
+      const firstFkSpy = jest
+        .spyOn(firstBoot, 'ensureForeignKeys')
+        .mockImplementation(async () => {
+          callOrder.push('fk');
+        });
 
       await firstBoot.onModuleInit();
 
       expect(firstReplaySpy).toHaveBeenCalledTimes(1);
       expect(firstReplaySpy).toHaveBeenCalledWith('startup');
+      expect(firstFkSpy).toHaveBeenCalledTimes(1);
+      expect(callOrder).toEqual(['replay', 'fk']);
       expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(true);
       expect(firstBoot.isInitialized()).toBe(true);
 
@@ -1484,5 +1506,44 @@ describe('StructuredDataService', () => {
       expect.stringContaining('SELECT setval'),
       ['vanblog_articles_id_seq', 'vanblog_articles_id_seq', 2, 1],
     );
+  });
+
+  it('enforces atomic expectedUpdatedAt checks inside transactions for upsertArticle and upsertDraft', async () => {
+    const serverTs = '2026-12-28T12:00:00.000Z';
+    const txQuery = jest.fn(async (sql: string) => {
+      if (sql.includes('UPDATE vanblog_articles')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('SELECT updated_at FROM vanblog_articles')) {
+        return { rows: [{ updated_at: serverTs }] };
+      }
+      if (sql.includes('UPDATE vanblog_drafts')) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('SELECT updated_at FROM vanblog_drafts')) {
+        return { rows: [{ updated_at: serverTs }] };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const store = {
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+      withTransaction: jest.fn(async (cb: any) => await cb(txQuery)),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await expect(
+      service.upsertArticle(
+        { id: 7, title: 'stale', createdAt: serverTs, updatedAt: new Date().toISOString() },
+        { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(txQuery.mock.calls.some(([sql]) => String(sql).includes("date_trunc('milliseconds', updated_at)"))).toBe(true);
+
+    await expect(
+      service.upsertDraft(
+        { id: 9, title: 'stale draft', createdAt: serverTs, updatedAt: new Date().toISOString() },
+        { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 });

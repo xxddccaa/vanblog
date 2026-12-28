@@ -1,6 +1,30 @@
 import axios from 'axios';
 import { isIP } from 'node:net';
 
+function parseIpv6Hextets(value: string): number[] | null {
+  let candidate = value.toLowerCase();
+  const lastColon = candidate.lastIndexOf(':');
+  if (lastColon === -1) return null;
+  const tailToken = candidate.slice(lastColon + 1);
+  if (tailToken.includes('.')) {
+    if (isIP(tailToken) !== 4) return null;
+    const octets = tailToken.split('.').map(Number);
+    const hi = (octets[0] << 8) | octets[1];
+    const lo = (octets[2] << 8) | octets[3];
+    candidate = `${candidate.slice(0, lastColon + 1)}${hi.toString(16)}:${lo.toString(16)}`;
+  }
+  const halves = candidate.split('::');
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(':') : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length === 1 && head.length !== 8) return null;
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 2 && missing < 1) return null;
+  const groups = halves.length === 2 ? [...head, ...Array(missing).fill('0'), ...tail] : head;
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  return groups.map((g) => parseInt(g, 16));
+}
+
 export function normalizeClientIp(input: unknown): string | null {
   let value = String(input || '').trim();
   if (!value) return null;
@@ -13,9 +37,24 @@ export function normalizeClientIp(input: unknown): string | null {
   const ipv4WithPort = value.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/);
   if (ipv4WithPort) value = ipv4WithPort[1];
 
-  const mapped = value.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
-  if (mapped && isIP(mapped[1]) === 4) return mapped[1];
-  return isIP(value) ? value.toLowerCase() : null;
+  const ipType = isIP(value);
+  if (ipType === 4) return value;
+  if (ipType !== 6) return null;
+
+  // Unwrap both dotted (::ffff:192.0.2.1) and hex (::ffff:c000:0201) IPv4-mapped forms.
+  const hextets = parseIpv6Hextets(value);
+  if (
+    hextets &&
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0xffff
+  ) {
+    return `${(hextets[6] >> 8) & 0xff}.${hextets[6] & 0xff}.${(hextets[7] >> 8) & 0xff}.${hextets[7] & 0xff}`;
+  }
+  return value.toLowerCase();
 }
 
 function ipv4IsPrivate(ip: string) {
@@ -37,13 +76,33 @@ export function isPrivateClientIp(ip: string) {
   if (!normalized) return false;
   if (isIP(normalized) === 4) return ipv4IsPrivate(normalized);
 
-  const compact = normalized.toLowerCase();
+  const hextets = parseIpv6Hextets(normalized);
+  if (!hextets) return false;
+  const allZero = hextets.every((v) => v === 0);
+  const isLoopback =
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0 &&
+    hextets[6] === 0 &&
+    hextets[7] === 1;
+  if (allZero || isLoopback) return true;
+
+  const isNat64 =
+    hextets[0] === 0x0064 &&
+    hextets[1] === 0xff9b &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0;
+  const first = hextets[0];
   return (
-    compact === '::' ||
-    compact === '::1' ||
-    compact.startsWith('fc') ||
-    compact.startsWith('fd') ||
-    /^fe[89ab]/.test(compact)
+    isNat64 ||
+    (first & 0xfe00) === 0xfc00 ||
+    (first & 0xffc0) === 0xfe80 ||
+    (first & 0xff00) === 0xff00
   );
 }
 

@@ -52,7 +52,24 @@ export class StatsBufferProvider implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
-    await this.flushAll('shutdown');
+    const maxDrainPasses = 3;
+    for (let pass = 0; pass < maxDrainPasses; pass += 1) {
+      await this.flushAll('shutdown');
+      try {
+        const [site, paths] = await Promise.all([
+          this.cacheProvider.hgetall(VIEWER_SITE_DELTA_KEY),
+          this.cacheProvider.hgetall(VIEWER_PATH_DELTA_KEY),
+        ]);
+        const hasRemaining =
+          Object.values(site || {}).some((value) => Math.trunc(Number(value || 0)) > 0) ||
+          Object.values(paths || {}).some((value) => Math.trunc(Number(value || 0)) > 0);
+        if (!hasRemaining) {
+          break;
+        }
+      } catch {
+        break;
+      }
+    }
   }
 
   invalidateSiteBaseCache() {
@@ -569,25 +586,51 @@ export class StatsBufferProvider implements OnModuleDestroy {
           `Failed to requeue unflushed viewer deltas: ${requeueErr?.message || requeueErr}`,
         );
       });
-    } else if (this.publicDataCacheProvider) {
-      const flushedArticleKeys = Array.from(
-        new Set(
-          entryProgress
-            .filter(
-              (item) =>
-                item.entry.pathname.startsWith('/post/') &&
-                (item.entry.viewerDelta > 0 ||
-                  item.entry.visitedDelta > 0 ||
-                  item.entry.visitOnlyViewerDelta > 0 ||
-                  item.entry.visitOnlyVisitedDelta > 0),
-            )
-            .map((item) => item.entry.pathname.slice('/post/'.length).trim())
-            .filter(Boolean),
-        ),
-      );
-      await this.publicDataCacheProvider
-        .clearViewerData(flushedArticleKeys)
-        .catch(() => undefined);
+    }
+
+    // Invalidate public:meta and any succeeded article keys (plus id/pathname aliases) even on partial failures.
+    const siteFlushed =
+      (siteViewerDelta > 0 || siteVisitedDelta > 0) &&
+      remainingSiteViewerDelta === 0 &&
+      remainingSiteVisitedDelta === 0;
+    if (this.publicDataCacheProvider) {
+      const flushedArticleKeys = new Set<string>();
+      for (const item of entryProgress) {
+        if (
+          !item.articleDone ||
+          !item.entry.pathname.startsWith('/post/') ||
+          (item.entry.viewerDelta === 0 &&
+            item.entry.visitedDelta === 0 &&
+            item.entry.visitOnlyViewerDelta === 0 &&
+            item.entry.visitOnlyVisitedDelta === 0)
+        ) {
+          continue;
+        }
+        const rawKey = item.entry.pathname.slice('/post/'.length).trim();
+        if (!rawKey) {
+          continue;
+        }
+        flushedArticleKeys.add(rawKey);
+        if (typeof (this.articleProvider as any)?.getByIdOrPathname === 'function') {
+          try {
+            const resolved = await (this.articleProvider as any).getByIdOrPathname(rawKey, 'list');
+            if (resolved?.id !== undefined && resolved?.id !== null) {
+              flushedArticleKeys.add(String(resolved.id));
+            }
+            const resolvedPathname = String(resolved?.pathname || '').trim();
+            if (resolvedPathname) {
+              flushedArticleKeys.add(resolvedPathname);
+            }
+          } catch {
+            // Best-effort alias lookup; rawKey is still invalidated.
+          }
+        }
+      }
+      if (siteFlushed || flushedArticleKeys.size > 0) {
+        await this.publicDataCacheProvider
+          .clearViewerData(Array.from(flushedArticleKeys))
+          .catch(() => undefined);
+      }
     }
   }
 }

@@ -219,4 +219,43 @@ describe('StatsBufferProvider', () => {
     await Promise.all([first, second]);
     expect(metaProvider.incrementMetaViewerBatch).toHaveBeenCalledTimes(1);
   });
+
+  it('invalidates public:meta and succeeded article id/pathname aliases even on partial flush failure', async () => {
+    const { provider, articleProvider, visitProvider, publicDataCacheProvider } = createDeps();
+    (articleProvider as any).getByIdOrPathname = jest.fn(async (key: string) => {
+      if (key === 'hello-world') {
+        return { id: 42, pathname: 'hello-world' };
+      }
+      return null;
+    });
+    visitProvider.addBatch.mockRejectedValueOnce(new Error('visit lock'));
+
+    await provider.recordPageview(true, '/post/hello-world', true);
+    await provider.flushViewers('interval');
+
+    expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledTimes(1);
+    expect(publicDataCacheProvider.clearViewerData).toHaveBeenCalledWith(['hello-world', '42']);
+  });
+
+  it('drains remaining deltas in a bounded loop during onModuleDestroy', async () => {
+    const { provider, metaProvider } = createDeps();
+    let calls = 0;
+    metaProvider.incrementMetaViewerBatch.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 1) {
+        throw new Error('transient db blip');
+      }
+      return { viewer: 11, visited: 5 };
+    });
+
+    await provider.recordPageview(true, '/about', true);
+    await provider.onModuleDestroy();
+
+    expect(calls).toBe(2);
+    expect(await provider.getBufferedVisitDelta('/about')).toEqual({
+      viewer: 0,
+      visited: 0,
+      lastVisitedTime: null,
+    });
+  });
 });

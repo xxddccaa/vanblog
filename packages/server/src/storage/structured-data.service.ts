@@ -4,6 +4,7 @@ import { PostgresStoreService } from './postgres-store.service';
 import { SearchArticleOption } from 'src/types/article.dto';
 import {
   NUMERIC_ID_SEQUENCES,
+  ensureStructuredDataForeignKeys,
   ensureStructuredDataSchema,
   runInStoreTransaction,
   type QueryExecutor,
@@ -166,6 +167,8 @@ export class StructuredDataService implements OnModuleInit {
     const needsColdInit = forceReplay || !coldInitApplied;
     if (needsColdInit) {
       await this.refreshAllFromRecordStore('startup');
+      // Add article_id FKs and prune true orphans only after cold backfill populates vanblog_articles.
+      await this.ensureForeignKeys();
       // Record only after full replay succeeds so an interrupted cold start retries on next boot.
       await this.markColdInitMigrationApplied();
       await this.markHighFreqSsotMigrationApplied();
@@ -173,6 +176,7 @@ export class StructuredDataService implements OnModuleInit {
       if (!(await this.hasHighFreqSsotMigration())) {
         await this.markHighFreqSsotMigrationApplied();
       }
+      await this.ensureForeignKeys();
       this.logger.log(
         `Skipping startup structured data replay; migration ${STRUCTURED_DATA_COLD_INIT_MIGRATION} already applied`,
       );
@@ -186,13 +190,20 @@ export class StructuredDataService implements OnModuleInit {
   }
 
 
+  async ensureForeignKeys() {
+    await ensureStructuredDataForeignKeys(this.store, (message) => {
+      this.logger.log(message);
+    });
+  }
+
+
   private dedupeRecords<T>(
     records: T[],
     label: string,
     getKey: (record: T) => string | null | undefined,
   ): T[] {
     return dedupeRecords(records, label, getKey, (count) => {
-      this.logger.warn(`检测到重复${label}，已按最新记录覆盖旧记录: ${count} 条`);
+      this.logger.warn(`Detected duplicate ${label}; overwriting older records with latest: ${count}`);
     });
   }
 
@@ -237,7 +248,7 @@ export class StructuredDataService implements OnModuleInit {
     await this.runExclusive('articleRefreshQueue', async () => {
       const articles = await this.store.getAll('articles');
       await this.replaceArticles(articles);
-      this.logger.log(`文章结构化表同步完成: ${reason}`);
+      this.logger.log(`Article structured table sync completed: ${reason}`);
     });
   }
 
@@ -390,7 +401,9 @@ export class StructuredDataService implements OnModuleInit {
     }
 
     await this.syncNumericIdSequences();
-    this.logger.log(`结构化表定向同步完成: ${reason} (${activeCollections.join(', ') || 'none'})`);
+    this.logger.log(
+      `Targeted structured table sync completed: ${reason} (${activeCollections.join(', ') || 'none'})`,
+    );
   }
 
 
@@ -446,7 +459,7 @@ export class StructuredDataService implements OnModuleInit {
     }
 
     await this.syncNumericIdSequences();
-    this.logger.log(`结构化表同步完成: ${reason}`);
+    this.logger.log(`Structured table sync completed: ${reason}`);
   }
 
 
@@ -844,7 +857,10 @@ export class StructuredDataService implements OnModuleInit {
     return await this.articlesRepo.rebuildArticleTagAggregates();
   }
 
-  async upsertArticle(article: any, options?: { skipTagRebuild?: boolean }) {
+  async upsertArticle(
+    article: any,
+    options?: { skipTagRebuild?: boolean; expectedUpdatedAt?: Date | string },
+  ) {
     return await this.articlesRepo.upsertArticle(article, options);
   }
 
@@ -1151,8 +1167,8 @@ export class StructuredDataService implements OnModuleInit {
     return await this.contentRepo.replaceDrafts(drafts);
   }
 
-  async upsertDraft(draft: any) {
-    return await this.contentRepo.upsertDraft(draft);
+  async upsertDraft(draft: any, options?: { expectedUpdatedAt?: Date | string }) {
+    return await this.contentRepo.upsertDraft(draft, options);
   }
 
   async getDraftById(id: number, includeDeleted = false) {

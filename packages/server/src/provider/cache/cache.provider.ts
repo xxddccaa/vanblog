@@ -19,6 +19,7 @@ export class CacheProvider implements OnApplicationShutdown {
   private readonly memory = new Map<string, CacheItem>();
   private readonly memoryHashes = new Map<string, Map<string, string>>();
   private readonly inFlightLoads = new Map<string, Promise<any>>();
+  private invalidationGeneration = 0;
   private memoryMaxEntries = DEFAULT_MEMORY_MAX_ENTRIES;
   private redisReconnectBaseMs = DEFAULT_REDIS_RECONNECT_BASE_MS;
   private redisReconnectMaxMs = DEFAULT_REDIS_RECONNECT_MAX_MS;
@@ -67,6 +68,18 @@ export class CacheProvider implements OnApplicationShutdown {
     this.redisReady = false;
     client.disconnect?.();
     this.scheduleRedisReconnect();
+  }
+
+  private handleRedisCommandError(client: Redis, operation: string, error: unknown) {
+    this.logger.warn(
+      `Redis ${operation} failed, falling back to memory cache: ${(error as any)?.message || error}`,
+    );
+    if (this.redis === client && !this.isShuttingDown) {
+      this.redis = null;
+      this.redisReady = false;
+      client.disconnect?.();
+      this.scheduleRedisReconnect();
+    }
   }
 
   private createRedisClient(): Redis {
@@ -204,14 +217,49 @@ export class CacheProvider implements OnApplicationShutdown {
     return item.value;
   }
 
+  private async setIfGeneration(
+    key: string,
+    value: any,
+    ttlSeconds: number | undefined,
+    expectedGeneration: number,
+  ) {
+    if (this.invalidationGeneration !== expectedGeneration) {
+      return;
+    }
+    const redis = await this.getRedis();
+    if (this.invalidationGeneration !== expectedGeneration) {
+      return;
+    }
+    if (redis) {
+      try {
+        const payload = JSON.stringify(value);
+        if (ttlSeconds) {
+          await redis.set(key, payload, 'EX', ttlSeconds);
+        } else {
+          await redis.set(key, payload);
+        }
+        return;
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'set', error);
+      }
+    }
+    if (this.invalidationGeneration === expectedGeneration) {
+      this.storeInMemory(key, value, ttlSeconds);
+    }
+  }
+
   async get(key: string) {
     const redis = await this.getRedis();
     if (redis) {
-      const raw = await redis.get(key);
-      if (!raw) {
-        return null;
+      try {
+        const raw = await redis.get(key);
+        if (!raw) {
+          return null;
+        }
+        return JSON.parse(raw);
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'get', error);
       }
-      return JSON.parse(raw);
     }
     return this.readFromMemory(key);
   }
@@ -219,13 +267,17 @@ export class CacheProvider implements OnApplicationShutdown {
   async set(key: string, value: any, ttlSeconds?: number) {
     const redis = await this.getRedis();
     if (redis) {
-      const payload = JSON.stringify(value);
-      if (ttlSeconds) {
-        await redis.set(key, payload, 'EX', ttlSeconds);
+      try {
+        const payload = JSON.stringify(value);
+        if (ttlSeconds) {
+          await redis.set(key, payload, 'EX', ttlSeconds);
+          return;
+        }
+        await redis.set(key, payload);
         return;
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'set', error);
       }
-      await redis.set(key, payload);
-      return;
     }
     this.storeInMemory(key, value, ttlSeconds);
   }
@@ -234,10 +286,14 @@ export class CacheProvider implements OnApplicationShutdown {
     const redis = await this.getRedis();
     const payload = JSON.stringify(value);
     if (redis) {
-      const result = ttlSeconds
-        ? await redis.set(key, payload, 'EX', ttlSeconds, 'NX')
-        : await redis.set(key, payload, 'NX');
-      return result === 'OK';
+      try {
+        const result = ttlSeconds
+          ? await redis.set(key, payload, 'EX', ttlSeconds, 'NX')
+          : await redis.set(key, payload, 'NX');
+        return result === 'OK';
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'setIfAbsent', error);
+      }
     }
     if (this.readFromMemory(key) !== null) return false;
     this.storeInMemory(key, value, ttlSeconds);
@@ -247,45 +303,103 @@ export class CacheProvider implements OnApplicationShutdown {
   async incrementWithTtl(key: string, ttlSeconds: number) {
     const redis = await this.getRedis();
     if (redis) {
-      return Number(
-        await redis.eval(
-          `
-            local current = redis.call('INCR', KEYS[1])
-            if current == 1 then
-              redis.call('EXPIRE', KEYS[1], ARGV[1])
-            end
-            return current
-          `,
-          1,
-          key,
-          String(ttlSeconds),
-        ),
-      );
+      try {
+        return Number(
+          await redis.eval(
+            `
+              local current = redis.call('INCR', KEYS[1])
+              if current == 1 then
+                redis.call('EXPIRE', KEYS[1], ARGV[1])
+              end
+              return current
+            `,
+            1,
+            key,
+            String(ttlSeconds),
+          ),
+        );
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'incrementWithTtl', error);
+      }
     }
 
-    // There is no await between the read and write, so this fallback is
-    // atomic within one Node.js process when Redis is unavailable.
-    const current = Number(this.readFromMemory(key) || 0) + 1;
-    this.storeInMemory(key, current, ttlSeconds);
-    return current;
+    // Preserve the existing expireTime on unexpired entries so fallback stays fixed-window.
+    const existing = this.memory.get(key);
+    const now = Date.now();
+    if (existing !== undefined && (!existing.expireTime || now <= existing.expireTime)) {
+      const current = Number(existing.value || 0) + 1;
+      this.memory.delete(key);
+      this.memory.set(key, { value: current, expireTime: existing.expireTime });
+      return current;
+    }
+    this.storeInMemory(key, 1, ttlSeconds);
+    return 1;
   }
 
   async delIfValue(key: string, expectedValue: any) {
     const redis = await this.getRedis();
     let deleted = false;
+    let fellBack = false;
     if (redis) {
-      const result = await redis.eval(
-        'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
-        1,
-        key,
-        JSON.stringify(expectedValue),
-      );
-      deleted = Number(result) > 0;
-    } else if (this.readFromMemory(key) === expectedValue) {
+      try {
+        const result = await redis.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+          1,
+          key,
+          JSON.stringify(expectedValue),
+        );
+        deleted = Number(result) > 0;
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'delIfValue', error);
+        fellBack = true;
+      }
+    } else {
+      fellBack = true;
+    }
+    if (fellBack && this.readFromMemory(key) === expectedValue) {
       deleted = true;
     }
-    if (deleted) this.memory.delete(key);
+    if (deleted) {
+      this.invalidationGeneration += 1;
+      this.memory.delete(key);
+      this.inFlightLoads.delete(key);
+    }
     return deleted;
+  }
+
+  async renewIfValue(key: string, expectedValue: any, ttlSeconds: number): Promise<boolean> {
+    const redis = await this.getRedis();
+    if (redis) {
+      try {
+        const result = await redis.eval(
+          'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end',
+          1,
+          key,
+          JSON.stringify(expectedValue),
+          String(ttlSeconds),
+        );
+        return Number(result) > 0;
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'renewIfValue', error);
+      }
+    }
+    const item = this.memory.get(key);
+    if (!item) {
+      return false;
+    }
+    if (item.expireTime && Date.now() > item.expireTime) {
+      this.memory.delete(key);
+      return false;
+    }
+    if (item.value !== expectedValue) {
+      return false;
+    }
+    this.memory.delete(key);
+    this.memory.set(key, {
+      value: item.value,
+      expireTime: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined,
+    });
+    return true;
   }
 
   async getOrSet<T>(
@@ -301,16 +415,18 @@ export class CacheProvider implements OnApplicationShutdown {
     if (existing) {
       return (await existing) as T;
     }
+    const startGeneration = this.invalidationGeneration;
     let loadPromise!: Promise<T>;
     loadPromise = (async () => {
       const value = await loader();
-      // Skip write-back if an invalidation removed this flight before it settled.
+      // Skip write-back if an invalidation ran while loading or waiting for Redis.
       if (
         value !== null &&
         value !== undefined &&
+        this.invalidationGeneration === startGeneration &&
         this.inFlightLoads.get(key) === loadPromise
       ) {
-        await this.set(key, value, ttlSeconds);
+        await this.setIfGeneration(key, value, ttlSeconds, startGeneration);
       }
       return value;
     })();
@@ -325,17 +441,24 @@ export class CacheProvider implements OnApplicationShutdown {
   }
 
   async del(key: string) {
+    this.invalidationGeneration += 1;
     this.memory.delete(key);
     this.memoryHashes.delete(key);
     this.inFlightLoads.delete(key);
     const redis = await this.getRedis();
     if (redis) {
-      await redis.del(key);
+      try {
+        await redis.del(key);
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'del', error);
+      }
     }
   }
 
   async delPattern(pattern: string) {
-    const regex = new RegExp(`^${pattern.replace(/\*/g, '.*')}$`);
+    this.invalidationGeneration += 1;
+    const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
+    const regex = new RegExp(`^${escaped}$`);
     for (const key of this.memory.keys()) {
       if (regex.test(key)) {
         this.memory.delete(key);
@@ -357,22 +480,40 @@ export class CacheProvider implements OnApplicationShutdown {
       return;
     }
 
-    let cursor = '0';
-    do {
-      const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
-      cursor = nextCursor;
-      if (keys.length) {
-        await redis.del(...keys);
-      }
-    } while (cursor !== '0');
+    try {
+      let cursor = '0';
+      do {
+        const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
+        cursor = nextCursor;
+        if (keys.length) {
+          await redis.del(...keys);
+        }
+      } while (cursor !== '0');
+    } catch (error) {
+      this.handleRedisCommandError(redis, 'delPattern', error);
+    }
   }
 
   private getOrCreateMemoryHash(key: string): Map<string, string> {
     let hash = this.memoryHashes.get(key);
-    if (!hash) {
-      hash = new Map<string, string>();
+    if (hash) {
+      // Refresh insertion order so LRU eviction drops the oldest idle hash.
+      this.memoryHashes.delete(key);
       this.memoryHashes.set(key, hash);
+      return hash;
     }
+    if (this.memoryHashes.size >= this.memoryMaxEntries) {
+      this.cleanup();
+      while (this.memoryHashes.size >= this.memoryMaxEntries) {
+        const oldestKey = this.memoryHashes.keys().next().value;
+        if (oldestKey === undefined) {
+          break;
+        }
+        this.memoryHashes.delete(oldestKey);
+      }
+    }
+    hash = new Map<string, string>();
+    this.memoryHashes.set(key, hash);
     return hash;
   }
 
@@ -542,25 +683,29 @@ export class CacheProvider implements OnApplicationShutdown {
     const redis = await this.getRedis();
     const snapshots: Record<string, string>[] = keys.map(() => ({}));
     if (redis) {
-      const raw = (await redis.eval(
-        `
-          local out = {}
-          for i = 1, #KEYS do
-            local data = redis.call('HGETALL', KEYS[i])
-            if #data > 0 then
-              redis.call('DEL', KEYS[i])
+      try {
+        const raw = (await redis.eval(
+          `
+            local out = {}
+            for i = 1, #KEYS do
+              local data = redis.call('HGETALL', KEYS[i])
+              if #data > 0 then
+                redis.call('DEL', KEYS[i])
+              end
+              out[i] = data
             end
-            out[i] = data
-          end
-          return out
-        `,
-        keys.length,
-        ...keys,
-      )) as unknown[] | null;
-      if (Array.isArray(raw)) {
-        for (let idx = 0; idx < keys.length; idx += 1) {
-          snapshots[idx] = this.flatArrayToRecord(raw[idx]);
+            return out
+          `,
+          keys.length,
+          ...keys,
+        )) as unknown[] | null;
+        if (Array.isArray(raw)) {
+          for (let idx = 0; idx < keys.length; idx += 1) {
+            snapshots[idx] = this.flatArrayToRecord(raw[idx]);
+          }
         }
+      } catch (error) {
+        this.handleRedisCommandError(redis, 'hpopMany', error);
       }
     }
     for (let idx = 0; idx < keys.length; idx += 1) {
@@ -651,6 +796,18 @@ export class CacheProvider implements OnApplicationShutdown {
         this.memory.delete(key);
       }
     }
+    for (const [key, hash] of this.memoryHashes.entries()) {
+      if (hash.size === 0) {
+        this.memoryHashes.delete(key);
+      }
+    }
+    while (this.memoryHashes.size > this.memoryMaxEntries) {
+      const oldestKey = this.memoryHashes.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      this.memoryHashes.delete(oldestKey);
+    }
   }
 
   async ping(): Promise<boolean> {
@@ -662,13 +819,8 @@ export class CacheProvider implements OnApplicationShutdown {
       const reply = await redis.ping();
       return reply === 'PONG';
     } catch (error) {
+      // Do not tear down the shared client on one transient health probe failure.
       this.logger.warn(`Redis health check failed: ${error?.message || error}`);
-      if (this.redis === redis) {
-        this.redis = null;
-        this.redisReady = false;
-        redis.disconnect?.();
-        this.scheduleRedisReconnect();
-      }
       return false;
     }
   }
@@ -686,6 +838,7 @@ export class CacheProvider implements OnApplicationShutdown {
   }
 
   async clear() {
+    this.invalidationGeneration += 1;
     this.memory.clear();
     this.memoryHashes.clear();
     this.inFlightLoads.clear();

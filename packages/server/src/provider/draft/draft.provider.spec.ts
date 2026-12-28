@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { DraftProvider } from './draft.provider';
 
 describe('DraftProvider', () => {
@@ -440,5 +440,37 @@ describe('DraftProvider', () => {
         summary: null,
       }),
     );
+  });
+
+  it('aborts compatibility model write when structured upsertDraft throws ConflictException', async () => {
+    const updateOne = jest.fn();
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getDraftById: jest.fn().mockResolvedValue({
+        id: 80,
+        title: 'Draft',
+        content: 'old',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+      }),
+      upsertDraft: jest.fn().mockRejectedValue(new ConflictException('conflict')),
+    };
+    const provider = new DraftProvider(
+      { updateOne } as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await expect(
+      provider.updateById(
+        80,
+        { content: 'stale' },
+        { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(structuredDataService.upsertDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 80, content: 'stale' }),
+      { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
+    );
+    expect(updateOne).not.toHaveBeenCalled();
   });
 });

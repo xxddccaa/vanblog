@@ -61,13 +61,19 @@ export const deepClone = <T>(value: T): T => {
   return value;
 };
 
+// Shared POSIX ERE and JS RegExp pattern so SQL string-range pushdown and JS coercion agree.
+export const ISO_DATETIME_PATTERN =
+  '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T(([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?|24:00(:00([.]0+)?)?)([Zz]|[+-]([01][0-9]|2[0-3]):?[0-5][0-9])?$';
+
+const ISO_DATETIME_REGEX = new RegExp(ISO_DATETIME_PATTERN);
+
 export const maybeDateValue = (value: any) => {
   if (value instanceof Date) {
     return value.getTime();
   }
   if (typeof value === 'string') {
     const ts = Date.parse(value);
-    if (!Number.isNaN(ts) && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    if (!Number.isNaN(ts) && ISO_DATETIME_REGEX.test(value)) {
       return ts;
     }
   }

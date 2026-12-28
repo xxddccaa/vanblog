@@ -366,5 +366,49 @@ describe('RequestIdMiddleware and AllExceptionsFilter', () => {
         await app.close();
       }
     });
+
+    it('preserves 4xx framework errors with safe generic messages and redacts Bearer, API keys, and SMTP URLs', () => {
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const filter = new AllExceptionsFilter();
+
+      const tooLarge = createHost({ headers: { [REQUEST_ID_HEADER]: 'req-413' } });
+      const payloadErr = Object.assign(new Error('request entity too large'), {
+        status: 413,
+        type: 'entity.too.large',
+      });
+      filter.catch(payloadErr, tooLarge.host);
+      expect(tooLarge.status).toHaveBeenCalledWith(413);
+      expect(tooLarge.json).toHaveBeenCalledWith({
+        statusCode: 413,
+        message: 'Payload too large',
+      });
+
+      const badJson = createHost({ headers: { [REQUEST_ID_HEADER]: 'req-400' } });
+      const syntaxErr = Object.assign(new SyntaxError('Unexpected token x at position 0'), {
+        status: 400,
+        type: 'entity.parse.failed',
+      });
+      filter.catch(syntaxErr, badJson.host);
+      expect(badJson.status).toHaveBeenCalledWith(400);
+      expect(badJson.json).toHaveBeenCalledWith({
+        statusCode: 400,
+        message: 'Invalid request body',
+      });
+
+      const secretErr = new Error(
+        'Failed with Bearer supersecrettoken123 key=sk-abcdefghij1234 api_key=mysecretapikey123 via smtps://user:mailpass@smtp.example.com:465',
+      );
+      const secretHost = createHost({ headers: { [REQUEST_ID_HEADER]: 'req-500-sec' } });
+      filter.catch(secretErr, secretHost.host);
+      const logged = String(errorSpy.mock.calls[0][0]);
+      expect(logged).not.toContain('supersecrettoken123');
+      expect(logged).not.toContain('sk-abcdefghij1234');
+      expect(logged).not.toContain('mysecretapikey123');
+      expect(logged).not.toContain('mailpass');
+      expect(redactConnectionSecrets('smtps://user:pass@smtp.example.com')).toBe(
+        'smtps://***@smtp.example.com',
+      );
+    });
   });
 });

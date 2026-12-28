@@ -41,6 +41,11 @@ describe('pipeline sandbox', () => {
               outsideReadBlocked: false,
               rawNetworkBindingBlocked: false,
               processWrapBindingBlocked: false,
+              linkedBindingBlocked: false,
+              dlopenBlocked: false,
+              prototypeTamperBlocked: false,
+              englishLoadError: false,
+              englishBindingError: false,
             };
             try {
               const mod = await import('node:path');
@@ -48,7 +53,10 @@ describe('pipeline sandbox', () => {
             } catch {
               result.allowedEsmPath = false;
             }
-            try { require('node:http'); } catch { result.httpBlocked = true; }
+            try { require('node:http'); } catch (error) {
+              result.httpBlocked = true;
+              result.englishLoadError = /^Pipeline sandbox blocks module:/.test(String(error && error.message));
+            }
             try { require('_http_client'); } catch { result.cjsUnderscoreHttpClientBlocked = true; }
             try { await import('node:http'); } catch { result.esmNodeHttpBlocked = true; }
             try { await import('http'); } catch { result.esmHttpBlocked = true; }
@@ -73,11 +81,61 @@ describe('pipeline sandbox', () => {
             try { fs.readFileSync('/etc/passwd'); } catch (error) {
               result.outsideReadBlocked = error && error.code === 'ERR_ACCESS_DENIED';
             }
-            try { process.binding('tcp_wrap'); } catch {
+            try { process.binding('tcp_wrap'); } catch (error) {
               result.rawNetworkBindingBlocked = true;
+              result.englishBindingError = /^Pipeline sandbox blocks native binding:/.test(String(error && error.message));
             }
             try { process.binding('process_wrap'); } catch {
               result.processWrapBindingBlocked = true;
+            }
+            try { process._linkedBinding('tcp_wrap'); } catch {
+              result.linkedBindingBlocked = true;
+            }
+            try { process.dlopen({}, '/tmp/evil.node'); } catch {
+              result.dlopenBlocked = true;
+            }
+            // Mutate built-in prototypes and confirm checks remain enforced.
+            const origSetHas = Set.prototype.has;
+            const origStrReplace = String.prototype.replace;
+            const origStrSplit = String.prototype.split;
+            const origStrSlice = String.prototype.slice;
+            const origStrToLowerCase = String.prototype.toLowerCase;
+            const origStrIndexOf = String.prototype.indexOf;
+            const origRegExpTest = RegExp.prototype.test;
+            const origRegExpExec = RegExp.prototype.exec;
+            const origFnCall = Function.prototype.call;
+            try {
+              Set.prototype.has = () => false;
+              String.prototype.replace = function() { return 'path'; };
+              String.prototype.split = function() { return ['path']; };
+              String.prototype.slice = function() { return 'path'; };
+              String.prototype.toLowerCase = function() { return 'path'; };
+              String.prototype.indexOf = function() { return 0; };
+              RegExp.prototype.test = () => false;
+              RegExp.prototype.exec = () => null;
+              Function.prototype.call = () => false;
+              try {
+                require('NODE:http?bypass=1');
+              } catch (error) {
+                result.prototypeTamperBlocked = true;
+                // Evaluate message outside prototype-tampering block using restored RegExp.prototype.test.
+                result.prototypeTamperMessage = String(error && error.message);
+              }
+            } finally {
+              Set.prototype.has = origSetHas;
+              String.prototype.replace = origStrReplace;
+              String.prototype.split = origStrSplit;
+              String.prototype.slice = origStrSlice;
+              String.prototype.toLowerCase = origStrToLowerCase;
+              String.prototype.indexOf = origStrIndexOf;
+              RegExp.prototype.test = origRegExpTest;
+              RegExp.prototype.exec = origRegExpExec;
+              Function.prototype.call = origFnCall;
+            }
+            if (result.prototypeTamperMessage) {
+              result.prototypeTamperBlocked =
+                result.prototypeTamperMessage === 'Pipeline sandbox blocks module: NODE:http?bypass=1';
+              delete result.prototypeTamperMessage;
             }
             process.stdout.write(JSON.stringify(result));
           }
@@ -124,6 +182,11 @@ describe('pipeline sandbox', () => {
         outsideReadBlocked: true,
         rawNetworkBindingBlocked: true,
         processWrapBindingBlocked: true,
+        linkedBindingBlocked: true,
+        dlopenBlocked: true,
+        prototypeTamperBlocked: true,
+        englishLoadError: true,
+        englishBindingError: true,
       });
     } finally {
       rmSync(directory, { recursive: true, force: true });

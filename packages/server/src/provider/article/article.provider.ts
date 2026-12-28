@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -1306,6 +1307,7 @@ export class ArticleProvider {
     updateArticleDto: UpdateArticleDto,
     skipUpdateWordCount?: boolean,
     revisionOptions?: { source?: string; skipRevision?: boolean },
+    options?: { expectedUpdatedAt?: Date | string },
   ) {
     const validatedFormat = assertValidContentFormat(updateArticleDto.contentFormat);
     const normalizedCoverImage =
@@ -1316,9 +1318,19 @@ export class ArticleProvider {
       updateArticleDto.summary !== undefined
         ? normalizeOptionalArticleSummary(updateArticleDto.summary)
         : undefined;
+    const hasExpectedUpdatedAt =
+      options?.expectedUpdatedAt !== undefined && options?.expectedUpdatedAt !== null;
     return await this.withIdLock(async () => {
       const originalArticle = await this.getById(id, 'admin');
       const originalSnapshot = originalArticle ? { ...(originalArticle?._doc || originalArticle) } : null;
+
+      if (hasExpectedUpdatedAt && !originalSnapshot) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: 'Article was modified by another session',
+          data: { updatedAt: null },
+        });
+      }
 
       const normalizedUpdateDto: any = normalizeArticleCategoryPayload(
         validatedFormat !== undefined
@@ -1345,6 +1357,24 @@ export class ArticleProvider {
       };
       const mergedAfter = originalSnapshot ? { ...originalSnapshot, ...updateData } : null;
 
+      if (originalSnapshot) {
+        if (hasExpectedUpdatedAt) {
+          await this.structuredDataService.upsertArticle(
+            {
+              ...originalSnapshot,
+              ...updateData,
+            },
+            { expectedUpdatedAt: options!.expectedUpdatedAt },
+          );
+        } else {
+          await this.structuredDataService.upsertArticle({
+            ...originalSnapshot,
+            ...updateData,
+          });
+        }
+      }
+
+      // Persist revision only after the conditional update succeeds so 409 conflicts leave no stray history.
       if (
         originalSnapshot &&
         mergedAfter &&
@@ -1377,13 +1407,6 @@ export class ArticleProvider {
 
       if (!skipUpdateWordCount) {
         this.metaProvider.updateTotalWords('修改文章');
-      }
-
-      if (originalSnapshot) {
-        await this.structuredDataService.upsertArticle({
-          ...originalSnapshot,
-          ...updateData,
-        });
       }
 
       return {

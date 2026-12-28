@@ -14,6 +14,8 @@ describe('network IP utilities', () => {
 
   it('normalizes only valid mapped IPv4 and socket address forms', () => {
     expect(normalizeClientIp('::ffff:192.168.1.10')).toBe('192.168.1.10');
+    expect(normalizeClientIp('::ffff:c0a8:010a')).toBe('192.168.1.10');
+    expect(normalizeClientIp('0:0:0:0:0:ffff:192.168.1.10')).toBe('192.168.1.10');
     expect(normalizeClientIp('203.0.113.8:4312')).toBe('203.0.113.8');
     expect(normalizeClientIp('[2001:db8::5]:443')).toBe('2001:db8::5');
     expect(normalizeClientIp('not-an-ip:123')).toBeNull();
@@ -22,8 +24,11 @@ describe('network IP utilities', () => {
   it('recognizes private IPv4 and IPv6 without classifying public IPv6 as trusted', () => {
     expect(isPrivateClientIp('127.0.0.1')).toBe(true);
     expect(isPrivateClientIp('192.168.1.2')).toBe(true);
+    expect(isPrivateClientIp('::ffff:7f00:1')).toBe(true);
     expect(isPrivateClientIp('fd00::1')).toBe(true);
     expect(isPrivateClientIp('fe80::1')).toBe(true);
+    expect(isPrivateClientIp('64:ff9b::8.8.8.8')).toBe(true);
+    expect(isPrivateClientIp('ff02::1')).toBe(true);
     expect(isPrivateClientIp('2606:4700:4700::1111')).toBe(false);
   });
 

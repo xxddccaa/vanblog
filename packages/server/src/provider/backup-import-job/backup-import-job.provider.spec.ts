@@ -35,6 +35,10 @@ describe('BackupImportJobProvider', () => {
         store.delete(key);
         return true;
       }),
+      renewIfValue: jest.fn(async (key: string, value: any, _ttlSeconds: number) => {
+        if (store.get(key) !== value) return false;
+        return true;
+      }),
     };
 
     const provider = new BackupImportJobProvider(cacheProvider as any);
@@ -140,13 +144,13 @@ describe('BackupImportJobProvider', () => {
     expect(BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS).toBe(120);
 
     await provider.startStage(created.job.id, 'articles', '开始恢复文章');
-    expect(cacheProvider.set).toHaveBeenCalledWith(
+    expect(cacheProvider.renewIfValue).toHaveBeenCalledWith(
       BACKUP_IMPORT_ACTIVE_JOB_KEY,
       created.job.id,
       BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS,
     );
 
-    const setsBeforeHeartbeat = cacheProvider.set.mock.calls.filter(
+    const renewsBeforeHeartbeat = cacheProvider.renewIfValue.mock.calls.filter(
       ([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY,
     ).length;
 
@@ -155,10 +159,10 @@ describe('BackupImportJobProvider', () => {
       await Promise.resolve();
     }
 
-    const setsAfterHeartbeat = cacheProvider.set.mock.calls.filter(
+    const renewsAfterHeartbeat = cacheProvider.renewIfValue.mock.calls.filter(
       ([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY,
     ).length;
-    expect(setsAfterHeartbeat).toBeGreaterThan(setsBeforeHeartbeat);
+    expect(renewsAfterHeartbeat).toBeGreaterThan(renewsBeforeHeartbeat);
 
     await provider.completeJob(created.job.id);
     expect(cacheProvider.delIfValue).toHaveBeenCalledWith(
@@ -246,7 +250,7 @@ describe('BackupImportJobProvider', () => {
       });
     });
 
-    const lockSetsBefore = cacheProvider.set.mock.calls.filter(
+    const lockRenewsBefore = cacheProvider.renewIfValue.mock.calls.filter(
       ([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY,
     ).length;
 
@@ -264,8 +268,9 @@ describe('BackupImportJobProvider', () => {
     expect(finalJob?.message).toBe('导入完成');
     expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBeUndefined();
     expect(
-      cacheProvider.set.mock.calls.filter(([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY).length,
-    ).toBe(lockSetsBefore);
+      cacheProvider.renewIfValue.mock.calls.filter(([key]) => key === BACKUP_IMPORT_ACTIVE_JOB_KEY)
+        .length,
+    ).toBe(lockRenewsBefore);
     expect((provider as any).jobQueues.size).toBe(0);
   });
 
@@ -336,5 +341,27 @@ describe('BackupImportJobProvider', () => {
       preRestoreSnapshot: snapshot,
     });
     expect((provider as any).jobQueues.size).toBe(0);
+  });
+
+  it('releases the active lock in finally even when completeJob or failJob fails to persist state', async () => {
+    const { provider, cacheProvider, store } = createProvider();
+
+    const first = await provider.createJob([{ key: 'articles', label: '恢复文章', total: 1 }]);
+    cacheProvider.set.mockRejectedValueOnce(new Error('redis write failed'));
+    await expect(provider.completeJob(first.job.id)).rejects.toThrow('redis write failed');
+    expect(cacheProvider.delIfValue).toHaveBeenCalledWith(
+      BACKUP_IMPORT_ACTIVE_JOB_KEY,
+      first.job.id,
+    );
+    expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBeUndefined();
+
+    const second = await provider.createJob([{ key: 'articles', label: '恢复文章', total: 1 }]);
+    cacheProvider.set.mockRejectedValueOnce(new Error('redis write failed'));
+    await expect(provider.failJob(second.job.id, 'boom')).rejects.toThrow('redis write failed');
+    expect(cacheProvider.delIfValue).toHaveBeenCalledWith(
+      BACKUP_IMPORT_ACTIVE_JOB_KEY,
+      second.job.id,
+    );
+    expect(store.get(BACKUP_IMPORT_ACTIVE_JOB_KEY)).toBeUndefined();
   });
 });

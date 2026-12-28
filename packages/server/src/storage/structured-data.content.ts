@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { normalizeContentFormat } from 'src/types/content-format';
 import { extractSearchableMarkdownContent } from 'src/utils/htmlPreviewMarkdown';
 import { sanitizeArticleSummary, sanitizePublicImageUrl } from 'src/utils/publicArticlePolicy';
@@ -143,7 +144,7 @@ export class StructuredDataContentRepository {
   }
 
 
-  async upsertDraft(draft: any) {
+  async upsertDraft(draft: any, options: { expectedUpdatedAt?: Date | string } = {}) {
     if (draft?.id === undefined || !draft?.title) {
       return;
     }
@@ -156,6 +157,70 @@ export class StructuredDataContentRepository {
     const searchContent = extractSearchableMarkdownContent(draft.content, contentFormat);
     const coverImage = sanitizePublicImageUrl(draft.coverImage);
     const summary = sanitizeArticleSummary(draft.summary);
+    const baseParams = [
+      draft.id,
+      draft.title,
+      draft.content || '',
+      contentFormat,
+      searchContent,
+      (draft.tags || []).filter(Boolean),
+      draft.author || null,
+      draft.category || null,
+      Boolean(draft.deleted),
+      scheduledAtValue,
+      scheduledOptionsValue,
+      draft.scheduleError || null,
+      asDate(draft.createdAt),
+      asDate(draft.updatedAt),
+      draft._id || null,
+      coverImage,
+      summary,
+    ];
+    if (options.expectedUpdatedAt !== undefined && options.expectedUpdatedAt !== null) {
+      const expectedIso = asDate(options.expectedUpdatedAt);
+      await runInStoreTransaction(this.store, async (query) => {
+        // Compare at millisecond precision because JS Date truncates PostgreSQL microseconds.
+        const updated = await query(
+          `
+            UPDATE vanblog_drafts SET
+              title = $2,
+              content = $3,
+              content_format = $4,
+              search_content = $5,
+              tags = $6::text[],
+              author = $7,
+              category = $8,
+              deleted = $9,
+              scheduled_at = $10,
+              scheduled_options = $11::jsonb,
+              schedule_error = $12,
+              created_at = $13,
+              updated_at = $14,
+              source_record_id = $15,
+              cover_image = $16,
+              summary = $17
+            WHERE id = $1
+              AND date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $18::timestamptz)
+            RETURNING id
+          `,
+          [...baseParams, expectedIso],
+        );
+        if (!updated?.rowCount && !updated?.rows?.length) {
+          const current = await query<{ updated_at: Date | string }>(
+            'SELECT updated_at FROM vanblog_drafts WHERE id = $1 LIMIT 1',
+            [draft.id],
+          );
+          throw new ConflictException({
+            statusCode: 409,
+            message: 'Draft was modified by another session',
+            data: {
+              updatedAt: current?.rows?.[0]?.updated_at ?? null,
+            },
+          });
+        }
+      });
+      return;
+    }
     await this.store.query(
       `
         INSERT INTO vanblog_drafts (
@@ -181,25 +246,7 @@ export class StructuredDataContentRepository {
           cover_image = EXCLUDED.cover_image,
           summary = EXCLUDED.summary
       `,
-      [
-        draft.id,
-        draft.title,
-        draft.content || '',
-        contentFormat,
-        searchContent,
-        (draft.tags || []).filter(Boolean),
-        draft.author || null,
-        draft.category || null,
-        Boolean(draft.deleted),
-        scheduledAtValue,
-        scheduledOptionsValue,
-        draft.scheduleError || null,
-        asDate(draft.createdAt),
-        asDate(draft.updatedAt),
-        draft._id || null,
-        coverImage,
-        summary,
-      ],
+      baseParams,
     );
   }
 

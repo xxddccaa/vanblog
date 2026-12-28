@@ -51,7 +51,7 @@ export class PipelineProvider {
   }
 
   async checkAllDeps() {
-    this.logger.log('初始化流水线代码库，这可能需要一段时间');
+    this.logger.log('Initializing pipeline code runner; this may take a moment');
     const pipelines = await this.getAll();
     const deps = [];
     for (const pipeline of pipelines) {
@@ -74,7 +74,7 @@ export class PipelineProvider {
   async init() {
     if (!this.isPipelineExecutionEnabled()) {
       this.logger.warn(
-        '生产环境流水线执行默认关闭；如确需运行受限脚本，请显式设置 VAN_BLOG_PIPELINE_EXECUTION_ENABLED=true',
+        'Pipeline execution is disabled by default in production; set VAN_BLOG_PIPELINE_EXECUTION_ENABLED=true explicitly to run sandboxed scripts',
       );
       return;
     }
@@ -226,7 +226,7 @@ export class PipelineProvider {
       throw new NotFoundException('Pipeline not found');
     }
     const traceId = new Date().getTime();
-    this.logger.log(`[${traceId}]开始运行流水线: ${id}`);
+    this.logger.log(`[${traceId}] Starting pipeline run: ${id}`);
     const run = new Promise<CodeResult>((resolve, reject) => {
       const subProcess = fork(this.getPathById(id), [], {
         cwd: this.runnerPath,
@@ -373,11 +373,11 @@ export class PipelineProvider {
     });
     try {
       const result = (await run) as CodeResult;
-      this.logger.log(`[${traceId}]运行流水线成功: ${id}`);
+      this.logger.log(`[${traceId}] Pipeline run succeeded: ${id}`);
       this.logProvider.runPipeline(pipeline, data, result);
       return result;
     } catch (err) {
-      this.logger.error(`[${traceId}]运行流水线失败: ${id} ${err?.message || 'unknown error'}`);
+      this.logger.error(`[${traceId}] Pipeline run failed: ${id} ${err?.message || 'unknown error'}`);
       this.logProvider.runPipeline(pipeline, data, undefined, err);
       throw err;
     }
@@ -402,7 +402,7 @@ export class PipelineProvider {
         try {
           await this.installDepAsync(dep);
         } catch (e) {
-          this.logger.error(`安装流水线依赖失败: ${dep} ${e?.message || e}`);
+          this.logger.error(`Failed to install pipeline dependency: ${dep} ${e?.message || e}`);
           throw e;
         }
       }

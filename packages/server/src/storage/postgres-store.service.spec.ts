@@ -514,5 +514,84 @@ describe('PostgresStoreService.mutateRecords locking', () => {
 
     expect(client.query).toHaveBeenLastCalledWith('ROLLBACK');
     expect(client.release).toHaveBeenCalledTimes(1);
+    expect(client.release).toHaveBeenCalledWith(false);
+  });
+
+  it('destroys the client when ROLLBACK throws in withTransaction and mutateRecords', async () => {
+    const txClient = {
+      query: jest.fn(async (sql: string) => {
+        if (sql === 'ROLLBACK') {
+          throw new Error('socket gone');
+        }
+        return { rows: [] };
+      }),
+      release: jest.fn(),
+    };
+    const txStore = createMockStore(txClient);
+
+    await expect(
+      txStore.withTransaction(async () => {
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(txClient.release).toHaveBeenCalledWith(true);
+
+    const mutateClient = {
+      query: jest.fn(async (sql: string) => {
+        if (sql === 'ROLLBACK') {
+          throw new Error('socket gone');
+        }
+        return { rows: [] };
+      }),
+      release: jest.fn(),
+    };
+    const mutateStore = createMockStore(mutateClient);
+
+    await expect(
+      mutateStore.mutateRecords('articles', compileStorageQueryPlan({ _id: 'a' }), async () => {
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(mutateClient.release).toHaveBeenCalledWith(true);
+  });
+
+  it('releases advisory lock cleanly on callback error and destroys client when unlock fails', async () => {
+    const healthyClient = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      query: jest.fn().mockResolvedValue({ rows: [] }),
+      release: jest.fn(),
+    };
+    const healthyStore = createMockStore(healthyClient);
+
+    await expect(
+      healthyStore.withAdvisoryLock(12686, 4, async () => {
+        throw new Error('ddl failed');
+      }),
+    ).rejects.toThrow('ddl failed');
+    expect(healthyClient.query).toHaveBeenCalledWith('SELECT pg_advisory_lock($1, $2)', [12686, 4]);
+    expect(healthyClient.query).toHaveBeenCalledWith('SELECT pg_advisory_unlock($1, $2)', [12686, 4]);
+    expect(healthyClient.release).toHaveBeenCalledWith(false);
+
+    const brokenClient = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [] })
+        .mockRejectedValueOnce(new Error('connection dropped')),
+      release: jest.fn(),
+    };
+    const brokenStore = createMockStore(brokenClient);
+
+    await expect(brokenStore.withAdvisoryLock(12686, 4, async () => 'ok')).resolves.toBe('ok');
+    expect(brokenClient.release).toHaveBeenCalledWith(true);
+  });
+
+  it('aligns maybeDateValue coercion with ISO_DATETIME_SQL_PATTERN', () => {
+    const valid = compileStorageQueryPlan({ createdAt: { $gte: '2026-04-01T08:00:00+08:00' } });
+    expect(valid.exact).toBe(false);
+    const nonIso = compileStorageQueryPlan({ title: { $gte: '2026-04-01Tnot-a-date' } });
+    expect(nonIso.exact).toBe(true);
   });
 });

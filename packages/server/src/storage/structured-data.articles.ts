@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { PostgresStoreService } from './postgres-store.service';
 import {
   asDate,
@@ -365,7 +366,10 @@ export class StructuredDataArticlesRepository {
   }
 
 
-  async upsertArticle(article: any, options: { skipTagRebuild?: boolean } = {}) {
+  async upsertArticle(
+    article: any,
+    options: { skipTagRebuild?: boolean; expectedUpdatedAt?: Date | string } = {},
+  ) {
     if (article?.id === undefined || !article?.title) {
       return;
     }
@@ -376,80 +380,141 @@ export class StructuredDataArticlesRepository {
     const searchContent = extractSearchableMarkdownContent(article.content, contentFormat);
     const coverImage = sanitizePublicImageUrl(article.coverImage);
     const summary = sanitizeArticleSummary(article.summary);
-    await this.store.query(
-      `
-        INSERT INTO vanblog_articles (
-          id, title, content, category, categories, categories_text, search_vector,
-          top_value, hidden, private_flag, deleted,
-          viewer, visited, author, password, pathname, copyright,
-          last_visited_time, created_at, updated_at, source_record_id, content_format, search_content,
-          cover_image, summary
-        ) VALUES (
-          $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
-          ${getArticleSearchVectorValueSql({
-            title: '$2',
-            categories: '$5::text[]',
-            category: '$4',
-            author: '$12',
-            content: "CASE WHEN $20::text = 'html' THEN '' ELSE $21 END",
-          })},
-          $6,$7,$8,$9,
-          $10,$11,$12,$13,$14,$15,
-          $16,$17,$18,$19,$20,$21,
-          $22,$23
-        )
-        ON CONFLICT (id) DO UPDATE SET
-          title = EXCLUDED.title,
-          content = EXCLUDED.content,
-          category = EXCLUDED.category,
-          categories = EXCLUDED.categories,
-          categories_text = EXCLUDED.categories_text,
-          search_vector = EXCLUDED.search_vector,
-          top_value = EXCLUDED.top_value,
-          hidden = EXCLUDED.hidden,
-          private_flag = EXCLUDED.private_flag,
-          deleted = EXCLUDED.deleted,
-          viewer = EXCLUDED.viewer,
-          visited = EXCLUDED.visited,
-          author = EXCLUDED.author,
-          password = EXCLUDED.password,
-          pathname = EXCLUDED.pathname,
-          copyright = EXCLUDED.copyright,
-          last_visited_time = EXCLUDED.last_visited_time,
-          created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at,
-          source_record_id = EXCLUDED.source_record_id,
-          content_format = EXCLUDED.content_format,
-          search_content = EXCLUDED.search_content,
-          cover_image = EXCLUDED.cover_image,
-          summary = EXCLUDED.summary
-      `,
-      [
-        article.id,
-        article.title,
-        article.content || '',
-        category,
-        categories,
-        article.top || 0,
-        Boolean(article.hidden),
-        Boolean(article.private),
-        Boolean(article.deleted),
-        article.viewer || 0,
-        article.visited || 0,
-        article.author || null,
-        article.password || null,
-        article.pathname || null,
-        article.copyright || null,
-        article.lastVisitedTime ? asDate(article.lastVisitedTime) : null,
-        asDate(article.createdAt),
-        asDate(article.updatedAt),
-        article._id || null,
-        contentFormat,
-        searchContent,
-        coverImage,
-        summary,
-      ],
-    );
+    const baseParams = [
+      article.id,
+      article.title,
+      article.content || '',
+      category,
+      categories,
+      article.top || 0,
+      Boolean(article.hidden),
+      Boolean(article.private),
+      Boolean(article.deleted),
+      article.viewer || 0,
+      article.visited || 0,
+      article.author || null,
+      article.password || null,
+      article.pathname || null,
+      article.copyright || null,
+      article.lastVisitedTime ? asDate(article.lastVisitedTime) : null,
+      asDate(article.createdAt),
+      asDate(article.updatedAt),
+      article._id || null,
+      contentFormat,
+      searchContent,
+      coverImage,
+      summary,
+    ];
+    if (options.expectedUpdatedAt !== undefined && options.expectedUpdatedAt !== null) {
+      const expectedIso = asDate(options.expectedUpdatedAt);
+      await runInStoreTransaction(this.store, async (query) => {
+        // Compare at millisecond precision because JS Date truncates PostgreSQL microseconds.
+        const updated = await query(
+          `
+            UPDATE vanblog_articles SET
+              title = $2,
+              content = $3,
+              category = $4,
+              categories = $5::text[],
+              categories_text = array_to_string($5::text[], ' '),
+              search_vector = ${getArticleSearchVectorValueSql({
+                title: '$2',
+                categories: '$5::text[]',
+                category: '$4',
+                author: '$12',
+                content: "CASE WHEN $20::text = 'html' THEN '' ELSE $21 END",
+              })},
+              top_value = $6,
+              hidden = $7,
+              private_flag = $8,
+              deleted = $9,
+              viewer = $10,
+              visited = $11,
+              author = $12,
+              password = $13,
+              pathname = $14,
+              copyright = $15,
+              last_visited_time = $16,
+              created_at = $17,
+              updated_at = $18,
+              source_record_id = $19,
+              content_format = $20,
+              search_content = $21,
+              cover_image = $22,
+              summary = $23
+            WHERE id = $1
+              AND deleted = FALSE
+              AND date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $24::timestamptz)
+            RETURNING id
+          `,
+          [...baseParams, expectedIso],
+        );
+        if (!updated?.rowCount && !updated?.rows?.length) {
+          const current = await query<{ updated_at: Date | string }>(
+            'SELECT updated_at FROM vanblog_articles WHERE id = $1 LIMIT 1',
+            [article.id],
+          );
+          throw new ConflictException({
+            statusCode: 409,
+            message: 'Article was modified by another session',
+            data: {
+              updatedAt: current?.rows?.[0]?.updated_at ?? null,
+            },
+          });
+        }
+      });
+    } else {
+      await this.store.query(
+        `
+          INSERT INTO vanblog_articles (
+            id, title, content, category, categories, categories_text, search_vector,
+            top_value, hidden, private_flag, deleted,
+            viewer, visited, author, password, pathname, copyright,
+            last_visited_time, created_at, updated_at, source_record_id, content_format, search_content,
+            cover_image, summary
+          ) VALUES (
+            $1,$2,$3,$4,$5::text[],array_to_string($5::text[], ' '),
+            ${getArticleSearchVectorValueSql({
+              title: '$2',
+              categories: '$5::text[]',
+              category: '$4',
+              author: '$12',
+              content: "CASE WHEN $20::text = 'html' THEN '' ELSE $21 END",
+            })},
+            $6,$7,$8,$9,
+            $10,$11,$12,$13,$14,$15,
+            $16,$17,$18,$19,$20,$21,
+            $22,$23
+          )
+          ON CONFLICT (id) DO UPDATE SET
+            title = EXCLUDED.title,
+            content = EXCLUDED.content,
+            category = EXCLUDED.category,
+            categories = EXCLUDED.categories,
+            categories_text = EXCLUDED.categories_text,
+            search_vector = EXCLUDED.search_vector,
+            top_value = EXCLUDED.top_value,
+            hidden = EXCLUDED.hidden,
+            private_flag = EXCLUDED.private_flag,
+            deleted = EXCLUDED.deleted,
+            viewer = EXCLUDED.viewer,
+            visited = EXCLUDED.visited,
+            author = EXCLUDED.author,
+            password = EXCLUDED.password,
+            pathname = EXCLUDED.pathname,
+            copyright = EXCLUDED.copyright,
+            last_visited_time = EXCLUDED.last_visited_time,
+            created_at = EXCLUDED.created_at,
+            updated_at = EXCLUDED.updated_at,
+            source_record_id = EXCLUDED.source_record_id,
+            content_format = EXCLUDED.content_format,
+            search_content = EXCLUDED.search_content,
+            cover_image = EXCLUDED.cover_image,
+            summary = EXCLUDED.summary
+        `,
+        baseParams,
+      );
+    }
     await this.runExclusive('tagAggregateQueue', async () => {
       await (this.onReplaceArticleTags
         ? this.onReplaceArticleTags(article.id, article.tags || [])

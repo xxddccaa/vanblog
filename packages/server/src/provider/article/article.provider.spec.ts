@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { ArticleProvider } from './article.provider';
 import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
 import { applyProjection, applySort, matchesQuery } from 'src/storage/query-engine';
@@ -1778,5 +1778,43 @@ describe('ArticleProvider', () => {
     expect(structuredDataService.searchArticles).toHaveBeenCalledWith('pg', false, 200, {
       excludePrivate: true,
     });
+  });
+
+  it('forwards expectedUpdatedAt to upsertArticle and skips revision creation on conflict', async () => {
+    const createArticleRevision = jest.fn();
+    const upsertArticle = jest.fn().mockRejectedValue(new ConflictException('conflict'));
+    const structuredDataService = {
+      isInitialized: jest.fn().mockReturnValue(true),
+      getArticleById: jest.fn().mockResolvedValue({
+        id: 7,
+        title: 'Original',
+        content: 'old body',
+        updatedAt: '2026-12-28T10:00:00.000Z',
+      }),
+      upsertArticle,
+      createArticleRevision,
+    };
+    const provider = new ArticleProvider(
+      {} as any,
+      {} as any,
+      { updateTotalWords: jest.fn() } as any,
+      {} as any,
+      structuredDataService as any,
+    );
+
+    await expect(
+      provider.updateById(
+        7,
+        { title: 'Updated', content: 'new body' },
+        false,
+        undefined,
+        { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(upsertArticle).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 7, title: 'Updated' }),
+      { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
+    );
+    expect(createArticleRevision).not.toHaveBeenCalled();
   });
 });

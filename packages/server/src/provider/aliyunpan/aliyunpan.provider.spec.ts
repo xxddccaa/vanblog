@@ -276,4 +276,28 @@ describe('AliyunpanProvider', () => {
     expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('[REDACTED_LOGIN_URL]'));
     expect(logSpy).not.toHaveBeenCalledWith(expect.stringContaining(loginUrl));
   });
+
+  it('bounds stdout/stderr buffers and kills active loginProcess on onModuleDestroy', async () => {
+    const largeChunk = 'x'.repeat(2 * 1024 * 1024);
+    mockSpawn.mockImplementationOnce(() =>
+      createSpawnProcess({
+        stdout: largeChunk,
+        stderr: largeChunk,
+      }),
+    );
+    const provider = new AliyunpanProvider();
+    const res = await (provider as any).runAliyunpanCommand(['ls', '/']);
+    expect(Buffer.byteLength(res.stdout, 'utf8')).toBeLessThanOrEqual(1024 * 1024);
+    expect(Buffer.byteLength(res.stderr, 'utf8')).toBeLessThanOrEqual(1024 * 1024);
+
+    const loginProc = createSpawnProcess({ emitClose: false });
+    mockSpawn.mockReturnValueOnce(loginProc);
+    const loginPromise = provider.generateLoginUrl();
+    loginProc.stdout.emit('data', Buffer.from('https://openapi.alipan.com/oauth/test\n'));
+    await loginPromise;
+
+    provider.onModuleDestroy();
+    expect(loginProc.kill).toHaveBeenCalledTimes(1);
+    expect((provider as any).loginProcess).toBeNull();
+  });
 });

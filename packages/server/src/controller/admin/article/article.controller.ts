@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiHeader, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { config } from 'src/config';
@@ -289,7 +289,28 @@ export class ArticleController {
       }
     }
 
-    const data = await this.articleProvider.updateById(articleId, updatePayload);
+    let data: any;
+    try {
+      data =
+        expectedUpdatedAtTime !== null
+          ? await this.articleProvider.updateById(
+              articleId,
+              updatePayload,
+              undefined,
+              undefined,
+              { expectedUpdatedAt: new Date(expectedUpdatedAtTime).toISOString() },
+            )
+          : await this.articleProvider.updateById(articleId, updatePayload);
+    } catch (error) {
+      if (error instanceof ConflictException) {
+        res?.status(409);
+        const body = error.getResponse();
+        return typeof body === 'object' && body !== null
+          ? body
+          : { statusCode: 409, message: 'Article was modified by another session' };
+      }
+      throw error;
+    }
 
     // 使用精确的增量渲染，而不是全量渲染
     this.triggerIsrAsync(this.isrProvider.activeArticleById(articleId, 'update', beforeObj), '文章更新');

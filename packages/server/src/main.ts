@@ -228,7 +228,8 @@ async function bootstrap() {
     )
     .addSecurityRequirements('token')
     .build();
-  if (process.env.NODE_ENV !== 'production') {
+  const swaggerEnabled = process.env.NODE_ENV !== 'production';
+  if (swaggerEnabled) {
     const document = SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('swagger', app, document);
   }
@@ -274,7 +275,9 @@ async function bootstrap() {
   const startupBannerTimer = setTimeout(() => {
     bootstrapLogger.log('Server started on port 3000');
     bootstrapLogger.log('API endpoint: http://<domain>/api');
-    bootstrapLogger.log('Swagger docs: http://<domain>/swagger');
+    if (swaggerEnabled) {
+      bootstrapLogger.log('Swagger docs: http://<domain>/swagger');
+    }
     bootstrapLogger.log('Repository: https://github.com/xxddccaa/vanblog');
   }, 3000);
   startupBannerTimer.unref?.();

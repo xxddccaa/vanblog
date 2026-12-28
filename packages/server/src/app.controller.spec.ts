@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { AppController, HEALTH_CHECK_TIMEOUT_MS } from './app.controller';
+import { AppController, HEALTH_CHECK_CACHE_TTL_MS, HEALTH_CHECK_TIMEOUT_MS } from './app.controller';
 import { AppService } from './app.service';
 import { CacheProvider } from './provider/cache/cache.provider';
 import { MetaProvider } from './provider/meta/meta.provider';
@@ -137,6 +137,7 @@ describe('AppController', () => {
       cacheProvider.ping.mockRejectedValueOnce(
         new Error('NOAUTH failed on redis://:redis-secret-pass@127.0.0.1:6379'),
       );
+      (appController as any).cachedHealthCheck = null;
       const resThrow = createHealthResponse();
 
       await appController.getHealth(resThrow);
@@ -187,6 +188,45 @@ describe('AppController', () => {
           redis: 'up',
         },
       });
+    });
+
+    it('coalesces concurrent health probes and serves cached results within the short TTL', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-28T00:00:00.000Z'));
+
+      let resolvePg!: () => void;
+      postgresStore.query.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolvePg = () => resolve({ rows: [{ '?column?': 1 }] });
+          }),
+      );
+      cacheProvider.ping.mockResolvedValue(true);
+
+      const res1 = createHealthResponse();
+      const res2 = createHealthResponse();
+      const p1 = appController.getHealth(res1);
+      const p2 = appController.getHealth(res2);
+      resolvePg();
+      await Promise.all([p1, p2]);
+
+      expect(postgresStore.query).toHaveBeenCalledTimes(1);
+      expect(cacheProvider.ping).toHaveBeenCalledTimes(1);
+      expect(res1.statusCode).toBe(200);
+      expect(res2.statusCode).toBe(200);
+
+      const resCached = createHealthResponse();
+      await appController.getHealth(resCached);
+      expect(postgresStore.query).toHaveBeenCalledTimes(1);
+      expect(cacheProvider.ping).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(HEALTH_CHECK_CACHE_TTL_MS + 10);
+      const resRefreshed = createHealthResponse();
+      const p3 = appController.getHealth(resRefreshed);
+      resolvePg();
+      await p3;
+      expect(postgresStore.query).toHaveBeenCalledTimes(2);
+      expect(cacheProvider.ping).toHaveBeenCalledTimes(2);
     });
   });
 

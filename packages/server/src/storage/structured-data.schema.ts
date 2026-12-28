@@ -10,6 +10,82 @@ export type QueryExecutor = <R = any>(
 
 export const STRUCTURED_DATA_BATCH_SIZE = 500;
 export const STRUCTURED_DATA_PAIR_BATCH_SIZE = 2000;
+export const STRUCTURED_DATA_SCHEMA_LOCK_KEY: readonly [number, number] = [12686, 4];
+
+async function withSchemaAdvisoryLock<T>(
+  store: PostgresStoreService,
+  callback: () => Promise<T>,
+): Promise<T> {
+  if (typeof (store as any).withAdvisoryLock === 'function') {
+    return await (store as any).withAdvisoryLock(
+      STRUCTURED_DATA_SCHEMA_LOCK_KEY[0],
+      STRUCTURED_DATA_SCHEMA_LOCK_KEY[1],
+      callback,
+    );
+  }
+  return await callback();
+}
+
+const ARTICLE_ID_FOREIGN_KEYS = [
+  {
+    table: 'vanblog_series_items',
+    alias: 'si',
+    constraint: 'vanblog_series_items_article_id_fkey',
+  },
+  {
+    table: 'vanblog_article_revisions',
+    alias: 'r',
+    constraint: 'vanblog_article_revisions_article_id_fkey',
+  },
+] as const;
+
+export async function ensureStructuredDataForeignKeys(
+  store: PostgresStoreService,
+  log?: (message: string) => void,
+): Promise<void> {
+  await withSchemaAdvisoryLock(store, async () => {
+    for (const fk of ARTICLE_ID_FOREIGN_KEYS) {
+      await runInStoreTransaction(store, async (query) => {
+        const existing = await query(
+          `
+            SELECT 1
+            FROM pg_constraint
+            WHERE conname = $1
+              AND conrelid = $2::regclass
+            LIMIT 1
+          `,
+          [fk.constraint, fk.table],
+        );
+        if (Array.isArray(existing?.rows) && existing.rows.length > 0) {
+          return;
+        }
+        const deleted = await query(
+          `
+            DELETE FROM ${fk.table} ${fk.alias}
+            WHERE NOT EXISTS (
+              SELECT 1 FROM vanblog_articles a WHERE a.id = ${fk.alias}.article_id
+            )
+          `,
+        );
+        const deletedCount = Number(deleted?.rowCount ?? 0);
+        log?.(
+          `Deleted ${deletedCount} orphan row(s) from ${fk.table} before adding ${fk.constraint}`,
+        );
+        // Deferrable FK keeps single-statement writes strictly checked while allowing atomic article ID remaps inside a transaction.
+        await query(
+          `
+            ALTER TABLE ${fk.table}
+              ADD CONSTRAINT ${fk.constraint}
+              FOREIGN KEY (article_id)
+              REFERENCES vanblog_articles(id)
+              ON DELETE CASCADE
+              DEFERRABLE INITIALLY DEFERRED
+          `,
+        );
+      });
+    }
+  });
+}
 
 export function chunkArray<T>(items: T[], size: number): T[][] {
   if (!items.length) {
@@ -127,30 +203,6 @@ async function ensureSeriesSchema(store: PostgresStoreService) {
         CHECK (article_id > 0),
         CHECK (position > 0)
       )
-    `);
-  // Deferrable FK keeps single-statement writes strictly checked while allowing atomic article ID remaps inside a transaction.
-  await store.query(`
-      DO $$
-      BEGIN
-        IF NOT EXISTS (
-          SELECT 1
-          FROM pg_constraint
-          WHERE conname = 'vanblog_series_items_article_id_fkey'
-            AND conrelid = 'vanblog_series_items'::regclass
-        ) THEN
-          DELETE FROM vanblog_series_items si
-          WHERE NOT EXISTS (
-            SELECT 1 FROM vanblog_articles a WHERE a.id = si.article_id
-          );
-          ALTER TABLE vanblog_series_items
-            ADD CONSTRAINT vanblog_series_items_article_id_fkey
-            FOREIGN KEY (article_id)
-            REFERENCES vanblog_articles(id)
-            ON DELETE CASCADE
-            DEFERRABLE INITIALLY DEFERRED;
-        END IF;
-      END
-      $$
     `);
   await store.query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_series_items_article ON vanblog_series_items (article_id, series_id)',
@@ -384,6 +436,12 @@ export async function ensureSearchChunkVectorColumn(
 }
 
 export async function ensureStructuredDataSchema(store: PostgresStoreService) {
+  await withSchemaAdvisoryLock(store, async () => {
+    await ensureStructuredDataSchemaUnlocked(store);
+  });
+}
+
+async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
   await store.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
   for (const sequence of NUMERIC_ID_SEQUENCES) {
     await store.query(`CREATE SEQUENCE IF NOT EXISTS ${sequence.name} START WITH 1 INCREMENT BY 1`);
@@ -516,30 +574,6 @@ export async function ensureStructuredDataSchema(store: PostgresStoreService) {
         metadata_version INTEGER NOT NULL DEFAULT 1,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
-    `);
-  // Deferrable FK keeps single-statement writes strictly checked while allowing atomic article ID remaps inside a transaction.
-  await store.query(`
-      DO $$
-      BEGIN
-        IF NOT EXISTS (
-          SELECT 1
-          FROM pg_constraint
-          WHERE conname = 'vanblog_article_revisions_article_id_fkey'
-            AND conrelid = 'vanblog_article_revisions'::regclass
-        ) THEN
-          DELETE FROM vanblog_article_revisions r
-          WHERE NOT EXISTS (
-            SELECT 1 FROM vanblog_articles a WHERE a.id = r.article_id
-          );
-          ALTER TABLE vanblog_article_revisions
-            ADD CONSTRAINT vanblog_article_revisions_article_id_fkey
-            FOREIGN KEY (article_id)
-            REFERENCES vanblog_articles(id)
-            ON DELETE CASCADE
-            DEFERRABLE INITIALLY DEFERRED;
-        END IF;
-      END
-      $$
     `);
 
   await store.query(`

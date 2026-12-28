@@ -36,6 +36,7 @@ import {
   ALIYUNPAN_SYNC_ADVISORY_LOCK_KEY,
   AUTO_BACKUP_ADVISORY_LOCK_KEY,
   AutoBackupTask,
+  PRE_RESTORE_RETENTION_COUNT,
 } from './auto-backup.task';
 
 describe('AutoBackupTask', () => {
@@ -519,5 +520,65 @@ describe('AutoBackupTask', () => {
 
     await expect(task.executeAliyunpanSync()).resolves.toBe(false);
     expect(executeSync).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips scheduling timers when HH:mm time config is invalid', async () => {
+    const task = createTask({
+      settingProvider: {
+        getAutoBackupSetting: jest.fn().mockResolvedValue({
+          enabled: true,
+          backupTime: '25:99',
+          retentionCount: 5,
+          aliyunpan: {
+            enabled: true,
+            syncTime: 'not-a-time',
+            localPath: '/app/static',
+            panPath: '/backup/vanblog-static',
+          },
+        }),
+      },
+    });
+
+    await task.onModuleInit();
+
+    expect((task as any).backupTimer).toBeNull();
+    expect((task as any).aliyunpanTimer).toBeNull();
+  });
+
+  it('caps pre-restore snapshots separately and ignores broken symlinks during cleanup', async () => {
+    const backupDir = path.join(tempRoot, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    const baseMs = Date.now() - 100_000;
+
+    for (let i = 0; i < PRE_RESTORE_RETENTION_COUNT + 2; i += 1) {
+      const filePath = path.join(backupDir, `pre-restore-2026-12-0${i}.vbe`);
+      fs.writeFileSync(filePath, 'snapshot');
+      const mtime = new Date(baseMs + i * 1_000);
+      fs.utimesSync(filePath, mtime, mtime);
+    }
+    const regularPath = path.join(backupDir, 'vanblog-backup-2026-12-01.vbe');
+    fs.writeFileSync(regularPath, 'regular');
+    fs.symlinkSync(
+      path.join(backupDir, 'missing-target.vbe'),
+      path.join(backupDir, 'vanblog-backup-broken.vbe'),
+    );
+
+    const task = createTask({
+      settingProvider: {
+        getAutoBackupSetting: jest.fn().mockResolvedValue({
+          enabled: false,
+          backupTime: '03:00',
+          retentionCount: 10,
+          aliyunpan: { enabled: false },
+        }),
+      },
+    });
+
+    await (task as any).cleanupOldBackups();
+
+    const remaining = fs.readdirSync(backupDir).sort();
+    const remainingPreRestore = remaining.filter((name) => name.startsWith('pre-restore-'));
+    expect(remainingPreRestore).toHaveLength(PRE_RESTORE_RETENTION_COUNT);
+    expect(remaining).toContain('vanblog-backup-2026-12-01.vbe');
   });
 });

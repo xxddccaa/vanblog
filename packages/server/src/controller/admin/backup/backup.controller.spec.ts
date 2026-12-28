@@ -1480,4 +1480,48 @@ describe('BackupController import mode', () => {
     ).toEqual([]);
     expect(fs.existsSync(imgFile)).toBe(false);
   });
+
+  it('rejects importAllSync in demo mode before acquiring locks or parsing payload', async () => {
+    const originalDemo = config.demo;
+    (config as any).demo = true;
+    const { controller, backupImportJobProvider } = createController();
+    const parseSpy = jest.spyOn(backupCrypto, 'parseBackupBuffer');
+
+    try {
+      const res = await controller.importAllSync({ buffer: Buffer.from('{}') } as any);
+      expect(res).toEqual({
+        statusCode: 401,
+        message: '演示站禁止修改此项！',
+      });
+      expect(backupImportJobProvider.createJob).not.toHaveBeenCalled();
+      expect(parseSpy).not.toHaveBeenCalled();
+    } finally {
+      (config as any).demo = originalDemo;
+    }
+  });
+
+  it('aborts before destructive wipe when active backup import lock ownership is lost', async () => {
+    const ensureLockOwnership = jest.fn().mockResolvedValue(false);
+    const { controller, structuredDataService } = createController({
+      articleProvider: {
+        getTotalNum: jest.fn().mockResolvedValue(1),
+      },
+      backupImportJobProvider: {
+        ensureLockOwnership,
+      },
+    });
+
+    const res = await controller.importAllSync({
+      buffer: Buffer.from(
+        JSON.stringify({
+          backupInfo: { version: '4.1.0', formatVersion: '4.1.0' },
+          articles: [{ id: 1, title: 'Restored', content: 'body', category: 'Tech', tags: [] }],
+        }),
+      ),
+    } as any);
+
+    expect(ensureLockOwnership).toHaveBeenCalledWith('job-1');
+    expect(res.statusCode).toBe(500);
+    expect(structuredDataService.clearStructuredDataForRestore).not.toHaveBeenCalled();
+  });
 });

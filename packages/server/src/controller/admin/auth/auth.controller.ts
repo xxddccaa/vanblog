@@ -18,6 +18,7 @@ import { AuthProvider } from 'src/provider/auth/auth.provider';
 import { LogProvider } from 'src/provider/log/log.provider';
 import { UserProvider } from 'src/provider/user/user.provider';
 import { getLoginRetryKeys, LoginGuard } from 'src/provider/auth/login.guard';
+import { RateLimit, RateLimitGuard } from 'src/provider/rate-limit';
 import { TokenProvider } from 'src/provider/token/token.provider';
 import { CacheProvider } from 'src/provider/cache/cache.provider';
 import { InitProvider } from 'src/provider/init/init.provider';
@@ -124,6 +125,13 @@ export class AuthController {
     };
   }
 
+  @UseGuards(RateLimitGuard)
+  @RateLimit({
+    scope: 'auth:restore',
+    limit: 5,
+    windowSeconds: 15 * 60,
+    message: 'Too many restore attempts, please try again later',
+  })
   @Post('/restore')
   async restore(
     @Request() request: Request,

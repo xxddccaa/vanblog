@@ -368,10 +368,12 @@ export class BackupExporter {
         await rm(temporaryDirectory, { recursive: true, force: true }).catch(() => undefined);
       }
       this.deps.logger.error('导出数据时发生错误', error.stack);
-      res.status(500).json({
-        statusCode: 500,
-        message: '导出失败：' + error.message,
-      });
+      if (!res.headersSent) {
+        res.status(500).json({
+          statusCode: 500,
+          message: '导出失败：' + error.message,
+        });
+      }
     }
   }
 }

@@ -38,9 +38,17 @@ describe('aiRequestUrl SSRF protections', () => {
       'http://[fd00:ec2::254]/latest/meta-data',
       'http://[fe80::1]/v1',
       'http://[ff02::1]/v1',
+      'http://[64:ff9b:1::1]/v1',
+      'http://[2002:7f00:1::]/v1',
+      'http://[2001:0::1]/v1',
     ]) {
       expect(() => normalizeAiRequestBaseUrl(url)).toThrow(BadRequestException);
     }
+
+    expect(() => normalizeAiRequestBaseUrl('')).toThrow('AI base URL must not be empty');
+    expect(() => normalizeSafeOutboundHttpUrl('http://127.0.0.1/x')).toThrow(
+      'Request URL must not target private or loopback addresses',
+    );
 
     expect(normalizeAiRequestBaseUrl('https://api.siliconflow.cn/v1/')).toBe(
       'https://api.siliconflow.cn/v1',
@@ -83,6 +91,9 @@ describe('aiRequestUrl SSRF protections', () => {
     expect(isPublicOutboundIp('64:ff9b::8.8.8.8')).toBe(false);
     expect(isPublicOutboundIp('fc00::1')).toBe(false);
     expect(isPublicOutboundIp('ff02::1')).toBe(false);
+    expect(isPublicOutboundIp('64:ff9b:1::1')).toBe(false);
+    expect(isPublicOutboundIp('2002:7f00:1::')).toBe(false);
+    expect(isPublicOutboundIp('2001:0::1')).toBe(false);
     expect(isPublicOutboundIp('100.64.1.2')).toBe(false);
     expect(isPublicOutboundIp('192.0.0.1')).toBe(false);
     expect(isPublicOutboundIp('198.18.0.1')).toBe(false);

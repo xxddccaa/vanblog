@@ -130,7 +130,7 @@ export class BackupProvider {
       }
       await this.structuredDataService.refreshAllFromRecordStore(reason);
     } catch (error) {
-      this.logger.error(`结构化数据同步失败(${reason}): ${error.message}`);
+      this.logger.error(`Structured data sync failed (${reason}): ${error.message}`);
     }
   }
 
@@ -233,7 +233,7 @@ export class BackupProvider {
     prepared.canRestoreProtectedData = canRestoreProtectedData;
 
     if (Array.isArray(data?.tokens) && data.tokens.length > 0) {
-      this.logger.warn('检测到备份文件包含 Token，出于安全原因已忽略这些凭证数据');
+      this.logger.warn('Backup payload contains tokens; ignoring credentials for security');
     }
     return prepared;
   }
@@ -281,7 +281,7 @@ export class BackupProvider {
       acquiredJobId = created.job.id;
       const includeAnalytics = parseIncludeAnalyticsFlag(body?.includeAnalytics);
       const prepared = await this.prepareImportPayload(file, includeAnalytics);
-      this.logger.log(`检测到备份版本: ${prepared.backupVersion}`);
+      this.logger.log(`Detected backup version: ${prepared.backupVersion}`);
 
       await this.backupImportJobProvider.updateJobPlan(
         acquiredJobId,
@@ -296,7 +296,7 @@ export class BackupProvider {
           await this.executeImport(prepared, jobId);
         } catch (error) {
           const message = error?.message || '未知错误';
-          this.logger.error(`后台导入任务失败(${jobId}): ${message}`, error?.stack);
+          this.logger.error(`Background backup import failed (${jobId}): ${message}`, error?.stack);
           await this.backupImportJobProvider.failJob(jobId, message);
         }
       });
@@ -313,7 +313,7 @@ export class BackupProvider {
         await this.backupImportJobProvider.discardJob(acquiredJobId).catch(() => undefined);
       }
       const statusCode = this.isClientBackupError(error) ? 400 : 500;
-      this.logger.error('导入数据时发生错误', error.stack);
+      this.logger.error('Failed to import backup data', error.stack);
       return {
         statusCode,
         message: '导入失败：' + error.message,
@@ -336,6 +336,13 @@ export class BackupProvider {
   }
 
   async importAllSync(file: Express.Multer.File, includeAnalytics = false) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止修改此项！',
+      };
+    }
+
     if (!file?.buffer?.length) {
       return {
         statusCode: 400,
@@ -375,7 +382,7 @@ export class BackupProvider {
         }
       }
       const statusCode = this.isClientBackupError(error) ? 400 : 500;
-      this.logger.error('导入数据时发生错误', error.stack);
+      this.logger.error('Failed to import backup data', error.stack);
       return {
         statusCode,
         message: '导入失败：' + error.message,
@@ -406,8 +413,10 @@ export class BackupProvider {
     };
 
     let restoreTrash: RestoreTrashHandle | null = null;
+    let wipeStarted = false;
+    let preRestoreSnapshotPath: string | null = null;
     try {
-      this.logger.log('开始导入数据...');
+      this.logger.log('Starting backup data import...');
       if (jobId) {
         await this.backupImportJobProvider.markRunning(jobId, '开始后台导入备份数据');
       }
@@ -445,19 +454,32 @@ export class BackupProvider {
       );
       this.logger.log(
         prepared.canRestoreProtectedData
-          ? '检测到目标站点为空，直接执行整站恢复'
-          : '检测到目标站点已有数据，先清空现有站点数据，仅保留当前登录名与密码后再恢复',
+          ? 'Target site is empty; running full restore directly'
+          : 'Target site has existing data; wiping site records while preserving current admin credentials before restore',
       );
 
       validatePreparedImportPayload(prepared);
 
       if (!prepared.canRestoreProtectedData) {
+        // Re-verify lock ownership atomically before any destructive wipe begins.
+        if (
+          jobId &&
+          typeof this.backupImportJobProvider.ensureLockOwnership === 'function'
+        ) {
+          const stillOwned = await this.backupImportJobProvider.ensureLockOwnership(jobId);
+          if (!stillOwned) {
+            throw new Error('Backup import lock lost before destructive restore');
+          }
+        }
         await startStage('cleanupExisting', '正在清理旧站点数据');
+        wipeStarted = true;
         restoreTrash = await this.restoreCleaner.prepareForFullRestore(
           prepared.currentAdmin,
           prepared,
           {
             onSnapshotCreated: async (snapshot) => {
+              preRestoreSnapshotPath = snapshot.path;
+              this.logger.warn(`Pre-restore backup snapshot saved to: ${snapshot.path}`);
               if (jobId) {
                 await this.backupImportJobProvider.updateJobSummary(jobId, {
                   preRestoreSnapshot: snapshot,
@@ -473,17 +495,19 @@ export class BackupProvider {
         await startStage('users', '正在恢复管理员账号');
         await this.userProvider.importUsers(usersToImport);
         importResults.users = usersToImport.length;
-        this.logger.log(`用户数据导入完成: ${importResults.users} 条（已保留当前登录名与密码）`);
+        this.logger.log(
+          `Users imported: ${importResults.users} (current admin credentials preserved)`,
+        );
         await completeStage('users', `已恢复 ${importResults.users} 个用户记录`);
       } else if (prepared.currentAdmin?.id !== undefined) {
-        this.logger.log('备份文件中未发现用户数据，保留当前管理员账号');
+        this.logger.log('No user records found in backup; preserving current admin account');
         await skipStage('users', '备份中没有用户数据，已保留当前管理员');
       }
 
       if (prepared.meta) {
         await startStage('meta', '正在恢复站点信息');
         await this.restoreCleaner.restoreMeta(prepared.meta);
-        this.logger.log('元数据导入完成（包含站点信息）');
+        this.logger.log('Metadata imported (including site info)');
         await completeStage('meta', '站点信息已恢复');
       }
 
@@ -491,12 +515,12 @@ export class BackupProvider {
         await startStage('settings', '正在恢复系统设置');
         await this.settingProvider.importAllSettings(prepared.settings, true);
         importResults.settings = prepared.settings.length;
-        this.logger.log(`完整设置导入完成: ${importResults.settings} 条（覆盖模式）`);
+        this.logger.log(`Full settings imported (overwrite): ${importResults.settings}`);
         await completeStage('settings', `已恢复 ${importResults.settings} 条系统设置`);
       } else if (prepared.setting) {
         await startStage('settings', '正在恢复系统设置');
         await this.settingProvider.importSetting(prepared.setting);
-        this.logger.log('设置数据导入完成');
+        this.logger.log('Setting data imported');
         await completeStage('settings', '系统设置已恢复');
       }
 
@@ -505,13 +529,13 @@ export class BackupProvider {
         importResults.categories = await this.collectionImporter.importCategoriesWithRebuild(
           prepared.categories,
         );
-        this.logger.log(`分类数据导入完成: ${importResults.categories} 条`);
+        this.logger.log(`Categories imported: ${importResults.categories}`);
         await completeStage('categories', `已恢复 ${importResults.categories} 个分类`);
       }
 
       if (prepared.tags.length > 0) {
         importResults.tags = prepared.tags.length;
-        this.logger.log(`标签数据准备完成: ${importResults.tags} 条`);
+        this.logger.log(`Tags prepared: ${importResults.tags}`);
       }
 
       let articleImportResult: {
@@ -536,7 +560,7 @@ export class BackupProvider {
           },
         );
         importResults.articles = prepared.articles.length;
-        this.logger.log(`文章数据增量导入完成: ${importResults.articles} 条`);
+        this.logger.log(`Articles imported incrementally: ${importResults.articles}`);
         await completeStage('articles', `已恢复 ${importResults.articles} 篇文章`);
       }
 
@@ -552,7 +576,7 @@ export class BackupProvider {
           },
         );
         importResults.drafts = prepared.drafts.length;
-        this.logger.log(`草稿数据增量导入完成: ${importResults.drafts} 条`);
+        this.logger.log(`Drafts imported incrementally: ${importResults.drafts}`);
         await completeStage('drafts', `已恢复 ${importResults.drafts} 个草稿`);
       }
 
@@ -567,7 +591,7 @@ export class BackupProvider {
           },
         );
         importResults.moments = prepared.moments.length;
-        this.logger.log(`动态数据增量导入完成: ${importResults.moments} 条`);
+        this.logger.log(`Moments imported incrementally: ${importResults.moments}`);
         await completeStage('moments', `已恢复 ${importResults.moments} 条动态`);
       }
 
@@ -576,7 +600,7 @@ export class BackupProvider {
         importResults.customPages = await this.collectionImporter.importCustomPagesEnhanced(
           prepared.customPages,
         );
-        this.logger.log(`自定义页面导入完成: ${importResults.customPages} 条`);
+        this.logger.log(`Custom pages imported: ${importResults.customPages}`);
         await completeStage('customPages', `已恢复 ${importResults.customPages} 个自定义页面`);
       }
 
@@ -585,7 +609,7 @@ export class BackupProvider {
         importResults.navCategories = await this.collectionImporter.importNavCategoriesEnhanced(
           prepared.navCategories,
         );
-        this.logger.log(`导航分类导入完成: ${importResults.navCategories} 条`);
+        this.logger.log(`Navigation categories imported: ${importResults.navCategories}`);
         await completeStage('navCategories', `已恢复 ${importResults.navCategories} 个导航分类`);
       }
 
@@ -595,14 +619,14 @@ export class BackupProvider {
         importResults.navTools = await this.collectionImporter.importNavToolsEnhanced(
           prepared.navTools,
         );
-        this.logger.log(`导航工具导入完成: ${importResults.navTools} 条`);
+        this.logger.log(`Navigation tools imported: ${importResults.navTools}`);
         await completeStage('navTools', `已恢复 ${importResults.navTools} 个导航工具`);
       }
 
       if (prepared.icons.length > 0) {
         await startStage('icons', '正在恢复图标');
         importResults.icons = await this.collectionImporter.importIconsEnhanced(prepared.icons);
-        this.logger.log(`图标数据导入完成: ${importResults.icons} 条`);
+        this.logger.log(`Icons imported: ${importResults.icons}`);
         await completeStage('icons', `已恢复 ${importResults.icons} 个图标`);
       }
 
@@ -611,29 +635,31 @@ export class BackupProvider {
         importResults.pipelines = await this.collectionImporter.importPipelinesEnhanced(
           prepared.pipelines,
         );
-        this.logger.log(`流水线数据导入完成: ${importResults.pipelines} 条`);
+        this.logger.log(`Pipelines imported: ${importResults.pipelines}`);
         await completeStage('pipelines', `已恢复 ${importResults.pipelines} 条流水线配置`);
       }
 
       if (prepared.tokens.length > 0) {
         if (!prepared.canRestoreProtectedData) {
-          this.logger.warn('目标站点已有数据，跳过恢复备份 Token，避免旧凭证在当前站点继续生效');
+          this.logger.warn(
+            'Target site has existing data; skipping backup token restore to avoid reactivating old credentials',
+          );
           await skipStage('tokens', '目标站点已有数据时不恢复备份 Token，避免旧凭证继续有效');
         } else {
           await startStage('tokens', '正在恢复 Token');
           await this.collectionImporter.importTokensEnhanced(prepared.tokens);
           importResults.tokens = prepared.tokens.length;
-          this.logger.log(`Token数据导入完成: ${importResults.tokens} 条`);
+          this.logger.log(`Tokens imported: ${importResults.tokens}`);
           await completeStage('tokens', `已恢复 ${importResults.tokens} 条 Token`);
         }
       }
 
       if (prepared.staticItems.length > 0) {
         await startStage('staticItems', `正在恢复 ${prepared.staticItems.length} 条静态文件记录`);
-        this.logger.log(`开始导入静态文件记录: ${prepared.staticItems.length} 条`);
+        this.logger.log(`Importing static asset records: ${prepared.staticItems.length}`);
         await this.staticProvider.importItems(prepared.staticItems, false);
         importResults.staticItems = prepared.staticItems.length;
-        this.logger.log(`静态文件记录导入完成: ${importResults.staticItems} 条`);
+        this.logger.log(`Static asset records imported: ${importResults.staticItems}`);
         await completeStage('staticItems', `已恢复 ${importResults.staticItems} 条静态文件记录`);
       }
 
@@ -642,15 +668,15 @@ export class BackupProvider {
         try {
           await this.settingProvider.updateLayoutSetting(prepared.layoutSetting);
           importResults.layoutSetting = 1;
-          this.logger.log('定制化设置导入完成');
+          this.logger.log('Layout settings imported');
           this.isrProvider.activeAll('导入定制化设置');
           await completeStage('layoutSetting', '定制化设置已恢复');
         } catch (error) {
-          this.logger.warn(`定制化设置导入失败: ${error.message}`);
+          this.logger.warn(`Failed to import layout settings: ${error.message}`);
           await skipStage('layoutSetting', `定制化设置恢复失败：${error.message}`);
         }
       } else {
-        this.logger.log('备份文件中未发现定制化设置数据或数据为空');
+        this.logger.log('No layout settings found in backup');
       }
 
       if (prepared.aiTaggingConfig && Object.keys(prepared.aiTaggingConfig).length > 0) {
@@ -658,14 +684,14 @@ export class BackupProvider {
         try {
           await this.aiTaggingProvider.updateConfig(prepared.aiTaggingConfig);
           importResults.aiTaggingConfig = 1;
-          this.logger.log('AI标签配置导入完成（覆盖模式）');
+          this.logger.log('AI tagging config imported (overwrite)');
           await completeStage('aiTaggingConfig', 'AI 标签配置已恢复');
         } catch (error) {
-          this.logger.warn(`AI标签配置导入失败: ${error.message}`);
+          this.logger.warn(`Failed to import AI tagging config: ${error.message}`);
           await skipStage('aiTaggingConfig', `AI 标签配置恢复失败：${error.message}`);
         }
       } else {
-        this.logger.log('备份文件中未发现AI标签配置数据或数据为空');
+        this.logger.log('No AI tagging config found in backup');
       }
 
       if (prepared.documents.length > 0) {
@@ -680,21 +706,21 @@ export class BackupProvider {
             },
           );
           importResults.documents = prepared.documents.length;
-          this.logger.log(`私密文档库数据导入完成: ${importResults.documents} 条`);
+          this.logger.log(`Documents imported: ${importResults.documents}`);
           await completeStage('documents', `已恢复 ${importResults.documents} 个私密文档`);
         } catch (error) {
-          this.logger.warn(`私密文档库数据导入失败: ${error.message}`);
+          this.logger.warn(`Failed to import documents: ${error.message}`);
           throw error;
         }
       } else {
-        this.logger.log('备份文件中未发现私密文档库数据或数据为空');
+        this.logger.log('No private documents found in backup');
       }
 
       if (prepared.mindMaps.length > 0) {
         await startStage('mindMaps', '正在恢复思维导图');
         await this.mindMapProvider.importMindMaps(prepared.mindMaps);
         importResults.mindMaps = prepared.mindMaps.length;
-        this.logger.log(`脑图数据导入完成: ${importResults.mindMaps} 条`);
+        this.logger.log(`Mind maps imported: ${importResults.mindMaps}`);
         await completeStage('mindMaps', `已恢复 ${importResults.mindMaps} 个思维导图`);
       }
 
@@ -726,7 +752,7 @@ export class BackupProvider {
         if (prepared.viewer.length > 0) {
           await this.viewerProvider.import(prepared.viewer);
         }
-        this.logger.log('访问统计导入完成');
+        this.logger.log('Analytics data imported');
         await completeStage(
           'analytics',
           `已恢复 ${prepared.visit.length + prepared.viewer.length} 条访问统计`,
@@ -807,9 +833,9 @@ export class BackupProvider {
 
       await startStage('syncTags', '正在同步标签与前台缓存');
       try {
-        this.logger.log('开始清理标签缓存并刷新前台缓存...');
+        this.logger.log('Clearing tag cache and refreshing frontend caches...');
         await this.tagProvider.invalidateCache();
-        this.logger.log('标签缓存清理完成');
+        this.logger.log('Tag cache cleared');
         this.isrProvider.activeUrl('/tag', false);
         this.isrProvider.activePath('tag');
         this.isrProvider.activeUrl('/series', false);
@@ -824,7 +850,7 @@ export class BackupProvider {
         }
         await completeStage('syncTags', '标签同步完成');
       } catch (error) {
-        this.logger.error('标签数据同步失败:', error.message);
+        this.logger.error('Failed to sync tag data:', error.message);
         await skipStage('syncTags', `标签同步失败：${error.message}`);
       }
 
@@ -840,7 +866,7 @@ export class BackupProvider {
         ? []
         : ['访问统计（viewer/visit）已默认跳过，不会导入这类按日期和路径累计的历史数据。'];
 
-      this.logger.log('所有数据导入完成！', importResults);
+      this.logger.log('Backup data import completed', importResults);
       const result = {
         statusCode: 200,
         data: '导入成功！',
@@ -861,8 +887,13 @@ export class BackupProvider {
         await this.restoreCleaner.rollbackStagedFiles(restoreTrash);
         restoreTrash = null;
       }
+      if (wipeStarted && preRestoreSnapshotPath) {
+        this.logger.error(
+          `Backup import failed after destructive wipe began; recover manually using pre-restore snapshot: ${preRestoreSnapshotPath}`,
+        );
+      }
       const statusCode = this.isClientBackupError(error) ? 400 : 500;
-      this.logger.error('导入数据时发生错误', error.stack);
+      this.logger.error('Failed to import backup data', error.stack);
       if (jobId) {
         await this.backupImportJobProvider.failJob(jobId, error.message);
       }

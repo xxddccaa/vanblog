@@ -40,6 +40,10 @@ const SENSITIVE_MESSAGE_PATTERNS: RegExp[] = [
   /\bpostgres(?:ql)?:\/\//i,
   /\bredis(?:s)?:\/\//i,
   /\bmongodb(?:\+srv)?:\/\//i,
+  /\bsmtps?:\/\//i,
+  /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/i,
+  /\bsk-[A-Za-z0-9_-]{8,}/,
+  /\b(?:api[_-]?key|access[_-]?token|secret)\s*[:=]\s*['"]?[A-Za-z0-9._~+/=-]{8,}/i,
   /\b(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH|EPIPE)\b/,
   /password authentication failed/i,
   /\b(?:database|role|relation|column|schema|table)\s+"[^"]+"\s+does not exist/i,
@@ -55,14 +59,60 @@ const SENSITIVE_MESSAGE_PATTERNS: RegExp[] = [
   /\bSQLSTATE\b/i,
 ];
 
-const CONNECTION_SECRET_PATTERN = /((?:postgres(?:ql)?|redis(?:s)?|mongodb(?:\+srv)?):\/\/)[^\s/]+@/gi;
+const CONNECTION_SECRET_PATTERN =
+  /((?:postgres(?:ql)?|redis(?:s)?|mongodb(?:\+srv)?|smtps?):\/\/)[^\s/]+@/gi;
+const BEARER_SECRET_PATTERN = /(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi;
+const API_KEY_PARAM_PATTERN =
+  /(\b(?:api[_-]?key|access[_-]?token|secret)\s*[:=]\s*['"]?)[^\s"',&]+/gi;
+const SK_TOKEN_PATTERN = /\bsk-[A-Za-z0-9_-]{8,}/g;
 
 export function isSensitiveInternalMessage(value: string): boolean {
   return SENSITIVE_MESSAGE_PATTERNS.some((pattern) => pattern.test(value));
 }
 
 export function redactConnectionSecrets(value: string): string {
-  return value.replace(CONNECTION_SECRET_PATTERN, '$1***@');
+  return value
+    .replace(CONNECTION_SECRET_PATTERN, '$1***@')
+    .replace(BEARER_SECRET_PATTERN, '$1***')
+    .replace(API_KEY_PARAM_PATTERN, '$1***')
+    .replace(SK_TOKEN_PATTERN, 'sk-***');
+}
+
+function extractFrameworkClientStatus(exception: unknown): number | null {
+  if (!exception || typeof exception !== 'object' || exception instanceof HttpException) {
+    return null;
+  }
+  const candidate = exception as { status?: unknown; statusCode?: unknown };
+  const rawStatus =
+    typeof candidate.status === 'number'
+      ? candidate.status
+      : typeof candidate.statusCode === 'number'
+        ? candidate.statusCode
+        : null;
+  if (
+    rawStatus !== null &&
+    Number.isInteger(rawStatus) &&
+    rawStatus >= HttpStatus.BAD_REQUEST &&
+    rawStatus < HttpStatus.INTERNAL_SERVER_ERROR
+  ) {
+    return rawStatus;
+  }
+  return null;
+}
+
+function getSafeClientErrorMessage(exception: unknown, status: number): string {
+  const errType =
+    exception && typeof exception === 'object' ? (exception as { type?: unknown }).type : undefined;
+  if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
+    return 'Payload too large';
+  }
+  if (status === HttpStatus.BAD_REQUEST) {
+    if (errType === 'entity.parse.failed' || exception instanceof SyntaxError) {
+      return 'Invalid request body';
+    }
+    return 'Bad request';
+  }
+  return 'Request failed';
 }
 
 function extractSafePath(request: Partial<RequestWithId> | undefined): string {
@@ -209,16 +259,25 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const request = ctx.getRequest<RequestWithId>();
     const requestId = assignRequestId(request, response);
 
+    const clientStatus = extractFrameworkClientStatus(exception);
     const { status, body } =
       exception instanceof HttpException
         ? buildSafeHttpExceptionResponse(exception)
-        : {
-            status: HttpStatus.INTERNAL_SERVER_ERROR,
-            body: {
-              statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
-              message: INTERNAL_SERVER_ERROR_MESSAGE,
-            },
-          };
+        : clientStatus !== null
+          ? {
+              status: clientStatus,
+              body: {
+                statusCode: clientStatus,
+                message: getSafeClientErrorMessage(exception, clientStatus),
+              },
+            }
+          : {
+              status: HttpStatus.INTERNAL_SERVER_ERROR,
+              body: {
+                statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+                message: INTERNAL_SERVER_ERROR_MESSAGE,
+              },
+            };
 
     const logEntry: Record<string, unknown> = {
       requestId,

@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -6,6 +6,18 @@ import * as path from 'path';
 import { config } from 'src/config';
 
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
+const MAX_CLI_OUTPUT_BYTES = 1024 * 1024;
+
+function appendBoundedOutput(current: string, chunk: string, maxBytes = MAX_CLI_OUTPUT_BYTES): string {
+  if (Buffer.byteLength(current, 'utf8') >= maxBytes) {
+    return current;
+  }
+  const combined = current + chunk;
+  if (Buffer.byteLength(combined, 'utf8') <= maxBytes) {
+    return combined;
+  }
+  return Buffer.from(combined, 'utf8').subarray(0, maxBytes).toString('utf8');
+}
 
 export function resolveAliyunpanConfigDir(
   env: NodeJS.ProcessEnv = process.env,
@@ -116,7 +128,7 @@ export function validateAliyunpanLocalPath(
             throw lstatError;
           }
         }
-        throw new Error(`本地路径不存在: ${resolvedTarget}`);
+        throw new Error(`Local path does not exist: ${resolvedTarget}`);
       }
       throw new BadRequestException('本地同步路径不可访问或包含非法软链接');
     }
@@ -152,12 +164,23 @@ export function validateAliyunpanPanPath(panPath: string): string {
 }
 
 @Injectable()
-export class AliyunpanProvider {
+export class AliyunpanProvider implements OnModuleDestroy {
   private readonly logger = new Logger(AliyunpanProvider.name);
   private readonly configDir = resolveAliyunpanConfigDir();
   private readonly configFile = path.join(this.configDir, 'config.json');
   private readonly commandTimeoutMs = 3 * 60 * 60 * 1000;
   private readonly shortCommandTimeoutMs = 30 * 1000;
+
+  onModuleDestroy() {
+    if (this.loginProcess) {
+      try {
+        this.loginProcess.kill?.();
+      } catch {
+        // Ignore shutdown kill errors for already-exited login helpers.
+      }
+      this.loginProcess = null;
+    }
+  }
 
   private redactSensitiveCliOutput(output: string) {
     return String(output || '')
@@ -192,10 +215,10 @@ export class AliyunpanProvider {
       }, timeoutMs);
 
       child.stdout.on('data', (data) => {
-        stdout += data.toString();
+        stdout = appendBoundedOutput(stdout, data.toString());
       });
       child.stderr.on('data', (data) => {
-        stderr += data.toString();
+        stderr = appendBoundedOutput(stderr, data.toString());
       });
       child.on('error', (error) => {
         finish(() => reject(error));
@@ -225,7 +248,7 @@ export class AliyunpanProvider {
       const userInfo = this.parseUserInfo(stdout);
       return { isLoggedIn: true, userInfo };
     } catch (error) {
-      this.logger.error('获取登录状态失败:', error.message);
+      this.logger.error('Failed to get Aliyunpan login status:', error.message);
       return { isLoggedIn: false };
     }
   }
@@ -285,10 +308,10 @@ export class AliyunpanProvider {
           const output = data.toString();
           const sanitizedOutput = this.redactSensitiveCliOutput(output);
           if (sanitizedOutput) {
-            this.logger.log(`aliyunpan login 输出已收到: ${sanitizedOutput}`);
+            this.logger.log(`aliyunpan login output received: ${sanitizedOutput}`);
           }
 
-          // 查找登录链接
+          // Extract login URL from stdout
           const urlMatch = output.match(/(https:\/\/openapi\.alipan\.com[^\s\n]+)/);
           if (urlMatch && !loginUrl) {
             loginUrl = urlMatch[1];
@@ -300,7 +323,7 @@ export class AliyunpanProvider {
         child.stderr.on('data', (data) => {
           const error = data.toString();
           this.logger.error(
-            `aliyunpan login 错误: ${this.redactSensitiveCliOutput(error) || '未知错误'}`,
+            `aliyunpan login error: ${this.redactSensitiveCliOutput(error) || 'unknown error'}`,
           );
           if (!settled) {
             child.kill();
@@ -310,7 +333,7 @@ export class AliyunpanProvider {
         });
 
         child.on('exit', (code) => {
-          this.logger.log(`aliyunpan login 进程退出，代码: ${code}`);
+          this.logger.log(`aliyunpan login process exited with code: ${code}`);
           cleanupProcess();
 
           if (!loginUrl) {
@@ -319,7 +342,7 @@ export class AliyunpanProvider {
         });
       });
     } catch (error) {
-      this.logger.error('启动登录进程失败:', error.message);
+      this.logger.error('Failed to start Aliyunpan login process:', error.message);
       return { error: error.message };
     }
   }
@@ -337,7 +360,7 @@ export class AliyunpanProvider {
         return { success: false, message: '登录进程已失效，请重新开始登录' };
       }
 
-      this.logger.log('向登录进程发送回车键');
+      this.logger.log('Sending enter key to Aliyunpan login process');
       this.loginProcess.stdin.write('\n');
       
       // 等待一段时间让登录完成
@@ -358,7 +381,7 @@ export class AliyunpanProvider {
         return { success: false, message: '登录未完成，请确保已在浏览器中完成扫码后再点击"完成登录"' };
       }
     } catch (error) {
-      this.logger.error('完成登录失败:', error.message);
+      this.logger.error('Failed to complete Aliyunpan login:', error.message);
       if (this.loginProcess) {
         this.loginProcess.kill();
         this.loginProcess = null;
@@ -376,7 +399,7 @@ export class AliyunpanProvider {
         userInfo: status.userInfo
       };
     } catch (error) {
-      this.logger.error('检查登录完成状态失败:', error.message);
+      this.logger.error('Failed to check Aliyunpan login completion:', error.message);
       return { isCompleted: false };
     }
   }
@@ -417,15 +440,15 @@ export class AliyunpanProvider {
 
         logoutProcess.stdout.on('data', (data) => {
           const text = data.toString();
-          output += text;
+          output = appendBoundedOutput(output, text);
           const sanitizedText = this.redactSensitiveCliOutput(text);
           if (sanitizedText) {
-            this.logger.log(`aliyunpan logout 输出已收到: ${sanitizedText}`);
+            this.logger.log(`aliyunpan logout output received: ${sanitizedText}`);
           }
 
           // 如果看到确认提示，自动发送 'y'
           if (text.includes('? (y/n)') || text.includes('(y/n) >')) {
-            this.logger.log('发送确认退出指令');
+            this.logger.log('Sending logout confirmation');
             logoutProcess.stdin.write('y\n');
           }
         });
@@ -433,7 +456,7 @@ export class AliyunpanProvider {
         logoutProcess.stderr.on('data', (data) => {
           const error = data.toString();
           this.logger.error(
-            `aliyunpan logout 错误: ${this.redactSensitiveCliOutput(error) || '未知错误'}`,
+            `aliyunpan logout error: ${this.redactSensitiveCliOutput(error) || 'unknown error'}`,
           );
           if (!settled) {
             logoutProcess.kill();
@@ -442,7 +465,7 @@ export class AliyunpanProvider {
         });
 
         logoutProcess.on('exit', (code) => {
-          this.logger.log(`aliyunpan logout 进程退出，代码: ${code}`);
+          this.logger.log(`aliyunpan logout process exited with code: ${code}`);
 
           if (code === 0 || output.includes('退出用户成功')) {
             finish({ success: true, message: '退出登录成功' });
@@ -452,7 +475,7 @@ export class AliyunpanProvider {
         });
       });
     } catch (error) {
-      this.logger.error('退出登录失败:', error.message);
+      this.logger.error('Failed to log out from Aliyunpan:', error.message);
       return { success: false, message: error.message };
     }
   }
@@ -463,7 +486,7 @@ export class AliyunpanProvider {
       const safeLocalPath = validateAliyunpanLocalPath(localPath, { mustExist: true });
       const safePanPath = validateAliyunpanPanPath(panPath);
 
-      this.logger.log(`执行阿里云盘上传: local=${safeLocalPath}, pan=${safePanPath}`);
+      this.logger.log(`Running Aliyunpan upload: local=${safeLocalPath}, pan=${safePanPath}`);
 
       const { stdout, stderr } = await this.runAliyunpanCommand([
         'upload',
@@ -473,9 +496,9 @@ export class AliyunpanProvider {
         safePanPath,
       ]);
 
-      this.logger.log(`上传输出: ${stdout}`);
+      this.logger.log(`Upload output: ${stdout}`);
       if (stderr) {
-        this.logger.warn(`上传警告: ${stderr}`);
+        this.logger.warn(`Upload warning: ${stderr}`);
       }
 
       // 解析上传结果，提取关键信息
@@ -490,7 +513,7 @@ export class AliyunpanProvider {
 
       return { success: true, message: resultMessage };
     } catch (error) {
-      this.logger.error('阿里云盘同步失败:', error.message);
+      this.logger.error('Aliyunpan sync failed:', error.message);
       return { success: false, message: error.message };
     }
   }
@@ -501,7 +524,7 @@ export class AliyunpanProvider {
       await this.runAliyunpanCommand(['ls', '/'], this.shortCommandTimeoutMs);
       return { success: true, message: '连接测试成功' };
     } catch (error) {
-      this.logger.error('阿里云盘连接测试失败:', error.message);
+      this.logger.error('Aliyunpan connection test failed:', error.message);
       return { success: false, message: error.message };
     }
   }
@@ -513,7 +536,7 @@ export class AliyunpanProvider {
       const quotaInfo = this.parseQuotaInfo(stdout);
       return { quota: quotaInfo };
     } catch (error) {
-      this.logger.error('获取网盘配额失败:', error.message);
+      this.logger.error('Failed to fetch Aliyunpan quota:', error.message);
       return { error: error.message };
     }
   }
@@ -536,7 +559,7 @@ export class AliyunpanProvider {
       
       return userInfo;
     } catch (error) {
-      this.logger.warn('解析用户信息失败:', error.message);
+      this.logger.warn('Failed to parse Aliyunpan user info:', error.message);
       return null;
     }
   }
@@ -559,7 +582,7 @@ export class AliyunpanProvider {
       
       return quotaInfo;
     } catch (error) {
-      this.logger.warn('解析配额信息失败:', error.message);
+      this.logger.warn('Failed to parse Aliyunpan quota info:', error.message);
       return null;
     }
   }

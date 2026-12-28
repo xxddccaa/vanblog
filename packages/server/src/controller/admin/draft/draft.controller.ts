@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { CreateDraftDto, PublishDraftDto, ScheduleDraftDto, UpdateDraftDto } from 'src/types/draft.dto';
@@ -147,6 +147,7 @@ export class DraftController {
     const { expectedUpdatedAt, ...initialPayload } = updateDto || ({} as UpdateDraftDto);
     const hasExpectedUpdatedAt =
       expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== '';
+    let expectedUpdatedAtIso: string | null = null;
     if (hasExpectedUpdatedAt) {
       const expectedUpdatedAtTime = new Date(expectedUpdatedAt).getTime();
       if (Number.isNaN(expectedUpdatedAtTime)) {
@@ -156,6 +157,7 @@ export class DraftController {
           message: 'Invalid expectedUpdatedAt timestamp',
         };
       }
+      expectedUpdatedAtIso = new Date(expectedUpdatedAtTime).toISOString();
       const existingDraft = await this.draftProvider.findById(draftId);
       const currentUpdatedAt = existingDraft?.updatedAt ?? null;
       const currentUpdatedAtTime = currentUpdatedAt ? new Date(currentUpdatedAt).getTime() : NaN;
@@ -184,7 +186,24 @@ export class DraftController {
         updatePayload = lastOuput;
       }
     }
-    const data = await this.draftProvider.updateById(draftId, updatePayload);
+    let data: any;
+    try {
+      data =
+        expectedUpdatedAtIso !== null
+          ? await this.draftProvider.updateById(draftId, updatePayload, {
+              expectedUpdatedAt: expectedUpdatedAtIso,
+            })
+          : await this.draftProvider.updateById(draftId, updatePayload);
+    } catch (error) {
+      if (error instanceof ConflictException) {
+        res?.status(409);
+        const body = error.getResponse();
+        return typeof body === 'object' && body !== null
+          ? body
+          : { statusCode: 409, message: 'Draft was modified by another session' };
+      }
+      throw error;
+    }
     const updated = await this.draftProvider.findById(draftId);
     this.pipelineProvider.dispatchEvent('afterUpdateDraft', updated);
     if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {

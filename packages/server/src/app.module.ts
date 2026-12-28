@@ -2,7 +2,6 @@ import { MiddlewareConsumer, Module, NestModule, RequestMethod } from '@nestjs/c
 import { MulterModule } from '@nestjs/platform-express';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
 import { AllExceptionsFilter } from './filter/all-exceptions.filter';
-import { RequestIdMiddleware } from './middleware/request-id.middleware';
 import { PublicOutputInterceptor } from './provider/public-mask/public-output.interceptor';
 import { ApiTokenAuditInterceptor } from './provider/access/api-token-audit.interceptor';
 import { PublicMaskProvider } from './provider/public-mask/public-mask.provider';
@@ -331,8 +330,6 @@ import {
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(RequestIdMiddleware).forRoutes('*');
-
     consumer.apply(PublicCacheMiddleware).forRoutes({
       path: '/api/public/*path',
       method: RequestMethod.ALL,

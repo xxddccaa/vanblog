@@ -7,10 +7,18 @@ import { PublicMaskProvider } from './provider/public-mask/public-mask.provider'
 import { PostgresStoreService } from './storage/postgres-store.service';
 
 export const HEALTH_CHECK_TIMEOUT_MS = 3_000;
+export const HEALTH_CHECK_CACHE_TTL_MS = 2_000;
+
+interface HealthCheckResult {
+  postgresUp: boolean;
+  redisUp: boolean;
+}
 
 @Controller()
 export class AppController {
   private readonly logger = new Logger(AppController.name);
+  private cachedHealthCheck: { expiresAt: number; result: HealthCheckResult } | null = null;
+  private healthCheckInFlight: Promise<HealthCheckResult> | null = null;
 
   constructor(
     private readonly appService: AppService,
@@ -27,10 +35,7 @@ export class AppController {
 
   @Get('api/health')
   async getHealth(@Res() res: Response) {
-    const [postgresUp, redisUp] = await Promise.all([
-      this.checkPostgres(),
-      this.checkRedis(),
-    ]);
+    const { postgresUp, redisUp } = await this.getCachedHealthStatus();
     const healthy = postgresUp && redisUp;
 
     res.setHeader?.('Cache-Control', 'no-store');
@@ -43,6 +48,32 @@ export class AppController {
         redis: redisUp ? 'up' : 'down',
       },
     });
+  }
+
+  private async getCachedHealthStatus(): Promise<HealthCheckResult> {
+    const now = Date.now();
+    if (this.cachedHealthCheck && this.cachedHealthCheck.expiresAt > now) {
+      return this.cachedHealthCheck.result;
+    }
+    if (this.healthCheckInFlight) {
+      return await this.healthCheckInFlight;
+    }
+    const flight = Promise.all([this.checkPostgres(), this.checkRedis()])
+      .then(([postgresUp, redisUp]) => {
+        const result = { postgresUp, redisUp };
+        this.cachedHealthCheck = {
+          result,
+          expiresAt: Date.now() + HEALTH_CHECK_CACHE_TTL_MS,
+        };
+        return result;
+      })
+      .finally(() => {
+        if (this.healthCheckInFlight === flight) {
+          this.healthCheckInFlight = null;
+        }
+      });
+    this.healthCheckInFlight = flight;
+    return await flight;
   }
 
   private async runProbeWithTimeout(probe: () => Promise<boolean>): Promise<boolean> {

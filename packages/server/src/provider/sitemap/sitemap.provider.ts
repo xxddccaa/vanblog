@@ -259,6 +259,14 @@ export class SiteMapProvider implements OnModuleDestroy {
         this.logger.warn('站点 baseUrl 未配置，跳过 SiteMap 生成');
         return;
       }
+      if (!publicEntries.length) {
+        // SitemapStream throws on empty streams in some versions; emit a valid empty urlset directly.
+        const emptySitemap =
+          '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>';
+        writeFileAtomic(path.join(config.staticPath, 'sitemap', 'sitemap.xml'), emptySitemap);
+        recordPublicMaskArtifact(config.staticPath, 'sitemap', masker.version);
+        return;
+      }
       const smStream = new SitemapStream({ hostname: baseUrl });
       publicEntries.forEach((entry) => {
         smStream.write(entry.lastmod ? { url: entry.url, lastmod: entry.lastmod } : { url: entry.url });

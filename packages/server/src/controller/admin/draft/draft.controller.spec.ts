@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { DraftController } from './draft.controller';
 
 describe('DraftController', () => {
@@ -258,9 +259,45 @@ describe('DraftController', () => {
     expect(pipelineProvider.dispatchEvent).toHaveBeenCalledWith('beforeUpdateDraft', {
       content: 'updated draft content',
     });
-    expect(draftProvider.updateById).toHaveBeenCalledWith(80, {
-      content: 'updated draft content',
+    expect(draftProvider.updateById).toHaveBeenCalledWith(
+      80,
+      { content: 'updated draft content' },
+      { expectedUpdatedAt: updatedAt },
+    );
+  });
+
+  it('returns 409 when updateById detects a concurrent draft write race', async () => {
+    const updatedAt = '2026-12-25T10:00:00.000Z';
+    const racedUpdatedAt = '2026-12-25T11:00:00.000Z';
+    const { controller, draftProvider, pipelineProvider, searchIndexProvider } = createController({
+      draftProvider: {
+        findById: jest.fn().mockResolvedValue({ id: 80, title: 'draft title', updatedAt }),
+        updateById: jest.fn().mockRejectedValue(
+          new ConflictException({
+            statusCode: 409,
+            message: 'Draft was modified by another session',
+            data: { updatedAt: racedUpdatedAt },
+          }),
+        ),
+      },
     });
+    const res = { status: jest.fn() };
+
+    const result = await controller.update(
+      '80' as any,
+      { content: 'stale draft content', expectedUpdatedAt: updatedAt } as any,
+      res as any,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(result).toEqual({
+      statusCode: 409,
+      message: 'Draft was modified by another session',
+      data: { updatedAt: racedUpdatedAt },
+    });
+    expect(pipelineProvider.dispatchEvent).toHaveBeenCalledTimes(1);
+    expect(searchIndexProvider.syncSource).not.toHaveBeenCalled();
+    expect(draftProvider.findById).toHaveBeenCalledTimes(1);
   });
 
   it('returns 409 conflict without mutating when draft expectedUpdatedAt mismatches', async () => {

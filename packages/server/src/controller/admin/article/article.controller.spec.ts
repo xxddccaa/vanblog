@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { ArticleController } from './article.controller';
 
 describe('ArticleController', () => {
@@ -501,8 +501,47 @@ describe('ArticleController', () => {
       data: { acknowledged: true, modifiedCount: 1 },
     });
     expect(res.status).not.toHaveBeenCalled();
-    expect(articleProvider.updateById).toHaveBeenCalledWith(7, { content: 'fresh content' });
+    expect(articleProvider.updateById).toHaveBeenCalledWith(
+      7,
+      { content: 'fresh content' },
+      undefined,
+      undefined,
+      { expectedUpdatedAt: updatedAt },
+    );
     expect(isrProvider.activeArticleById).toHaveBeenCalledWith(7, 'update', beforeObj);
+  });
+
+  it('returns 409 when updateById detects a concurrent article write race', async () => {
+    const updatedAt = '2026-12-25T10:00:00.000Z';
+    const racedUpdatedAt = '2026-12-25T11:00:00.000Z';
+    const { controller, articleProvider, isrProvider } = createController({
+      articleProvider: {
+        getById: jest.fn().mockResolvedValue({ id: 7, pathname: 'stable-post', updatedAt }),
+        updateById: jest.fn().mockRejectedValue(
+          new ConflictException({
+            statusCode: 409,
+            message: 'Article was modified by another session',
+            data: { updatedAt: racedUpdatedAt },
+          }),
+        ),
+      },
+    });
+    const res = { status: jest.fn() };
+
+    const result = await controller.updateArticle(
+      7,
+      { content: 'stale race content', expectedUpdatedAt: updatedAt } as any,
+      res as any,
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(result).toEqual({
+      statusCode: 409,
+      message: 'Article was modified by another session',
+      data: { updatedAt: racedUpdatedAt },
+    });
+    expect(isrProvider.activeArticleById).not.toHaveBeenCalled();
+    expect(articleProvider.updateById).toHaveBeenCalledTimes(1);
   });
 
   it('returns 409 conflict without mutating when article expectedUpdatedAt mismatches', async () => {

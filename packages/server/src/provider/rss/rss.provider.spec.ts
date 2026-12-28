@@ -457,4 +457,36 @@ describe('RssProvider', () => {
       clearTimeoutSpy.mockRestore();
     }
   });
+
+  it('skips articles whose createdAt and updatedAt are both invalid dates', async () => {
+    const { provider } = createProvider([
+      {
+        id: 101,
+        title: 'Bad Date Post',
+        pathname: 'bad-date',
+        category: 'Notes',
+        content: 'body',
+        createdAt: 'not-a-date',
+        updatedAt: 'also-invalid',
+      },
+      {
+        id: 102,
+        title: 'Fallback Date Post',
+        pathname: 'fallback-date',
+        category: 'Notes',
+        content: 'body',
+        createdAt: 'not-a-date',
+        updatedAt: '2026-04-11T00:00:00.000Z',
+      },
+    ]);
+
+    await provider.generateRssFeedFn('bad-date-test');
+
+    const feedInstance = FeedMock.mock.results.at(-1)!.value;
+    expect(feedInstance.addItem).toHaveBeenCalledTimes(1);
+    const added = feedInstance.addItem.mock.calls[0][0];
+    expect(added.title).toBe('Fallback Date Post');
+    expect(Number.isFinite(added.published.getTime())).toBe(true);
+    expect(Number.isFinite(added.date.getTime())).toBe(true);
+  });
 });

@@ -190,8 +190,18 @@ export class RssProvider implements OnModuleDestroy {
         /<div class="mermaid">/g,
         `<div class="mermaid" style="background: #f3f3f3; padding: 8px;"> <p>Mermaid 图表 RSS 暂无法显示，具体请查看原文</p>`,
       )}</div>`;
-        const publishedAt = new Date(article.createdAt);
-        const updatedAt = new Date(article.updatedAt || article.createdAt);
+        const rawCreatedAt = new Date(article.createdAt);
+        const rawUpdatedAt = new Date(article.updatedAt || article.createdAt);
+        const hasValidCreated = Number.isFinite(rawCreatedAt.getTime());
+        const hasValidUpdated = Number.isFinite(rawUpdatedAt.getTime());
+        if (!hasValidCreated && !hasValidUpdated) {
+          this.logger.warn(
+            `Skipping article ${article.id ?? article.publicPath} from RSS feed due to invalid timestamps`,
+          );
+          continue;
+        }
+        const publishedAt = hasValidCreated ? rawCreatedAt : rawUpdatedAt;
+        const updatedAt = hasValidUpdated ? rawUpdatedAt : publishedAt;
         feed.addItem({
           title: article.title,
           id: url,

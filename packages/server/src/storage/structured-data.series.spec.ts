@@ -1,5 +1,9 @@
 import { ConflictException } from '@nestjs/common';
-import { ensureStructuredDataSchema, NUMERIC_ID_SEQUENCES } from './structured-data.schema';
+import {
+  ensureStructuredDataForeignKeys,
+  ensureStructuredDataSchema,
+  NUMERIC_ID_SEQUENCES,
+} from './structured-data.schema';
 import { StructuredDataService } from './structured-data.service';
 
 describe('StructuredDataService series schema, locking, visibility CTE, and backup mapping', () => {
@@ -10,18 +14,29 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
     const store = {
       query: jest.fn(async (sql: string) => {
         executedSql.push(sql);
-        return { rows: [] };
+        if (sql.includes('DELETE FROM vanblog_series_items')) {
+          return { rows: [], rowCount: 2 };
+        }
+        return { rows: [], rowCount: 0 };
       }),
     };
 
     await ensureStructuredDataSchema(store as any);
     await ensureStructuredDataSchema(store as any);
+    const schemaOnlyJoined = executedSql.join('\n');
+    expect(schemaOnlyJoined).not.toContain('ADD CONSTRAINT vanblog_series_items_article_id_fkey');
+
+    const logs: string[] = [];
+    await ensureStructuredDataForeignKeys(store as any, (msg) => logs.push(msg));
 
     const seriesTableSql = executedSql.find((sql) =>
       sql.includes('CREATE TABLE IF NOT EXISTS vanblog_series ('),
     );
     const seriesItemsTableSql = executedSql.find((sql) =>
       sql.includes('CREATE TABLE IF NOT EXISTS vanblog_series_items ('),
+    );
+    const seriesDeleteSql = executedSql.find((sql) =>
+      sql.includes('DELETE FROM vanblog_series_items si'),
     );
     const seriesFkMigrationSql = executedSql.find(
       (sql) =>
@@ -36,12 +51,14 @@ describe('StructuredDataService series schema, locking, visibility CTE, and back
       'series_id BIGINT NOT NULL REFERENCES vanblog_series(id) ON DELETE CASCADE',
     );
     expect(seriesItemsTableSql).toContain('DEFERRABLE INITIALLY DEFERRED');
+    expect(seriesDeleteSql).toBeDefined();
     expect(seriesFkMigrationSql).toBeDefined();
-    expect(seriesFkMigrationSql).toContain('IF NOT EXISTS');
-    expect(seriesFkMigrationSql).toContain('DELETE FROM vanblog_series_items si');
     expect(seriesFkMigrationSql).toContain('REFERENCES vanblog_articles(id)');
     expect(seriesFkMigrationSql).toContain('ON DELETE CASCADE');
     expect(seriesFkMigrationSql).toContain('DEFERRABLE INITIALLY DEFERRED');
+    expect(logs).toContain(
+      'Deleted 2 orphan row(s) from vanblog_series_items before adding vanblog_series_items_article_id_fkey',
+    );
   });
 
   it('truncates vanblog_series_items and vanblog_series on full backup restore cleanup', async () => {

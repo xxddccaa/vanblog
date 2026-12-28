@@ -123,7 +123,7 @@ export class StaticProvider {
       meta = safeImageSize(buffer);
     } catch (error) {
       if (error instanceof ImagePixelLimitError) {
-        throw new HttpException('图片像素尺寸超出安全上限', HttpStatus.BAD_REQUEST);
+        throw new HttpException('图片像素尺寸超出安全上限', HttpStatus.PAYLOAD_TOO_LARGE);
       }
       throw new HttpException(
         '不支持的图片格式，仅支持 PNG、JPG、JPEG、WEBP、GIF、BMP、ICO',
@@ -296,10 +296,11 @@ export class StaticProvider {
   }
   async fetchImg(link: string): Promise<Buffer | null> {
     try {
-      const safeLink = normalizeSafeOutboundHttpUrl(link, '图片地址');
+      const safeLink = normalizeSafeOutboundHttpUrl(link, 'Image URL');
+      // normalizeSafeOutboundHttpUrl returns URL#toString(), so avoid encodeURI (breaks IPv6 brackets and double-encodes %).
       const res = await axios({
         method: 'GET',
-        url: encodeURI(safeLink),
+        url: safeLink,
         responseType: 'arraybuffer',
         ...getSafeOutboundAxiosConfig(safeLink),
       });

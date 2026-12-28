@@ -207,7 +207,7 @@ describe('StaticProvider', () => {
     jest.dontMock('fs');
   });
 
-  it('rejects oversized pixel-bomb images with 400 before running compression or storage', async () => {
+  it('rejects oversized pixel-bomb images with 413 before running compression or storage', async () => {
     const bombPng = Buffer.alloc(24);
     Buffer.from('89504e470d0a1a0a', 'hex').copy(bombPng);
     Buffer.from('IHDR').copy(bombPng, 12);
@@ -225,8 +225,28 @@ describe('StaticProvider', () => {
 
     await expect(
       provider.upload({ originalname: 'bomb.png', buffer: bombPng }, 'img'),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ status: 413 });
     expect(saveFileSpy).not.toHaveBeenCalled();
+  });
+
+  it('passes normalized outbound IPv6 image URLs directly to axios without encodeURI corrupting brackets', async () => {
+    mockedAxios.mockResolvedValueOnce({ data: PNG_BUFFER } as any);
+    const provider = new StaticProvider(
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    );
+
+    const url = 'http://[2606:4700:4700::1111]/img.png';
+    await expect(provider.fetchImg(url)).resolves.toEqual(PNG_BUFFER);
+    expect(mockedAxios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        url,
+      }),
+    );
   });
 
   it('rolls back the newly written local file when DB persistence fails', async () => {

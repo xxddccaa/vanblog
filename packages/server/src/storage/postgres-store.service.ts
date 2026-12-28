@@ -13,7 +13,7 @@ import {
   loadDatabaseStatementTimeout,
   parseBoundedInt,
 } from 'src/config';
-import { deepClone, isPlainObject, maybeDateValue } from './storage.utils';
+import { deepClone, ISO_DATETIME_PATTERN, isPlainObject, maybeDateValue } from './storage.utils';
 
 export interface PostgresPoolOverrides {
   connectionString?: string;
@@ -127,9 +127,8 @@ const COMPARISON_SQL_OPERATORS: Record<string, string> = {
   $lte: '<=',
 };
 
-// Matches ISO-8601 datetime strings that maybeDateValue coerces to epoch ms so plain-string ranges exclude them.
-const ISO_DATETIME_SQL_PATTERN =
-  '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T(([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?|24:00(:00([.]0+)?)?)([Zz]|[+-]([01][0-9]|2[0-3]):?[0-5][0-9])?$';
+// Reuse the JS pattern so SQL plain-string range exclusions match maybeDateValue exactly.
+const ISO_DATETIME_SQL_PATTERN = ISO_DATETIME_PATTERN;
 
 const getComparableJsonbType = (value: any): 'number' | 'string' | 'boolean' | null => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -649,6 +648,56 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
     }
   }
 
+  // Hold a session-level PostgreSQL advisory lock on a dedicated client while running callback.
+  async withAdvisoryLock<T>(
+    key1: number,
+    key2: number,
+    callback: () => Promise<T>,
+  ): Promise<T> {
+    await this.ensureReady();
+    const client = await this.pool.connect();
+    let lockAcquired = false;
+    let clientErrored = false;
+    const onError = (error: Error) => {
+      clientErrored = true;
+      this.logger.warn(
+        `PostgreSQL advisory lock client error (${key1}, ${key2}): ${error?.message || error}`,
+      );
+    };
+    client.on('error', onError);
+
+    try {
+      await client.query('SELECT pg_advisory_lock($1, $2)', [key1, key2]);
+      lockAcquired = true;
+    } catch (error) {
+      clientErrored = true;
+      client.removeListener('error', onError);
+      client.release(true);
+      throw error;
+    }
+
+    try {
+      return await callback();
+    } finally {
+      try {
+        if (lockAcquired && !clientErrored) {
+          await client.query('SELECT pg_advisory_unlock($1, $2)', [key1, key2]);
+        }
+      } catch (error: any) {
+        clientErrored = true;
+        this.logger.warn(
+          `Failed to unlock PostgreSQL advisory lock (${key1}, ${key2}): ${
+            error?.message || error
+          }`,
+        );
+      } finally {
+        client.removeListener('error', onError);
+        // Destroy the client on error so a leaked session lock cannot return to the pool.
+        client.release(clientErrored);
+      }
+    }
+  }
+
   async withTransaction<T>(
     callback: (
       query: <R = any>(sql: string, params?: any[]) => Promise<QueryResult<R>>,
@@ -656,16 +705,21 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
   ): Promise<T> {
     await this.ensureReady();
     const client = await this.pool.connect();
+    let destroyClient = false;
     try {
       await client.query('BEGIN');
       const result = await callback((sql, params = []) => client.query(sql, params));
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        destroyClient = true;
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(destroyClient);
     }
   }
 
@@ -726,6 +780,7 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
   ): Promise<T> {
     await this.ensureReady();
     const client = await this.pool.connect();
+    let destroyClient = false;
     try {
       await client.query('BEGIN');
       const singleRecordId =
@@ -796,10 +851,14 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
       await client.query('COMMIT');
       return result;
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        destroyClient = true;
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(destroyClient);
     }
   }
 

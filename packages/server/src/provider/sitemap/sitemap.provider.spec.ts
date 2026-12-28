@@ -265,4 +265,31 @@ describe('SiteMapProvider', () => {
       clearTimeoutSpy.mockRestore();
     }
   });
+
+  it('writes a valid empty urlset without throwing when publicEntries is empty', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { config } = require('src/config');
+    const prevStatic = config.staticPath;
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vanblog-sitemap-empty-'));
+    config.staticPath = tempDir;
+    try {
+      const provider = new SiteMapProvider(
+        { getAll: jest.fn().mockResolvedValue([]) } as any,
+        { getAllCategories: jest.fn().mockResolvedValue([]) } as any,
+        { getAllTags: jest.fn().mockResolvedValue([]) } as any,
+        { getAll: jest.fn().mockResolvedValue([]) } as any,
+        { getSiteInfo: jest.fn().mockResolvedValue({ baseUrl: 'https://blog.example.com' }) } as any,
+      );
+      jest.spyOn(provider, 'getSiteEntries').mockResolvedValue([]);
+
+      await expect(provider.generateSiteMapFn('empty-test')).resolves.toBeUndefined();
+      const xml = fs.readFileSync(path.join(tempDir, 'sitemap', 'sitemap.xml'), 'utf8');
+      expect(xml).toContain('<urlset');
+    } finally {
+      config.staticPath = prevStatic;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });

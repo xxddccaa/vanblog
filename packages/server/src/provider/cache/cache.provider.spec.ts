@@ -363,7 +363,7 @@ describe('CacheProvider', () => {
     expect(client.disconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('pings Redis actively and transitions to backoff when ping fails', async () => {
+  it('returns false from ping on transient rejection without disconnecting the shared Redis client', async () => {
     const firstClient = new FakeRedisClient();
     firstClient.ping.mockResolvedValueOnce('PONG').mockRejectedValueOnce(new Error('ECONNRESET'));
     MockedRedis.mockImplementationOnce(() => firstClient);
@@ -371,8 +371,8 @@ describe('CacheProvider', () => {
     const provider = createProvider();
     expect(await provider.ping()).toBe(true);
     expect(await provider.ping()).toBe(false);
-    expect(firstClient.disconnect).toHaveBeenCalledTimes(1);
-    expect((await provider.getStats()).backend).toBe('memory');
+    expect(firstClient.disconnect).not.toHaveBeenCalled();
+    expect((await provider.getStats()).backend).toBe('redis');
   });
 
   it('coalesces concurrent getOrSet misses into a single loader call and caches falsy values', async () => {
@@ -432,5 +432,131 @@ describe('CacheProvider', () => {
     resolveStale('stale');
     await expect(staleLoad).resolves.toBe('stale');
     expect(await provider.get('sf:inv')).toBeNull();
+  });
+
+  it('keeps fixed-window expiration on incrementWithTtl memory fallback', async () => {
+    let now = 600_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const provider = createProvider();
+    (provider as any).redisFailed = true;
+
+    expect(await provider.incrementWithTtl('rl:ip', 10)).toBe(1);
+    now += 6_000;
+    expect(await provider.incrementWithTtl('rl:ip', 10)).toBe(2);
+    // Past the original 10s window, the counter must reset even though the second hit was only 5s ago.
+    now += 5_000;
+    expect(await provider.incrementWithTtl('rl:ip', 10)).toBe(1);
+  });
+
+  it('supports atomic renewIfValue in Redis and memory fallback', async () => {
+    let now = 700_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const memProvider = createProvider();
+    (memProvider as any).redisFailed = true;
+
+    await memProvider.set('lock:job', 'job-a', 10);
+    expect(await memProvider.renewIfValue('lock:job', 'job-b', 30)).toBe(false);
+    expect(await memProvider.renewIfValue('lock:job', 'job-a', 30)).toBe(true);
+    now += 20_000;
+    expect(await memProvider.get('lock:job')).toBe('job-a');
+
+    const client = new FakeRedisClient() as FakeRedisClient & { eval: jest.Mock };
+    client.eval = jest.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    MockedRedis.mockImplementationOnce(() => client);
+    const redisProvider = createProvider();
+
+    expect(await redisProvider.renewIfValue('lock:job', 'job-a', 120)).toBe(true);
+    expect(await redisProvider.renewIfValue('lock:job', 'job-b', 120)).toBe(false);
+    expect(client.eval).toHaveBeenCalledWith(
+      expect.stringContaining('expire'),
+      1,
+      'lock:job',
+      JSON.stringify('job-a'),
+      '120',
+    );
+  });
+
+  it('falls back to memory and schedules reconnect on Redis runtime command errors', async () => {
+    const ops: Array<(p: CacheProvider) => Promise<any>> = [
+      (p) => p.get('k'),
+      (p) => p.set('k', 'v', 60),
+      (p) => p.setIfAbsent('k2', 'v2', 60),
+      (p) => p.incrementWithTtl('cnt', 60),
+      (p) => p.del('k'),
+      (p) => p.delIfValue('k2', 'v2'),
+      (p) => p.renewIfValue('k2', 'v2', 60),
+      (p) => p.hpopMany(['h1']),
+      (p) => p.delPattern('p:*'),
+    ];
+
+    for (const run of ops) {
+      const localClient = new FakeRedisClient() as FakeRedisClient & {
+        eval: jest.Mock;
+        scan: jest.Mock;
+      };
+      localClient.get.mockRejectedValue(new Error('READONLY'));
+      localClient.set.mockRejectedValue(new Error('READONLY'));
+      localClient.del.mockRejectedValue(new Error('READONLY'));
+      localClient.eval = jest.fn().mockRejectedValue(new Error('READONLY'));
+      localClient.scan = jest.fn().mockRejectedValue(new Error('READONLY'));
+      MockedRedis.mockImplementationOnce(() => localClient);
+
+      const p = createProvider();
+      await expect(run(p)).resolves.not.toThrow();
+      expect((p as any).redis).toBeNull();
+      expect((p as any).redisReady).toBe(false);
+    }
+  });
+
+  it('escapes regex metacharacters in delPattern and bounds memoryHashes on cleanup', async () => {
+    const provider = createProvider();
+    (provider as any).redisFailed = true;
+    (provider as any).memoryMaxEntries = 2;
+
+    await provider.set('public:a.b', 1, 60);
+    await provider.set('public:axb', 2, 60);
+    await provider.delPattern('public:a.b');
+    expect(await provider.get('public:a.b')).toBeNull();
+    expect(await provider.get('public:axb')).toBe(2);
+
+    await provider.hset('h1', { a: 1 });
+    await provider.hset('h2', { b: 2 });
+    await provider.hset('h3', { c: 3 });
+    expect((provider as any).memoryHashes.size).toBe(2);
+    expect(await provider.hget('h1', 'a')).toBeNull();
+
+    await provider.hdel('h2', 'b');
+    provider.cleanup();
+    expect((provider as any).memoryHashes.has('h2')).toBe(false);
+  });
+
+  it('skips stale getOrSet write-back if del() runs while awaiting getRedis()', async () => {
+    const provider = createProvider();
+    (provider as any).redisFailed = true;
+
+    let releaseGetRedis!: () => void;
+    const origGetRedis = (provider as any).getRedis.bind(provider);
+    let callCount = 0;
+    jest.spyOn(provider as any, 'getRedis').mockImplementation(async () => {
+      callCount += 1;
+      // Call 1 is the initial get(); call 2 is inside setIfGeneration() after loader settles.
+      if (callCount === 2) {
+        await new Promise<void>((resolve) => {
+          releaseGetRedis = resolve;
+        });
+      }
+      return origGetRedis();
+    });
+
+    const loadPromise = provider.getOrSet('sf:race', 60, async () => 'stale-value');
+    for (let i = 0; i < 10 && !releaseGetRedis; i += 1) {
+      await Promise.resolve();
+    }
+    expect(releaseGetRedis).toBeDefined();
+    await provider.del('sf:race');
+    releaseGetRedis();
+    await loadPromise;
+
+    expect(await provider.get('sf:race')).toBeNull();
   });
 });

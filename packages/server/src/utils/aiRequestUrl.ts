@@ -191,11 +191,18 @@ function isPrivateIpv6(hostname: string) {
   }
 
   const firstValue = hextets[0];
-  // Block fc00::/7 (ULA), fe80::/10 (link-local), and ff00::/8 (multicast).
+  // Block fc00::/7 (ULA), fe80::/10 (link-local), ff00::/8 (multicast), 64:ff9b:1::/48 (local-use NAT64), 2002::/16 (6to4), and 2001::/32 (Teredo).
+  const isLocalNat64 =
+    hextets[0] === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 0x0001;
+  const is6to4 = hextets[0] === 0x2002;
+  const isTeredo = hextets[0] === 0x2001 && hextets[1] === 0x0000;
   return (
     (firstValue & 0xfe00) === 0xfc00 ||
     (firstValue & 0xffc0) === 0xfe80 ||
-    (firstValue & 0xff00) === 0xff00
+    (firstValue & 0xff00) === 0xff00 ||
+    isLocalNat64 ||
+    is6to4 ||
+    isTeredo
   );
 }
 
@@ -334,42 +341,42 @@ export function getSafeOutboundAxiosConfig(url: string) {
 
 export function normalizeSafeOutboundHttpUrl(
   input: string,
-  label = '请求地址',
+  label = 'Request URL',
   options: { rejectSingleLabelHostname?: boolean } = {},
 ) {
   const raw = String(input || '').trim();
   if (!raw) {
-    throw new BadRequestException(`${label}不能为空`);
+    throw new BadRequestException(`${label} must not be empty`);
   }
 
   let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
-    throw new BadRequestException(`${label}不合法`);
+    throw new BadRequestException(`${label} is invalid`);
   }
 
   if (!['http:', 'https:'].includes(parsed.protocol)) {
-    throw new BadRequestException(`${label}仅支持 http 或 https`);
+    throw new BadRequestException(`${label} must use http or https`);
   }
   if (parsed.username || parsed.password) {
-    throw new BadRequestException(`${label}不允许内嵌账号或密码`);
+    throw new BadRequestException(`${label} must not contain embedded credentials`);
   }
 
   const hostname = parsed.hostname.toLowerCase();
   if (!hostname) {
-    throw new BadRequestException(`${label}缺少主机名`);
+    throw new BadRequestException(`${label} is missing a hostname`);
   }
 
   const cleanHost = stripIpv6BracketsAndZone(hostname);
   const trimmedHost = cleanHost.replace(/\.+$/, '');
   if (!trimmedHost || trimmedHost === 'localhost' || trimmedHost.endsWith('.localhost')) {
-    throw new BadRequestException(`${label}不允许使用本地回环地址`);
+    throw new BadRequestException(`${label} must not target localhost`);
   }
 
   const ipType = isIP(cleanHost);
   if ((ipType === 4 && isPrivateIpv4(cleanHost)) || (ipType === 6 && isPrivateIpv6(cleanHost))) {
-    throw new BadRequestException(`${label}不允许指向私网或回环地址`);
+    throw new BadRequestException(`${label} must not target private or loopback addresses`);
   }
   if (options.rejectSingleLabelHostname && ipType === 0 && !trimmedHost.includes('.')) {
     throw new BadRequestException(`${label} must not use a single-label hostname`);
@@ -379,5 +386,5 @@ export function normalizeSafeOutboundHttpUrl(
 }
 
 export function normalizeAiRequestBaseUrl(input: string) {
-  return normalizeSafeOutboundHttpUrl(input, 'AI 接口地址');
+  return normalizeSafeOutboundHttpUrl(input, 'AI base URL');
 }

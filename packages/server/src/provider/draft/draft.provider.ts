@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { InjectModel } from 'src/storage/mongoose-compat';
 import { Model } from 'src/storage/mongoose-compat';
@@ -601,10 +601,62 @@ export class DraftProvider {
     });
   }
 
-  private async persistDraftUpdate(id: number, updateFields: Record<string, any>) {
+  private async persistDraftUpdate(
+    id: number,
+    updateFields: Record<string, any>,
+    options?: { expectedUpdatedAt?: Date | string },
+  ) {
+    const hasExpectedUpdatedAt =
+      options?.expectedUpdatedAt !== undefined && options?.expectedUpdatedAt !== null;
+    const nextUpdatedAt = new Date();
+    if (hasExpectedUpdatedAt) {
+      const expectedIso = new Date(options!.expectedUpdatedAt!).toISOString();
+      if (this.structuredDataService?.isInitialized?.()) {
+        const current = await this.findById(id);
+        if (!current) {
+          throw new ConflictException({
+            statusCode: 409,
+            message: 'Draft was modified by another session',
+            data: { updatedAt: null },
+          });
+        }
+        const merged = {
+          ...(current?._doc || current),
+          ...updateFields,
+          updatedAt: nextUpdatedAt,
+        };
+        // Guard the structured table write atomically before mutating the compatibility record store.
+        await this.structuredDataService.upsertDraft(merged, {
+          expectedUpdatedAt: options!.expectedUpdatedAt,
+        });
+        return await this.draftModel.updateOne(
+          { id },
+          { ...updateFields, updatedAt: nextUpdatedAt },
+        );
+      }
+
+      const result = await this.draftModel.updateOne(
+        { id, updatedAt: expectedIso },
+        { ...updateFields, updatedAt: nextUpdatedAt },
+      );
+      if (!result?.matchedCount) {
+        const latestRecord = await this.draftModel.findOne({ id }).lean().exec();
+        throw new ConflictException({
+          statusCode: 409,
+          message: 'Draft was modified by another session',
+          data: { updatedAt: latestRecord?.updatedAt ?? null },
+        });
+      }
+      const latest = await this.draftModel.findOne({ id }).lean().exec();
+      if (latest) {
+        await this.structuredDataService.upsertDraft(latest);
+      }
+      return result;
+    }
+
     const result = await this.draftModel.updateOne(
       { id },
-      { ...updateFields, updatedAt: new Date() },
+      { ...updateFields, updatedAt: nextUpdatedAt },
     );
     const latest = await this.draftModel.findOne({ id }).lean().exec();
     if (latest) {
@@ -613,7 +665,11 @@ export class DraftProvider {
     return result;
   }
 
-  async updateById(id: number, updateDraftDto: UpdateDraftDto) {
+  async updateById(
+    id: number,
+    updateDraftDto: UpdateDraftDto,
+    options?: { expectedUpdatedAt?: Date | string },
+  ) {
     const validatedFormat = assertValidContentFormat(updateDraftDto.contentFormat);
     const normalizedCoverImage =
       updateDraftDto.coverImage !== undefined
@@ -641,7 +697,7 @@ export class DraftProvider {
         ? await this.normalizeDraftScheduleMutation(dtoWithFormat as any, existingDraft)
         : dtoWithFormat;
 
-      return await this.persistDraftUpdate(id, normalizedDto as Record<string, any>);
+      return await this.persistDraftUpdate(id, normalizedDto as Record<string, any>, options);
     });
   }
 
