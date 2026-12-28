@@ -178,10 +178,11 @@ export function WorkPlaygroundModal({
       return;
     }
     const activeWork = workRef.current;
-    const activeSegment = getWorkSegment(activeWork);
-    let index = list.findIndex(
-      (item) => item.id === activeWork.id || getWorkSegment(item) === activeSegment,
-    );
+    let index = list.findIndex((item) => item.id === activeWork.id);
+    if (index < 0) {
+      const activeSegment = getWorkSegment(activeWork);
+      index = list.findIndex((item) => getWorkSegment(item) === activeSegment);
+    }
     if (index < 0) {
       index = 0;
     }

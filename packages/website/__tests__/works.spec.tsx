@@ -557,6 +557,9 @@ describe("works gallery stylesheet contract", () => {
     const modalHeaderRule = css.match(/\.modalHeader\s*\{[^}]*\}/)?.[0] || "";
     const modalStageRule = css.match(/\.modalStage\s*\{[^}]*\}/)?.[0] || "";
     const modalFooterRule = css.match(/\.modalFooter\s*\{[^}]*\}/)?.[0] || "";
+    const narrowMediaBlock =
+      css.match(/@media \(max-width: 767px\)\s*\{([\s\S]*?)\n\}/)?.[1] || "";
+    const narrowModalStageRule = narrowMediaBlock.match(/\.modalStage\s*\{[^}]*\}/)?.[0] || "";
     expect(cardTagsRule).not.toMatch(/z-index:/);
     expect(tagLinkRule).toMatch(/position:\s*relative;/);
     expect(tagLinkRule).toMatch(/z-index:\s*2;/);
@@ -565,6 +568,8 @@ describe("works gallery stylesheet contract", () => {
     expect(modalStageRule).toMatch(/min-height:\s*0;/);
     expect(modalStageRule).toMatch(/overflow:\s*auto;/);
     expect(modalFooterRule).toMatch(/flex-shrink:\s*0;/);
+    expect(narrowMediaBlock).not.toBe("");
+    expect(narrowModalStageRule).not.toMatch(/min-height:\s*(?!0(?:px)?\s*;)\S/);
 
     const radiusDeclarations = css.match(/border-radius:\s*[^;]+;/g) || [];
     expect(radiusDeclarations.length).toBeGreaterThan(5);
@@ -1007,6 +1012,106 @@ describe("WorkPlaygroundModal", () => {
 
     await renderAndExpect(oldWork, contentById[1]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("navigates relative works by stable id when adjacent items share a path", async () => {
+    const first = makeWork({
+      id: 1,
+      title: "First Shared",
+      path: "shared-path",
+      pathname: "shared-path",
+    });
+    const second = makeWork({
+      id: 2,
+      title: "Second Shared",
+      path: "shared-path",
+      pathname: "shared-path",
+    });
+    const third = makeWork({
+      id: 3,
+      title: "Third Shared",
+      path: "shared-path",
+      pathname: "shared-path",
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      const requestedId = Number(String(url).split("/").pop());
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: requestedId,
+          title: `Work ${requestedId}`,
+          path: "shared-path",
+          content: `<div>work-${requestedId}</div>`,
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onSelectWork = vi.fn();
+    const { container, root } = mountModal({} as any);
+
+    const renderWith = async (work: PublicWorkItem, items: PublicWorkItem[]) => {
+      await act(async () => {
+        root.render(
+          <WorkPlaygroundModal
+            work={work}
+            items={items}
+            onClose={() => {}}
+            onSelectWork={onSelectWork}
+          />,
+        );
+      });
+    };
+
+    await renderWith(second, [first, second, third]);
+    expect(
+      container.querySelector('[data-testid="work-playground-counter"]')?.textContent?.trim(),
+    ).toBe("2 / 3");
+
+    onSelectWork.mockReset();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="work-playground-prev"]')!.click();
+    });
+    expect(onSelectWork).toHaveBeenCalledTimes(1);
+    expect(onSelectWork).toHaveBeenLastCalledWith(first);
+
+    onSelectWork.mockReset();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="work-playground-next"]')!.click();
+    });
+    expect(onSelectWork).toHaveBeenCalledTimes(1);
+    expect(onSelectWork).toHaveBeenLastCalledWith(third);
+
+    onSelectWork.mockReset();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(onSelectWork).toHaveBeenCalledTimes(1);
+    expect(onSelectWork).toHaveBeenLastCalledWith(third);
+
+    onSelectWork.mockReset();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
+    });
+    expect(onSelectWork).toHaveBeenCalledTimes(1);
+    expect(onSelectWork).toHaveBeenLastCalledWith(first);
+
+    await renderWith(second, [first, second]);
+    expect(
+      container.querySelector('[data-testid="work-playground-counter"]')?.textContent?.trim(),
+    ).toBe("2 / 2");
+    onSelectWork.mockReset();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="work-playground-prev"]')!.click();
+    });
+    expect(onSelectWork).toHaveBeenLastCalledWith(first);
+
+    await renderWith(second, [first, second]);
+    onSelectWork.mockReset();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    expect(onSelectWork).toHaveBeenLastCalledWith(first);
   });
 
   it("rejects mismatched preview payload ids without mounting or caching them", async () => {

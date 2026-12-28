@@ -885,10 +885,6 @@
   .modalActions {
     justify-content: flex-start;
   }
-
-  .modalStage {
-    min-height: 260px;
-  }
 }
 
 @media (max-width: 640px) {
