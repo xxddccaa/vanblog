@@ -21,24 +21,15 @@ function normalizeSegment(raw: unknown): string | null {
   if (typeof raw !== "string") {
     return null;
   }
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > MAX_SEGMENT_LENGTH) {
-    return null;
-  }
-  let decoded = trimmed;
-  try {
-    decoded = decodeURIComponent(trimmed);
-  } catch {
-    return null;
-  }
-  const candidate = decoded.trim();
+  // Next already decodes dynamic route params; validate the decoded single segment as-is.
+  const candidate = raw.trim();
   if (!candidate || candidate.length > MAX_SEGMENT_LENGTH) {
     return null;
   }
   if (/[\u0000-\u001f\u007f/\\?#]/.test(candidate)) {
     return null;
   }
-  if (candidate === "." || candidate === ".." || candidate.includes("..")) {
+  if (/^\.+$/.test(candidate)) {
     return null;
   }
   return candidate;
@@ -65,7 +56,8 @@ export async function GET(
 
   let article: Article | undefined;
   try {
-    const result = await getArticleByIdOrPathname(segment);
+    // Preview must bypass Next's data cache so public-to-private changes fail closed.
+    const result = await getArticleByIdOrPathname(segment, { cache: "no-store" });
     article = (result as { article?: Article } | undefined)?.article;
   } catch {
     return previewJson({ error: "Not found" }, 404);

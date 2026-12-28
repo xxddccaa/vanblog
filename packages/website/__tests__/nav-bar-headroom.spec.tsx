@@ -4,6 +4,11 @@ import path from "node:path";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  acquireKeyboardLayer,
+  KEYBOARD_LAYER_WORK_PLAYGROUND,
+  resetKeyboardLayers,
+} from "../utils/keyboardLayers";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -84,6 +89,7 @@ const createProps = (overrides: Record<string, unknown> = {}) => ({
 describe("NavBar Headroom lifecycle", () => {
   afterEach(() => {
     headroomInstances.length = 0;
+    resetKeyboardLayers();
     document.body.innerHTML = "";
   });
 
@@ -195,5 +201,52 @@ describe("NavBar Headroom lifecycle", () => {
 
     expect(unpinnedRule).not.toBeNull();
     expect(unpinnedRule?.[0]).toMatch(/transform:\s*translateY\(-100%\)/);
+  });
+
+  it("suppresses search hotkeys while a playground layer is on top and restores them after release", async () => {
+    const { default: NavBar } = await import("../components/NavBar");
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    await act(async () => {
+      root.render(React.createElement(NavBar, createProps()));
+    });
+
+    const releasePlayground = acquireKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND);
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).toBeNull();
+    releasePlayground();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true, cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).not.toBeNull();
+
+    const releaseTopPlayground = acquireKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND);
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).not.toBeNull();
+    releaseTopPlayground();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
   });
 });

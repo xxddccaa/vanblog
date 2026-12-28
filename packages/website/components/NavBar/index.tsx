@@ -16,6 +16,13 @@ import { encodeQuerystring } from "../../utils/encode";
 import { useNavPathname } from './useNavPathname';
 import { useEffectiveStyleConfig } from "../../utils/styleContext";
 import { isCategoryActive, normalizeDisplayMenus } from "./navState";
+import {
+  acquireKeyboardLayer,
+  hasKeyboardLayer,
+  isTopKeyboardLayer,
+  KEYBOARD_LAYER_SEARCH,
+  KEYBOARD_LAYER_WORK_PLAYGROUND,
+} from "../../utils/keyboardLayers";
 
 const SearchCard = dynamic(() => import("../SearchCard"), {
   ssr: false,
@@ -77,13 +84,28 @@ export default function (props: {
   }, []);
 
   useEffect(() => {
+    if (!showSearch) {
+      return;
+    }
+    return acquireKeyboardLayer(KEYBOARD_LAYER_SEARCH);
+  }, [showSearch]);
+
+  useEffect(() => {
     if (props.preview) return;
     const onKeyDown = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
         ev.preventDefault();
+        if (hasKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND)) {
+          return;
+        }
         setShowSearch(true);
       }
-      if (ev.key === "Escape") {
+      if (
+        ev.key === "Escape" &&
+        !ev.defaultPrevented &&
+        isTopKeyboardLayer(KEYBOARD_LAYER_SEARCH)
+      ) {
+        ev.preventDefault();
         setShowSearch(false);
       }
     };

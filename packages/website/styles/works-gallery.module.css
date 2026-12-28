@@ -421,8 +421,6 @@
 }
 
 .cardTags {
-  position: relative;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -430,6 +428,8 @@
 }
 
 .tagLink {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   max-width: 100%;
@@ -578,7 +578,7 @@
   color: var(--vb-color-ink);
   box-shadow: var(--vb-shadow-md);
   outline: none;
-  animation: workDialogIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: workDialogIn 0.32s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .modalHeader {
@@ -723,6 +723,16 @@
   overflow: auto;
   padding: clamp(10px, 1.5vw, 18px);
   background: var(--vb-color-bg);
+}
+
+.modalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid rgb(var(--vb-color-border-rgb) / 0.55);
+  background: var(--vb-color-surface);
 }
 
 .viewerHost {

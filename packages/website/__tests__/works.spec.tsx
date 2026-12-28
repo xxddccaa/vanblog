@@ -11,6 +11,13 @@ import {
   resolveWorkCraftArchetype,
 } from "../components/WorksGallery/WorkCraftArtwork";
 import { resetBodyScrollLocks } from "../utils/bodyScrollLock";
+import {
+  acquireKeyboardLayer,
+  isTopKeyboardLayer,
+  KEYBOARD_LAYER_SEARCH,
+  KEYBOARD_LAYER_WORK_PLAYGROUND,
+  resetKeyboardLayers,
+} from "../utils/keyboardLayers";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -18,7 +25,21 @@ vi.mock("next/dynamic", () => ({
   default: () => (props: { html?: string; title?: string; initialHeight?: number }) =>
     React.createElement(
       "div",
-      { "data-mock-html-viewer": "true", "data-initial-height": props.initialHeight },
+      {
+        "data-mock-html-viewer": "true",
+        "data-initial-height": props.initialHeight,
+        "data-html": props.html,
+      },
+      React.createElement(
+        "button",
+        { type: "button", "data-vb-action": "reset" },
+        "重置",
+      ),
+      React.createElement(
+        "button",
+        { type: "button", "data-vb-action": "fullscreen" },
+        "全屏",
+      ),
       React.createElement("iframe", {
         "data-testid": "mock-sandbox-iframe",
         title: props.title || "sandbox",
@@ -34,12 +55,14 @@ vi.mock("next/link", () => ({
 let WorkPlaygroundModal: typeof import("../components/WorksGallery/WorkPlaygroundModal").WorkPlaygroundModal;
 let WORK_PREVIEW_CACHE_LIMIT: typeof import("../components/WorksGallery/WorkPlaygroundModal").WORK_PREVIEW_CACHE_LIMIT;
 let clearWorkPreviewCache: typeof import("../components/WorksGallery/WorkPlaygroundModal").clearWorkPreviewCache;
+let WORK_PLAYGROUND_FOCUSABLE_SELECTOR: typeof import("../components/WorksGallery/WorkPlaygroundModal").WORK_PLAYGROUND_FOCUSABLE_SELECTOR;
 
 beforeAll(async () => {
   const modalModule = await import("../components/WorksGallery/WorkPlaygroundModal");
   WorkPlaygroundModal = modalModule.WorkPlaygroundModal;
   WORK_PREVIEW_CACHE_LIMIT = modalModule.WORK_PREVIEW_CACHE_LIMIT;
   clearWorkPreviewCache = modalModule.clearWorkPreviewCache;
+  WORK_PLAYGROUND_FOCUSABLE_SELECTOR = modalModule.WORK_PLAYGROUND_FOCUSABLE_SELECTOR;
 });
 
 const makeWork = (overrides: Partial<PublicWorkItem> = {}): PublicWorkItem => ({
@@ -86,6 +109,7 @@ describe("/works API and gallery page", () => {
     document.body.style.overflow = "";
     document.body.style.paddingRight = "";
     resetBodyScrollLocks();
+    resetKeyboardLayers();
     clearWorkPreviewCache();
     capturedLayoutProps = null;
     vi.doUnmock("../components/Layout");
@@ -499,6 +523,14 @@ describe("works gallery stylesheet contract", () => {
     expect(css).not.toContain("rounded-xl");
     expect(css).not.toContain("rounded-2xl");
 
+    const cardTagsRule = css.match(/\.cardTags\s*\{[^}]*\}/)?.[0] || "";
+    const tagLinkRule = css.match(/\.tagLink\s*\{[^}]*\}/)?.[0] || "";
+    const modalDialogRule = css.match(/\.modalDialog\s*\{[^}]*\}/)?.[0] || "";
+    expect(cardTagsRule).not.toMatch(/z-index:/);
+    expect(tagLinkRule).toMatch(/position:\s*relative;/);
+    expect(tagLinkRule).toMatch(/z-index:\s*2;/);
+    expect(modalDialogRule).not.toMatch(/animation:[^;]*\bboth\b/);
+
     const radiusDeclarations = css.match(/border-radius:\s*[^;]+;/g) || [];
     expect(radiusDeclarations.length).toBeGreaterThan(5);
     for (const declaration of radiusDeclarations) {
@@ -521,6 +553,7 @@ describe("WorkPlaygroundModal", () => {
     globalThis.fetch = originalFetch;
     clearWorkPreviewCache();
     resetBodyScrollLocks();
+    resetKeyboardLayers();
     document.body.innerHTML = "";
     document.body.style.overflow = "";
     document.body.style.paddingRight = "";
@@ -744,6 +777,7 @@ describe("WorkPlaygroundModal", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(exitSpy).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(exitFullscreen);
     expect(onClose).not.toHaveBeenCalled();
 
     fullscreenCard.remove();
@@ -765,5 +799,262 @@ describe("WorkPlaygroundModal", () => {
     expect(source).toContain("initialHeight={580}");
     expect(source).toContain("new AbortController()");
     expect(source).toContain("acquireBodyScrollLock()");
+  });
+
+  it("keys previews by work id and updatedAt and evicts entries beyond 12", async () => {
+    let version = 0;
+    const fetchMock = vi.fn(async () => {
+      version += 1;
+      const current = version;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 1,
+          title: "Loaded",
+          path: "shared-work",
+          content: `<div>version-${current}</div>`,
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const workV1 = makeWork({
+      id: 1,
+      title: "Shared Work",
+      path: "shared-work",
+      pathname: "shared-work",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    });
+    const workV2 = makeWork({
+      ...workV1,
+      updatedAt: "2026-12-11T00:00:00.000Z",
+    });
+    const otherWork = makeWork({
+      id: 2,
+      title: "Reused Path",
+      path: "shared-work",
+      pathname: "shared-work",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    });
+    const { container, root } = mountModal({} as any);
+
+    const renderAndWait = async (work: PublicWorkItem, expectedVersion: number) => {
+      await act(async () => {
+        root.render(
+          <WorkPlaygroundModal
+            work={work}
+            items={[workV1, workV2, otherWork]}
+            onClose={() => {}}
+            onSelectWork={() => {}}
+          />,
+        );
+      });
+      await waitForAssertion(() => {
+        expect(
+          container
+            .querySelector('[data-mock-html-viewer="true"]')
+            ?.getAttribute("data-html"),
+        ).toBe(`<div>version-${expectedVersion}</div>`);
+      });
+    };
+
+    await renderAndWait(workV1, 1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await renderAndWait(workV2, 2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await renderAndWait(otherWork, 3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    await renderAndWait(workV1, 1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    const extraWorks = Array.from({ length: 12 }, (_, index) =>
+      makeWork({
+        id: 100 + index,
+        title: `Extra ${index}`,
+        path: `extra-${index}`,
+        pathname: `extra-${index}`,
+        updatedAt: "2026-12-12T00:00:00.000Z",
+      }),
+    );
+    for (const [index, extra] of extraWorks.entries()) {
+      await renderAndWait(extra, index + 4);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(15);
+
+    await renderAndWait(workV1, 16);
+    expect(fetchMock).toHaveBeenCalledTimes(16);
+  });
+
+  it("includes the sandbox iframe in the focus loop and returns keyboard users to a close control", async () => {
+    const first = makeWork({
+      id: 1,
+      title: "First Work",
+      path: "first-work",
+      pathname: "first-work",
+    });
+    const second = makeWork({
+      id: 2,
+      title: "Second Work",
+      path: "second-work",
+      pathname: "second-work",
+    });
+    const trigger = document.createElement("button");
+    trigger.textContent = "open";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 1,
+          title: "First Work",
+          path: "first-work",
+          content: "<div>first</div>",
+        }),
+      })),
+    );
+    const onClose = vi.fn();
+    const { container, root } = mountModal({} as any);
+    await act(async () => {
+      root.render(
+        <WorkPlaygroundModal
+          work={first}
+          items={[first, second]}
+          onClose={onClose}
+          onSelectWork={() => {}}
+        />,
+      );
+    });
+    await waitForAssertion(() => {
+      expect(container.querySelector('[data-testid="mock-sandbox-iframe"]')).toBeTruthy();
+    });
+
+    expect(WORK_PLAYGROUND_FOCUSABLE_SELECTOR).toContain("iframe");
+    const prev = container.querySelector<HTMLButtonElement>(
+      '[data-testid="work-playground-prev"]',
+    )!;
+    const fullscreen = container.querySelector<HTMLButtonElement>(
+      '[data-vb-action="fullscreen"]',
+    )!;
+    const iframe = container.querySelector<HTMLIFrameElement>(
+      '[data-testid="mock-sandbox-iframe"]',
+    )!;
+    const footerClose = container.querySelector<HTMLButtonElement>(
+      '[data-testid="work-playground-close-sandbox"]',
+    )!;
+    expect(iframe.compareDocumentPosition(footerClose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fullscreen.focus();
+    const forwardTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document.dispatchEvent(forwardTab);
+    });
+    expect(forwardTab.defaultPrevented).toBe(false);
+
+    footerClose.focus();
+    const wrapTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document.dispatchEvent(wrapTab);
+    });
+    expect(wrapTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(prev);
+
+    prev.focus();
+    const backTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document.dispatchEvent(backTab);
+    });
+    expect(backTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(footerClose);
+
+    await act(async () => {
+      footerClose.click();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("only handles Escape while the playground is the top keyboard layer", async () => {
+    const work = makeWork({
+      id: 1,
+      title: "First Work",
+      path: "first-work",
+      pathname: "first-work",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 1,
+          title: "First Work",
+          path: "first-work",
+          content: "<div>first</div>",
+        }),
+      })),
+    );
+    const onClose = vi.fn();
+    const { container, root } = mountModal({} as any);
+    await act(async () => {
+      root.render(
+        <WorkPlaygroundModal
+          work={work}
+          items={[work]}
+          onClose={onClose}
+          onSelectWork={() => {}}
+        />,
+      );
+    });
+    await waitForAssertion(() => {
+      expect(container.querySelector('[data-testid="mock-sandbox-iframe"]')).toBeTruthy();
+    });
+    expect(isTopKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND)).toBe(true);
+
+    const lowerLayerEscape = vi.fn();
+    window.addEventListener("keydown", lowerLayerEscape);
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(lowerLayerEscape).not.toHaveBeenCalled();
+
+    const releaseSearchLayer = acquireKeyboardLayer(KEYBOARD_LAYER_SEARCH);
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(lowerLayerEscape).toHaveBeenCalledTimes(1);
+
+    releaseSearchLayer();
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    window.removeEventListener("keydown", lowerLayerEscape);
   });
 });

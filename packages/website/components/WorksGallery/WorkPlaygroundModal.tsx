@@ -5,6 +5,11 @@ import dynamic from "next/dynamic";
 import Link from "../Link";
 import type { PublicWorkItem } from "../../api/works";
 import { acquireBodyScrollLock } from "../../utils/bodyScrollLock";
+import {
+  acquireKeyboardLayer,
+  isTopKeyboardLayer,
+  KEYBOARD_LAYER_WORK_PLAYGROUND,
+} from "../../utils/keyboardLayers";
 import styles from "../../styles/works-gallery.module.css";
 
 const HtmlArticleViewer = dynamic(() => import("../HtmlArticleViewer"), {
@@ -12,6 +17,9 @@ const HtmlArticleViewer = dynamic(() => import("../HtmlArticleViewer"), {
 });
 
 export const WORK_PREVIEW_CACHE_LIMIT = 12;
+
+export const WORK_PLAYGROUND_FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
 
 export interface WorkPreviewPayload {
   id: number;
@@ -67,6 +75,10 @@ function getWorkSegment(work: PublicWorkItem): string {
   return String(work.path || work.pathname || work.id || "").trim();
 }
 
+function buildPreviewCacheKey(work: PublicWorkItem, segment: string): string {
+  return JSON.stringify([work.id, work.updatedAt || "", segment]);
+}
+
 function buildDetailHref(segment: string): string {
   return `/post/${encodeURIComponent(segment)}`;
 }
@@ -99,9 +111,10 @@ export function WorkPlaygroundModal({
 }: WorkPlaygroundModalProps) {
   const safeItems = Array.isArray(items) ? items : [];
   const currentSegment = getWorkSegment(work);
+  const currentCacheKey = buildPreviewCacheKey(work, currentSegment);
   const detailHref = buildDetailHref(currentSegment);
   const [previewState, setPreviewState] = useState<PreviewState>(() => ({
-    key: currentSegment,
+    key: currentCacheKey,
     status: "loading",
   }));
   const [retryNonce, setRetryNonce] = useState(0);
@@ -161,9 +174,11 @@ export function WorkPlaygroundModal({
     previousFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     releaseScrollLockRef.current = acquireBodyScrollLock();
+    const releaseKeyboardLayer = acquireKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND);
     dialogRef.current?.focus({ preventScroll: true });
 
     return () => {
+      releaseKeyboardLayer();
       releaseScrollLockRef.current?.();
       releaseScrollLockRef.current = null;
       restoreTriggerFocus();
@@ -172,20 +187,20 @@ export function WorkPlaygroundModal({
 
   useEffect(() => {
     if (!currentSegment) {
-      setPreviewState({ key: "", status: "error" });
+      setPreviewState({ key: currentCacheKey, status: "error" });
       return;
     }
 
-    const cached = readPreviewCache(currentSegment);
+    const cached = readPreviewCache(currentCacheKey);
     if (cached) {
-      setPreviewState({ key: currentSegment, status: "ready", data: cached });
+      setPreviewState({ key: currentCacheKey, status: "ready", data: cached });
       return;
     }
 
     activeRequestRef.current?.abort();
     const controller = new AbortController();
     activeRequestRef.current = controller;
-    setPreviewState({ key: currentSegment, status: "loading" });
+    setPreviewState({ key: currentCacheKey, status: "loading" });
 
     void (async () => {
       try {
@@ -214,13 +229,13 @@ export function WorkPlaygroundModal({
           path: typeof json.path === "string" ? json.path : currentSegment,
           content: json.content,
         };
-        writePreviewCache(currentSegment, payload);
-        setPreviewState({ key: currentSegment, status: "ready", data: payload });
+        writePreviewCache(currentCacheKey, payload);
+        setPreviewState({ key: currentCacheKey, status: "ready", data: payload });
       } catch (error) {
         if (controller.signal.aborted || isAbortError(error)) {
           return;
         }
-        setPreviewState({ key: currentSegment, status: "error" });
+        setPreviewState({ key: currentCacheKey, status: "error" });
       } finally {
         if (activeRequestRef.current === controller) {
           activeRequestRef.current = null;
@@ -234,17 +249,24 @@ export function WorkPlaygroundModal({
         activeRequestRef.current = null;
       }
     };
-  }, [currentSegment, retryNonce, work.id, work.title]);
+  }, [currentCacheKey, currentSegment, retryNonce]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND)) {
+        return;
+      }
+
       if (event.key === "Escape") {
         event.preventDefault();
+        event.stopImmediatePropagation();
         const fullscreenCard = document.querySelector(".vb-html-preview-card--fullscreen");
         if (fullscreenCard) {
-          fullscreenCard
-            .querySelector<HTMLButtonElement>('[data-vb-action="fullscreen"]')
-            ?.click();
+          const fullscreenButton = fullscreenCard.querySelector<HTMLButtonElement>(
+            '[data-vb-action="fullscreen"]',
+          );
+          fullscreenButton?.click();
+          fullscreenButton?.focus({ preventScroll: true });
           return;
         }
         closeModal();
@@ -272,9 +294,7 @@ export function WorkPlaygroundModal({
         return;
       }
       const focusables = Array.from(
-        dialog.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-        ),
+        dialog.querySelectorAll<HTMLElement>(WORK_PLAYGROUND_FOCUSABLE_SELECTOR),
       ).filter(
         (node) => !node.hasAttribute("hidden") && node.getAttribute("aria-hidden") !== "true",
       );
@@ -291,17 +311,18 @@ export function WorkPlaygroundModal({
           event.preventDefault();
           last.focus({ preventScroll: true });
         }
-      } else if (active === last || !dialog.contains(active)) {
+      } else if (active === last || active === dialog || !dialog.contains(active)) {
         event.preventDefault();
         first.focus({ preventScroll: true });
       }
     };
 
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    // Capture before lower overlays so only the top playground layer handles Escape.
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [closeModal, selectRelativeWork]);
 
-  const activeState = previewState.key === currentSegment ? previewState : null;
+  const activeState = previewState.key === currentCacheKey ? previewState : null;
   const categoryLabels = useMemo(() => {
     const source = Array.isArray(work.categories) && work.categories.length
       ? work.categories
@@ -316,7 +337,7 @@ export function WorkPlaygroundModal({
   );
 
   const handleRetry = () => {
-    setPreviewState({ key: currentSegment, status: "loading" });
+    setPreviewState({ key: currentCacheKey, status: "loading" });
     setRetryNonce((value) => value + 1);
   };
 
@@ -444,6 +465,17 @@ export function WorkPlaygroundModal({
               <div className={`${styles.skeletonBlock} ${styles.skeletonTall}`} />
             </div>
           )}
+        </div>
+
+        <div className={styles.modalFooter}>
+          <button
+            type="button"
+            className={styles.modalCloseBtn}
+            data-testid="work-playground-close-sandbox"
+            onClick={closeModal}
+          >
+            关闭试玩
+          </button>
         </div>
       </div>
     </div>
