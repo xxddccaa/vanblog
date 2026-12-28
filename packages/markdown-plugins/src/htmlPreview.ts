@@ -358,16 +358,20 @@ function createHtmlPreviewCard(
   };
 
   const teardownSandbox = () => {
-    resetIframeGuards();
     closePort(activeInitPort);
     activeInitPort = null;
     closePort(activeLivePort);
     activeLivePort = null;
     activeToken = '';
     if (activeIframe) {
-      activeIframe.remove();
+      // Remove and clear the iframe before resetting guards so peer cards do not see the
+      // tearing-down iframe as an active focus target and stay stuck armed.
+      const iframeToRemove = activeIframe;
       activeIframe = null;
+      iframeToRemove.tabIndex = -1;
+      iframeToRemove.remove();
     }
+    resetIframeGuards();
   };
 
   const cancelPendingMount = () => {
@@ -431,11 +435,11 @@ function createHtmlPreviewCard(
   const setSourceVisible = (nextVisible: boolean) => {
     if (!sourceWrapEl || !sourceBtn) return;
     showingSource = nextVisible;
+    stageEl.hidden = nextVisible;
+    sourceWrapEl.hidden = !nextVisible;
     if (nextVisible) {
       resetIframeGuards();
     }
-    stageEl.hidden = nextVisible;
-    sourceWrapEl.hidden = !nextVisible;
     cardEl.dataset.vbHtmlMode = nextVisible ? 'source' : 'preview';
     const nextLabel = nextVisible ? '返回预览' : '查看源码';
     sourceBtn.textContent = nextLabel;
@@ -692,6 +696,9 @@ function createHtmlPreviewCard(
     setVisible(nextVisible: boolean) {
       if (cardVisible === nextVisible) return;
       cardVisible = nextVisible;
+      if (!cardVisible && isFullscreen) {
+        setFullscreen(false);
+      }
       applyCardVisibility();
       if (!cardVisible) {
         cancelPendingMount();
@@ -779,13 +786,14 @@ interface OverlayHostState {
   layoutCancel: (() => void) | null;
   resizeObserver: ResizeObserver | null;
   domObserver: MutationObserver | null;
-  keydownCapture: ((event: KeyboardEvent) => void) | null;
+  keydownListener: ((event: KeyboardEvent) => void) | null;
   focusInListener: ((event: FocusEvent) => void) | null;
   windowBlurListener: (() => void) | null;
   windowFocusListener: (() => void) | null;
   toggleListener: (() => void) | null;
   overlayGuardsArmed: boolean;
   suppressAfterGuardEntry: OverlayEntry | null;
+  syncedTheme: SandboxThemeMode | null;
   lastTabDirection: 1 | -1;
   disposed: boolean;
   syncLayout: (immediate?: boolean) => void;
@@ -1017,6 +1025,30 @@ function forEachDocumentOverlayState(
   });
 }
 
+const OVERLAY_DOM_OBSERVER_OPTIONS: MutationObserverInit = {
+  attributes: true,
+  attributeFilter: ['class', 'open', 'hidden', 'style'],
+  attributeOldValue: true,
+  subtree: true,
+};
+
+function normalizeClassesWithoutHover(value: string | null): string {
+  if (!value) return '';
+  return value
+    .split(/\s+/)
+    .filter((token) => token && token !== SOURCE_HOVER_ACTIVE_CLASS)
+    .sort()
+    .join(' ');
+}
+
+function isHoverOnlyClassMutation(
+  oldValue: string | null | undefined,
+  newValue: string | null,
+): boolean {
+  if (oldValue === undefined) return false;
+  return normalizeClassesWithoutHover(oldValue) === normalizeClassesWithoutHover(newValue);
+}
+
 function isAnyOverlayIframeFocusTarget(state: OverlayHostState, target: Element | null): boolean {
   if (!target) return false;
   let matched = false;
@@ -1026,9 +1058,10 @@ function isAnyOverlayIframeFocusTarget(state: OverlayHostState, target: Element 
       const controls = entry.focusControls;
       if (!controls) continue;
       if (
-        target === controls.getIframe() ||
-        target === controls.beforeGuard ||
-        target === controls.afterGuard
+        (target === controls.getIframe() ||
+          target === controls.beforeGuard ||
+          target === controls.afterGuard) &&
+        controls.isIframeFocusable()
       ) {
         matched = true;
         return;
@@ -1212,7 +1245,7 @@ function bindOverlaySlot(slotEl: HTMLElement, entry: OverlayEntry, state: Overla
     focusAdjacentTabbable(slotEl, false);
   });
   slotEl.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab') return;
+    if (event.defaultPrevented || event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey) return;
     if (state.disposed || entry.slotEl !== slotEl) return;
     const backwards = event.shiftKey;
     if (backwards) {
@@ -1236,7 +1269,16 @@ function bindOverlayCardFocus(
   state: OverlayHostState,
 ): void {
   cardEl.addEventListener('keydown', (event) => {
-    if (event.key !== 'Tab' || state.disposed) return;
+    if (
+      event.defaultPrevented ||
+      event.key !== 'Tab' ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      state.disposed
+    ) {
+      return;
+    }
     const activeElement = cardEl.ownerDocument.activeElement as HTMLElement | null;
     const controls = getCardControls(cardEl);
     if (controls.length === 0) {
@@ -1383,9 +1425,9 @@ function disposeOverlayState(state: OverlayHostState): void {
   state.domObserver = null;
   const ownerDocument = state.previewEl.ownerDocument;
   const view = ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
-  if (state.keydownCapture) {
-    ownerDocument?.removeEventListener('keydown', state.keydownCapture, true);
-    state.keydownCapture = null;
+  if (state.keydownListener) {
+    ownerDocument?.removeEventListener('keydown', state.keydownListener);
+    state.keydownListener = null;
   }
   if (state.focusInListener) {
     ownerDocument?.removeEventListener('focusin', state.focusInListener);
@@ -1455,13 +1497,14 @@ function createOverlayHostState(
     layoutCancel: null,
     resizeObserver: null,
     domObserver: null,
-    keydownCapture: null,
+    keydownListener: null,
     focusInListener: null,
     windowBlurListener: null,
     windowFocusListener: null,
     toggleListener: null,
     overlayGuardsArmed: false,
     suppressAfterGuardEntry: null,
+    syncedTheme: null,
     lastTabDirection: 1,
     disposed: false,
     syncLayout(immediate = false) {
@@ -1504,7 +1547,15 @@ function createOverlayHostState(
   const ownerDocument = previewEl.ownerDocument;
   if (ownerDocument) {
     const onDocumentKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return;
+      if (
+        event.defaultPrevented ||
+        event.key !== 'Tab' ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey
+      ) {
+        return;
+      }
       state.lastTabDirection = event.shiftKey ? -1 : 1;
       if (
         event.shiftKey &&
@@ -1515,8 +1566,9 @@ function createOverlayHostState(
         prepareBackwardIframeEntry(state, event.target);
       }
     };
-    state.keydownCapture = onDocumentKeyDown;
-    ownerDocument.addEventListener('keydown', onDocumentKeyDown, true);
+    state.keydownListener = onDocumentKeyDown;
+    // Run in bubble phase so controls that call preventDefault() on Tab keep ownership of focus.
+    ownerDocument.addEventListener('keydown', onDocumentKeyDown);
 
     const onDocumentFocusIn = (event: FocusEvent) => {
       if (state.disposed) return;
@@ -1606,10 +1658,14 @@ function createOverlayHostState(
           }
         }
         if (
-          record.attributeName === 'class' ||
           record.attributeName === 'open' ||
           record.attributeName === 'hidden' ||
           record.attributeName === 'style'
+        ) {
+          shouldSyncVisibility = true;
+        } else if (
+          record.attributeName === 'class' &&
+          !isHoverOnlyClassMutation(record.oldValue, target.getAttribute('class'))
         ) {
           shouldSyncVisibility = true;
         }
@@ -1618,11 +1674,7 @@ function createOverlayHostState(
         state.syncVisibility();
       }
     });
-    state.domObserver.observe(markdownBody, {
-      attributes: true,
-      attributeFilter: ['class', 'open', 'hidden', 'style'],
-      subtree: true,
-    });
+    state.domObserver.observe(markdownBody, OVERLAY_DOM_OBSERVER_OPTIONS);
   }
 
   overlayHostStates.set(previewEl, state);
@@ -1644,11 +1696,7 @@ function getOverlayHostState(previewEl: HTMLElement, markdownBody: HTMLElement):
     existing.markdownBody = markdownBody;
     existing.resizeObserver?.observe(markdownBody);
     existing.domObserver?.disconnect();
-    existing.domObserver?.observe(markdownBody, {
-      attributes: true,
-      attributeFilter: ['class', 'open', 'hidden', 'style'],
-      subtree: true,
-    });
+    existing.domObserver?.observe(markdownBody, OVERLAY_DOM_OBSERVER_OPTIONS);
   }
   if (existing.hostEl.parentElement !== previewEl) {
     previewEl.appendChild(existing.hostEl);
@@ -1700,6 +1748,9 @@ export function syncHtmlPreviewTheme(container: HTMLElement, theme: SandboxTheme
   };
   const previewEl = container.closest<HTMLElement>('.bytemd-preview');
   const overlayState = previewEl ? overlayHostStates.get(previewEl) : undefined;
+  if (overlayState) {
+    overlayState.syncedTheme = normalized;
+  }
   overlayState?.hostEl.querySelectorAll<HTMLElement>('.vb-html-preview-card').forEach(applyTheme);
   container.querySelectorAll<HTMLElement>('.vb-html-preview-card').forEach(applyTheme);
 }
@@ -2032,6 +2083,7 @@ function enhanceOverlayHtmlPreviewBlocks(
   options?: EnhanceHtmlPreviewOptions,
 ): () => void {
   const state = getOverlayHostState(previewEl, container);
+  const effectiveTheme = state.syncedTheme ?? normalizeSandboxTheme(initialTheme);
   const generation = state.generation + 1;
   state.generation = generation;
 
@@ -2080,7 +2132,7 @@ function enhanceOverlayHtmlPreviewBlocks(
         Boolean(options?.preserveSourceLineAttributes),
       );
       matchedEntry.cardEl.classList.remove(SOURCE_HOVER_ACTIVE_CLASS);
-      matchedEntry.handle.setTheme(initialTheme);
+      matchedEntry.handle.setTheme(effectiveTheme);
       matchedEntry.handle.setVisible(visible);
       if (visible) {
         syncEntryGuardsWithArmedState(state, matchedEntry);
@@ -2095,7 +2147,7 @@ function enhanceOverlayHtmlPreviewBlocks(
     let entryRef: OverlayEntry | null = null;
     // Overlay cards stay alive across unrelated edits, so keep dark-adapt state local to each card
     // instance instead of sharing positional prefStore keys with deleted or newly appended blocks.
-    const { cardEl, handle } = createHtmlPreviewCard(codeEl, initialTheme, {
+    const { cardEl, handle } = createHtmlPreviewCard(codeEl, effectiveTheme, {
       ...options,
       lazy: options?.lazy !== false,
       debounceMs: options?.debounceMs ?? 0,

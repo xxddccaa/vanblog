@@ -120,6 +120,13 @@ export function enhanceCustomContainerTitles(
   const elements = markdownBody.querySelectorAll('.custom-container');
 
   elements.forEach((element) => {
+    // Check direct children only so nested containers with titles do not suppress the outer title.
+    const hasTitle = Array.from(element.children).some((child) =>
+      child.classList.contains('custom-container-title'),
+    );
+    if (hasTitle) {
+      return;
+    }
     const type = element.className.replace('custom-container', '').trim();
     const title = element.getAttribute('type') ?? '';
     const safeType = type.replace(/[^a-zA-Z0-9_-]/g, '');

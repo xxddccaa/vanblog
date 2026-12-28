@@ -520,4 +520,120 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
       livePort?.close();
     }
   });
+
+  it('closes the old livePort and restores loading state on duplicate vb-sandbox-boot for the same mount', async () => {
+    vi.useRealTimers();
+    const onChange = vi.fn();
+    render(<HtmlArticleEditor value="<h1>Dup Boot</h1>" onChange={onChange} />);
+
+    const iframe = document.querySelector('iframe.vb-html-editor-iframe') as HTMLIFrameElement;
+    const postedToHost: any[] = [];
+    const mockHostWindow = {
+      postMessage: (msg: any, targetOrigin: string, transfer?: Transferable[]) => {
+        postedToHost.push({ msg, targetOrigin, transfer });
+      },
+    } as any;
+    Object.defineProperty(iframe, 'contentWindow', {
+      configurable: true,
+      value: mockHostWindow,
+    });
+
+    const origClose = MessagePort.prototype.close;
+    const closeSpy = vi.spyOn(MessagePort.prototype, 'close').mockImplementation(function (
+      this: MessagePort,
+    ) {
+      return origClose.call(this);
+    });
+
+    const ports: MessagePort[] = [];
+    try {
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-boot' },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      const firstInitPort = postedToHost[0].transfer[0] as MessagePort;
+      ports.push(firstInitPort);
+      let token = '';
+      firstInitPort.onmessage = (ev: MessageEvent) => {
+        token = ev.data?.token || '';
+      };
+      await waitFor(() => {
+        expect(token.length).toBeGreaterThanOrEqual(16);
+      });
+
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-mounted', token },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      const firstLivePort = postedToHost[1].transfer[0] as MessagePort;
+      ports.push(firstLivePort);
+      expect(document.querySelector('.vb-html-editor-loading')).toBeNull();
+
+      closeSpy.mockClear();
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-boot' },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      const secondInitPort = postedToHost[2].transfer[0] as MessagePort;
+      ports.push(secondInitPort);
+
+      // Loading indicator must reappear and the stale livePort must be closed before remount finishes.
+      expect(document.querySelector('.vb-html-editor-loading')).toBeTruthy();
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+
+      // Messages arriving on the stale livePort must be ignored.
+      firstLivePort.postMessage({
+        type: 'vb-sandbox-error',
+        version: 1,
+        kind: 'error',
+        message: 'stale port error',
+        line: 1,
+        column: 1,
+        count: 1,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(screen.getByTestId('html-console-count').textContent).toBe('0');
+
+      let secondToken = '';
+      secondInitPort.onmessage = (ev: MessageEvent) => {
+        secondToken = ev.data?.token || '';
+      };
+      await waitFor(() => {
+        expect(secondToken).toBe(token);
+      });
+
+      await act(async () => {
+        window.dispatchEvent(
+          new MessageEvent('message', {
+            data: { type: 'vb-sandbox-mounted', token: secondToken },
+            source: mockHostWindow,
+            origin: window.location.origin,
+          }),
+        );
+        await Promise.resolve();
+      });
+      ports.push(postedToHost[3].transfer[0] as MessagePort);
+      expect(document.querySelector('.vb-html-editor-loading')).toBeNull();
+    } finally {
+      ports.forEach((port) => port.close());
+    }
+  });
 });

@@ -198,6 +198,33 @@ test('customContainer renders container directives, restores inline directives, 
       );
       assert.equal(titles[1].querySelector('svg'), null);
       assert.equal(titles[1].querySelector('span')?.textContent, 'Safe');
+
+      // Repeated calls must remain idempotent and not duplicate direct title headers.
+      esmPlugins.enhanceCustomContainerTitles(document.body, {
+        info: '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>',
+      });
+      assert.equal(document.querySelectorAll('.custom-container-title').length, 2);
+    },
+  );
+
+  // Nested container with its own title must not suppress enhancing an untitled outer container.
+  withDom(
+    '<div class="custom-container info" type="Outer"><div class="custom-container tip" type="Inner"><p class="custom-container-title tip"><span>Inner</span></p><p>Nested</p></div></div>',
+    () => {
+      esmPlugins.enhanceCustomContainerTitles(document.body, {});
+      esmPlugins.enhanceCustomContainerTitles(document.body, {});
+      const outer = document.querySelector('.custom-container.info');
+      const inner = document.querySelector('.custom-container.tip');
+      assert.equal(
+        Array.from(outer.children).filter((el) => el.classList.contains('custom-container-title'))
+          .length,
+        1,
+      );
+      assert.equal(
+        Array.from(inner.children).filter((el) => el.classList.contains('custom-container-title'))
+          .length,
+        1,
+      );
     },
   );
 });
@@ -372,6 +399,7 @@ test('htmlSandbox exports deterministic SHA-256 hash CSP and versioned immutable
   assert.equal(esmSandbox.HTML_SANDBOX_HOST_URL, cjsSandbox.HTML_SANDBOX_HOST_URL);
   assert.equal(esmSandbox.HTML_SANDBOX_RUNNER_URL, cjsSandbox.HTML_SANDBOX_RUNNER_URL);
   assert.equal(esmSandbox.HTML_SANDBOX_HOST_SCRIPT_HASH, cjsSandbox.HTML_SANDBOX_HOST_SCRIPT_HASH);
+  assert.equal(esmSandbox.HTML_SANDBOX_HOST_STYLE_HASH, cjsSandbox.HTML_SANDBOX_HOST_STYLE_HASH);
   assert.equal(
     esmSandbox.buildHtmlSandboxHostContentSecurityPolicy(),
     cjsSandbox.buildHtmlSandboxHostContentSecurityPolicy(),
@@ -389,16 +417,26 @@ test('htmlSandbox exports deterministic SHA-256 hash CSP and versioned immutable
   const hostDoc = esmSandbox.buildHtmlSandboxHostDocument();
   const scriptMatch = hostDoc.match(/<script>([\s\S]*?)<\/script>/);
   assert.ok(scriptMatch, 'host document must contain a single deterministic inline script');
+  const styleMatch = hostDoc.match(/<style>([\s\S]*?)<\/style>/);
+  assert.ok(styleMatch, 'host document must contain a single deterministic inline style');
   const expectedScriptHash =
     'sha256-' + crypto.createHash('sha256').update(scriptMatch[1], 'utf8').digest('base64');
+  const expectedStyleHash =
+    'sha256-' + crypto.createHash('sha256').update(styleMatch[1], 'utf8').digest('base64');
   assert.equal(esmSandbox.HTML_SANDBOX_HOST_SCRIPT_HASH, expectedScriptHash);
+  assert.equal(esmSandbox.HTML_SANDBOX_HOST_STYLE_HASH, expectedStyleHash);
   assert.doesNotMatch(hostDoc, /nonce=/);
+  assert.doesNotMatch(hostDoc, /style="/);
+  assert.ok(scriptMatch[1].includes('inner.contentWindow&&event.source===inner.contentWindow'));
+  assert.ok(!scriptMatch[1].includes('setAttribute("style"'));
   assert.ok(scriptMatch[1].includes(esmSandbox.HTML_SANDBOX_RUNNER_URL));
 
   const hostCsp = esmSandbox.buildHtmlSandboxHostContentSecurityPolicy();
   assert.ok(hostCsp.includes(`script-src '${expectedScriptHash}'`));
+  assert.ok(hostCsp.includes(`style-src '${expectedStyleHash}'`));
   assert.doesNotMatch(hostCsp, /script-src[^;]*nonce-/);
   assert.doesNotMatch(hostCsp, /script-src[^;]*'unsafe-inline'/);
+  assert.doesNotMatch(hostCsp, /style-src[^;]*'unsafe-inline'/);
 
   const expectedHostVer = crypto
     .createHash('sha256')

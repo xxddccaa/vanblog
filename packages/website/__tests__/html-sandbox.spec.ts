@@ -9,6 +9,7 @@ import { buildContentSecurityPolicy } from '../proxy';
 import {
   HTML_SANDBOX_HOST_PATH,
   HTML_SANDBOX_HOST_SCRIPT_HASH,
+  HTML_SANDBOX_HOST_STYLE_HASH,
   HTML_SANDBOX_HOST_URL,
   HTML_SANDBOX_HOST_VERSION,
   HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
@@ -21,7 +22,6 @@ import {
   buildHtmlSandboxHostDocument,
   buildHtmlSandboxRunnerDocument,
   injectSandboxPrelude,
-  sanitizeSandboxNonce,
 } from '../utils/htmlSandbox';
 import { GET as getHtmlHost } from '../app/sandbox/html-host/route';
 import { GET as getHtmlRunner } from '../app/sandbox/html-runner/route';
@@ -63,6 +63,9 @@ function resolveChromiumExecutablePath(): string | undefined {
 }
 
 const chromiumExecutablePath = resolveChromiumExecutablePath();
+const requireBrowserTests =
+  process.env.CI === 'true' || process.env.VANBLOG_REQUIRE_BROWSER_TESTS === '1';
+const itWithChromium = requireBrowserTests ? it : it.skipIf(!chromiumExecutablePath);
 
 describe('HTML sandbox protocol and route handler', () => {
   it('builds a zero-network strict sandbox CSP without unsafe-eval or external origins', () => {
@@ -151,6 +154,10 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(unversionedRes.headers.get('content-security-policy')).toContain(
       `script-src '${HTML_SANDBOX_HOST_SCRIPT_HASH}'`,
     );
+    expect(unversionedRes.headers.get('content-security-policy')).toContain(
+      `style-src '${HTML_SANDBOX_HOST_STYLE_HASH}'`,
+    );
+    expect(unversionedRes.headers.get('content-security-policy')).not.toContain("'unsafe-inline'");
     expect(unversionedRes.headers.get('content-security-policy')).not.toContain('nonce-');
     expect(unversionedRes.headers.get('content-security-policy')).toContain("frame-src 'self'");
     expect(unversionedRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
@@ -173,9 +180,14 @@ describe('HTML sandbox protocol and route handler', () => {
     const hostBody = await hostRes.text();
     const scriptMatch = hostBody.match(/<script>([\s\S]*?)<\/script>/);
     expect(scriptMatch).toBeTruthy();
+    const styleMatch = hostBody.match(/<style>([\s\S]*?)<\/style>/);
+    expect(styleMatch).toBeTruthy();
     const computedHash = `sha256-${createHash('sha256').update(scriptMatch![1], 'utf8').digest('base64')}`;
+    const computedStyleHash = `sha256-${createHash('sha256').update(styleMatch![1], 'utf8').digest('base64')}`;
     expect(HTML_SANDBOX_HOST_SCRIPT_HASH).toBe(computedHash);
+    expect(HTML_SANDBOX_HOST_STYLE_HASH).toBe(computedStyleHash);
     expect(hostBody).not.toContain('nonce=');
+    expect(hostBody).not.toContain('setAttribute("style"');
     expect(hostBody).toContain(`var RUNNER_URL="${HTML_SANDBOX_RUNNER_URL}"`);
     expect(hostBody).toContain('sandbox","allow-scripts"');
     expect(hostBody).toContain('frame-src "+selfOrigin+RUNNER_PATH');
@@ -187,10 +199,6 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(buildHtmlSandboxCacheControl(HTML_SANDBOX_RUNNER_URL, HTML_SANDBOX_RUNNER_VERSION)).toBe(
       HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
     );
-
-    const badNonce = sanitizeSandboxNonce('bad\r\nContent-Security-Policy: script-src *');
-    expect(badNonce).not.toContain('Content-Security-Policy');
-    expect(badNonce).toMatch(/^[A-Za-z0-9+/=_-]{16,128}$/);
 
     const prelude = injectSandboxPrelude('<p>Hi</p>', 'light', '0123456789abcdef');
     expect(prelude).toContain('vb-sandbox-escape');
@@ -221,12 +229,14 @@ describe('HTML sandbox protocol and route handler', () => {
     const runnerHtml = buildHtmlSandboxRunnerDocument();
     expect(runnerHtml).toContain('vb-sandbox-measure');
     expect(runnerHtml).toContain('insertPrelude');
-    const match = runnerHtml.match(/function isBoundary[\s\S]*?return "<!doctype html>[\s\S]*?\}/);
+    const match = runnerHtml.match(
+      /var insertPrelude=(function\b[\s\S]*?);window\.addEventListener\("message"/,
+    );
     expect(match).toBeTruthy();
     const runnerInsertPrelude = new Function(
       'source',
       'prelude',
-      `${match![0]}; return insertPrelude(source, prelude);`,
+      `var insertPrelude=${match![1]}; return insertPrelude(source, prelude);`,
     );
     const runnerOutput = runnerInsertPrelude(htmlWithComment, '<meta name="probe" content="1">');
     expect(runnerOutput.indexOf('<meta name="probe" content="1">')).toBeGreaterThan(
@@ -271,11 +281,14 @@ describe('HTML sandbox protocol and route handler', () => {
 
     const runnerHtml = buildHtmlSandboxRunnerDocument();
     expect(runnerHtml).toContain('payload.reportErrors===true');
-    const match = runnerHtml.match(/function isBoundary[\s\S]*?return "<!doctype html>[\s\S]*?\}/);
+    const match = runnerHtml.match(
+      /var insertPrelude=(function\b[\s\S]*?);window\.addEventListener\("message"/,
+    );
+    expect(match).toBeTruthy();
     const runnerInsertPrelude = new Function(
       'source',
       'prelude',
-      `${match![0]}; return insertPrelude(source, prelude);`,
+      `var insertPrelude=${match![1]}; return insertPrelude(source, prelude);`,
     );
     const out = runnerInsertPrelude(earlyScriptHtml, '<script>PRE()</script>');
     expect(out.indexOf('<script>PRE()</script>')).toBeLessThan(
@@ -311,9 +324,14 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(runnerHtml).toContain('html[data-vb-dark-adapt=\\\\\\"invert\\\\\\"] img');
   });
 
-  it.skipIf(!chromiumExecutablePath)(
+  itWithChromium(
     'mounts and resets real HtmlArticleViewer with warm immutable cache even when passive effects are delayed under strict production CSP',
     async () => {
+      if (!chromiumExecutablePath) {
+        throw new Error(
+          'Chromium executable is required when CI=true or VANBLOG_REQUIRE_BROWSER_TESTS=1.',
+        );
+      }
       const websiteDir = path.resolve(__dirname, '..');
       const cssPath = path.resolve(websiteDir, 'styles/html-preview.css');
         const entrySource = `
@@ -559,12 +577,18 @@ describe('HTML sandbox protocol and route handler', () => {
         await page.goto(`${baseUrl}/viewer?chunks=350`);
         await verifyViewerReady('warm-chunked');
         const warmTiming = await page.evaluate(() => ({
-          commitAt: (window as any).__commitAt as number,
-          listenerAt: (window as any).__listenerAt as number,
-          bootAt: (window as any).__bootAt as number,
+          commitAt: (window as any).__commitAt as number | null,
+          listenerAt: (window as any).__listenerAt as number | null,
+          bootAt: (window as any).__bootAt as number | null,
         }));
-        expect(warmTiming.listenerAt - warmTiming.commitAt).toBeGreaterThanOrEqual(300);
-        expect(warmTiming.bootAt).toBeGreaterThanOrEqual(warmTiming.listenerAt);
+        expect(
+          warmTiming.commitAt,
+          'React Scheduler MessageChannel hook did not capture commitAt; update the scheduler delay test hook',
+        ).not.toBeNull();
+        expect(warmTiming.listenerAt).not.toBeNull();
+        expect(warmTiming.bootAt).not.toBeNull();
+        expect(warmTiming.listenerAt! - warmTiming.commitAt!).toBeGreaterThanOrEqual(300);
+        expect(warmTiming.bootAt!).toBeGreaterThanOrEqual(warmTiming.listenerAt!);
         expect(counts).toEqual({ host: 1, runner: 1 });
         expect(consoleErrors).toEqual([]);
 
@@ -585,6 +609,90 @@ describe('HTML sandbox protocol and route handler', () => {
         await verifyViewerReady('warm-reset');
         expect(counts).toEqual({ host: 1, runner: 1 });
         expect(consoleErrors).toEqual([]);
+
+        // Duplicate vb-sandbox-boot for the same mountVersion must close the old livePort and
+        // show the loading indicator again until vb-sandbox-mounted arrives.
+        const dupContext = await browser.newContext();
+        const dupPage = await dupContext.newPage();
+        await dupContext.route(`**${HTML_SANDBOX_HOST_PATH}*`, async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><html><body><script>
+              let activeToken = '';
+              let oldLivePort = null;
+              let newLivePort = null;
+              let bootCount = 0;
+              window.addEventListener('message', (event) => {
+                const data = event.data;
+                if (!data || typeof data !== 'object') return;
+                if (data.type === 'vb-sandbox-init' && event.ports[0]) {
+                  const port = event.ports[0];
+                  port.onmessage = (msgEv) => {
+                    if (msgEv.data && msgEv.data.type === 'vb-sandbox-render') {
+                      activeToken = msgEv.data.token;
+                      window.parent.postMessage({ type: 'vb-sandbox-mounted', token: activeToken }, window.location.origin);
+                    }
+                  };
+                  return;
+                }
+                if (data.type === 'vb-sandbox-live-init' && event.ports[0]) {
+                  if (bootCount === 0) {
+                    oldLivePort = event.ports[0];
+                    bootCount = 1;
+                    oldLivePort.postMessage({ type: 'vb-sandbox-height', height: 420 });
+                  } else {
+                    newLivePort = event.ports[0];
+                    newLivePort.postMessage({ type: 'vb-sandbox-height', height: 610 });
+                  }
+                }
+                if (data.type === 'vb-test-dup-boot') {
+                  window.parent.postMessage({ type: 'vb-sandbox-boot' }, window.location.origin);
+                }
+                if (data.type === 'vb-test-old-port-height' && oldLivePort) {
+                  oldLivePort.postMessage({ type: 'vb-sandbox-height', height: 900 });
+                }
+              });
+              window.parent.postMessage({ type: 'vb-sandbox-boot' }, window.location.origin);
+            </script></body></html>`,
+          });
+        });
+        try {
+          await dupPage.goto(`${baseUrl}/viewer`);
+          await pollUntil(
+            () =>
+              dupPage.evaluate(() => {
+                const loadingEl = document.querySelector('.vb-html-preview-loading') as HTMLElement | null;
+                const stageEl = document.querySelector('.vb-html-preview-stage') as HTMLElement | null;
+                return Boolean(loadingEl?.hidden && stageEl?.style.height === '420px');
+              }),
+            'dup-boot initial mount at 420px',
+          );
+          await dupPage.evaluate(() => {
+            const iframe = document.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+            iframe.contentWindow!.postMessage({ type: 'vb-test-dup-boot' }, window.location.origin);
+          });
+          await pollUntil(
+            () =>
+              dupPage.evaluate(() => {
+                const loadingEl = document.querySelector('.vb-html-preview-loading') as HTMLElement | null;
+                const stageEl = document.querySelector('.vb-html-preview-stage') as HTMLElement | null;
+                return Boolean(loadingEl?.hidden && stageEl?.style.height === '610px');
+              }),
+            'dup-boot remount at 610px',
+          );
+          await dupPage.evaluate(() => {
+            const iframe = document.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+            iframe.contentWindow!.postMessage({ type: 'vb-test-old-port-height' }, window.location.origin);
+          });
+          await dupPage.waitForTimeout(50);
+          const stageHeight = await dupPage.evaluate(
+            () => (document.querySelector('.vb-html-preview-stage') as HTMLElement | null)?.style.height,
+          );
+          expect(stageHeight).toBe('610px');
+        } finally {
+          await dupContext.close();
+        }
       } finally {
         await browser.close();
         server.close();

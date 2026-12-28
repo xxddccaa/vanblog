@@ -64,6 +64,9 @@ function resolveChromiumExecutablePath(): string | undefined {
 }
 
 const chromiumExecutablePath = resolveChromiumExecutablePath();
+const requireBrowserTests =
+  process.env.CI === 'true' || process.env.VANBLOG_REQUIRE_BROWSER_TESTS === '1';
+const itWithChromium = requireBrowserTests ? it : it.skipIf(!chromiumExecutablePath);
 
 type AdminPreviewPlugin = ReturnType<typeof htmlPreviewPlugin>;
 
@@ -1479,9 +1482,14 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
     }
   });
 
-  it.skipIf(!chromiumExecutablePath)(
+  itWithChromium(
     'routes keyboard Tab/Shift+Tab through a real sandboxed iframe and wakes hidden overlay cards in Chromium',
     async () => {
+      if (!chromiumExecutablePath) {
+        throw new Error(
+          'Chromium executable is required when CI=true or VANBLOG_REQUIRE_BROWSER_TESTS=1.',
+        );
+      }
       const esmDir = path.resolve(__dirname, '../../../../../markdown-plugins/dist/esm');
       const cssPath = path.resolve(__dirname, '../../../style/html-preview.css');
       const sandboxHostHtml = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;}</style></head><body><script>
@@ -1953,9 +1961,14 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
     },
   );
 
-  it.skipIf(!chromiumExecutablePath)(
+  itWithChromium(
     'runs inline script and onclick under strict website/admin CSP, enforces opaque origin and host navigation lock, and reuses versioned cache with zero duplicate requests',
     async () => {
+      if (!chromiumExecutablePath) {
+        throw new Error(
+          'Chromium executable is required when CI=true or VANBLOG_REQUIRE_BROWSER_TESTS=1.',
+        );
+      }
       const esmDir = path.resolve(__dirname, '../../../../../markdown-plugins/dist/esm');
       const cssPath = path.resolve(__dirname, '../../../style/html-preview.css');
       const nonce = 'YWJjZGVmMDEyMzQ1Njc4OQ==';
@@ -2336,6 +2349,246 @@ window.__booted = true;
     } finally {
       viewer.remove();
       cleanup?.();
+    }
+  });
+
+  it('ignores modified Tab keys and preventDefault()ed Shift+Tab without hijacking focus', () => {
+    const markdown = [
+      'Before',
+      '',
+      '```html-preview title="TabGuard"',
+      '<button>Inside</button>',
+      '```',
+      '',
+      'After',
+    ].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const afterEl = document.createElement('button');
+      afterEl.type = 'button';
+      afterEl.textContent = 'After';
+      markdownBody.appendChild(afterEl);
+      const host = findOverlayHost(previewEl)!;
+      const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      const afterGuard = card.querySelector('[data-vb-focus-guard="after"]') as HTMLElement;
+      const slot = markdownBody.querySelector('.vb-html-preview-slot') as HTMLElement;
+      const fullscreenBtn = card.querySelector(
+        'button[data-vb-action="fullscreen"]',
+      ) as HTMLButtonElement;
+      const iframe = card.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+
+      afterEl.focus();
+      for (const modifier of [
+        { ctrlKey: true },
+        { altKey: true },
+        { metaKey: true },
+      ]) {
+        afterEl.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true, ...modifier }),
+        );
+        expect(document.activeElement).toBe(afterEl);
+        expect(afterGuard.tabIndex).toBe(-1);
+        expect(iframe.tabIndex).toBe(-1);
+      }
+
+      // Control handler calling preventDefault() on plain Shift+Tab must keep focus ownership.
+      afterEl.addEventListener('keydown', (event) => {
+        if (event.key === 'Tab' && event.shiftKey) {
+          event.preventDefault();
+        }
+      });
+      afterEl.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }),
+      );
+      expect(document.activeElement).toBe(afterEl);
+      expect(afterGuard.tabIndex).toBe(-1);
+
+      // Slot and card Tab handlers must also ignore modified Tab shortcuts.
+      const ctrlTabOnSlot = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      slot.dispatchEvent(ctrlTabOnSlot);
+      expect(ctrlTabOnSlot.defaultPrevented).toBe(false);
+
+      fullscreenBtn.focus();
+      const altTabOnCard = new KeyboardEvent('keydown', {
+        key: 'Tab',
+        altKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      fullscreenBtn.dispatchEvent(altTabOnCard);
+      expect(altTabOnCard.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(fullscreenBtn);
+      expect(afterGuard.tabIndex).toBe(-1);
+      expect(iframe.tabIndex).toBe(-1);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('releases body scroll lock and Escape handling when a fullscreen overlay card becomes hidden', async () => {
+    const markdown = ['```html-preview title="FullscreenHide"', '<div>FS</div>', '```'].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const wrap = document.createElement('div');
+    const previewEl = document.createElement('div');
+    previewEl.className = 'bytemd-preview';
+    const markdownBody = document.createElement('div');
+    markdownBody.className = 'markdown-body';
+    previewEl.appendChild(markdownBody);
+    wrap.appendChild(previewEl);
+    document.body.appendChild(wrap);
+    document.body.style.overflow = 'auto';
+
+    const resizeCallbacks: Array<() => void> = [];
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallbacks.push(() => callback([], this as unknown as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      const fullscreenBtn = card.querySelector(
+        'button[data-vb-action="fullscreen"]',
+      ) as HTMLButtonElement;
+
+      fullscreenBtn.click();
+      expect(card.classList.contains('vb-html-preview-card--fullscreen')).toBe(true);
+      expect(document.body.style.overflow).toBe('hidden');
+
+      wrap.style.display = 'none';
+      resizeCallbacks.forEach((cb) => cb());
+      await waitFor(() => {
+        expect(card.hidden).toBe(true);
+        expect(card.classList.contains('vb-html-preview-card--fullscreen')).toBe(false);
+        expect(document.body.style.overflow).toBe('auto');
+      });
+
+      // Escape listener must be detached so pressing Escape no longer intercepts or calls preventDefault.
+      const escEvent = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+      document.dispatchEvent(escEvent);
+      expect(escEvent.defaultPrevented).toBe(false);
+    } finally {
+      wrap.remove();
+      document.body.style.overflow = '';
+      simulator.unmount();
+    }
+  });
+
+  it('disarms peer overlay card guards when resetting a focused card', () => {
+    const markdown = [
+      '```html-preview title="CardOne"',
+      '<button>One</button>',
+      '```',
+      '',
+      '```html-preview title="CardTwo"',
+      '<button>Two</button>',
+      '```',
+    ].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const cards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      expect(cards).toHaveLength(2);
+      const firstIframe = cards[0].querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+      const secondBefore = cards[1].querySelector('[data-vb-focus-guard="before"]') as HTMLElement;
+      const secondAfter = cards[1].querySelector('[data-vb-focus-guard="after"]') as HTMLElement;
+      const firstReset = cards[0].querySelector('button[data-vb-action="reset"]') as HTMLButtonElement;
+
+      firstIframe.focus();
+      expect(document.activeElement).toBe(firstIframe);
+      expect(secondBefore.tabIndex).toBe(0);
+      expect(secondAfter.tabIndex).toBe(0);
+
+      firstReset.click();
+      expect(secondBefore.tabIndex).toBe(-1);
+      expect(secondAfter.tabIndex).toBe(-1);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('preserves explicit syncHtmlPreviewTheme across subsequent viewerEffect updates with stale initialTheme', () => {
+    const markdown = ['```html-preview title="ThemeKeep"', '<div>Themed</div>', '```'].join('\n');
+    const light = renderAdminPreviewMarkdown(markdown, 'light');
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(light.plugin, markdownBody);
+    try {
+      simulator.update(light.html);
+      const host = findOverlayHost(previewEl)!;
+      const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      const darkAdaptBtn = card.querySelector(
+        'button[data-vb-action="dark-adapt"]',
+      ) as HTMLButtonElement;
+      expect(darkAdaptBtn.hidden).toBe(true);
+
+      syncHtmlPreviewTheme(markdownBody, 'dark');
+      expect(darkAdaptBtn.hidden).toBe(false);
+
+      // Re-run viewerEffect using the stale light plugin closure and add a second block.
+      const updated = renderAdminPreviewMarkdown(
+        `${markdown}\n\n\`\`\`html-preview title="Added"\n<div>New</div>\n\`\`\``,
+        'light',
+      );
+      simulator.update(updated.html, light.plugin);
+      const cards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      expect(cards).toHaveLength(2);
+      cards.forEach((item) => {
+        const btn = item.querySelector('button[data-vb-action="dark-adapt"]') as HTMLButtonElement;
+        expect(btn.hidden).toBe(false);
+      });
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('skips full syncVisibility on hover-only vb-source-hover-active class toggles', async () => {
+    const markdown = ['```html-preview title="HoverSkip"', '<div>Hover</div>', '```'].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      const slot = markdownBody.querySelector('.vb-html-preview-slot') as HTMLElement;
+      const styleSpy = vi.spyOn(window, 'getComputedStyle');
+      styleSpy.mockClear();
+
+      slot.classList.add('vb-source-hover-active');
+      await waitFor(() => {
+        expect(card.classList.contains('vb-source-hover-active')).toBe(true);
+      });
+      expect(styleSpy).not.toHaveBeenCalled();
+
+      slot.classList.remove('vb-source-hover-active');
+      await waitFor(() => {
+        expect(card.classList.contains('vb-source-hover-active')).toBe(false);
+      });
+      expect(styleSpy).not.toHaveBeenCalled();
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
     }
   });
 });

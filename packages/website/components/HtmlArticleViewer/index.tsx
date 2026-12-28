@@ -1,6 +1,7 @@
 'use client';
 
 import '../../styles/html-preview.css';
+import { createHandshakeToken } from '@vanblog/markdown-plugins/html-preview';
 import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { normalizeMermaidThemeMode } from '../Markdown/themeMode';
 import { acquireBodyScrollLock } from '../../utils/bodyScrollLock';
@@ -18,18 +19,6 @@ import {
 import { ThemeContext } from '../../utils/themeContext';
 
 const DEFAULT_ARTICLE_VIEWER_HEIGHT = 560;
-
-function createHandshakeToken(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
-  }
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    const bytes = new Uint8Array(16);
-    globalThis.crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2).padEnd(16, '0')}`;
-}
 
 export default function HtmlArticleViewer(props: {
   html: string;
@@ -152,6 +141,12 @@ export default function HtmlArticleViewer(props: {
 
       if (data.type === 'vb-sandbox-boot') {
         closePort(initPort);
+        closePort(livePort);
+        if (livePort && livePortRef.current === livePort) {
+          livePortRef.current = null;
+        }
+        livePort = null;
+        setLoading(true);
         const initChannel = new MessageChannel();
         initPort = initChannel.port1;
         iframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, window.location.origin, [

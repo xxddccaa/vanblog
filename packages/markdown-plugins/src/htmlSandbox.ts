@@ -164,13 +164,6 @@ function sha256ShortHex(input: string, hexLength = 16): string {
   return hex.slice(0, hexLength);
 }
 
-export function sanitizeSandboxNonce(raw: unknown): string {
-  if (typeof raw === 'string' && /^[A-Za-z0-9+/=_-]{16,128}$/.test(raw)) {
-    return raw;
-  }
-  return btoa(crypto.randomUUID());
-}
-
 const HTML_SANDBOX_RUNNER_CSP = [
   "default-src 'none'",
   "script-src 'unsafe-inline'",
@@ -731,36 +724,42 @@ const SANDBOX_PRELUDE_BODY = [
   'window.parent.postMessage({type:"vb-sandbox-mounted",token:SANDBOX_TOKEN},"*");',
 ].join('');
 
-function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
-  const source = typeof rawHtml === 'string' ? rawHtml : '';
-  // Lowercase ASCII only so 1:1 UTF-16 character offsets stay valid for non-ASCII letters like İ.
-  const lower = source.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
-  const len = lower.length;
-  let i = 0;
-  let headEnd = -1;
-  let htmlEnd = -1;
-  let doctypeEnd = -1;
-  let firstScriptStart = -1;
+// Lowercase ASCII only so 1:1 UTF-16 character offsets stay valid for non-ASCII letters like İ.
+// Keep self-contained with nested isBoundary so createHtmlSandboxRunnerDocument can embed it verbatim.
+function insertSandboxPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
+  var source = typeof rawHtml === 'string' ? rawHtml : '';
+  var lower = source.replace(/[A-Z]/g, function (ch) {
+    return String.fromCharCode(ch.charCodeAt(0) + 32);
+  });
+  var len = lower.length;
+  var i = 0;
+  var headEnd = -1;
+  var htmlEnd = -1;
+  var doctypeEnd = -1;
+  var firstScriptStart = -1;
 
-  const isBoundary = (code: number) =>
-    Number.isNaN(code) ||
-    code === 62 ||
-    code === 47 ||
-    code === 32 ||
-    code === 9 ||
-    code === 10 ||
-    code === 13 ||
-    code === 12;
+  function isBoundary(code: number) {
+    return (
+      code !== code ||
+      code === 62 ||
+      code === 47 ||
+      code === 32 ||
+      code === 9 ||
+      code === 10 ||
+      code === 13 ||
+      code === 12
+    );
+  }
 
   while (i < len) {
-    if (lower.startsWith('<!--', i)) {
-      const commentEnd = lower.indexOf('-->', i + 4);
+    if (lower.indexOf('<!--', i) === i) {
+      var commentEnd = lower.indexOf('-->', i + 4);
       if (commentEnd === -1) break;
       i = commentEnd + 3;
       continue;
     }
-    if (lower.startsWith('<?', i)) {
-      const piEnd = lower.indexOf('?>', i + 2);
+    if (lower.indexOf('<?', i) === i) {
+      var piEnd = lower.indexOf('?>', i + 2);
       if (piEnd === -1) break;
       i = piEnd + 2;
       continue;
@@ -769,18 +768,23 @@ function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
       i += 1;
       continue;
     }
-    const j = i + 1;
-    let tagName = '';
-    for (const candidate of ['head', 'html', '!doctype', 'script', 'style']) {
-      if (lower.startsWith(candidate, j) && isBoundary(lower.charCodeAt(j + candidate.length))) {
+    var j = i + 1;
+    var tagName = '';
+    var tags = ['head', 'html', '!doctype', 'script', 'style'];
+    for (var t = 0; t < tags.length; t += 1) {
+      var candidate = tags[t];
+      if (
+        lower.indexOf(candidate, j) === j &&
+        isBoundary(lower.charCodeAt(j + candidate.length))
+      ) {
         tagName = candidate;
         break;
       }
     }
-    let k = j;
-    let quote = 0;
+    var k = j;
+    var quote = 0;
     while (k < len) {
-      const ch = lower.charCodeAt(k);
+      var ch = lower.charCodeAt(k);
       if (quote) {
         if (ch === quote) quote = 0;
       } else if (ch === 34 || ch === 39) {
@@ -791,14 +795,14 @@ function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
       k += 1;
     }
     if (k >= len) break;
-    const tagEnd = k + 1;
+    var tagEnd = k + 1;
     if (tagName === 'script' || tagName === 'style') {
       if (tagName === 'script' && firstScriptStart === -1) {
         firstScriptStart = i;
       }
-      const closeIdx = lower.indexOf(`</${tagName}`, tagEnd);
+      var closeIdx = lower.indexOf('</' + tagName, tagEnd);
       if (closeIdx === -1) break;
-      const closeEnd = lower.indexOf('>', closeIdx + 2 + tagName.length);
+      var closeEnd = lower.indexOf('>', closeIdx + 2 + tagName.length);
       i = closeEnd === -1 ? len : closeEnd + 1;
       continue;
     }
@@ -824,16 +828,35 @@ function insertPreludeMarkup(rawHtml: string, preludeMarkup: string): string {
     if (firstScriptStart !== -1 && firstScriptStart < htmlEnd) {
       return source.slice(0, firstScriptStart) + preludeMarkup + source.slice(firstScriptStart);
     }
-    return `${source.slice(0, htmlEnd)}<head><meta charset="utf-8">${preludeMarkup}</head>${source.slice(htmlEnd)}`;
+    return (
+      source.slice(0, htmlEnd) +
+      '<head><meta charset="utf-8">' +
+      preludeMarkup +
+      '</head>' +
+      source.slice(htmlEnd)
+    );
   }
   if (doctypeEnd !== -1) {
     if (firstScriptStart !== -1 && firstScriptStart < doctypeEnd) {
       return source.slice(0, firstScriptStart) + preludeMarkup + source.slice(firstScriptStart);
     }
-    return `${source.slice(0, doctypeEnd)}<html><head><meta charset="utf-8">${preludeMarkup}</head><body>${source.slice(doctypeEnd)}</body></html>`;
+    return (
+      source.slice(0, doctypeEnd) +
+      '<html><head><meta charset="utf-8">' +
+      preludeMarkup +
+      '</head><body>' +
+      source.slice(doctypeEnd) +
+      '</body></html>'
+    );
   }
 
-  return `<!doctype html><html><head><meta charset="utf-8">${preludeMarkup}</head><body>${source}</body></html>`;
+  return (
+    '<!doctype html><html><head><meta charset="utf-8">' +
+    preludeMarkup +
+    '</head><body>' +
+    source +
+    '</body></html>'
+  );
 }
 
 export function injectSandboxPrelude(
@@ -854,11 +877,17 @@ export function injectSandboxPrelude(
   const preludeMarkup =
     '<meta name="referrer" content="no-referrer">' +
     `<script>(function(){var INITIAL_THEME=${safeTheme};var SANDBOX_TOKEN=${safeToken};var REPORT_ERRORS=${safeReport};var INITIAL_DARK_ADAPT=${safeDarkAdapt};var INITIAL_TOKENS=${safeTokens};${SANDBOX_PRELUDE_BODY}})();</script>`;
-  return insertPreludeMarkup(rawHtml, preludeMarkup);
+  return insertSandboxPreludeMarkup(rawHtml, preludeMarkup);
 }
+
+// Injected as a static string literal in dist/ by scripts/build.mjs so bundlers/minifiers
+// cannot alter insertSandboxPreludeMarkup.toString() and drift HTML_SANDBOX_RUNNER_VERSION.
+const RUNNER_INSERT_PRELUDE_SOURCE = null as string | null;
 
 function createHtmlSandboxRunnerDocument(): string {
   const safeRuntimeBody = escapeInlineJson(SANDBOX_PRELUDE_BODY);
+  const insertPreludeSource =
+    RUNNER_INSERT_PRELUDE_SOURCE ?? insertSandboxPreludeMarkup.toString();
   const runnerScript = [
     '(function(){',
     'if(window.self===window.top)return;',
@@ -867,29 +896,7 @@ function createHtmlSandboxRunnerDocument(): string {
     'function escapeJson(val){',
     'return JSON.stringify(val).replace(/</g,"\\\\u003c").replace(/\\u2028/g,"\\\\u2028").replace(/\\u2029/g,"\\\\u2029");',
     '}',
-    'function isBoundary(c){return c!==c||c===62||c===47||c===32||c===9||c===10||c===13||c===12;}',
-    'function insertPrelude(source,prelude){',
-    'var lower=source.replace(/[A-Z]/g,function(ch){return String.fromCharCode(ch.charCodeAt(0)+32);}),len=lower.length,i=0,headEnd=-1,htmlEnd=-1,docEnd=-1,firstScriptStart=-1;',
-    'while(i<len){',
-    'if(lower.indexOf("<!--",i)===i){var ce=lower.indexOf("-->",i+4);if(ce===-1)break;i=ce+3;continue;}',
-    'if(lower.indexOf("<?",i)===i){var pe=lower.indexOf("?>",i+2);if(pe===-1)break;i=pe+2;continue;}',
-    'if(lower.charCodeAt(i)!==60){i++;continue;}',
-    'var j=i+1,tag="",tags=["head","html","!doctype","script","style"];',
-    'for(var t=0;t<tags.length;t++){var cand=tags[t];if(lower.indexOf(cand,j)===j&&isBoundary(lower.charCodeAt(j+cand.length))){tag=cand;break;}}',
-    'var k=j,quote=0;',
-    'while(k<len){var ch=lower.charCodeAt(k);if(quote){if(ch===quote)quote=0;}else if(ch===34||ch===39){quote=ch;}else if(ch===62){break;}k++;}',
-    'if(k>=len)break;',
-    'var end=k+1;',
-    'if(tag==="script"||tag==="style"){if(tag==="script"&&firstScriptStart===-1){firstScriptStart=i;}var ci=lower.indexOf("</"+tag,end);if(ci===-1)break;var ce2=lower.indexOf(">",ci+2+tag.length);i=ce2===-1?len:ce2+1;continue;}',
-    'if(tag==="head"){headEnd=end;break;}',
-    'if(tag==="html"&&htmlEnd===-1){htmlEnd=end;}else if(tag==="!doctype"&&docEnd===-1){docEnd=end;}',
-    'i=end;',
-    '}',
-    'if(headEnd!==-1){if(firstScriptStart!==-1&&firstScriptStart<headEnd){return source.slice(0,firstScriptStart)+prelude+source.slice(firstScriptStart);}return source.slice(0,headEnd)+prelude+source.slice(headEnd);}',
-    'if(htmlEnd!==-1){if(firstScriptStart!==-1&&firstScriptStart<htmlEnd){return source.slice(0,firstScriptStart)+prelude+source.slice(firstScriptStart);}return source.slice(0,htmlEnd)+"<head><meta charset=\\"utf-8\\">"+prelude+"</head>"+source.slice(htmlEnd);}',
-    'if(docEnd!==-1){if(firstScriptStart!==-1&&firstScriptStart<docEnd){return source.slice(0,firstScriptStart)+prelude+source.slice(firstScriptStart);}return source.slice(0,docEnd)+"<html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source.slice(docEnd)+"</body></html>";}',
-    'return "<!doctype html><html><head><meta charset=\\"utf-8\\">"+prelude+"</head><body>"+source+"</body></html>";',
-    '}',
+    `var insertPrelude=${insertPreludeSource};`,
     'window.addEventListener("message",function onInit(event){',
     'if(handledInit)return;',
     'if(event.source!==window.parent)return;',
@@ -965,14 +972,13 @@ const HTML_SANDBOX_HOST_SCRIPT = [
   'var inner=document.createElement("iframe");',
   'inner.setAttribute("sandbox","allow-scripts");',
   'inner.setAttribute("referrerpolicy","no-referrer");',
-  'inner.setAttribute("style","display:block;width:100%;height:100%;border:0;margin:0;padding:0;background:transparent;");',
   'inner.src=RUNNER_URL;',
   'document.body.appendChild(inner);',
   'var bootForwarded=false;',
   'window.addEventListener("message",function(event){',
   'var data=event.data;',
   'if(!data||typeof data!=="object")return;',
-  'if(event.source===inner.contentWindow){',
+  'if(inner.contentWindow&&event.source===inner.contentWindow){',
   'if(data.type==="vb-sandbox-boot"&&!bootForwarded){',
   'bootForwarded=true;',
   'var lockMeta=document.createElement("meta");',
@@ -1002,14 +1008,20 @@ const HTML_SANDBOX_HOST_SCRIPT = [
   '})();',
 ].join('');
 
+const HTML_SANDBOX_HOST_STYLE =
+  'html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}iframe{display:block;width:100%;height:100%;border:0;margin:0;padding:0;background:transparent;}';
+
 export const HTML_SANDBOX_HOST_SCRIPT_HASH = `sha256-${bytesToBase64(
   sha256Digest(HTML_SANDBOX_HOST_SCRIPT),
+)}`;
+export const HTML_SANDBOX_HOST_STYLE_HASH = `sha256-${bytesToBase64(
+  sha256Digest(HTML_SANDBOX_HOST_STYLE),
 )}`;
 
 const HTML_SANDBOX_HOST_CSP = [
   "default-src 'none'",
   `script-src '${HTML_SANDBOX_HOST_SCRIPT_HASH}'`,
-  "style-src 'unsafe-inline'",
+  `style-src '${HTML_SANDBOX_HOST_STYLE_HASH}'`,
   "frame-src 'self'",
   "connect-src 'none'",
   "form-action 'none'",
@@ -1025,7 +1037,7 @@ const HTML_SANDBOX_HOST_DOCUMENT = [
   '<meta charset="utf-8">',
   '<meta name="referrer" content="no-referrer">',
   '<meta name="robots" content="noindex, nofollow">',
-  '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}</style>',
+  `<style>${HTML_SANDBOX_HOST_STYLE}</style>`,
   '</head>',
   '<body>',
   `<script>${HTML_SANDBOX_HOST_SCRIPT}</script>`,

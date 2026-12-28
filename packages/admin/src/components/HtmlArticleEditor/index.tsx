@@ -1,4 +1,5 @@
 import { useModel } from '@umijs/max';
+import { createHandshakeToken } from '@vanblog/markdown-plugins/html-preview';
 import { HTML_SANDBOX_HOST_URL } from '@vanblog/markdown-plugins/html-sandbox';
 import { Button, Dropdown, Modal, Segmented, Space, Spin, Typography, message } from 'antd';
 import type React from 'react';
@@ -29,18 +30,6 @@ interface SandboxErrorEntry {
 
 const MAX_SANDBOX_ERRORS = 100;
 const MAX_SANDBOX_ERROR_MESSAGE_LEN = 512;
-
-function createHandshakeToken(): string {
-  if (typeof globalThis.crypto?.randomUUID === 'function') {
-    return globalThis.crypto.randomUUID();
-  }
-  if (typeof globalThis.crypto?.getRandomValues === 'function') {
-    const bytes = new Uint8Array(16);
-    globalThis.crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  }
-  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2).padEnd(16, '0')}`;
-}
 
 export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const { value, onChange, loading = false } = props;
@@ -165,6 +154,12 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
 
       if (data.type === 'vb-sandbox-boot') {
         closePort(initPort);
+        closePort(livePort);
+        if (livePort && livePortRef.current === livePort) {
+          livePortRef.current = null;
+        }
+        livePort = null;
+        setPreviewLoading(true);
         const initChannel = new MessageChannel();
         initPort = initChannel.port1;
         iframe.contentWindow?.postMessage({ type: 'vb-sandbox-init' }, window.location.origin, [
