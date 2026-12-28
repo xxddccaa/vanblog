@@ -6,6 +6,7 @@ import {
   READ_ONLY_ANNOTATIONS,
   requireHttpUrl,
   requireOptionalHttpOrStaticUrl,
+  requireOptionalMenuHref,
   requireSinglePathSegment,
   requireString,
 } from './validation.mjs';
@@ -312,7 +313,19 @@ export const SITE_META_TOOLS = [
         if (!Array.isArray(args.data)) {
           throw new Error('data must be an array for update action');
         }
-        return client.updateMenus(args.data);
+        const validatedData = args.data.map((item, idx) => ({
+          ...item,
+          value: requireOptionalMenuHref(item.value, `data[${idx}].value`),
+          ...(Array.isArray(item.children)
+            ? {
+                children: item.children.map((child, cIdx) => ({
+                  ...child,
+                  value: requireOptionalMenuHref(child.value, `data[${idx}].children[${cIdx}].value`),
+                })),
+              }
+            : {}),
+        }));
+        return client.updateMenus(validatedData);
       }
       if (action === 'reset') {
         return client.resetMenus();
@@ -467,7 +480,9 @@ export const SITE_META_TOOLS = [
         if (args.sort !== undefined) payload.sort = args.sort;
         if (args.hide !== undefined) payload.hide = args.hide;
         if (args.useCustomIcon !== undefined) payload.useCustomIcon = args.useCustomIcon;
-        if (args.customIcon !== undefined) payload.customIcon = args.customIcon;
+        if (args.customIcon !== undefined) {
+          payload.customIcon = requireOptionalHttpOrStaticUrl(args.customIcon, 'customIcon');
+        }
         return client.createNavTool(payload);
       }
       if (action === 'update') {
@@ -485,7 +500,9 @@ export const SITE_META_TOOLS = [
         if (args.sort !== undefined) payload.sort = args.sort;
         if (args.hide !== undefined) payload.hide = args.hide;
         if (args.useCustomIcon !== undefined) payload.useCustomIcon = args.useCustomIcon;
-        if (args.customIcon !== undefined) payload.customIcon = args.customIcon;
+        if (args.customIcon !== undefined) {
+          payload.customIcon = requireOptionalHttpOrStaticUrl(args.customIcon, 'customIcon');
+        }
         if (Object.keys(payload).length === 0) {
           throw new Error('At least one updatable field is required for update action');
         }

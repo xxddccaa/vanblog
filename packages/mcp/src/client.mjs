@@ -1,3 +1,4 @@
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -156,8 +157,7 @@ export class VanBlogClient {
     if (this._explicitMaxUploadBytes !== null) {
       return this._explicitMaxUploadBytes;
     }
-    const rawEnvLimit =
-      process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES ?? process.env.MAX_UPLOAD_BYTES;
+    const rawEnvLimit = process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES;
     if (rawEnvLimit !== undefined && String(rawEnvLimit).trim() !== '') {
       const parsed = parsePositiveTimeoutMs(rawEnvLimit);
       if (parsed === null) {
@@ -536,8 +536,9 @@ export class VanBlogClient {
     }
 
     const maxBytes = this.getMaxUploadBytes();
-    // Open once and stat the descriptor before reading to prevent OOM and minimize stat/read TOCTOU.
-    const handle = await fs.open(realFilePath, 'r');
+    const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW || 0);
+    // Open once with O_NOFOLLOW and stat the descriptor to prevent OOM and symlink-swap TOCTOU.
+    const handle = await fs.open(realFilePath, openFlags);
     let bytes;
     try {
       const stat = await handle.stat();

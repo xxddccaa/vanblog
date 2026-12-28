@@ -843,10 +843,25 @@ test('Caddy only exposes blog, admin, and api routes', () => {
     assert.match(file, /handle \/swagger\* \{\s*respond "Not Found" 404/s, label);
     const apiHandleMatch = file.match(/handle \/api\/\* \{([\s\S]*?)\n  \}/);
     assert.ok(apiHandleMatch, `${label} must define handle /api/*`);
+    const healthMatch = apiHandleMatch[1].match(
+      /@health path_regexp health \(\?i\)(\S+)\s+respond @health "Not Found" 404/,
+    );
+    assert.ok(healthMatch, `${label} must block /api/health publicly inside handle /api/*`);
+    const healthRegex = new RegExp(healthMatch[1], 'i');
+    assert.match('/api/health', healthRegex, `${label} must block /api/health`);
+    assert.match('/api/HEALTH/', healthRegex, `${label} must block /api/HEALTH/`);
+    assert.doesNotMatch('/api/public/meta', healthRegex, `${label} must allow /api/public/meta`);
     const caddyAskMatch = apiHandleMatch[1].match(
       /@caddyAsk path_regexp caddyAsk \(\?i\)(\S+)\s+respond @caddyAsk "Not Found" 404/,
     );
     assert.ok(caddyAskMatch, `${label} must block /api/admin/caddy/ask case-insensitively inside handle /api/*`);
+    const caddyAskBypassMatch = apiHandleMatch[1].match(
+      /@caddyAskBypass path_regexp caddyAskBypass \(\?i\)(\S+)\s+respond @caddyAskBypass "Not Found" 404/,
+    );
+    assert.ok(caddyAskBypassMatch, `${label} must block encoded caddy/ask bypasses inside handle /api/*`);
+    const caddyAskBypassRegex = new RegExp(caddyAskBypassMatch[1], 'i');
+    assert.match('/api/foo%2fadmin%2fcaddy%2fask', caddyAskBypassRegex, `${label} must block %2f caddy/ask bypass`);
+    assert.match('/api/./admin/caddy/ask', caddyAskBypassRegex, `${label} must block dot-segment caddy/ask bypass`);
     const caddyAskRegex = new RegExp(caddyAskMatch[1], 'i');
     for (const blockedPath of [
       '/api/admin/caddy/ask',

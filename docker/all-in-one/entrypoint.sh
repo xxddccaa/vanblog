@@ -111,22 +111,26 @@ initialize_runtime_secrets() {
 
 read_cgroup_memory_mb() {
   local raw=""
+  local candidate
   local file
   for file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
     if [[ -r "${file}" ]]; then
-      raw="$(tr -d '[:space:]' < "${file}")"
-      break
+      candidate="$(tr -d '[:space:]' < "${file}")"
+      # Only stop once a numeric limit within signed 64-bit bounds is found so
+      # hybrid cgroup v1+v2 hosts with memory.max="max" fall through to v1.
+      if [[ "${candidate}" =~ ^[0-9]+$ ]] && (( ${#candidate} <= 18 )); then
+        raw="${candidate}"
+        break
+      fi
     fi
   done
 
-  # Ignore non-numeric values ("max") or >18-digit cgroup v1 sentinel limits so
-  # 64-bit bash arithmetic cannot overflow.
-  if [[ ! "${raw}" =~ ^[0-9]+$ ]] || (( ${#raw} > 18 )); then
+  if [[ -z "${raw}" ]]; then
     printf '0'
     return
   fi
 
-  local mb=$(( raw / 1048576 ))
+  local mb=$(( 10#${raw} / 1048576 ))
   if (( mb > 0 )); then
     printf '%s' "${mb}"
   else
@@ -141,16 +145,17 @@ read_host_memory_mb() {
   fi
   local kb
   kb="$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || true)"
-  if [[ "${kb}" =~ ^[0-9]+$ ]] && (( kb > 0 )); then
-    printf '%s' "$(( kb / 1024 ))"
+  if [[ "${kb}" =~ ^[0-9]+$ ]] && (( ${#kb} <= 18 )) && (( 10#${kb} > 0 )); then
+    printf '%s' "$(( 10#${kb} / 1024 ))"
   else
     printf '0'
   fi
 }
 
 detect_memory_limit_mb() {
-  if [[ "${VANBLOG_MEMORY_TOTAL_MB:-}" =~ ^[0-9]+$ ]] && (( VANBLOG_MEMORY_TOTAL_MB > 0 )); then
-    printf '%s' "${VANBLOG_MEMORY_TOTAL_MB}"
+  local env_mb="${VANBLOG_MEMORY_TOTAL_MB:-}"
+  if [[ "${env_mb}" =~ ^[0-9]+$ ]] && (( ${#env_mb} <= 18 )) && (( 10#${env_mb} > 0 )); then
+    printf '%s' "$(( 10#${env_mb} ))"
     return
   fi
 

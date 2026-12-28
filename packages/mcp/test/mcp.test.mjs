@@ -446,6 +446,16 @@ test('MCP tools support drafts/moments deletion, media listing, documents workfl
     res.setHeader('Content-Type', 'application/json');
     const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
 
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { valid: true, scopes: ['admin:full'] },
+        }),
+      );
+      return;
+    }
+
     if (req.method === 'DELETE' && url.pathname === '/api/admin/draft/7') {
       res.end(JSON.stringify({ statusCode: 200, data: { acknowledged: true } }));
       return;
@@ -969,6 +979,16 @@ test('MCP tools support preview_public_mask, pipeline read/draft tools, and nav 
   const mock = await startMockServer(async ({ req, res, url, rawBody }) => {
     res.setHeader('Content-Type', 'application/json');
     const body = rawBody.length ? JSON.parse(rawBody.toString('utf8')) : null;
+
+    if (req.method === 'GET' && url.pathname === '/api/admin/token/verify') {
+      res.end(
+        JSON.stringify({
+          statusCode: 200,
+          data: { valid: true, scopes: ['admin:full'] },
+        }),
+      );
+      return;
+    }
 
     if (req.method === 'POST' && url.pathname === '/api/admin/setting/public-mask/preview') {
       assert.deepEqual(body, { text: 'Contact me at alice@example.com' });
@@ -2193,5 +2213,97 @@ test('modular tools domains aggregate cleanly and expose delete_image, scan_arti
     assert.equal(recordedRequests.length, countBeforeRejections);
   } finally {
     await mock.close();
+  }
+});
+
+test('MCP fails closed on tools/call when verifyToken fails, refreshes expired scope cache, and enforces field validators', async () => {
+  let verifyCalls = 0;
+  let verifyShouldFail = true;
+  let scopes = ['content:read'];
+  const calls = [];
+  const client = {
+    verifyToken: async () => {
+      verifyCalls += 1;
+      if (verifyShouldFail) {
+        throw new Error('network error');
+      }
+      return { valid: true, scopes };
+    },
+    listArticles: async () => {
+      calls.push('listArticles');
+      return { articles: [] };
+    },
+    updateMenus: async () => {
+      calls.push('updateMenus');
+      return { ok: true };
+    },
+    createNavTool: async () => {
+      calls.push('createNavTool');
+      return { ok: true };
+    },
+    createSeries: async () => {
+      calls.push('createSeries');
+      return { ok: true };
+    },
+    scheduleDraft: async () => {
+      calls.push('scheduleDraft');
+      return { ok: true };
+    },
+    updateArticle: async () => {
+      calls.push('updateArticle');
+      return { ok: true };
+    },
+  };
+
+  const handle = createJsonRpcHandler({ client, scopeCacheTtlMs: 20 });
+  const callRaw = (name, args = {}) =>
+    handle({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+
+  // tools/call fails closed when verifyToken rejects.
+  const failClosedRes = await callRaw('list_articles', {});
+  assert.equal(failClosedRes.result.isError, true);
+  assert.match(failClosedRes.result.content[0].text, /Unable to verify API token scopes/);
+  assert.deepEqual(calls, []);
+
+  // Once verifyToken recovers, scope cache expires after TTL and picks up narrowed scopes.
+  verifyShouldFail = false;
+  assert.notEqual((await callRaw('list_articles', {})).result.isError, true);
+  scopes = ['comment:moderate'];
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const deniedAfterRefresh = await callRaw('list_articles', {});
+  assert.equal(deniedAfterRefresh.result.isError, true);
+  assert.ok(verifyCalls >= 3);
+
+  // Field validators reject dangerous/malformed inputs before reaching client methods.
+  const unfiltered = createJsonRpcHandler({ client, filterByTokenScopes: false });
+  const callUnfiltered = (name, args = {}) =>
+    unfiltered({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+
+  for (const [tool, args] of [
+    ['manage_menus', { action: 'update', data: [{ id: 1, name: 'Bad', value: 'javascript:alert(1)', level: 0 }] }],
+    ['manage_menus', { action: 'update', data: [{ id: 1, name: 'Bad', value: '//evil.com', level: 0 }] }],
+    ['manage_nav_tools', { action: 'create', name: 'Tool', url: 'https://example.com', categoryId: 'c1', customIcon: 'javascript:alert(1)' }],
+    ['manage_nav_tools', { action: 'create', name: 'Tool', url: 'https://example.com', categoryId: 'c1', logo: '/static/%2e%2e/secret.png' }],
+    ['create_series', { slug: 'Bad Slug!', title: 'Title' }],
+    ['schedule_draft', { id: 1, scheduledAt: 'not-a-date' }],
+    ['update_article', { id: 1, title: '   ' }],
+  ]) {
+    const res = await callUnfiltered(tool, args);
+    assert.equal(res.result.isError, true, `${tool} should reject invalid args`);
+  }
+
+  // Generic MAX_UPLOAD_BYTES env var is ignored by VanBlogClient.
+  const prevGeneric = process.env.MAX_UPLOAD_BYTES;
+  const prevScoped = process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES;
+  try {
+    delete process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES;
+    process.env.MAX_UPLOAD_BYTES = '1';
+    const envClient = new VanBlogClient({ baseUrl: 'http://127.0.0.1:1', token: 't' });
+    assert.equal(envClient.getMaxUploadBytes(), MAX_UPLOAD_BYTES);
+  } finally {
+    if (prevGeneric === undefined) delete process.env.MAX_UPLOAD_BYTES;
+    else process.env.MAX_UPLOAD_BYTES = prevGeneric;
+    if (prevScoped === undefined) delete process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES;
+    else process.env.VANBLOG_MCP_MAX_UPLOAD_BYTES = prevScoped;
   }
 });

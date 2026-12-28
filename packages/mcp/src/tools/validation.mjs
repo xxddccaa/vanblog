@@ -167,6 +167,16 @@ export const requireHttpUrl = (value, field) => {
   return str;
 };
 
+const SERIES_SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+export const requireSeriesSlug = (value, field = 'slug') => {
+  const str = requireString(value, field);
+  if (!SERIES_SLUG_RE.test(str)) {
+    throw new Error(`${field} must match ^[a-z0-9]+(-[a-z0-9]+)*$`);
+  }
+  return str;
+};
+
 export const requireOptionalHttpOrStaticUrl = (value, field) => {
   if (typeof value !== 'string') {
     throw new Error(`${field} must be a string`);
@@ -176,8 +186,41 @@ export const requireOptionalHttpOrStaticUrl = (value, field) => {
     return '';
   }
   if (str.startsWith('/static/')) {
-    if (str.includes('\\') || str.includes('..') || CONTROL_CHAR_RE.test(str)) {
+    let decoded = str;
+    try {
+      decoded = decodeURIComponent(str);
+    } catch {
+      throw new Error(`${field} contains an invalid percent-encoded static asset path`);
+    }
+    if (
+      str.includes('\\') ||
+      str.includes('..') ||
+      decoded.includes('\\') ||
+      decoded.includes('..') ||
+      CONTROL_CHAR_RE.test(str) ||
+      CONTROL_CHAR_RE.test(decoded)
+    ) {
       throw new Error(`${field} contains an invalid static asset path`);
+    }
+    return str;
+  }
+  return requireHttpUrl(str, field);
+};
+
+export const requireOptionalMenuHref = (value, field) => {
+  if (typeof value !== 'string') {
+    throw new Error(`${field} must be a string`);
+  }
+  const str = value.trim();
+  if (!str) {
+    return '';
+  }
+  if (CONTROL_CHAR_RE.test(str) || str.includes('\\')) {
+    throw new Error(`${field} contains invalid characters`);
+  }
+  if (str.startsWith('/')) {
+    if (str.startsWith('//')) {
+      throw new Error(`${field} must not use a protocol-relative URL`);
     }
     return str;
   }

@@ -57,6 +57,7 @@ services:
       VAN_BLOG_REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis:6379
       VAN_BLOG_CADDY_MANAGE_HTTPS: "false"
       VAN_BLOG_PIPELINE_EXECUTION_ENABLED: "false"
+      VANBLOG_PUBLIC_RSS_ENABLED: ${VANBLOG_PUBLIC_RSS_ENABLED:-false}
       VANBLOG_CADDY_API_URL: http://caddy:2019
       VANBLOG_WEBSITE_CONTROL_URL: http://website:3011
       VANBLOG_WEBSITE_ISR_BASE: http://website:3001/api/revalidate?path=

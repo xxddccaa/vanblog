@@ -4,7 +4,9 @@ import {
   DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
   READ_ONLY_ANNOTATIONS,
   requireIsoDateTime,
+  requireOptionalHttpOrStaticUrl,
   requirePositiveInt,
+  requireSeriesSlug,
   requireSinglePathSegment,
   requireString,
 } from './validation.mjs';
@@ -102,6 +104,9 @@ export const ARTICLE_TOOLS = [
       if (args.createdAt !== undefined) {
         payload.createdAt = requireIsoDateTime(args.createdAt, 'createdAt');
       }
+      if (args.coverImage !== undefined && args.coverImage !== null) {
+        payload.coverImage = requireOptionalHttpOrStaticUrl(args.coverImage, 'coverImage');
+      }
       return client.createArticle(payload);
     },
   },
@@ -155,6 +160,15 @@ export const ARTICLE_TOOLS = [
     handler: (client, args) => {
       const id = requirePositiveInt(args.id, 'id');
       const { id: _ignored, ...payload } = args;
+      if (payload.title !== undefined) {
+        payload.title = requireString(payload.title, 'title');
+      }
+      if (payload.category !== undefined) {
+        payload.category = requireString(payload.category, 'category');
+      }
+      if (payload.coverImage !== undefined && payload.coverImage !== null) {
+        payload.coverImage = requireOptionalHttpOrStaticUrl(payload.coverImage, 'coverImage');
+      }
       if (payload.createdAt !== undefined) {
         payload.createdAt = requireIsoDateTime(payload.createdAt, 'createdAt');
       }
@@ -334,10 +348,17 @@ export const ARTICLE_TOOLS = [
     },
     handler: (client, args) =>
       client.createSeries({
-        slug: requireString(args.slug, 'slug'),
+        slug: requireSeriesSlug(args.slug, 'slug'),
         title: requireString(args.title, 'title'),
         ...(args.description !== undefined ? { description: args.description } : {}),
-        ...(args.coverImage !== undefined ? { coverImage: args.coverImage } : {}),
+        ...(args.coverImage !== undefined
+          ? {
+              coverImage:
+                args.coverImage === null
+                  ? null
+                  : requireOptionalHttpOrStaticUrl(args.coverImage, 'coverImage'),
+            }
+          : {}),
         ...(args.status !== undefined ? { status: args.status } : {}),
         ...(args.sortOrder !== undefined ? { sortOrder: args.sortOrder } : {}),
       }),
@@ -364,6 +385,15 @@ export const ARTICLE_TOOLS = [
     handler: (client, args) => {
       const id = requirePositiveInt(args.id, 'id');
       const { id: _ignored, ...payload } = args;
+      if (payload.slug !== undefined) {
+        payload.slug = requireSeriesSlug(payload.slug, 'slug');
+      }
+      if (payload.title !== undefined) {
+        payload.title = requireString(payload.title, 'title');
+      }
+      if (payload.coverImage !== undefined && payload.coverImage !== null) {
+        payload.coverImage = requireOptionalHttpOrStaticUrl(payload.coverImage, 'coverImage');
+      }
       if (Object.keys(payload).length === 0) {
         throw new Error('At least one updatable field is required');
       }

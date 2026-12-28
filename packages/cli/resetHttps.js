@@ -12,7 +12,8 @@ const USAGE_TEXT = [
   'Usage: vanblog-reset-https [options]',
   '',
   'Options:',
-  '  --url <postgres-url>   PostgreSQL connection URL (overrides VAN_BLOG_DATABASE_URL)',
+  '  --url <postgres-url>   PostgreSQL connection URL (overrides VAN_BLOG_DATABASE_URL;',
+  '                         avoid passing passwords via --url on shared hosts as argv is visible)',
   '  --non-interactive      Run without prompting; falls back to the built-in default URL',
   '  -h, --help             Show this help message',
   '',
@@ -470,7 +471,7 @@ const run = async ({
       writeLine(stdout, '重启 vanblog 后生效');
       return 0;
     } catch (err) {
-      writeLine(stderr, `重制 HTTPS 出错：${formatError(err, connectionString)}`);
+      writeLine(stderr, `重置 HTTPS 出错：${formatError(err, connectionString)}`);
       return 1;
     }
   } finally {

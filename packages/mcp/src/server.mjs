@@ -12,6 +12,7 @@ import {
 const DEFAULT_PROTOCOL_VERSION = '2024-11-05';
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-03-26', '2024-11-05']);
 const DEFAULT_SCOPE_PROBE_TIMEOUT_MS = 5000;
+const DEFAULT_SCOPE_CACHE_TTL_MS = 60_000;
 
 const negotiateProtocolVersion = (requested) => {
   if (typeof requested !== 'string' || !requested.trim()) {
@@ -29,15 +30,17 @@ export function createJsonRpcHandler({
   serverInfo = { name: 'vanblog-mcp', version: '1.0.0' },
   filterByTokenScopes = true,
   scopeProbeTimeoutMs = DEFAULT_SCOPE_PROBE_TIMEOUT_MS,
+  scopeCacheTtlMs = DEFAULT_SCOPE_CACHE_TTL_MS,
 } = {}) {
   let resolvedScopes = null;
+  let resolvedScopesExpiresAt = 0;
   let pendingScopeProbe = null;
 
   const resolveTokenScopes = async () => {
     if (!filterByTokenScopes || !client || typeof client.verifyToken !== 'function') {
       return null;
     }
-    if (resolvedScopes !== null) {
+    if (resolvedScopes !== null && Date.now() < resolvedScopesExpiresAt) {
       return resolvedScopes;
     }
     if (!pendingScopeProbe) {
@@ -50,14 +53,20 @@ export function createJsonRpcHandler({
             );
             if (validScopes.length > 0) {
               resolvedScopes = validScopes;
+              resolvedScopesExpiresAt = Date.now() + scopeCacheTtlMs;
+              return resolvedScopes;
             }
           }
+          resolvedScopes = null;
+          resolvedScopesExpiresAt = 0;
+          return null;
         } catch {
+          resolvedScopes = null;
+          resolvedScopesExpiresAt = 0;
           return null;
         } finally {
           pendingScopeProbe = null;
         }
-        return resolvedScopes;
       })();
     }
     return pendingScopeProbe;
@@ -186,12 +195,32 @@ export function createJsonRpcHandler({
         };
       }
       const toolArgs = rawArgs ?? {};
-      // Mirror tools/list scope filtering on tools/call as client-side defense in depth.
-      if (filterByTokenScopes && hasTool(toolName)) {
+      // Mirror tools/list scope filtering on tools/call and fail closed when scope probing fails.
+      if (
+        filterByTokenScopes &&
+        client &&
+        typeof client.verifyToken === 'function' &&
+        hasTool(toolName)
+      ) {
         const requiredScope = TOOL_REQUIRED_SCOPES[toolName];
         if (requiredScope !== null) {
           const scopes = await resolveTokenScopes();
-          if (scopes && !isToolAllowedForScopes(toolName, scopes)) {
+          if (!scopes) {
+            return {
+              jsonrpc: '2.0',
+              id: id ?? null,
+              result: {
+                isError: true,
+                content: [
+                  {
+                    type: 'text',
+                    text: `Unable to verify API token scopes for tool "${toolName}"; retry after backend connectivity recovers`,
+                  },
+                ],
+              },
+            };
+          }
+          if (!isToolAllowedForScopes(toolName, scopes)) {
             return {
               jsonrpc: '2.0',
               id: id ?? null,

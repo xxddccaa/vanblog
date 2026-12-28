@@ -560,6 +560,7 @@ test('CLI subprocess handles --help and redacts passwords on connection errors w
   assert.ok(helpRes.stdout.includes('--url'));
   assert.ok(helpRes.stdout.includes('VAN_BLOG_DATABASE_URL'));
   assert.ok(helpRes.stdout.includes('--non-interactive'));
+  assert.ok(helpRes.stdout.includes('argv is visible'));
 
   // Immediately close accepted TCP sockets so pg fails fast without depending on firewall behavior.
   const server = net.createServer((socket) => {
@@ -591,4 +592,33 @@ test('CLI subprocess handles --help and redacts passwords on connection errors w
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('run returns exit code 1, redacts password, and closes client when client.query rejects', async () => {
+  const stdout = createCaptureStream();
+  const stderr = createCaptureStream();
+  let endCalled = false;
+  const secret = 'QueryFailSecret77!';
+
+  const exitCode = await run({
+    argv: ['--url', `postgresql://admin:${secret}@db.local:5432/vanblog`],
+    env: {},
+    stdout,
+    stderr,
+    createClient: () => ({
+      connect: async () => undefined,
+      query: async () => {
+        throw new Error(`permission denied for password=${secret}`);
+      },
+      end: async () => {
+        endCalled = true;
+      },
+    }),
+  });
+
+  assert.equal(exitCode, 1);
+  assert.equal(endCalled, true);
+  assert.ok(stderr.text.includes('重置 HTTPS 出错：'));
+  assert.ok(!stderr.text.includes(secret));
+  assert.ok(!stdout.text.includes(secret));
 });

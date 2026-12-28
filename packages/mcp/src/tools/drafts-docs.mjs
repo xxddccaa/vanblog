@@ -3,6 +3,8 @@ import {
   DESTRUCTIVE_IDEMPOTENT_ANNOTATIONS,
   DESTRUCTIVE_NON_IDEMPOTENT_ANNOTATIONS,
   READ_ONLY_ANNOTATIONS,
+  requireIsoDateTime,
+  requireOptionalHttpOrStaticUrl,
   requirePositiveInt,
   requireString,
 } from './validation.mjs';
@@ -90,13 +92,33 @@ export const DRAFTS_DOCS_TOOLS = [
       required: ['title', 'category'],
       additionalProperties: false,
     },
-    handler: (client, args) =>
-      client.createDraft({
+    handler: (client, args) => {
+      const payload = {
         ...args,
         title: requireString(args.title, 'title'),
         category: requireString(args.category, 'category'),
         content: typeof args.content === 'string' ? args.content : '',
-      }),
+      };
+      if (payload.coverImage !== undefined && payload.coverImage !== null) {
+        payload.coverImage = requireOptionalHttpOrStaticUrl(payload.coverImage, 'coverImage');
+      }
+      if (payload.scheduledAt !== undefined && payload.scheduledAt !== null) {
+        payload.scheduledAt = requireIsoDateTime(payload.scheduledAt, 'scheduledAt');
+      }
+      if (
+        payload.scheduledOptions?.coverImage !== undefined &&
+        payload.scheduledOptions.coverImage !== null
+      ) {
+        payload.scheduledOptions = {
+          ...payload.scheduledOptions,
+          coverImage: requireOptionalHttpOrStaticUrl(
+            payload.scheduledOptions.coverImage,
+            'scheduledOptions.coverImage',
+          ),
+        };
+      }
+      return client.createDraft(payload);
+    },
   },
   {
     name: 'update_draft',
@@ -151,6 +173,30 @@ export const DRAFTS_DOCS_TOOLS = [
     handler: (client, args) => {
       const id = requirePositiveInt(args.id, 'id');
       const { id: _ignored, ...payload } = args;
+      if (payload.title !== undefined) {
+        payload.title = requireString(payload.title, 'title');
+      }
+      if (payload.category !== undefined) {
+        payload.category = requireString(payload.category, 'category');
+      }
+      if (payload.coverImage !== undefined && payload.coverImage !== null) {
+        payload.coverImage = requireOptionalHttpOrStaticUrl(payload.coverImage, 'coverImage');
+      }
+      if (payload.scheduledAt !== undefined && payload.scheduledAt !== null) {
+        payload.scheduledAt = requireIsoDateTime(payload.scheduledAt, 'scheduledAt');
+      }
+      if (
+        payload.scheduledOptions?.coverImage !== undefined &&
+        payload.scheduledOptions.coverImage !== null
+      ) {
+        payload.scheduledOptions = {
+          ...payload.scheduledOptions,
+          coverImage: requireOptionalHttpOrStaticUrl(
+            payload.scheduledOptions.coverImage,
+            'scheduledOptions.coverImage',
+          ),
+        };
+      }
       return client.updateDraft(id, payload);
     },
   },
@@ -178,6 +224,9 @@ export const DRAFTS_DOCS_TOOLS = [
     handler: (client, args) => {
       const id = requirePositiveInt(args.id, 'id');
       const { id: _ignored, ...payload } = args;
+      if (payload.coverImage !== undefined && payload.coverImage !== null) {
+        payload.coverImage = requireOptionalHttpOrStaticUrl(payload.coverImage, 'coverImage');
+      }
       return client.publishDraft(id, payload);
     },
   },
@@ -210,6 +259,12 @@ export const DRAFTS_DOCS_TOOLS = [
     handler: (client, args) => {
       const id = requirePositiveInt(args.id, 'id');
       const { id: _ignored, ...payload } = args;
+      if (payload.scheduledAt !== null) {
+        payload.scheduledAt = requireIsoDateTime(payload.scheduledAt, 'scheduledAt');
+      }
+      if (payload.coverImage !== undefined && payload.coverImage !== null) {
+        payload.coverImage = requireOptionalHttpOrStaticUrl(payload.coverImage, 'coverImage');
+      }
       return client.scheduleDraft(id, payload);
     },
   },
