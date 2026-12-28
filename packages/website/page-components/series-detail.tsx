@@ -45,7 +45,6 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
   };
   const normalizedChapterKeyword = chapterKeyword.trim().toLowerCase();
 
-  const updatedLabel = formatSeriesDate(series.updatedAt);
   const publishedCount = Number.isFinite(Number(series.publishedCount))
     ? Number(series.publishedCount)
     : 0;
@@ -110,24 +109,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
           </div>
 
           <div className="min-w-0 flex-1">
-            <SectionHeading
-              kind="series"
-              title={series.title}
-              meta={
-                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span>
-                    共 <span className="tabular-nums">{publishedCount}</span> 篇公开章节
-                  </span>
-                  {updatedLabel && (
-                    <span>
-                      <span aria-hidden="true">·</span>
-                      {" 更新于 "}
-                      <span className="tabular-nums">{updatedLabel}</span>
-                    </span>
-                  )}
-                </span>
-              }
-            />
+            <SectionHeading kind="series" title={series.title} />
 
             {series.description && (
               <p

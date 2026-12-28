@@ -55,7 +55,8 @@ describe('App Router link and moment pages', () => {
     };
     const html = renderToStaticMarkup(<LinkPage {...linkProps} links={[link]} />);
     expect(html).toMatch(/^<main><div[^>]*><header[^>]*data-section="link"/);
-    expect(html.split('</header>')[0]).toContain('>1 ');
+    expect(html).toContain('data-visually-hidden="true"');
+    expect(html.split('</header>')[0]).not.toContain('个站点');
     expect(html).toContain(`href="${link.url}"`);
     expect(html).toContain('>Atlas<');
     expect(html).toContain('>atlas.example.org<');
@@ -97,7 +98,8 @@ describe('App Router link and moment pages', () => {
       <MomentPage {...momentProps} initialMoments={[moment]} initialTotal={23} />,
     );
     expect(html).toMatch(/^<main><div[^>]*><header[^>]*data-section="moment"/);
-    expect(html.split('</header>')[0]).toContain('>23 ');
+    expect(html).toContain('data-visually-hidden="true"');
+    expect(html.split('</header>')[0]).not.toContain('条动态');
     expect(html).toContain(`<time dateTime="${createdAt}"`);
     expect(html).toContain('Note');
     expect(html).toContain('<button');

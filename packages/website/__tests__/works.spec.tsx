@@ -455,11 +455,7 @@ describe("/works API and editorial article stream", () => {
     expect(tagLinks[8].getAttribute("aria-current")).toBe("page");
     expect(tagLinks[8].getAttribute("href")).toBe("/works?category=Demos");
 
-    const activeCategoryTab = filteredDoc.querySelector(
-      '[aria-label="按分类筛选"] a[aria-current="page"]',
-    );
-    expect(activeCategoryTab?.textContent).toContain("Demos");
-    expect(activeCategoryTab?.getAttribute("href")).toBe("/works?tag=tag-10");
+    expect(filteredDoc.querySelector('[aria-label="按分类筛选"]')).toBeNull();
 
     expect(filteredHtml).toContain("分类: Demos ×");
     expect(filteredHtml).toContain("标签: tag-10 ×");
@@ -576,12 +572,7 @@ describe("/works API and editorial article stream", () => {
     );
     const doc = parseHtml(html);
 
-    const activeCatTab = doc.querySelector('[aria-label="按分类筛选"] a[aria-current="page"]')!;
-    const activeCatSpans = activeCatTab.querySelectorAll("span");
-    expect(activeCatSpans).toHaveLength(2);
-    expect(activeCatSpans[0].textContent).toBe(longCategory);
-    expect(activeCatSpans[0].className).not.toBe(activeCatSpans[1].className);
-    expect(activeCatSpans[1].textContent).toBe("2");
+    expect(doc.querySelector('[aria-label="按分类筛选"]')).toBeNull();
 
     const activeTagChip = doc.querySelector('[aria-label="按标签筛选"] a[aria-current="page"]')!;
     const activeTagSpans = activeTagChip.querySelectorAll("span");
@@ -648,8 +639,7 @@ describe("works article-stream stylesheet contract", () => {
     expect(coarseMetaRule).toMatch(/min-height:\s*44px;/);
 
     const activeCountRule =
-      css.match(/\.categoryTabActive\s+\.filterCount,\s*\.tagChipActive\s+\.filterCount\s*\{[^}]*\}/)?.[0] ||
-      "";
+      css.match(/\.tagChipActive\s+\.filterCount\s*\{[^}]*\}/)?.[0] || "";
     expect(activeCountRule).not.toBe("");
     expect(activeCountRule).not.toContain("opacity");
     expect(activeCountRule).toMatch(/color:\s*inherit;/);
@@ -662,7 +652,7 @@ describe("works article-stream stylesheet contract", () => {
     const filterCountRule = css.match(/\.filterCount\s*\{[^}]*\}/)?.[0] || "";
     expect(filterCountRule).toMatch(/flex-shrink:\s*0;/);
 
-    for (const selector of [".categoryTab", ".tagChip", ".activeFilterChip"]) {
+    for (const selector of [".tagChip", ".activeFilterChip"]) {
       const rule = css.match(new RegExp(`\\${selector}\\s*\\{[^}]*\\}`))?.[0] || "";
       expect(rule).toMatch(/max-width:\s*100%;/);
       expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);

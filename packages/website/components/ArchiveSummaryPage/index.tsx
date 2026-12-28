@@ -22,18 +22,12 @@ export default function ArchiveSummaryPage(props: {
     return (props.summary.years || []).filter((item) => item.year === props.selectedYear);
   }, [props.selectedYear, props.summary.years]);
 
-  const totalArticles = years.reduce((sum, year) => sum + Number(year.articleCount || 0), 0);
-
   return (
     <section
       aria-label={props.description}
       className={`vb-surface-card card-shadow ${styles.directory}`}
     >
-      <SectionHeading
-        kind="archive"
-        title={props.title}
-        meta={`共 ${totalArticles} 篇文章 · 按月归档`}
-      />
+      <SectionHeading kind="archive" title={props.title} visuallyHidden />
 
       <div className="space-y-6">
         {years.map((year) => (

@@ -107,7 +107,6 @@ export default function WorksPage(props: WorksPageProps) {
 
   const computedFacets = useMemo(() => aggregateFacets(props.items), [props.items]);
   const facets = props.facets ?? computedFacets;
-  const categories = facets.categories || [];
   const visibleTags = useMemo<Array<{ name: string; count?: number }>>(() => {
     const topTags = (facets.tags || []).slice(0, 8);
     if (props.activeTag && !topTags.some((item) => item.name === props.activeTag)) {
@@ -119,8 +118,7 @@ export default function WorksPage(props: WorksPageProps) {
     return topTags;
   }, [facets.tags, props.activeTag]);
 
-  const showCategoryRow = categories.length > 1 || Boolean(props.activeCategory);
-  const showFilterToolbar = categories.length > 1 || visibleTags.length > 0 || hasActiveFilter;
+  const showFilterToolbar = visibleTags.length > 0 || hasActiveFilter;
 
   return (
     <Layout
@@ -138,35 +136,6 @@ export default function WorksPage(props: WorksPageProps) {
             data-testid="works-filter-toolbar"
             aria-label="作品筛选"
           >
-            {showCategoryRow && (
-              <nav className={styles.categoryNav} aria-label="按分类筛选">
-                <Link
-                  href={buildWorksFilterHref({ tag: props.activeTag })}
-                  aria-current={!props.activeCategory ? "page" : undefined}
-                  className={`${styles.categoryTab}${!props.activeCategory ? ` ${styles.categoryTabActive}` : ""}`}
-                >
-                  <span>全部</span>
-                </Link>
-                {categories.map((category) => {
-                  const active = props.activeCategory === category.name;
-                  const href = active
-                    ? buildWorksFilterHref({ tag: props.activeTag })
-                    : buildWorksFilterHref({ category: category.name, tag: props.activeTag });
-                  return (
-                    <Link
-                      key={category.name}
-                      href={href}
-                      aria-current={active ? "page" : undefined}
-                      className={`${styles.categoryTab}${active ? ` ${styles.categoryTabActive}` : ""}`}
-                    >
-                      <span className={styles.filterLabel}>{category.name}</span>
-                      <span className={styles.filterCount}>{category.count}</span>
-                    </Link>
-                  );
-                })}
-              </nav>
-            )}
-
             {visibleTags.length > 0 && (
               <div className={styles.tagGroup} role="group" aria-label="按标签筛选">
                 {visibleTags.map((tag) => {

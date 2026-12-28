@@ -15,43 +15,6 @@
   border-bottom: 1px solid rgb(var(--vb-color-border-rgb) / 0.55);
 }
 
-.categoryNav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.categoryTab {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 24px;
-  max-width: 100%;
-  min-height: 24px;
-  padding: 6px 0;
-  /* Reserve underline space so switching the active tab never shifts layout height. */
-  border-bottom: 1.5px solid transparent;
-  color: var(--vb-color-ink-secondary);
-  font-size: 0.875rem;
-  font-weight: 400;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  text-decoration: none;
-  transition:
-    color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.categoryTabActive {
-  border-bottom-color: var(--vb-color-accent);
-  color: var(--vb-color-accent);
-  font-weight: 600;
-}
-
 /* Allow long unbroken taxonomy labels inside flex links to shrink and wrap on narrow viewports. */
 .filterLabel {
   min-width: 0;
@@ -66,7 +29,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.categoryTabActive .filterCount,
 .tagChipActive .filterCount {
   color: inherit;
 }
@@ -366,7 +328,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.categoryTab:active,
 .resetLink:active,
 .metaLink:active,
 .metaTag:active,
@@ -381,7 +342,6 @@
   transform: scale(0.97);
 }
 
-.categoryTab:focus-visible,
 .tagChip:focus-visible,
 .activeFilterChip:focus-visible,
 .resetLink:focus-visible,
@@ -395,7 +355,6 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .categoryTab:hover,
   .itemLink:hover,
   .metaLink:hover,
   .resetLink:hover,
@@ -448,7 +407,6 @@
 }
 
 @media (pointer: coarse) {
-  .categoryTab,
   .tagChip,
   .activeFilterChip,
   .resetLink,
@@ -472,7 +430,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .categoryTab,
   .tagChip,
   .activeFilterChip,
   .resetLink,

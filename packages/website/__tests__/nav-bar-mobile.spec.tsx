@@ -83,7 +83,7 @@ describe("NavBarMobile", () => {
       }),
     );
 
-    const items = html.match(/<li\b[^>]*>/g) ?? [];
+    const items: string[] = html.match(/<li\b[^>]*>/g) ?? [];
     const activeItem = items.find((item) => item.includes("bg-vb-accent-soft"));
     expect(activeItem).toBeDefined();
     expect(activeItem).toContain("hover:bg-vb-surface-muted");

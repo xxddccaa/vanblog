@@ -119,11 +119,11 @@ function collectMobileDeclarations(root: postcss.Root, selector: string) {
   return declarations;
 }
 
-function expectVisibleSectionHeading(html: string, section: string, title: string) {
+function expectHiddenSectionHeading(html: string, section: string, title: string) {
   expect(html).toContain(`data-section="${section}"`);
-  expect(html).not.toContain('data-visually-hidden');
+  expect(html).toContain('data-visually-hidden="true"');
   expect(html).toMatch(
-    new RegExp(`<header[^>]*data-section="${section}"[^>]*><h1[^>]*>${title}</h1>`),
+    new RegExp(`<header[^>]*data-section="${section}"[^>]*><h1[^>]*>${title}</h1></header>`),
   );
 }
 
@@ -132,7 +132,7 @@ describe('Wave 1 editorial frontend polish', () => {
     document.body.innerHTML = '';
   });
 
-  it('renders visible SectionHeading H1 headings with meta counts across all seven inner pages and about', async () => {
+  it('keeps SectionHeading H1 visually hidden without count meta across all seven inner pages and about', async () => {
     const [{ default: CategoryPage }, { default: TagPage }, { default: TimelinePage }, { default: MomentPage }, { default: NavPage }, { default: LinkPage }, { default: WorksPage }, { Title }] =
       await Promise.all([
         import('../components/CategoryPage'),
@@ -145,7 +145,7 @@ describe('Wave 1 editorial frontend polish', () => {
         import('../components/PostCard/title'),
       ]);
 
-    expectVisibleSectionHeading(
+    expectHiddenSectionHeading(
       renderToStaticMarkup(
         <CategoryPage summaries={[{ name: 'Tech', articleCount: 2 }]} openArticleLinksInNewWindow={false} />,
       ),
@@ -153,7 +153,7 @@ describe('Wave 1 editorial frontend polish', () => {
       '分类',
     );
 
-    expectVisibleSectionHeading(
+    expectHiddenSectionHeading(
       renderToStaticMarkup(
         <TagPage
           layoutProps={layoutProps}
@@ -165,7 +165,7 @@ describe('Wave 1 editorial frontend polish', () => {
       '标签',
     );
 
-    expectVisibleSectionHeading(
+    expectHiddenSectionHeading(
       renderToStaticMarkup(
         <TimelinePage summaries={[{ year: '2026', articleCount: 4 }]} openArticleLinksInNewWindow={false} />,
       ),
@@ -173,7 +173,7 @@ describe('Wave 1 editorial frontend polish', () => {
       '时间线',
     );
 
-    expectVisibleSectionHeading(
+    expectHiddenSectionHeading(
       renderToStaticMarkup(
         <MomentPage
           {...layoutProps}
@@ -194,7 +194,7 @@ describe('Wave 1 editorial frontend polish', () => {
       '动态',
     );
 
-    expectVisibleSectionHeading(
+    expectHiddenSectionHeading(
       renderToStaticMarkup(
         <NavPage
           layoutProps={layoutProps}
@@ -206,7 +206,7 @@ describe('Wave 1 editorial frontend polish', () => {
       '导航',
     );
 
-    expectVisibleSectionHeading(
+    expectHiddenSectionHeading(
       renderToStaticMarkup(
         <LinkPage
           layoutProps={layoutProps}
@@ -230,11 +230,7 @@ describe('Wave 1 editorial frontend polish', () => {
         pageSize={18}
       />,
     );
-    expect(worksHtml).toContain('data-section="works"');
-    expect(worksHtml).toContain('data-visually-hidden="true"');
-    expect(worksHtml).toMatch(
-      /<header[^>]*data-section="works"[^>]*><h1[^>]*>作品<\/h1><\/header>/,
-    );
+    expectHiddenSectionHeading(worksHtml, 'works', '作品');
     expect(worksHtml).not.toContain('共 0 篇');
 
     const aboutHtml = renderToStaticMarkup(
@@ -247,8 +243,8 @@ describe('Wave 1 editorial frontend polish', () => {
         aboutMeta={<span>2026-12-01</span>}
       />,
     );
-    expectVisibleSectionHeading(aboutHtml, 'about', '关于我们');
-    expect(aboutHtml).toContain('2026-12-01');
+    expectHiddenSectionHeading(aboutHtml, 'about', '关于我们');
+    expect(aboutHtml).not.toContain('2026-12-01');
   });
 
   it('omits author and updated-at metadata on RichPostCard about pages while preserving article SubTitle metadata', async () => {
@@ -276,7 +272,7 @@ describe('Wave 1 editorial frontend polish', () => {
     const aboutHtml = renderToStaticMarkup(
       <RichPostCard {...sharedProps} type="about" title="关于我" />,
     );
-    expectVisibleSectionHeading(aboutHtml, 'about', '关于我');
+    expectHiddenSectionHeading(aboutHtml, 'about', '关于我');
     expect(aboutHtml).not.toContain('更新于');
     expect(aboutHtml).not.toContain('2026-12-12');
     expect(aboutHtml).not.toContain('VanBlog ·');

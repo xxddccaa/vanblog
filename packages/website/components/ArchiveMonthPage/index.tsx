@@ -15,11 +15,7 @@ export default function ArchiveMonthPage(props: {
       aria-label={props.description}
       className={`vb-surface-card card-shadow ${styles.directory}`}
     >
-      <SectionHeading
-        kind="archive"
-        title={props.title}
-        meta={`共 ${props.articles.length} 篇文章`}
-      />
+      <SectionHeading kind="archive" title={props.title} visuallyHidden />
       <ArchiveArticleList
         articles={props.articles}
         openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}

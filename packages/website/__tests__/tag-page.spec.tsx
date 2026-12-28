@@ -107,8 +107,9 @@ describe('tag page cache shell', () => {
     );
 
     expect(html).toContain('data-section="tag"');
-    expect(html).not.toContain('data-visually-hidden="true"');
-    expect(html).toMatch(/<header[^>]*data-section="tag"[^>]*>[\s\S]*?<h1[^>]*>标签<\/h1>/);
+    expect(html).toContain('data-visually-hidden="true"');
+    expect(html).toMatch(/<header[^>]*data-section="tag"[^>]*><h1[^>]*>标签<\/h1><\/header>/);
+    expect(html).not.toContain('个标签');
     expect(html).toContain('Cloudflare');
     expect(html).toContain('Cache');
     expect(html).toContain('/tag/Cache%20%26%20CDN');

@@ -57,9 +57,10 @@ describe('Nav directory', () => {
 
   it('shows visible totals, ordered links and custom icons with a fallback', () => {
     const heading = document.querySelector('main > div > header[data-section="nav"]:first-child');
+    expect(heading?.getAttribute('data-visually-hidden')).toBe('true');
     expect(heading?.querySelector('h1')?.textContent).toBeTruthy();
     expect(heading?.querySelector('svg')).toBeNull();
-    expect(heading?.textContent).toMatch(/2.*2/);
+    expect(heading?.textContent).toBe('导航');
     expect(document.body.textContent).not.toMatch(/Draft|Private/);
     const links = Array.from(document.querySelectorAll('a[target="_blank"]'));
     expect(links.map((link) => link.getAttribute('href'))).toEqual(['/edit', '/colors']);

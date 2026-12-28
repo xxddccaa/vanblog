@@ -751,8 +751,8 @@ describe("Series list and detail pages", () => {
     const description = container.querySelector('[data-testid="series-detail-desc"]');
     expect(description?.textContent).toBe("Design tokens and motion notes");
     expect(description?.getAttribute("class")).toContain("[overflow-wrap:anywhere]");
-    expect(container.textContent).toContain("共 2 篇公开章节");
-    expect(container.textContent).toContain("更新于 2026-12-10");
+    expect(container.textContent).not.toContain("共 2 篇公开章节");
+    expect(container.textContent).not.toContain("更新于 2026-12-10");
 
     const start = container.querySelector('[data-testid="series-start-reading"]');
     expect(start?.textContent?.trim()).toBe("从第 11 篇开始阅读 →");
@@ -1057,7 +1057,7 @@ describe("Series list and detail pages", () => {
       expect(ssrListText).toContain("2026.12.10");
       expect(ssrListText).not.toContain("更新于");
       expect(ssrListText).not.toContain("2026-12-09");
-      expect(ssrDetailText).toContain("更新于 2026-12-10");
+      expect(ssrDetailText).not.toContain("更新于");
       expect(ssrDetailText).toContain("2026-12-08");
       expect(ssrDetailText).not.toContain("2026-12-09");
 
@@ -1076,7 +1076,7 @@ describe("Series list and detail pages", () => {
       expect(hydration.list.text).toContain("2026.12.10");
       expect(hydration.list.text).not.toContain("更新于");
       expect(hydration.list.text).not.toContain("2026-12-09");
-      expect(hydration.detail.text).toContain("更新于 2026-12-10");
+      expect(hydration.detail.text).not.toContain("更新于");
       expect(hydration.detail.text).toContain("2026-12-08");
       expect(hydration.detail.text).not.toContain("2026-12-09");
     },

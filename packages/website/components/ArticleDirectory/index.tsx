@@ -35,7 +35,7 @@ export default function ArticleDirectory(
         <Link href={`/${props.kind}`} className={styles.back}>
           ← 全部{label}
         </Link>
-        <SectionHeading kind={props.kind} title={title} meta={`共 ${props.total} 篇文章`} />
+        <SectionHeading kind={props.kind} title={title} visuallyHidden />
         <ArchiveArticleList
           articles={props.articles}
           openArticleLinksInNewWindow={props.layoutProps.openArticleLinksInNewWindow === 'true'}

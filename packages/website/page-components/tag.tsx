@@ -85,11 +85,7 @@ export default function TagPage(props: TagPageProps) {
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
       <section className={`vb-surface-card card-shadow ${styles.directory}`}>
-        <SectionHeading
-          kind="tag"
-          title="标签"
-          meta={`共 ${source?.total ?? props.initialPage.total} 个标签`}
-        />
+        <SectionHeading kind="tag" title="标签" visuallyHidden />
         <div className={styles.tools}>
           <form
             className={styles.search}

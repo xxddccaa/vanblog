@@ -180,11 +180,7 @@ export default function NavPage({ initialNavData, authorCardProps, layoutProps }
         sideBar={<AuthorCard option={authorCard} />}
       >
         <div className={`vb-surface-card ${styles.directory}`} data-nav-directory>
-          <SectionHeading
-            kind="nav"
-            title="导航"
-            meta={loading ? undefined : `${tools.length} 个工具 · ${categories.length - 1} 个分类`}
-          />
+          <SectionHeading kind="nav" title="导航" visuallyHidden />
           <label className={styles.search}>
             <svg
               aria-hidden="true"

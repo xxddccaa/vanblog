@@ -135,13 +135,12 @@ function TimelineYear({
 }
 
 export default function TimelinePage(props: TimelinePageProps) {
-  const articleCount = props.summaries.reduce((total, item) => total + item.articleCount, 0);
   return (
     <div className={`vb-surface-card card-shadow ${styles.archive}`}>
       <SectionHeading
         kind="timeline"
         title={props.pageTitle || '时间线'}
-        meta={`${props.summaries.length} 个年份 · ${articleCount} 篇文章`}
+        visuallyHidden
       />
       {props.summaries.map((summary, index) => (
         <TimelineYear
