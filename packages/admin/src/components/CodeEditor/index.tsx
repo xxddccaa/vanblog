@@ -5,6 +5,7 @@ import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { resolveAdminThemeMode } from '@/utils/adminTheme';
 import { EditorView, keymap } from '@codemirror/view';
 import { useModel } from '@umijs/max';
 import { basicSetup } from 'codemirror';
@@ -99,6 +100,31 @@ export function getLanguageExtension(language?: string): Extension {
   }
 }
 
+function computeTextDiff(current: string, next: string) {
+  let start = 0;
+  const minLength = Math.min(current.length, next.length);
+  while (start < minLength && current.charCodeAt(start) === next.charCodeAt(start)) {
+    start += 1;
+  }
+
+  let currentEnd = current.length;
+  let nextEnd = next.length;
+  while (
+    currentEnd > start &&
+    nextEnd > start &&
+    current.charCodeAt(currentEnd - 1) === next.charCodeAt(nextEnd - 1)
+  ) {
+    currentEnd -= 1;
+    nextEnd -= 1;
+  }
+
+  return {
+    from: start,
+    to: currentEnd,
+    insert: next.slice(start, nextEnd),
+  };
+}
+
 export default function CodeEditor({
   style,
   width,
@@ -108,7 +134,7 @@ export default function CodeEditor({
   value,
 }: CodeEditorProps) {
   const { initialState } = useModel('@@initialState');
-  const isDark = initialState?.settings?.navTheme !== 'light';
+  const isDark = resolveAdminThemeMode(initialState?.settings?.navTheme) === 'dark';
   const normalizedLanguage = normalizeCodeLanguage(language);
   const normalizedValue = value ?? '';
 
@@ -175,8 +201,15 @@ export default function CodeEditor({
     if (normalizedValue === currentValue) {
       return;
     }
+    const change = computeTextDiff(currentValue, normalizedValue);
+    const nextLength = normalizedValue.length;
+    const { anchor, head } = view.state.selection.main;
     view.dispatch({
-      changes: { from: 0, to: currentValue.length, insert: normalizedValue },
+      changes: change,
+      selection: {
+        anchor: Math.min(anchor, nextLength),
+        head: Math.min(head, nextLength),
+      },
       annotations: ExternalSyncAnnotation.of(true),
     });
   }, [normalizedValue]);

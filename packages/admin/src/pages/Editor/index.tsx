@@ -18,7 +18,6 @@ import {
   getMomentById,
   updateMoment,
   createMoment,
-  deleteMoment,
   getDocumentById,
   getSiteInfo,
   updateAdminThemeConfig,
@@ -231,6 +230,11 @@ export default function EditorPage() {
   const [siteInfo, setSiteInfo] = useState<Record<string, any> | null>(null);
   const fetchSeqRef = useRef(0);
   const isSavingRef = useRef(false);
+  const pendingRedirectPreserveRef = useRef<{
+    cacheKey: string;
+    content: string;
+    contentFormat: EditorContentFormat;
+  } | null>(null);
   const [editorConfig, setEditorConfig] = useCacheState(
     { afterSave: 'stay', useLocalCache: 'open', sourceHover: 'open' },
     'editorConfig',
@@ -300,9 +304,10 @@ export default function EditorPage() {
     value,
   ]);
 
-  useUnsavedGuard({
+  const { allowNavigation } = useUnsavedGuard({
     isDirty,
     onBeforeUnload: flushDraftCache,
+    guardKey: cacheKey,
   });
 
   const ensureSuccess = useCallback((result: any, fallbackMessage: string) => {
@@ -321,9 +326,16 @@ export default function EditorPage() {
       const {
         noMessage = false,
         ignoreCache = false,
-        preserveUnsavedContent = false,
         preserveIfEditedSince,
       } = options;
+      const redirectPreserve =
+        pendingRedirectPreserveRef.current?.cacheKey === cacheKey
+          ? pendingRedirectPreserveRef.current
+          : null;
+      if (redirectPreserve) {
+        pendingRedirectPreserveRef.current = null;
+      }
+      const preserveUnsavedContent = Boolean(options.preserveUnsavedContent || redirectPreserve);
 
       const requestSeq = ++fetchSeqRef.current;
       setLoading(true);
@@ -420,12 +432,15 @@ export default function EditorPage() {
         }
       }
     },
-    [id, normalizeContentFormat, persistDraftCacheNow, resolveCachedDraft, type],
+    [cacheKey, id, normalizeContentFormat, persistDraftCacheNow, resolveCachedDraft, type],
   );
 
+  const fetchDataRef = useRef(fetchData);
+  fetchDataRef.current = fetchData;
+
   useEffect(() => {
-    void fetchData();
-  }, [fetchData]);
+    void fetchDataRef.current();
+  }, [type, id]);
 
   useEffect(() => {
     const fetchSiteInfo = async () => {
@@ -573,13 +588,23 @@ export default function EditorPage() {
             const newMoment = ensureSuccess(res, '发布动态失败');
             hasNewEdits = valueRef.current !== submittedValue;
             if (hasNewEdits) {
-              persistDraftCacheNow(valueRef.current, 'markdown');
+              const latestContent = valueRef.current;
+              const nextKey = `moment-${newMoment.id}`;
+              // Clear moment-0 pending writes and carry mid-flight edits across the ID redirect.
+              clearDraftCache();
+              persistDraftCacheNow(latestContent, 'markdown', nextKey);
+              pendingRedirectPreserveRef.current = {
+                cacheKey: nextKey,
+                content: latestContent,
+                contentFormat: 'markdown',
+              };
             } else {
               clearDraftCache();
             }
             setSavedSnapshot({ content: submittedValue, contentFormat: 'markdown' });
             message.success('发布成功！');
             setCurrObj(newMoment);
+            allowNavigation();
             history.replace(`/editor?type=moment&id=${newMoment.id}`);
           }
         } else if (type === 'document') {
@@ -595,6 +620,7 @@ export default function EditorPage() {
           message.success('保存成功！');
         }
         if (isSameTarget() && !hasNewEdits && editorConfig?.afterSave === 'goBack') {
+          allowNavigation();
           history.go(-1);
         }
       } catch (error: any) {
@@ -610,6 +636,7 @@ export default function EditorPage() {
       }
     },
     [
+      allowNavigation,
       cacheKey,
       clearDraftCache,
       currObj?.id,
@@ -648,39 +675,11 @@ export default function EditorPage() {
       return;
     }
 
-    let hasMore = true;
-    if (['article', 'draft'].includes(type)) {
-      if (!value?.includes('<!-- more -->')) {
-        hasMore = false;
-      }
-    }
-    let hasTags = ['article', 'draft'].includes(type) && currObj?.tags && currObj.tags.length > 0;
-    if (type === 'about') {
-      hasTags = true;
-    }
     Modal.confirm({
-      title: `确定保存吗？${hasTags ? '' : '此文章还没设置标签呢'}`,
-      content: hasMore ? undefined : (
-        <div style={{ marginTop: 8 }}>
-          <p>缺少完整的 more 标记！</p>
-          <p>这可能会造成阅读全文前的图片语句被截断从而无法正常显示！</p>
-          <p>默认将截取指定的字符数量作为阅读全文前的内容。</p>
-          <p>
-            您可以点击编辑器工具栏最后第一个按钮在合适的地方插入标记。
-            <a
-              target="_blank"
-              rel="noreferrer"
-              href="https://vanblog.mereith.com/feature/basic/editor.html#%E4%B8%80%E9%94%AE%E6%8F%92%E5%85%A5-more-%E6%A0%87%E8%AE%B0"
-            >
-              相关文档
-            </a>
-          </p>
-          <img src="/more.png" alt="more" width={200} />
-        </div>
-      ),
+      title: `确定保存吗？${type === 'about' ? '' : '此文章还没设置标签呢'}`,
       onOk: () => saveFn(),
     });
-  }, [currObj?.id, currObj?.tags, currObj?.title, saveFn, type, value]);
+  }, [currObj?.id, currObj?.title, saveFn, type]);
 
   useEditorHotkeys({
     onSave: handleSave,
@@ -780,9 +779,13 @@ export default function EditorPage() {
               label: '重置',
               onClick: () => {
                 clearDraftCache();
-                setValue(currObj?.content || '');
+                const nextContent = currObj?.content || '';
+                valueRef.current = nextContent;
+                setValue(nextContent);
                 if (supportsHtmlFormat) {
-                  setContentFormat(normalizeContentFormat(currObj?.contentFormat));
+                  const nextFormat = normalizeContentFormat(currObj?.contentFormat);
+                  contentFormatRef.current = nextFormat;
+                  setContentFormat(nextFormat);
                 }
                 message.success('重置为初始值成功！');
               },
@@ -818,36 +821,78 @@ export default function EditorPage() {
                   draft={currObj}
                   trigger={<a key={'publishBtn' + currObj?.id}>发布草稿</a>}
                   onBeforePublish={async () => {
-                    if (!currObj?.id) {
+                    if (!currObj?.id || isSavingRef.current) {
                       return false;
                     }
-                    const payload: Record<string, any> = { content: value, contentFormat };
+                    const submittedValue = valueRef.current;
+                    const submittedFormat = normalizeContentFormat(contentFormatRef.current);
+                    const saveTargetKey = cacheKey;
+                    const saveSeq = ++saveTargetSeqRef.current;
+                    const isSameTarget = () =>
+                      editorMountedRef.current &&
+                      activeTargetKeyRef.current === saveTargetKey &&
+                      saveTargetSeqRef.current === saveSeq;
+
+                    const payload: Record<string, any> = {
+                      content: submittedValue,
+                      contentFormat: submittedFormat,
+                    };
                     if (currObj?.updatedAt) {
                       payload.expectedUpdatedAt = currObj.updatedAt;
                     }
-                    const res = await updateDraft(currObj.id, payload);
-                    if (res?.statusCode === 409) {
-                      setConflictInfo({
-                        remoteUpdatedAt: res?.data?.updatedAt ? String(res.data.updatedAt) : null,
-                        message: res?.message || '服务端草稿已被其他设备或会话更新',
+
+                    isSavingRef.current = true;
+                    setSaving(true);
+                    try {
+                      const res = await updateDraft(currObj.id, payload);
+                      if (!isSameTarget()) {
+                        return false;
+                      }
+                      if (res?.statusCode === 409) {
+                        setConflictInfo({
+                          remoteUpdatedAt: res?.data?.updatedAt ? String(res.data.updatedAt) : null,
+                          message: res?.message || '服务端草稿已被其他设备或会话更新',
+                        });
+                        throw new Error('检测到版本冲突，请先处理冲突后再发布');
+                      }
+                      const updatedDraft = ensureSuccess(res, '保存草稿失败');
+                      const hasNewEdits =
+                        valueRef.current !== submittedValue ||
+                        (supportsHtmlFormat && contentFormatRef.current !== submittedFormat);
+                      if (hasNewEdits) {
+                        persistDraftCacheNow(valueRef.current, contentFormatRef.current);
+                      } else {
+                        clearDraftCache();
+                      }
+                      setCurrObj((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              ...(updatedDraft && typeof updatedDraft === 'object'
+                                ? updatedDraft
+                                : {}),
+                              content: submittedValue,
+                              contentFormat: submittedFormat,
+                            }
+                          : prev,
+                      );
+                      setSavedSnapshot({
+                        content: submittedValue,
+                        contentFormat: submittedFormat,
                       });
-                      throw new Error('检测到版本冲突，请先处理冲突后再发布');
+                      return true;
+                    } finally {
+                      if (isSameTarget()) {
+                        isSavingRef.current = false;
+                        setSaving(false);
+                      }
                     }
-                    ensureSuccess(res, '保存草稿失败');
-                    clearDraftCache();
-                    setCurrObj((prev) =>
-                      prev ? { ...prev, content: value, contentFormat } : prev,
-                    );
-                    setSavedSnapshot({
-                      content: value,
-                      contentFormat: normalizeContentFormat(contentFormat),
-                    });
-                    return true;
                   }}
                   onFinish={(result: any) => {
                     if (result?.mode === 'schedule') {
                       void fetchData({ noMessage: true, ignoreCache: true });
                     } else {
+                      allowNavigation();
                       history.push('/article');
                     }
                   }}
@@ -935,21 +980,19 @@ export default function EditorPage() {
                       await deleteArticle(currObj.id);
                       clearDraftCache();
                       message.success('删除文章成功！返回列表页！');
+                      allowNavigation();
                       history.push('/article');
                     } else if (type === 'draft') {
                       await deleteDraft(currObj.id);
                       clearDraftCache();
                       message.success('删除草稿成功！返回列表页！');
+                      allowNavigation();
                       history.push('/draft');
-                    } else if (type === 'moment') {
-                      await deleteMoment(currObj.id);
-                      clearDraftCache();
-                      message.success('删除动态成功！返回列表页！');
-                      history.push('/moment');
                     } else if (type === 'document') {
                       await deleteDocument(currObj.id);
                       clearDraftCache();
                       message.success('删除文档成功！返回列表页！');
+                      allowNavigation();
                       history.push('/document');
                     }
                   },
@@ -979,9 +1022,13 @@ export default function EditorPage() {
               cancelText: '返回',
               onOk: () => {
                 clearDraftCache();
-                setValue(currObj?.content || '');
+                const nextContent = currObj?.content || '';
+                valueRef.current = nextContent;
+                setValue(nextContent);
                 if (supportsHtmlFormat) {
-                  setContentFormat(normalizeContentFormat(currObj?.contentFormat));
+                  const nextFormat = normalizeContentFormat(currObj?.contentFormat);
+                  contentFormatRef.current = nextFormat;
+                  setContentFormat(nextFormat);
                 }
                 message.success('清除实时保存缓存成功！已重置为服务端返回数据');
               },

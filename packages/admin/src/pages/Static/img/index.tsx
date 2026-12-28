@@ -396,9 +396,20 @@ const ImgPage = () => {
                 Modal.confirm({
                   title: '【DEV ONLY】确定删除所有图片吗？删除后不可恢复！',
                   onOk: async () => {
-                    await deleteAllIMG();
-                    fetchData();
-                    message.success('全部删除！');
+                    try {
+                      setLoading(true);
+                      const response = await deleteAllIMG();
+                      if (isDeleteResponseFailure(response)) {
+                        message.error(response?.message || '删除失败！');
+                        return;
+                      }
+                      await fetchData();
+                      message.success('全部删除！');
+                    } catch {
+                      message.error('删除失败！');
+                    } finally {
+                      setLoading(false);
+                    }
                   },
                 });
               }}
@@ -427,10 +438,14 @@ const ImgPage = () => {
                   onOk: async () => {
                     try {
                       setLoading(true);
-                      const { data } = await deleteAllIMG();
-                      fetchData();
-                      message.success(data?.message || '清空完成！');
-                    } catch (err) {
+                      const response = await deleteAllIMG();
+                      if (isDeleteResponseFailure(response)) {
+                        message.error(response?.message || '清空失败！');
+                        return;
+                      }
+                      await fetchData();
+                      message.success(response?.data?.message || '清空完成！');
+                    } catch {
                       message.error('清空失败！');
                     } finally {
                       setLoading(false);

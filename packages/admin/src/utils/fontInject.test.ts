@@ -96,4 +96,60 @@ describe('admin fontInject sanitization', () => {
     expect(faceCss).toContain('url("https://cdn.example.com/remote.woff2") format("woff2")');
     expect(faceCss).toContain('font-weight:500;font-style:normal');
   });
+
+  it('enforces weight range bounds, oblique angle bounds, and non-empty /static/ filenames', () => {
+    const faceCss = buildFaceCss({
+      mode: 'custom',
+      faces: [
+        {
+          family: 'EmptyStaticRoot',
+          src: '/static/',
+        },
+        {
+          family: 'EmptyStaticDir',
+          src: '/static/font/',
+        },
+        {
+          family: 'EmptyStaticQuery',
+          src: '/static/font/?v=1',
+        },
+        {
+          family: 'ValidRange',
+          src: '/static/font/var.woff2',
+          weight: '100 1000',
+          style: 'oblique -90deg 90deg',
+        },
+        {
+          family: 'InvalidWeightOver',
+          src: '/static/font/over.woff2',
+          weight: '1001',
+          style: 'oblique 91deg',
+        },
+        {
+          family: 'InvalidWeightOrder',
+          src: '/static/font/rev.woff2',
+          weight: '700 400',
+          style: 'oblique 20deg 10deg',
+        },
+        {
+          family: 'InvalidAngleLow',
+          src: '/static/font/low.woff2',
+          weight: '400',
+          style: 'oblique -91deg',
+        },
+      ],
+    });
+
+    expect(faceCss).not.toContain('EmptyStaticRoot');
+    expect(faceCss).not.toContain('EmptyStaticDir');
+    expect(faceCss).not.toContain('EmptyStaticQuery');
+    expect(faceCss).toContain('font-family:"ValidRange"');
+    expect(faceCss).toContain('font-weight:100 1000;font-style:oblique -90deg 90deg;');
+    expect(faceCss).toContain('font-family:"InvalidWeightOver"');
+    expect(faceCss).toContain('url("/static/font/over.woff2");font-weight:normal;font-style:normal;');
+    expect(faceCss).toContain('font-family:"InvalidWeightOrder"');
+    expect(faceCss).toContain('url("/static/font/rev.woff2");font-weight:normal;font-style:normal;');
+    expect(faceCss).toContain('font-family:"InvalidAngleLow"');
+    expect(faceCss).toContain('url("/static/font/low.woff2");font-weight:400;font-style:normal;');
+  });
 });

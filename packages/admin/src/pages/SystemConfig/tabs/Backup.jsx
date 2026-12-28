@@ -31,21 +31,32 @@ export default function BackupTab() {
   const [importProgressVisible, setImportProgressVisible] = useState(false);
   const [importProgress, setImportProgress] = useState(null);
   const pollTimerRef = useRef(null);
+  const pollSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
   const stopPolling = () => {
-    if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
+    pollSeqRef.current += 1;
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
   };
 
   const startPolling = (jobId) => {
     stopPolling();
+    const pollSeq = pollSeqRef.current;
+    const isActivePoll = () => mountedRef.current && pollSeqRef.current === pollSeq;
     setImportProgressVisible(true);
 
     const poll = async () => {
+      if (!isActivePoll()) {
+        return;
+      }
       try {
         const result = await getBackupImportStatus(jobId);
+        if (!isActivePoll()) {
+          return;
+        }
         if (result?.statusCode !== 200 || !result?.data) {
           throw new Error(result?.message || '无法获取导入进度');
         }
@@ -101,8 +112,17 @@ export default function BackupTab() {
             title: '导入失败',
             content: job.error || job.message || '导入任务执行失败，请查看后端日志后重试。',
           });
+          return;
         }
+
+        // Chain the next poll only after the current request settles to avoid overlapping calls.
+        pollTimerRef.current = window.setTimeout(() => {
+          void poll();
+        }, 1500);
       } catch (error) {
+        if (!isActivePoll()) {
+          return;
+        }
         stopPolling();
         setUploadLoading(false);
         setImportProgressVisible(false);
@@ -111,13 +131,14 @@ export default function BackupTab() {
     };
 
     void poll();
-    pollTimerRef.current = setInterval(() => {
-      void poll();
-    }, 1500);
   };
 
   useEffect(() => {
-    return () => stopPolling();
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPolling();
+    };
   }, []);
 
   const handleOutPut = async () => {

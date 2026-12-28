@@ -104,11 +104,15 @@ describe('admin runtime requestConfig', () => {
     });
 
     window.localStorage.setItem('token', 'abc-123');
-    expect(injectAdminTokenInterceptor('/api/admin/meta')).toEqual({
+    expect(
+      injectAdminTokenInterceptor('/api/admin/meta', {
+        headers: { 'X-Custom': 'yes', token: 'stale' },
+      }),
+    ).toEqual({
       url: '/api/admin/meta',
       options: {
         interceptors: true,
-        headers: { token: 'abc-123' },
+        headers: { 'X-Custom': 'yes', token: 'abc-123' },
       },
     });
   });

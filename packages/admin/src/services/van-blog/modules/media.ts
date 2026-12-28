@@ -1,5 +1,4 @@
 import request from '@/services/request';
-import { encodeQuerystring } from '../encode';
 import type { ApiResponse, RequestPayload } from '../types';
 
 export async function scanImgsOfArticles(): Promise<ApiResponse> {
@@ -30,7 +29,7 @@ export async function getImgs(page: number, pageSize = 10): Promise<ApiResponse>
 }
 
 export async function deleteImgBySign(sign: string): Promise<ApiResponse> {
-  return request(`/api/admin/img/${encodeQuerystring(sign)}`, {
+  return request(`/api/admin/img/${encodeURIComponent(sign)}`, {
     method: 'DELETE',
   });
 }

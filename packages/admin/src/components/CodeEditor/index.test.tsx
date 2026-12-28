@@ -173,4 +173,32 @@ describe('CodeEditor (CodeMirror 6)', () => {
     unmount();
     expect(container.querySelector('.cm-editor')).toBeNull();
   });
+
+  it('defaults undefined navTheme to light mode matching resolveAdminThemeMode', () => {
+    mockThemeState.navTheme = undefined;
+    render(<CodeEditor value="const a = 1;" onChange={vi.fn()} language="typescript" height={200} />);
+
+    expect(screen.getByTestId('code-editor').dataset.theme).toBe('light');
+  });
+
+  it('applies minimal diff and preserves clamped selection on external value sync', () => {
+    const { container, rerender } = render(
+      <CodeEditor value="abcdef" onChange={vi.fn()} language="javascript" height={200} />,
+    );
+
+    const cmEditor = container.querySelector('.cm-editor') as HTMLElement;
+    const view = EditorView.findFromDOM(cmEditor)!;
+    view.dispatch({ selection: { anchor: 3, head: 3 } });
+
+    rerender(<CodeEditor value="abcXYZdef" onChange={vi.fn()} language="javascript" height={200} />);
+    expect(view.state.doc.toString()).toBe('abcXYZdef');
+    expect(view.state.selection.main.anchor).toBe(3);
+    expect(view.state.selection.main.head).toBe(3);
+
+    view.dispatch({ selection: { anchor: 8, head: 9 } });
+    rerender(<CodeEditor value="ab" onChange={vi.fn()} language="javascript" height={200} />);
+    expect(view.state.doc.toString()).toBe('ab');
+    expect(view.state.selection.main.anchor).toBe(2);
+    expect(view.state.selection.main.head).toBe(2);
+  });
 });

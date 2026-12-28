@@ -38,8 +38,8 @@ describe('admin dayjs utilities and migration guards', () => {
     expect(backupTime.format('HH:mm')).toBe('03:30');
   });
 
-  it('formats zh-cn relative times for moments', () => {
-    const twoMinutesAgo = dayjs().subtract(2, 'minute').locale('zh-cn').fromNow();
+  it('formats zh-cn relative times for moments by default', () => {
+    const twoMinutesAgo = dayjs().subtract(2, 'minute').fromNow();
     expect(twoMinutesAgo).toContain('分钟前');
   });
 

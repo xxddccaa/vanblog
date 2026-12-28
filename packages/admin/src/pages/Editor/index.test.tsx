@@ -40,10 +40,15 @@ const mockState = {
     tags: [],
   } as any,
   getArticleByIdImpl: undefined as undefined | ((id: any) => Promise<any>),
+  getMomentByIdImpl: undefined as undefined | ((id: any) => Promise<any>),
+  createMomentImpl: undefined as undefined | ((payload: any) => Promise<any>),
   updateArticleCalls: [] as Array<{ id: any; payload: any }>,
   updateArticleResult: { statusCode: 200 } as any,
   updateArticleImpl: undefined as undefined | ((id: any, payload: any) => Promise<any>),
   updateModalOnFinish: undefined as undefined | (() => void),
+  editorProfileProps: undefined as
+    | undefined
+    | { value: any; setValue: (next: any) => void },
   draftData: {
     id: 202,
     title: 'Test Draft',
@@ -54,6 +59,7 @@ const mockState = {
   } as any,
   updateDraftCalls: [] as Array<{ id: any; payload: any }>,
   updateDraftResult: { statusCode: 200 } as any,
+  updateDraftImpl: undefined as undefined | ((id: any, payload: any) => Promise<any>),
   publishBeforeHook: undefined as undefined | (() => Promise<boolean | void>),
 };
 
@@ -125,7 +131,12 @@ vi.mock('@/components/MarkdownEditor', () => ({
 }));
 
 vi.mock('@/components/ArticleRevisionsDrawer', () => ({ default: () => null }));
-vi.mock('@/components/EditorProfileModal', () => ({ default: () => null }));
+vi.mock('@/components/EditorProfileModal', () => ({
+  default: (props: any) => {
+    mockState.editorProfileProps = { value: props.value, setValue: props.setValue };
+    return null;
+  },
+}));
 vi.mock('@/components/PublishDraftModal', () => ({
   default: ({ onBeforePublish }: any) => {
     mockState.publishBeforeHook = onBeforePublish;
@@ -155,9 +166,13 @@ vi.mock('@/services/van-blog/api', () => ({
         },
   getDraftById: async () => ({ statusCode: 200, data: mockState.draftData }),
   getAbout: async () => ({ statusCode: 200, data: { content: '' } }),
-  getMomentById: async () => ({ statusCode: 200, data: null }),
+  getMomentById: async (id: any) =>
+    mockState.getMomentByIdImpl
+      ? mockState.getMomentByIdImpl(id)
+      : { statusCode: 200, data: null },
   updateMoment: async () => ({ statusCode: 200 }),
-  createMoment: async () => ({ statusCode: 200 }),
+  createMoment: async (payload: any) =>
+    mockState.createMomentImpl ? mockState.createMomentImpl(payload) : { statusCode: 200 },
   deleteMoment: async () => ({ statusCode: 200 }),
   getDocumentById: async () => ({ statusCode: 200, data: null }),
   updateDocument: async () => ({ statusCode: 200 }),
@@ -172,6 +187,9 @@ vi.mock('@/services/van-blog/api', () => ({
   },
   updateDraft: async (id: any, payload: any) => {
     mockState.updateDraftCalls.push({ id, payload });
+    if (mockState.updateDraftImpl) {
+      return mockState.updateDraftImpl(id, payload);
+    }
     return mockState.updateDraftResult;
   },
   updateAbout: async () => ({ statusCode: 200 }),
@@ -219,10 +237,13 @@ beforeEach(() => {
     tags: [],
   };
   mockState.getArticleByIdImpl = undefined;
+  mockState.getMomentByIdImpl = undefined;
+  mockState.createMomentImpl = undefined;
   mockState.updateArticleCalls = [];
   mockState.updateArticleResult = { statusCode: 200 };
   mockState.updateArticleImpl = undefined;
   mockState.updateModalOnFinish = undefined;
+  mockState.editorProfileProps = undefined;
   mockState.draftData = {
     id: 202,
     title: 'Test Draft',
@@ -233,6 +254,7 @@ beforeEach(() => {
   };
   mockState.updateDraftCalls = [];
   mockState.updateDraftResult = { statusCode: 200 };
+  mockState.updateDraftImpl = undefined;
   mockState.publishBeforeHook = undefined;
   historyMock.push.mockClear();
   historyMock.replace.mockClear();
@@ -1215,5 +1237,238 @@ describe('Editor draft cache, unsaved guard, hotkeys, export, and 409 conflict h
       '# Keep 103 Draft',
     );
     expect(historyMock.go).not.toHaveBeenCalled();
+  });
+
+  it('does not refetch or overwrite unsaved edits when toggling useLocalCache', async () => {
+    const fetchSpy = vi.fn(async () => ({
+      statusCode: 200,
+      data: {
+        id: 101,
+        title: 'Toggle Cache Article',
+        content: '# Server Original',
+        category: 'Tech',
+        tags: [],
+        updatedAt: '2026-12-25T10:00:00.000Z',
+      },
+    }));
+    mockState.getArticleByIdImpl = fetchSpy;
+
+    render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('# Server Original');
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: '# Unsaved Edit Before Toggle' } });
+
+    const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
+    fireEvent.click(dropdownBtn);
+    await waitFor(() => {
+      expect(mockState.editorProfileProps).toBeDefined();
+    });
+
+    await act(async () => {
+      mockState.editorProfileProps!.setValue({
+        ...mockState.editorProfileProps!.value,
+        useLocalCache: 'close',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('# Unsaved Edit Before Toggle');
+
+    await act(async () => {
+      mockState.editorProfileProps!.setValue({
+        ...mockState.editorProfileProps!.value,
+        useLocalCache: 'open',
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe('# Unsaved Edit Before Toggle');
+  });
+
+  it('preserves mid-flight edits across createMoment redirect from moment-0 to moment-<id>', async () => {
+    const confirmSpy = vi
+      .spyOn(Modal, 'confirm')
+      .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
+    const createDeferredMoment = createDeferred<any>();
+    mockState.search = '?type=moment';
+    mockState.createMomentImpl = () => createDeferredMoment.promise;
+    mockState.getMomentByIdImpl = async (id: any) => ({
+      statusCode: 200,
+      data: {
+        id: Number(id),
+        content: 'Initial Moment Body',
+        updatedAt: '2026-12-25T10:00:00.000Z',
+      },
+    });
+
+    const { rerender } = render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+
+    fireEvent.change(input, { target: { value: 'Initial Moment Body' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+
+    // Start createMoment and type additional edits while the request is in flight.
+    act(() => {
+      void confirmSpy.mock.calls[0][0].onOk?.();
+    });
+    fireEvent.change(input, { target: { value: 'Initial Moment Body + Mid-flight Edit' } });
+
+    await act(async () => {
+      createDeferredMoment.resolve({
+        statusCode: 200,
+        data: {
+          id: 42,
+          content: 'Initial Moment Body',
+          updatedAt: '2026-12-25T10:00:00.000Z',
+        },
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(historyMock.replace).toHaveBeenCalledWith('/editor?type=moment&id=42');
+    });
+    expect(window.localStorage.getItem('moment-0')).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem('moment-42')!).content).toBe(
+      'Initial Moment Body + Mid-flight Edit',
+    );
+
+    mockState.search = '?type=moment&id=42';
+    rerender(<EditorPage />);
+
+    await waitFor(() => {
+      expect(input.value).toBe('Initial Moment Body + Mid-flight Edit');
+    });
+  });
+
+  it('updates currObj.updatedAt and preserves mid-flight edits in PublishDraftModal onBeforePublish', async () => {
+    const firstSaveDeferred = createDeferred<any>();
+    mockState.search = '?type=draft&id=202';
+    mockState.draftData = {
+      id: 202,
+      title: 'Publish Race Draft',
+      content: '# Draft Initial',
+      category: 'Tech',
+      tags: [],
+      contentFormat: 'markdown',
+      updatedAt: '2026-12-25T09:00:00.000Z',
+    };
+    mockState.updateDraftImpl = (_id, _payload) => firstSaveDeferred.promise;
+
+    render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('# Draft Initial');
+    });
+
+    const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
+    fireEvent.click(dropdownBtn);
+    await waitFor(() => {
+      expect(typeof mockState.publishBeforeHook).toBe('function');
+    });
+
+    fireEvent.change(input, { target: { value: '# Draft Submitted V1' } });
+    let pendingPublishPromise!: Promise<boolean | void>;
+    act(() => {
+      pendingPublishPromise = mockState.publishBeforeHook!();
+    });
+    // Concurrent onBeforePublish call is blocked by isSavingRef.
+    await expect(mockState.publishBeforeHook!()).resolves.toBe(false);
+    expect(mockState.updateDraftCalls).toHaveLength(1);
+
+    // User types more edits while updateDraft is in flight.
+    fireEvent.change(input, { target: { value: '# Draft Submitted V1 + Mid-flight' } });
+
+    await act(async () => {
+      firstSaveDeferred.resolve({
+        statusCode: 200,
+        data: {
+          id: 202,
+          content: '# Draft Submitted V1',
+          contentFormat: 'markdown',
+          updatedAt: '2026-12-25T09:05:00.000Z',
+        },
+      });
+      await expect(pendingPublishPromise).resolves.toBe(true);
+    });
+
+    // Mid-flight edits stay cached instead of being wiped by clearDraftCache().
+    expect(JSON.parse(window.localStorage.getItem('draft-202')!).content).toBe(
+      '# Draft Submitted V1 + Mid-flight',
+    );
+
+    // Subsequent save sends the updated expectedUpdatedAt returned by onBeforePublish.
+    mockState.updateDraftImpl = async () => ({
+      statusCode: 200,
+      data: {
+        id: 202,
+        content: '# Draft Submitted V1 + Mid-flight',
+        contentFormat: 'markdown',
+        updatedAt: '2026-12-25T09:06:00.000Z',
+      },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save/ }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(mockState.updateDraftCalls).toHaveLength(2);
+    });
+    expect(mockState.updateDraftCalls[1].payload.expectedUpdatedAt).toBe(
+      '2026-12-25T09:05:00.000Z',
+    );
+  });
+
+  it('ignores Ctrl+Shift+S and repeated keydown events in useEditorHotkeys', async () => {
+    mockState.articleData = {
+      id: 101,
+      title: 'Hotkey Guard Test',
+      content: '# Initial',
+      category: 'Tech',
+      tags: [],
+      updatedAt: '2026-12-25T10:00:00.000Z',
+    };
+
+    render(<EditorPage />);
+    const input = (await screen.findByTestId('mock-markdown-input')) as HTMLTextAreaElement;
+    await waitFor(() => {
+      expect(input.value).toBe('# Initial');
+    });
+
+    const shiftSave = new KeyboardEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      shiftKey: true,
+      cancelable: true,
+      bubbles: true,
+    });
+    const repeatSave = new KeyboardEvent('keydown', {
+      key: 's',
+      ctrlKey: true,
+      repeat: true,
+      cancelable: true,
+      bubbles: true,
+    });
+
+    await act(async () => {
+      window.dispatchEvent(shiftSave);
+      window.dispatchEvent(repeatSave);
+      await Promise.resolve();
+    });
+
+    expect(shiftSave.defaultPrevented).toBe(false);
+    expect(repeatSave.defaultPrevented).toBe(false);
+    expect(mockState.updateArticleCalls).toHaveLength(0);
   });
 });

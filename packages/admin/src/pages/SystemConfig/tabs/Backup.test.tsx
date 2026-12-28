@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { message } from 'antd';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { message, Modal } from 'antd';
 import type React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -143,5 +143,112 @@ describe('SystemConfig BackupTab', () => {
     });
     expect(createObjectURLSpy).not.toHaveBeenCalled();
     expect(revokeObjectURLSpy).not.toHaveBeenCalled();
+  });
+
+  it('serializes backup import polling with chained setTimeout and ignores responses after unmount', async () => {
+    vi.useFakeTimers();
+    const originalXHR = window.XMLHttpRequest;
+    const modalSuccessSpy = vi.spyOn(Modal, 'success').mockImplementation((() => ({})) as any);
+    const modalErrorSpy = vi.spyOn(Modal, 'error').mockImplementation((() => ({})) as any);
+
+    class FakeXHR {
+      status = 200;
+      responseText = JSON.stringify({ statusCode: 202, data: { jobId: 'job-1' } });
+      response = this.responseText;
+      upload: Record<string, any> = {};
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      open() {}
+      setRequestHeader() {}
+      getAllResponseHeaders() {
+        return 'content-type: application/json\r\n';
+      }
+      send() {
+        this.onload?.();
+      }
+      abort() {}
+    }
+
+    (window as any).XMLHttpRequest = FakeXHR;
+
+    let resolvePoll1!: (val: any) => void;
+    let resolvePoll2!: (val: any) => void;
+    mockState.getBackupImportStatus
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePoll1 = resolve;
+          }),
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolvePoll2 = resolve;
+          }),
+      );
+
+    try {
+      const { container, unmount } = render(<BackupTab />);
+      const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+      expect(fileInput).toBeTruthy();
+
+      const backupFile = new File(['{}'], 'backup.json', { type: 'application/json' });
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [backupFile] } });
+        await Promise.resolve();
+      });
+
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(1);
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledWith('job-1');
+
+      // Advancing past multiple poll intervals while poll #1 is pending must not overlap requests.
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+        await Promise.resolve();
+      });
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(1);
+
+      // Resolving poll #1 as running schedules poll #2 only after 1500ms.
+      await act(async () => {
+        resolvePoll1({
+          statusCode: 200,
+          data: { status: 'running', progress: 40, message: 'importing' },
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(1499);
+        await Promise.resolve();
+      });
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+        await Promise.resolve();
+      });
+      expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(2);
+
+      // Unmounting while poll #2 is in flight must ignore the late completion response.
+      unmount();
+      await act(async () => {
+        resolvePoll2({
+          statusCode: 200,
+          data: { status: 'completed', progress: 100, result: {} },
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(modalSuccessSpy).not.toHaveBeenCalled();
+      expect(modalErrorSpy).not.toHaveBeenCalled();
+      expect(message.error).not.toHaveBeenCalled();
+    } finally {
+      (window as any).XMLHttpRequest = originalXHR;
+      modalSuccessSpy.mockRestore();
+      modalErrorSpy.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });

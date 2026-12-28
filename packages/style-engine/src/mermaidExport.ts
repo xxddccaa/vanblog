@@ -191,7 +191,7 @@ export function downloadMermaidSvg(container: HTMLElement, themeMode: MermaidExp
     if (typeof URL.revokeObjectURL === 'function') {
       URL.revokeObjectURL(url);
     }
-  }, 0);
+  }, 1000);
 }
 
 export async function downloadMermaidPng(
@@ -329,5 +329,12 @@ export function createMermaidExportViewerEffect(
     });
 
     observerRegistry.set(markdownBody, observer);
+
+    return () => {
+      observer.disconnect();
+      if (observerRegistry.get(markdownBody) === observer) {
+        observerRegistry.delete(markdownBody);
+      }
+    };
   };
 }

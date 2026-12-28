@@ -886,3 +886,124 @@ test('exports mermaid-export helpers cleanly across ESM and CJS entrypoints', as
     assert.equal(mod.getMermaidExportErrorMessage('svg'), 'SVG 导出失败');
   }
 });
+
+test('createMermaidExportViewerEffect returns cleanup that disconnects observer and downloadMermaidSvg waits 1000ms before revoking', async () => {
+  const { createMermaidExportViewerEffect, downloadMermaidSvg } = await import(
+    '../dist/esm/mermaidExport.js'
+  );
+
+  const originalMutationObserver = globalThis.MutationObserver;
+  const originalWindow = globalThis.window;
+  const originalDocument = globalThis.document;
+  const originalSVGSVGElement = globalThis.SVGSVGElement;
+  const originalHTMLElement = globalThis.HTMLElement;
+  const originalXMLSerializer = globalThis.XMLSerializer;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+
+  const observerInstances = [];
+  class FakeMutationObserver {
+    constructor() {
+      this.disconnected = false;
+      this.observed = null;
+      observerInstances.push(this);
+    }
+    observe(target, opts) {
+      this.observed = { target, opts };
+    }
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+
+  class FakeHTMLElement {}
+  class FakeSVGSVGElement {
+    constructor() {
+      this.viewBox = { baseVal: { width: 100, height: 50 } };
+    }
+    cloneNode() {
+      return {
+        viewBox: this.viewBox,
+        attributes: {},
+        getAttribute(name) {
+          return this.attributes[name] || null;
+        },
+        setAttribute(name, value) {
+          this.attributes[name] = value;
+        },
+      };
+    }
+    getAttribute() {
+      return null;
+    }
+    getBoundingClientRect() {
+      return { width: 100, height: 50 };
+    }
+  }
+
+  const timeouts = [];
+  const revokedUrls = [];
+  const createdAnchor = {
+    download: '',
+    href: '',
+    click() {},
+    remove() {},
+  };
+
+  globalThis.MutationObserver = FakeMutationObserver;
+  globalThis.HTMLElement = FakeHTMLElement;
+  globalThis.SVGSVGElement = FakeSVGSVGElement;
+  globalThis.XMLSerializer = class {
+    serializeToString() {
+      return '<svg></svg>';
+    }
+  };
+  globalThis.window = {
+    getComputedStyle: () => ({ backgroundColor: '#ffffff' }),
+    setTimeout: (fn, ms) => {
+      timeouts.push({ fn, ms });
+      return timeouts.length;
+    },
+  };
+  globalThis.document = {
+    body: { appendChild() {} },
+    documentElement: {},
+    createElement: () => createdAnchor,
+  };
+  URL.createObjectURL = () => 'blob:mermaid-test';
+  URL.revokeObjectURL = (url) => {
+    revokedUrls.push(url);
+  };
+
+  try {
+    const markdownBody = {
+      querySelectorAll: () => [],
+    };
+    const cleanup = createMermaidExportViewerEffect('light')({ markdownBody });
+    assert.equal(typeof cleanup, 'function');
+    assert.equal(observerInstances.length, 1);
+    assert.equal(observerInstances[0].disconnected, false);
+    cleanup();
+    assert.equal(observerInstances[0].disconnected, true);
+
+    const container = {
+      children: [new FakeSVGSVGElement()],
+      parentElement: null,
+    };
+    downloadMermaidSvg(container, 'light');
+    assert.equal(timeouts.length, 1);
+    assert.equal(timeouts[0].ms, 1000);
+    assert.deepEqual(revokedUrls, []);
+    timeouts[0].fn();
+    assert.deepEqual(revokedUrls, ['blob:mermaid-test']);
+  } finally {
+    globalThis.MutationObserver = originalMutationObserver;
+    globalThis.window = originalWindow;
+    globalThis.document = originalDocument;
+    globalThis.SVGSVGElement = originalSVGSVGElement;
+    globalThis.HTMLElement = originalHTMLElement;
+    globalThis.XMLSerializer = originalXMLSerializer;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});

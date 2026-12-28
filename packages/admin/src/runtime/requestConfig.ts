@@ -34,6 +34,7 @@ export function injectAdminTokenInterceptor(url: string, options: RequestOptions
       ...options,
       interceptors: true,
       headers: {
+        ...options.headers,
         token: (() => {
           return window.localStorage.getItem('token') || 'null';
         })(),

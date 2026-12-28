@@ -25,7 +25,11 @@ export interface UseEditorDraftCacheOptions {
 export interface UseEditorDraftCacheResult {
   resolveCachedDraft: (serverData?: ServerDraftSnapshot | null) => CachedDraftEntry | null;
   scheduleDraftCache: (content: string, contentFormat: EditorContentFormat) => void;
-  persistDraftCacheNow: (content: string, contentFormat: EditorContentFormat) => void;
+  persistDraftCacheNow: (
+    content: string,
+    contentFormat: EditorContentFormat,
+    overrideKey?: string,
+  ) => void;
   flushDraftCache: () => void;
   clearDraftCache: () => void;
 }
@@ -73,6 +77,8 @@ export function useEditorDraftCache({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingWriteRef = useRef<PendingDraftWrite | null>(null);
   const enabledRef = useRef(enabled);
+  // Keep enabledRef current during render so callbacks never observe a stale toggle value.
+  enabledRef.current = enabled;
 
   useEffect(() => {
     enabledRef.current = enabled;
@@ -121,14 +127,14 @@ export function useEditorDraftCache({
   }, [cancelPendingTimer, writeEntry]);
 
   const persistDraftCacheNow = useCallback(
-    (content: string, contentFormat: EditorContentFormat) => {
+    (content: string, contentFormat: EditorContentFormat, overrideKey?: string) => {
       cancelPendingTimer();
       pendingWriteRef.current = null;
       if (!enabledRef.current) {
         return;
       }
       writeEntry({
-        key: cacheKey,
+        key: overrideKey || cacheKey,
         content,
         contentFormat: normalizeContentFormat(contentFormat),
         supportsHtmlFormat,
@@ -165,7 +171,8 @@ export function useEditorDraftCache({
 
   const resolveCachedDraft = useCallback(
     (serverData?: ServerDraftSnapshot | null): CachedDraftEntry | null => {
-      if (!enabled) {
+      // Read enabled via ref so toggling local cache never invalidates this callback and triggers a refetch.
+      if (!enabledRef.current) {
         safeRemoveStorageItem(cacheKey);
         return null;
       }
@@ -255,7 +262,7 @@ export function useEditorDraftCache({
 
       return candidate;
     },
-    [cacheKey, enabled, normalizeContentFormat, supportsHtmlFormat],
+    [cacheKey, normalizeContentFormat, supportsHtmlFormat],
   );
 
   useEffect(() => {

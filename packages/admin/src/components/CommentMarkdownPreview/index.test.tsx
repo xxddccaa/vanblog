@@ -88,4 +88,24 @@ describe('CommentMarkdownPreview lazy loading', () => {
     expect((await screen.findByTestId('retry-comment-viewer')).textContent).toBe('hello retry');
     expect(viewerLoader).toHaveBeenCalledTimes(2);
   });
+
+  it('does not re-invoke viewerLoader when its function identity changes across rerenders', async () => {
+    const { default: CommentMarkdownPreview } = await import('./index');
+    const StubViewer = ({ value }: { value: string }) => (
+      <div data-testid="stable-comment-viewer">{value}</div>
+    );
+    const firstLoader = vi.fn().mockResolvedValue({ default: StubViewer });
+    const secondLoader = vi.fn().mockResolvedValue({ default: StubViewer });
+
+    const { rerender } = render(
+      <CommentMarkdownPreview value="first" viewerLoader={firstLoader} />,
+    );
+    expect((await screen.findByTestId('stable-comment-viewer')).textContent).toBe('first');
+    expect(firstLoader).toHaveBeenCalledTimes(1);
+
+    rerender(<CommentMarkdownPreview value="second" viewerLoader={secondLoader} />);
+    expect((await screen.findByTestId('stable-comment-viewer')).textContent).toBe('second');
+    expect(firstLoader).toHaveBeenCalledTimes(1);
+    expect(secondLoader).toHaveBeenCalledTimes(0);
+  });
 });

@@ -22,6 +22,8 @@ export function useEditorHotkeys({ onSave, enabled = true }: UseEditorHotkeysOpt
       const isSaveShortcut =
         (ev.metaKey || ev.ctrlKey) &&
         !ev.altKey &&
+        !ev.shiftKey &&
+        !ev.repeat &&
         typeof ev.key === 'string' &&
         ev.key.toLowerCase() === 's';
       if (!isSaveShortcut) {

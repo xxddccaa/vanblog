@@ -25,4 +25,4 @@ export interface LogFilters {
   method?: string;
 }
 
-export type CommentBatchAction = string;
+export type { CommentBatchAction } from './comment';

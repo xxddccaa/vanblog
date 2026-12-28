@@ -1,6 +1,7 @@
+import { resolveAdminThemeMode } from '@/utils/adminTheme';
 import { useModel } from '@umijs/max';
 import { Button, Spin } from 'antd';
-import { Component, lazy, Suspense, useMemo, useState } from 'react';
+import { Component, lazy, Suspense, useMemo, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import type { CommentMarkdownViewerProps } from './viewer';
 
@@ -44,14 +45,15 @@ export default function CommentMarkdownPreview({
   viewerLoader = defaultViewerLoader,
 }: CommentMarkdownPreviewProps) {
   const { initialState } = useModel('@@initialState');
-  const navTheme = String(initialState?.settings?.navTheme || '');
-  const themeClass = navTheme.toLowerCase().includes('dark') ? 'dark' : 'light';
+  const themeClass = resolveAdminThemeMode(initialState?.settings?.navTheme);
   const [attempt, setAttempt] = useState(0);
   const content = value || '';
   const hasContent = content.trim().length > 0;
+  const viewerLoaderRef = useRef(viewerLoader);
+  viewerLoaderRef.current = viewerLoader;
 
   // Defer loading the ByteMD viewer bundle until non-empty Markdown actually needs rendering.
-  const LazyViewer = useMemo(() => lazy(viewerLoader), [attempt, viewerLoader]);
+  const LazyViewer = useMemo(() => lazy(() => viewerLoaderRef.current()), [attempt]);
 
   return (
     <div className={themeClass} data-testid="comment-markdown-preview">

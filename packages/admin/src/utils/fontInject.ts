@@ -49,10 +49,42 @@ export const findFont = (list: AdminFontDef[], value?: string): AdminFontDef =>
 
 const DANGEROUS_CSS_PATTERN =
   /<\/style|javascript:|data:|vbscript:|expression\s*\(|@import|url\s*\(/i;
-const FONT_WEIGHT_PATTERN = /^(?:normal|bold|bolder|lighter|[1-9]\d{2}(?:\s+[1-9]\d{2})?)$/i;
+const FONT_WEIGHT_PATTERN =
+  /^(?:normal|bold|bolder|lighter|(?:1000|[1-9]\d{0,2})(?:\s+(?:1000|[1-9]\d{0,2}))?)$/i;
 const FONT_STYLE_PATTERN =
-  /^(?:normal|italic|oblique(?:\s+-?\d{1,3}deg(?:\s+-?\d{1,3}deg)?)?)$/i;
+  /^(?:normal|italic|oblique(?:\s+(-?\d{1,3})deg(?:\s+(-?\d{1,3})deg)?)?)$/i;
 const ALLOWED_FONT_FORMATS = new Set(['woff2', 'woff', 'truetype', 'opentype']);
+
+const isValidFontWeight = (value: string): boolean => {
+  if (!FONT_WEIGHT_PATTERN.test(value)) {
+    return false;
+  }
+  const parts = value.split(/\s+/);
+  if (parts.length === 2 && /^\d+$/.test(parts[0]) && /^\d+$/.test(parts[1])) {
+    return Number(parts[0]) <= Number(parts[1]);
+  }
+  return true;
+};
+
+const isValidFontStyle = (value: string): boolean => {
+  const match = value.match(FONT_STYLE_PATTERN);
+  if (!match) {
+    return false;
+  }
+  if (match[1] !== undefined) {
+    const first = Number(match[1]);
+    if (first < -90 || first > 90) {
+      return false;
+    }
+    if (match[2] !== undefined) {
+      const second = Number(match[2]);
+      if (second < -90 || second > 90 || first > second) {
+        return false;
+      }
+    }
+  }
+  return true;
+};
 
 const hasDangerousCss = (v: string): boolean => DANGEROUS_CSS_PATTERN.test(v);
 
@@ -124,6 +156,12 @@ const sanitizeFontSrc = (src: string): string => {
       ) {
         return '';
       }
+      const pathOnly = decoded.split(/[?#]/, 1)[0];
+      const relativePath = pathOnly.slice('/static/'.length);
+      const fileName = relativePath.slice(relativePath.lastIndexOf('/') + 1);
+      if (!relativePath.trim() || relativePath.endsWith('/') || !fileName.trim()) {
+        return '';
+      }
       return raw;
     } catch {
       return '';
@@ -171,12 +209,12 @@ export function buildFaceCss(font: AdminFontSetting): string {
       const format = ALLOWED_FONT_FORMATS.has(rawFormat) ? ` format("${rawFormat}")` : '';
       const rawWeight = escapeCss(f.weight || 'normal').trim();
       const weight =
-        rawWeight && !hasDangerousCss(rawWeight) && FONT_WEIGHT_PATTERN.test(rawWeight)
+        rawWeight && !hasDangerousCss(rawWeight) && isValidFontWeight(rawWeight)
           ? rawWeight
           : 'normal';
       const rawStyle = escapeCss(f.style || 'normal').trim();
       const style =
-        rawStyle && !hasDangerousCss(rawStyle) && FONT_STYLE_PATTERN.test(rawStyle)
+        rawStyle && !hasDangerousCss(rawStyle) && isValidFontStyle(rawStyle)
           ? rawStyle
           : 'normal';
       return `@font-face{font-family:"${family}";src:url("${src}")${format};font-weight:${weight};font-style:${style};font-display:swap;}`;
