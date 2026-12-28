@@ -167,7 +167,7 @@ export default function WorksPage(props: WorksPageProps) {
                       aria-current={active ? "page" : undefined}
                       className={`${styles.categoryTab}${active ? ` ${styles.categoryTabActive}` : ""}`}
                     >
-                      <span>{category.name}</span>
+                      <span className={styles.filterLabel}>{category.name}</span>
                       <span className={styles.filterCount}>{category.count}</span>
                     </Link>
                   );
@@ -189,7 +189,7 @@ export default function WorksPage(props: WorksPageProps) {
                       aria-current={active ? "page" : undefined}
                       className={`${styles.tagChip}${active ? ` ${styles.tagChipActive}` : ""}`}
                     >
-                      <span>#{tag.name}</span>
+                      <span className={styles.filterLabel}>#{tag.name}</span>
                       <span className={styles.filterCount}>{tag.count}</span>
                     </Link>
                   );

@@ -253,8 +253,9 @@ describe('Wave 1 editorial frontend polish', () => {
     const { default: RichPostCard } = await import('../components/RichPostCard');
     const sharedProps = {
       id: 'about',
-      updatedAt: new Date('2026-12-12T00:00:00.000Z'),
-      createdAt: new Date('2026-12-01T00:00:00.000Z'),
+      // Use local noon so formatting stays on the same calendar day across all host timezones.
+      updatedAt: new Date(2026, 11, 12, 12, 0, 0),
+      createdAt: new Date(2026, 11, 1, 12, 0, 0),
       catelog: 'Tech',
       categories: ['Tech'],
       initialContent: 'Hello',

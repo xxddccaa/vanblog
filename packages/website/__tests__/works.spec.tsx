@@ -486,6 +486,59 @@ describe("/works API and editorial article stream", () => {
     );
     expect(unavailableDoc.querySelector('[data-testid="works-empty-state"] a')).toBeNull();
   });
+
+  it("renders long unbroken category and tag names with separate label and count spans", async () => {
+    const WorksPage = await loadWorksPageWithMocks();
+    const longCategory = "SuperLongCategoryNameWithoutAnySpaces".repeat(3);
+    const longTag = "SuperLongTagNameWithoutAnySpaces".repeat(3);
+    const html = renderToStaticMarkup(
+      <WorksPage
+        layoutProps={{ articleWidthMode: "standard", menus: [], siteName: "VanBlog" } as any}
+        total={2}
+        page={1}
+        pageSize={12}
+        activeCategory={longCategory}
+        activeTag={longTag}
+        items={[
+          makeWork({
+            id: 10,
+            categories: ["A"],
+            category: "A",
+            tags: ["x"],
+          }),
+        ]}
+        facets={{
+          categories: [
+            { name: longCategory, count: 2 },
+            { name: "A", count: 1 },
+          ],
+          tags: [
+            { name: longTag, count: 2 },
+            { name: "x", count: 1 },
+          ],
+        }}
+      />,
+    );
+    const doc = parseHtml(html);
+
+    const activeCatTab = doc.querySelector('[aria-label="按分类筛选"] a[aria-current="page"]')!;
+    const activeCatSpans = activeCatTab.querySelectorAll("span");
+    expect(activeCatSpans).toHaveLength(2);
+    expect(activeCatSpans[0].textContent).toBe(longCategory);
+    expect(activeCatSpans[0].className).not.toBe(activeCatSpans[1].className);
+    expect(activeCatSpans[1].textContent).toBe("2");
+
+    const activeTagChip = doc.querySelector('[aria-label="按标签筛选"] a[aria-current="page"]')!;
+    const activeTagSpans = activeTagChip.querySelectorAll("span");
+    expect(activeTagSpans).toHaveLength(2);
+    expect(activeTagSpans[0].textContent).toBe(`#${longTag}`);
+    expect(activeTagSpans[0].className).not.toBe(activeTagSpans[1].className);
+    expect(activeTagSpans[1].textContent).toBe("2");
+
+    const activeBarChips = doc.querySelectorAll('[data-testid="works-filter-bar"] a');
+    expect(activeBarChips[0].textContent).toBe(`分类: ${longCategory} ×`);
+    expect(activeBarChips[1].textContent).toBe(`标签: ${longTag} ×`);
+  });
 });
 
 describe("works article-stream stylesheet contract", () => {
@@ -512,6 +565,36 @@ describe("works article-stream stylesheet contract", () => {
     const metaLinksRule = css.match(/\.metaLink,\s*\.metaTag\s*\{[^}]*\}/)?.[0] || "";
     expect(metaLinksRule).toMatch(/position:\s*relative;/);
     expect(metaLinksRule).toMatch(/z-index:\s*2;/);
+    expect(metaLinksRule).toMatch(/min-width:\s*24px;/);
+    expect(metaLinksRule).toMatch(/min-height:\s*24px;/);
+    expect(metaLinksRule).toMatch(/max-width:\s*100%;/);
+    expect(metaLinksRule).toMatch(/overflow-wrap:\s*anywhere;/);
+
+    const coarseBlock = css.match(/@media \(pointer: coarse\)\s*\{([\s\S]*?)\n\}/)?.[1] || "";
+    const coarseMetaRule = coarseBlock.match(/\.metaLink,\s*\.metaTag\s*\{[^}]*\}/)?.[0] || "";
+    expect(coarseMetaRule).toMatch(/min-width:\s*44px;/);
+    expect(coarseMetaRule).toMatch(/min-height:\s*44px;/);
+
+    const activeCountRule =
+      css.match(/\.categoryTabActive\s+\.filterCount,\s*\.tagChipActive\s+\.filterCount\s*\{[^}]*\}/)?.[0] ||
+      "";
+    expect(activeCountRule).not.toBe("");
+    expect(activeCountRule).not.toContain("opacity");
+    expect(activeCountRule).toMatch(/color:\s*inherit;/);
+
+    const filterLabelRule = css.match(/\.filterLabel\s*\{[^}]*\}/)?.[0] || "";
+    expect(filterLabelRule).toMatch(/min-width:\s*0;/);
+    expect(filterLabelRule).toMatch(/max-width:\s*100%;/);
+    expect(filterLabelRule).toMatch(/overflow-wrap:\s*anywhere;/);
+
+    const filterCountRule = css.match(/\.filterCount\s*\{[^}]*\}/)?.[0] || "";
+    expect(filterCountRule).toMatch(/flex-shrink:\s*0;/);
+
+    for (const selector of [".categoryTab", ".tagChip", ".activeFilterChip"]) {
+      const rule = css.match(new RegExp(`\\${selector}\\s*\\{[^}]*\\}`))?.[0] || "";
+      expect(rule).toMatch(/max-width:\s*100%;/);
+      expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);
+    }
 
     const radiusDeclarations = css.match(/border-radius:\s*[^;]+;/g) || [];
     expect(radiusDeclarations.length).toBeGreaterThan(3);
