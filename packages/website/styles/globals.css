@@ -458,6 +458,24 @@ html[data-vb-elevation="flat"] .vb-surface-card-subtle {
   border-left: 2px solid var(--vb-color-accent);
 }
 
+.post-card.vb-surface-card.vb-overview-card {
+  border: 1px solid rgb(var(--vb-color-border-rgb) / 0.72);
+  border-radius: var(--vb-radius-md, 8px);
+}
+
+.dark .post-card.vb-surface-card.vb-overview-card {
+  border-color: rgb(var(--vb-color-border-rgb) / 0.85);
+}
+
+html[data-vb-elevation="flat"] .post-card.vb-surface-card.vb-overview-card {
+  border-color: rgb(var(--vb-color-border-rgb) / 0.72);
+  box-shadow: none;
+}
+
+.post-card.vb-surface-card.vb-overview-card[data-vb-featured="true"] {
+  border-left: 2px solid var(--vb-color-accent);
+}
+
 /* Unlayered rules outrank Tailwind utilities, so the card owns its own padding
    instead of letting per-page px/py utilities fight the density tokens. */
 .post-card,

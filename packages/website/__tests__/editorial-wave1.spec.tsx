@@ -282,6 +282,14 @@ describe('Wave 1 editorial frontend polish', () => {
     expect(collectMobileDeclarations(timelineMobile, '.articleTitle')['white-space']).toBe('normal');
     expect(collectMobileDeclarations(timelineMobile, '.details')['flex-wrap']).toBe('wrap');
     expect(collectMobileDeclarations(timelineMobile, '.details')['white-space']).toBe('normal');
+    expect(collectMobileDeclarations(timelineMobile, '.details')['min-width']).toBe('0');
+    for (const selector of ['.details .category', '.details .tag']) {
+      const chip = collectMobileDeclarations(timelineMobile, selector);
+      expect(chip['white-space']).toBe('normal');
+      expect(chip['overflow-wrap']).toBe('anywhere');
+      expect(chip['flex-shrink']).toBe('1');
+      expect(chip['min-width']).toBe('0');
+    }
 
     const directoryRoot = postcss.parse(readCss('../styles/directory.module.css'));
     expect(collectMobileDeclarations(directoryRoot, '.postMain')['white-space']).toBe('normal');
@@ -292,6 +300,15 @@ describe('Wave 1 editorial frontend polish', () => {
     expect(collectMobileDeclarations(directoryRoot, '.articleTitle')['white-space']).toBe('normal');
     expect(collectMobileDeclarations(directoryRoot, '.postMeta')['flex-wrap']).toBe('wrap');
     expect(collectMobileDeclarations(directoryRoot, '.postMeta')['white-space']).toBe('normal');
+    expect(collectMobileDeclarations(directoryRoot, '.postMeta')['min-width']).toBe('0');
+    const scopedPostTag = collectMobileDeclarations(directoryRoot, '.postMeta .postTag');
+    expect(scopedPostTag['white-space']).toBe('normal');
+    expect(scopedPostTag['overflow-wrap']).toBe('anywhere');
+    expect(scopedPostTag['flex-shrink']).toBe('1');
+    expect(scopedPostTag['min-width']).toBe('0');
+    expect(collectMobileDeclarations(directoryRoot, '.postTag')).toEqual({});
+    expect(collectDeclarations(directoryRoot, '.postTag')['white-space']).toBe('nowrap');
+    expect(collectDeclarations(directoryRoot, '.tag')['white-space']).not.toBe('normal');
 
     // Series styles remain intact and do not leak mobile overrides.
     expect(collectDeclarations(directoryRoot, '.seriesSearch').display).toBe('flex');
@@ -301,7 +318,7 @@ describe('Wave 1 editorial frontend polish', () => {
     expect(collectMobileDeclarations(directoryRoot, '.seriesSort')['white-space']).toBeUndefined();
   });
 
-  it('clamps overview summaries with a soft fade and editorial card chrome without truncating detail pages', async () => {
+  it('caps overview summary height in SSR with editorial card classes without truncating private notices or detail pages', async () => {
     const [{ default: OverviewPostCard }, { default: PostCard }] = await Promise.all([
       import('../components/OverviewPostCard'),
       import('../components/PostCard'),
@@ -330,12 +347,32 @@ describe('Wave 1 editorial frontend polish', () => {
         html.match(/<div[^>]*data-vb-summary-clamp="true"[^>]*>/)?.[0] || '';
       expect(summaryContainer).toContain('max-h-[10.5rem]');
       expect(summaryContainer).toContain('overflow-hidden');
-      expect(summaryContainer).toContain('after:bg-gradient-to-b');
-      expect(summaryContainer).toContain('after:to-vb-surface');
+      expect(html).not.toContain('after:bg-gradient-to-b');
+      expect(html).toContain('vb-overview-card');
       expect(html).toContain('rounded-vb-md');
-      expect(html).toContain('border-vb-border');
       expect(html).not.toContain('card-shadow');
     }
+
+    const privateHtml = renderToStaticMarkup(
+      <OverviewPostCard
+        id={8}
+        title="Private Post"
+        updatedAt={new Date('2026-12-01T00:00:00.000Z')}
+        createdAt={new Date('2026-12-01T00:00:00.000Z')}
+        catelog="General"
+        summaryHtml={summaryHtml}
+        private={true}
+        top={0}
+        enableComment="false"
+        openArticleLinksInNewWindow={false}
+        showEditButton={false}
+        showExpirationReminder={false}
+      />,
+    );
+    expect(privateHtml).toContain('该文章已加密');
+    expect(privateHtml).not.toContain('data-vb-summary-clamp');
+    expect(privateHtml).not.toContain('max-h-[10.5rem]');
+    expect(privateHtml).not.toContain('after:bg-gradient-to-b');
 
     const detailHtml = renderToStaticMarkup(
       <PostCard

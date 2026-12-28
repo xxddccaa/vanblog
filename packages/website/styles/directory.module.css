@@ -503,7 +503,16 @@
   .postMeta {
     flex-wrap: wrap;
     flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
     white-space: normal;
+  }
+  .postMeta .postTag {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .seriesSearch input {
     font-size: 16px;

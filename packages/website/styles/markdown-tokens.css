@@ -427,6 +427,26 @@ html:not(.dark) .hljs-selector-pseudo {
   overflow-y: hidden;
 }
 
+.markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag) {
+  display: table;
+  width: max-content;
+  min-width: 100%;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.markdown-body .katex-display > .katex > .katex-html > .katex-tag {
+  position: static;
+  right: auto;
+  left: auto;
+  display: table-cell;
+  width: 1px;
+  padding-left: 2em;
+  vertical-align: middle;
+  text-align: right;
+  white-space: nowrap;
+}
+
 .markdown-body .vb-image-fallback {
   display: inline-flex;
   flex-direction: column;

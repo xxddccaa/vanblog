@@ -190,7 +190,18 @@
   .details {
     flex-wrap: wrap;
     flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
     white-space: normal;
+  }
+
+  .details .category,
+  .details .tag {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 
