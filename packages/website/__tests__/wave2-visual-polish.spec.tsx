@@ -164,7 +164,9 @@ describe("wave 2 visual polish", () => {
             (!excludeFragment || !selector.includes(excludeFragment)),
         );
         if (!matches) return;
-        rule.walkDecls((decl) => declarations.set(decl.prop, decl.value));
+        rule.walkDecls((decl) => {
+          declarations.set(decl.prop, decl.value);
+        });
       });
       return declarations;
     };
