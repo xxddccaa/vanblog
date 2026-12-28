@@ -192,29 +192,53 @@ export default function (props: {
     );
   }
 
+  if (props.mobile) {
+    return (
+      <>
+        <details className="toc-mobile-details group rounded-vb-md border border-vb-border bg-vb-surface-muted/60">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-vb-md px-3 py-2 text-sm font-medium text-vb-ink transition-colors hover:bg-vb-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent [&::-webkit-details-marker]:hidden">
+            <span>文章目录 · {items.length} 节</span>
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-4 w-4 shrink-0 text-vb-ink-muted transition-transform group-open:rotate-180"
+            >
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </summary>
+          <div className="border-t border-vb-border px-3 pb-2 pt-1">
+            <div className="markdown-navigation" style={{ position: "relative" }}>
+              {res}
+            </div>
+          </div>
+        </details>
+        <div style={{ marginBottom: 10, marginTop: -2 }} />
+      </>
+    );
+  }
+
   return (
     <>
       <div className="relative" style={{ position: "relative" }}>
-        {props.mobile ? (
-          <h2 className="mb-1 text-[length:var(--vb-type-section)] font-semibold text-vb-ink">
-            目录
-          </h2>
-        ) : (
-          <button
-            type="button"
-            aria-label="目录，点击返回顶部"
-            className="mt-4 block w-full cursor-pointer border-0 bg-transparent text-center text-base font-medium text-vb-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
-            onClick={() => {
-              scrollTo(window, {
-                top: 0,
-                easing: "ease-in-out",
-                duration: 800,
-              });
-            }}
-          >
-            目录
-          </button>
-        )}
+        <button
+          type="button"
+          aria-label="目录，点击返回顶部"
+          className="mt-4 block w-full cursor-pointer border-0 bg-transparent text-center text-base font-medium text-vb-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
+          onClick={() => {
+            scrollTo(window, {
+              top: 0,
+              easing: "ease-in-out",
+              duration: 800,
+            });
+          }}
+        >
+          目录
+        </button>
 
         <div className="markdown-navigation" style={{ position: "relative" }}>
           {res}

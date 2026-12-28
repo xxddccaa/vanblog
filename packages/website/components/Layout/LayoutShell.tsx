@@ -30,36 +30,40 @@ export default function LayoutShell(props: LayoutComponentProps) {
       >
         跳到正文
       </a>
-      <LayoutClientChrome
-        option={props.option}
-        title={props.title}
-        preview={props.preview}
-      >
-        <div
-          className="mx-auto w-full lg:px-6 md:py-4 py-2 px-2 md:px-4 text-vb-ink"
-          style={{
-            maxWidth:
-              CONTAINER_MAX_WIDTH_MAP[props.contentWidthMode || "standard"],
-          }}
+      <div className="min-h-screen flex flex-col">
+        <LayoutClientChrome
+          option={props.option}
+          title={props.title}
+          preview={props.preview}
         >
-          <LayoutBody
-            sideBar={props.sideBar}
-            contentWidthMode={props.contentWidthMode}
+          <div
+            className="mx-auto flex w-full flex-1 flex-col lg:px-6 md:py-4 py-2 px-2 md:px-4 text-vb-ink"
+            style={{
+              maxWidth:
+                CONTAINER_MAX_WIDTH_MAP[props.contentWidthMode || "standard"],
+            }}
           >
-            {props.children}
-          </LayoutBody>
-          <Footer
-            ipcHref={props.option.ipcHref}
-            ipcNumber={props.option.ipcNumber}
-            since={props.option.since}
-            version={props.option.version}
-            gaBeianLogoUrl={props.option.gaBeianLogoUrl}
-            gaBeianNumber={props.option.gaBeianNumber}
-            gaBeianUrl={props.option.gaBeianUrl}
-            showRunningTime={props.option.showRunningTime}
-          />
-        </div>
-      </LayoutClientChrome>
+            <div className="flex-1">
+              <LayoutBody
+                sideBar={props.sideBar}
+                contentWidthMode={props.contentWidthMode}
+              >
+                {props.children}
+              </LayoutBody>
+            </div>
+            <Footer
+              ipcHref={props.option.ipcHref}
+              ipcNumber={props.option.ipcNumber}
+              since={props.option.since}
+              version={props.option.version}
+              gaBeianLogoUrl={props.option.gaBeianLogoUrl}
+              gaBeianNumber={props.option.gaBeianNumber}
+              gaBeianUrl={props.option.gaBeianUrl}
+              showRunningTime={props.option.showRunningTime}
+            />
+          </div>
+        </LayoutClientChrome>
+      </div>
       <FontStyle font={props.option.font} />
     </>
   );

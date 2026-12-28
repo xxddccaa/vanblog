@@ -23,6 +23,31 @@ describe('mermaid theme config', () => {
     });
   });
 
+  it('extends dark theme variables for readable nodes, clusters, edges, and actors', () => {
+    const darkConfig = getMermaidConfig('dark') as {
+      themeVariables: Record<string, unknown>;
+    };
+    expect(darkConfig.themeVariables).toMatchObject({
+      primaryTextColor: '#e2e8f0',
+      textColor: '#f1f5f9',
+      titleColor: '#f1f5f9',
+      nodeTextColor: '#f1f5f9',
+      clusterBkg: '#1e293b',
+      clusterBorder: '#60a5fa',
+      edgeLabelBackground: '#0f172a',
+      lineColor: '#cbd5e1',
+      actorTextColor: '#f1f5f9',
+      actorBkg: '#1e293b',
+      actorBorder: '#60a5fa',
+    });
+
+    const lightConfig = getMermaidConfig('light') as {
+      themeVariables: Record<string, unknown>;
+    };
+    expect(lightConfig.themeVariables.textColor).toBeUndefined();
+    expect(lightConfig.themeVariables.clusterBkg).toBeUndefined();
+  });
+
   it('normalizes unknown theme values back to light mode', () => {
     expect(normalizeMermaidThemeMode('light')).toBe('light');
     expect(normalizeMermaidThemeMode('dark')).toBe('dark');

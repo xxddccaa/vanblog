@@ -9,12 +9,12 @@
 
 /* Color/shape of burger icon bars */
 .bm-burger-bars {
-  background: #373a47;
+  background: var(--vb-color-ink-secondary, #334155);
 }
 
 /* Color/shape of burger icon bars on hover*/
 .bm-burger-bars-hover {
-  background: #a90000;
+  background: var(--vb-color-accent, #0369a1);
 }
 
 /* Position and sizing of clickable cross button */
@@ -25,7 +25,7 @@
 
 /* Color/shape of close button cross */
 .bm-cross {
-  background: #bdc3c7;
+  background: var(--vb-color-ink-secondary, #64748b);
 }
 
 /*
@@ -39,26 +39,26 @@ Note: Beware of modifying this element as it can break the animations - you shou
 
 /* General sidebar styles */
 .bm-menu {
-  background: var(--vb-front-card-bg-light, #fff);
+  background: var(--vb-color-surface, #ffffff);
   padding: 0.5em 0;
   font-size: 1.15em;
   width: 250px;
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--vb-shadow-md, 2px 0 8px rgba(15, 23, 42, 0.18));
   z-index: 110;
 }
 .dark .bm-menu {
-  background: var(--vb-front-card-bg-dark, #111315);
-  box-shadow: 2px 0 8px rgba(0, 0, 0, 0.3);
+  background: var(--vb-color-surface, #111827);
+  box-shadow: var(--vb-shadow-md, 2px 0 8px rgba(0, 0, 0, 0.3));
 }
 
 /* Morph shape necessary with bubble or elastic */
 .bm-morph-shape {
-  fill: #373a47;
+  fill: var(--vb-color-surface-muted, #f1f5f9);
 }
 
 /* Wrapper for item list */
 .bm-item-list {
-  color: #b8b7ad;
+  color: var(--vb-color-ink-secondary, #334155);
 }
 
 /* Individual item */
@@ -68,5 +68,19 @@ Note: Beware of modifying this element as it can break the animations - you shou
 
 /* Styling of overlay */
 .bm-overlay {
-  background: #00000026 !important;
+  background: rgb(var(--vb-color-bg-rgb, 248 250 252) / 0.72) !important;
+  backdrop-filter: blur(2px);
+}
+
+.dark .bm-overlay {
+  background: rgb(var(--vb-color-bg-rgb, 11 17 32) / 0.78) !important;
+}
+
+.side-bar-item a:focus-visible,
+.side-bar-item button:focus-visible,
+.bm-menu a:focus-visible,
+.bm-menu button:focus-visible {
+  outline: 2px solid var(--vb-color-accent, #0369a1);
+  outline-offset: -2px;
+  border-radius: var(--vb-radius-sm, 4px);
 }

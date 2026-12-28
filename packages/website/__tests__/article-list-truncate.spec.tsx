@@ -59,7 +59,8 @@ describe("ArticleList truncateTitle", () => {
         truncateTitle: true,
       }),
     );
-    expect(html).toContain('class="block"');
+    expect(html).toContain('class="block rounded-vb-sm');
+    expect(html).toContain('focus-visible:outline-vb-accent');
     expect(html).toContain("truncate");
     expect(html).toContain("min-w-0");
     expect(html).toContain(LONG_TITLE);
@@ -73,7 +74,8 @@ describe("ArticleList truncateTitle", () => {
         openArticleLinksInNewWindow: false,
       }),
     );
-    expect(html).toContain('class="block"');
+    expect(html).toContain('class="block rounded-vb-sm');
+    expect(html).toContain('focus-visible:outline-vb-accent');
     expect(html).not.toContain("truncate");
     expect(html).not.toContain("min-w-0");
     expect(html).toContain(LONG_TITLE);

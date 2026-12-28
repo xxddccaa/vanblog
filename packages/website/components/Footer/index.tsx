@@ -25,7 +25,7 @@ export default function ({
   showRunningTime?: 'true' | 'false';
 }) {
   return (
-    <footer className="text-center text-sm space-y-1 mt-8 md:mt-12 text-vb-ink-muted footer-icp-number">
+    <footer className="text-center text-sm space-y-1 mt-auto pt-8 md:pt-12 text-vb-ink-muted footer-icp-number">
       {Boolean(ipcNumber) && (
         <p className="">
           ICP 编号:&nbsp;

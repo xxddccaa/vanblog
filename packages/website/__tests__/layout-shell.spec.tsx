@@ -156,6 +156,10 @@ describe("layout cache shell", () => {
     );
 
     expect(html).toContain("page-shell");
+    expect(html).toContain("min-h-screen flex flex-col");
+    expect(html).toContain("flex-1");
+    expect(html).toContain("mt-auto pt-8 md:pt-12");
+    expect(html).not.toContain("mt-8 md:mt-12");
     expect(html).toContain("footer-viewer");
     expect(html).toContain(">0</span>");
     expect(html).not.toContain("999999");

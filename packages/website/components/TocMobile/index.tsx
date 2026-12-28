@@ -4,13 +4,13 @@ import type { NavItem } from "../MarkdownTocBar/dom";
 
 export default function (props: { content?: string; items?: NavItem[] }) {
   return (
-    <div className="block lg:hidden toc-mobile">
+    <section aria-label="文章目录" className="toc-mobile block lg:hidden">
       <MarkdownTocBar
         content={props.content}
         items={props.items}
         headingOffset={56}
         mobile={true}
       />
-    </div>
+    </section>
   );
 }

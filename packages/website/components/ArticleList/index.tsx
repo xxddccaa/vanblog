@@ -26,9 +26,9 @@ export default (props: {
             key={article.id}
             title={article.title}
             target={getTarget(props.openArticleLinksInNewWindow)}
-            className="block"
+            className="block rounded-vb-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
           >
-            <div className="group flex flex-nowrap items-center justify-between gap-3 border-b border-dashed border-gray-200 pb-1.5 cursor-pointer hover:border-gray-400 dark:border-dark-2 dark:hover:border-nav-dark-light">
+            <div className="group flex flex-nowrap items-center justify-between gap-3 border-b border-dashed border-vb-border pb-1.5 cursor-pointer transition-colors hover:border-vb-border-strong">
               <div
                 className="flex min-w-0 flex-1 flex-nowrap items-center gap-2 overflow-hidden whitespace-nowrap"
                 style={{
@@ -38,7 +38,7 @@ export default (props: {
                     "linear-gradient(to right, #000 calc(100% - 28px), transparent 100%)",
                 }}
               >
-                <span className="shrink-0 text-sm font-medium text-gray-600 group-hover:text-gray-800 dark:text-dark dark:group-hover:text-dark [&_span]:w-auto">
+                <span className="shrink-0 text-sm font-medium text-vb-ink-secondary group-hover:text-vb-ink [&_span]:w-auto">
                   <TruncatedTitle title={article.title} />
                 </span>
                 {categories.length > 0 && (
@@ -46,7 +46,7 @@ export default (props: {
                     {categories.map((category) => (
                       <span
                         key={`${article.id}-${category}`}
-                        className="shrink-0 whitespace-nowrap rounded-full bg-blue-50 px-2 py-0.5 text-xs text-blue-600 dark:bg-gray-700 dark:text-dark-light"
+                        className="shrink-0 whitespace-nowrap rounded-vb-pill bg-vb-accent-soft px-2 py-0.5 text-xs text-vb-accent"
                       >
                         {category}
                       </span>
@@ -58,7 +58,7 @@ export default (props: {
                     {tags.map((tag, index) => (
                       <span
                         key={`${article.id}-tag-${index}`}
-                        className="shrink-0 whitespace-nowrap rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300"
+                        className="shrink-0 whitespace-nowrap rounded-vb-pill bg-vb-surface-muted px-2 py-0.5 text-xs text-vb-ink-secondary"
                       >
                         {tag}
                       </span>
@@ -68,7 +68,7 @@ export default (props: {
               </div>
               <time
                 dateTime={article.createdAt}
-                className="shrink-0 whitespace-nowrap text-xs tabular-nums text-gray-400 group-hover:text-gray-600 dark:text-dark-400 dark:group-hover:text-dark-light"
+                className="shrink-0 whitespace-nowrap text-xs tabular-nums text-vb-ink-muted group-hover:text-vb-ink-secondary"
               >
                 {dayjs(article.createdAt).format("YYYY-MM-DD")}
               </time>
@@ -81,13 +81,13 @@ export default (props: {
           href={`/post/${getArticlePath(article)}`}
           key={article.id}
           target={getTarget(props.openArticleLinksInNewWindow)}
-          className="block"
+          className="block rounded-vb-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
         >
-          <div className="dark:border-dark-2 dark:hover:border-nav-dark-light flex items-center border-b pb-1 border-dashed cursor-pointer group border-gray-200 hover:border-gray-400 ">
-            <div className="text-gray-400 flex-grow-0 flex-shrink-0 text-sm  group-hover:text-gray-600 dark:text-dark-400 dark:group-hover:text-dark-light">
+          <div className="group flex items-center border-b border-dashed border-vb-border pb-1 cursor-pointer transition-colors hover:border-vb-border-strong">
+            <div className="flex-grow-0 flex-shrink-0 text-sm text-vb-ink-muted group-hover:text-vb-ink-secondary">
               {dayjs(article.createdAt).format("YYYY-MM-DD")}
             </div>
-            <div className="ml-2 md:ml-4 text-base flex-grow flex-shrink overflow-hidden text-gray-600 group-hover:text-gray-800 dark:text-dark dark:group-hover:text-dark">
+            <div className="ml-2 md:ml-4 text-base flex-grow flex-shrink overflow-hidden text-vb-ink-secondary group-hover:text-vb-ink">
               {article.title}
             </div>
             {categories.length > 0 && (
@@ -95,7 +95,7 @@ export default (props: {
                 {categories.slice(0, 3).map((category) => (
                   <span
                     key={`${article.id}-${category}`}
-                    className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-600 dark:bg-gray-700 dark:text-dark-light"
+                    className="rounded-vb-pill bg-vb-accent-soft px-2 py-1 text-xs text-vb-accent"
                   >
                     {category}
                   </span>
@@ -107,13 +107,13 @@ export default (props: {
                 {tags.slice(0, 3).map((tag, index) => (
                   <span
                     key={index}
-                    className="px-2 py-1 text-xs bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded-full"
+                    className="rounded-vb-pill bg-vb-surface-muted px-2 py-1 text-xs text-vb-ink-secondary"
                   >
                     {tag}
                   </span>
                 ))}
                 {tags.length > 3 && (
-                  <span className="px-2 py-1 text-xs bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 rounded-full">
+                  <span className="rounded-vb-pill bg-vb-surface-muted px-2 py-1 text-xs text-vb-ink-secondary">
                     +{tags.length - 3}
                   </span>
                 )}

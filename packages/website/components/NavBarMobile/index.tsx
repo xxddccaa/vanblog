@@ -37,11 +37,13 @@ export default function (props: {
     if (item.value.includes("http")) {
       return (
         <li
-          className="side-bar-item dark:border-dark-2 dark:hover:bg-dark-2"
+          className="side-bar-item border-vb-border text-vb-ink-secondary hover:bg-vb-surface-muted hover:text-vb-ink"
           key={item.id}
         >
           <a
-            className={`w-full inline-block  ${isSub ? "px-6" : "px-4"}`}
+            className={`inline-block w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-vb-accent ${
+              isSub ? "px-6" : "px-4"
+            }`}
             target="_blank"
             rel="noopener noreferrer"
             href={item.value}
@@ -53,13 +55,19 @@ export default function (props: {
     } else {
       return (
         <li
-          className={`side-bar-item dark:border-dark-2 dark:hover:bg-dark-2 ${
-            active ? "text-blue-600 dark:text-blue-400 font-semibold" : ""
+          className={`side-bar-item border-vb-border ${
+            active
+              ? "bg-vb-accent-soft font-semibold text-vb-accent hover:bg-vb-surface-muted hover:text-vb-accent"
+              : "text-vb-ink-secondary hover:bg-vb-surface-muted hover:text-vb-ink"
           }`}
           key={item.id}
         >
-          <Link href={item.value} aria-current={active ? "page" : undefined}>
-            <div className={`w-full inline-block  ${isSub ? "px-8" : "px-4"}`}>
+          <Link
+            href={item.value}
+            aria-current={active ? "page" : undefined}
+            className="block w-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-vb-accent"
+          >
+            <div className={`inline-block w-full ${isSub ? "px-8" : "px-4"}`}>
               {item.name}
             </div>
           </Link>
@@ -100,16 +108,16 @@ export default function (props: {
             onClick={() => {
               props.setIsOpen(false);
             }}
-            className="list-none m-0 p-0 sm:flex h-full items-center text-sm text-gray-600 hidden divide-y divide-dashed dark:text-dark"
+            className="list-none m-0 p-0 sm:flex h-full items-center text-sm text-vb-ink-secondary hidden divide-y divide-dashed divide-vb-border"
           >
             {renderLinks()}
             {props.showAdminButton == "true" && (
               <li
-                className="side-bar-item dark:border-dark-2 dark:hover:bg-dark-2"
+                className="side-bar-item border-vb-border text-vb-ink-secondary hover:bg-vb-surface-muted hover:text-vb-ink"
                 key={"rss-phone-nav-btn"}
               >
                 <a
-                  className="w-full inline-block px-4 "
+                  className="inline-block w-full px-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-vb-accent"
                   target="_blank"
                   rel="noopener noreferrer"
                   href={"/admin"}

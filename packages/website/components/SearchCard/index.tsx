@@ -22,12 +22,9 @@ const MATCH_TYPE_LABELS: Record<SearchMatchType, string> = {
 };
 
 const MATCH_TYPE_CLASSES: Record<SearchMatchType, string> = {
-  keyword:
-    "bg-gray-100 text-gray-600 dark:bg-gray-700/80 dark:text-gray-300",
-  semantic:
-    "bg-purple-50 text-purple-700 dark:bg-purple-900/40 dark:text-purple-200",
-  hybrid:
-    "bg-emerald-50 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200",
+  keyword: "bg-vb-surface-muted text-vb-ink-secondary",
+  semantic: "bg-vb-accent-soft text-vb-accent",
+  hybrid: "bg-vb-surface-muted text-vb-ink",
 };
 
 const isAbortError = (error: unknown) =>
@@ -251,12 +248,12 @@ export default function SearchCard(props: {
   const renderSnippet = (item: SearchResultItem) => {
     if (Array.isArray(item.snippetSegments) && item.snippetSegments.length > 0) {
       return (
-        <p className="mt-1.5 text-[13px] leading-relaxed text-gray-600 dark:text-dark-400 break-words">
+        <p className="mt-1.5 text-[13px] leading-relaxed text-vb-ink-secondary break-words">
           {item.snippetSegments.map((segment, index) =>
             segment.highlight ? (
               <mark
                 key={index}
-                className="rounded px-0.5 bg-amber-200/80 text-gray-900 dark:bg-amber-400/30 dark:text-amber-100"
+                className="rounded-vb-sm px-0.5 bg-vb-accent-soft text-vb-ink"
               >
                 {segment.text}
               </mark>
@@ -274,7 +271,7 @@ export default function SearchCard(props: {
     }
 
     return (
-      <p className="mt-1.5 text-[13px] leading-relaxed text-gray-600 dark:text-dark-400 break-words">
+      <p className="mt-1.5 text-[13px] leading-relaxed text-vb-ink-secondary break-words">
         {fallbackText}
       </p>
     );
@@ -284,7 +281,7 @@ export default function SearchCard(props: {
     if (loading) {
       return (
         <div className="mt-16 text-center">
-          <div className="text-sm text-gray-600 dark:text-dark select-none">搜索中...</div>
+          <div className="text-sm text-vb-ink-secondary select-none">搜索中...</div>
         </div>
       );
     }
@@ -292,7 +289,7 @@ export default function SearchCard(props: {
     if (search.trim() === "") {
       return (
         <div className="mt-16 text-center">
-          <div className="text-sm text-gray-600 dark:text-dark select-none">请输入并搜索</div>
+          <div className="text-sm text-vb-ink-secondary select-none">请输入并搜索</div>
         </div>
       );
     }
@@ -300,7 +297,7 @@ export default function SearchCard(props: {
     if (searchError) {
       return (
         <div className="mt-16 text-center">
-          <div className="text-sm text-gray-600 dark:text-dark select-none">搜索暂时不可用，请稍后重试</div>
+          <div className="text-sm text-vb-ink-secondary select-none">搜索暂时不可用，请稍后重试</div>
         </div>
       );
     }
@@ -309,8 +306,8 @@ export default function SearchCard(props: {
       if (semanticExpanding) {
         return (
           <div className="mt-16 text-center">
-            <div className="inline-flex items-center gap-2 text-sm text-gray-600 dark:text-dark select-none">
-              <span className="inline-block h-2 w-2 rounded-full bg-purple-500 animate-pulse" />
+            <div className="inline-flex items-center gap-2 text-sm text-vb-ink-secondary select-none">
+              <span className="inline-block h-2 w-2 rounded-vb-pill bg-vb-accent animate-pulse" />
               <span>语义扩展中…</span>
             </div>
           </div>
@@ -318,7 +315,7 @@ export default function SearchCard(props: {
       }
       return (
         <div className="mt-16 text-center">
-          <div className="text-sm text-gray-600 dark:text-dark select-none">
+          <div className="text-sm text-vb-ink-secondary select-none">
             {typing ? "输入中" : "暂无结果"}
           </div>
         </div>
@@ -328,8 +325,8 @@ export default function SearchCard(props: {
     return (
       <div>
         {semanticExpanding && (
-          <div className="mb-2 flex items-center gap-1.5 px-2 text-xs text-gray-500 dark:text-dark-400 select-none">
-            <span className="inline-block h-1.5 w-1.5 rounded-full bg-purple-500 animate-pulse" />
+          <div className="mb-2 flex items-center gap-1.5 px-2 text-xs text-vb-ink-muted select-none">
+            <span className="inline-block h-1.5 w-1.5 rounded-vb-pill bg-vb-accent animate-pulse" />
             <span>语义扩展中…</span>
           </div>
         )}
@@ -346,7 +343,7 @@ export default function SearchCard(props: {
                 ? MATCH_TYPE_LABELS[item.matchType]
                 : "";
             const matchBadgeClass = isMoment
-              ? "bg-amber-50 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200"
+              ? "bg-vb-accent-soft text-vb-accent"
               : item.matchType
                 ? MATCH_TYPE_CLASSES[item.matchType]
                 : "";
@@ -357,33 +354,33 @@ export default function SearchCard(props: {
                 href={getSearchResultHref(item)}
                 target={getTarget(props.openArticleLinksInNewWindow)}
                 onClick={closeModal}
-                className="block rounded-lg border-b border-dashed border-gray-200 px-2 py-2.5 transition-colors hover:border-gray-400 hover:bg-gray-50/80 dark:border-dark-2 dark:hover:border-nav-dark-light dark:hover:bg-dark-light/40"
+                className="block rounded-vb-md border-b border-dashed border-vb-border px-2 py-2.5 transition-colors hover:border-vb-border-strong hover:bg-vb-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   {dateText && (
-                    <span className="shrink-0 text-xs text-gray-400 dark:text-dark-400">
+                    <span className="shrink-0 text-xs text-vb-ink-muted">
                       {dateText}
                     </span>
                   )}
-                  <span className="min-w-0 flex-1 text-sm font-medium text-gray-800 dark:text-dark break-words">
+                  <span className="min-w-0 flex-1 text-sm font-medium text-vb-ink break-words">
                     {item.title}
                   </span>
                   {item.heading && (
-                    <span className="inline-flex max-w-full items-center rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-700/80 dark:text-slate-200 break-all">
+                    <span className="inline-flex max-w-full items-center rounded-vb-pill bg-vb-surface-muted px-2 py-0.5 text-xs text-vb-ink-secondary break-all">
                       # {item.heading}
                     </span>
                   )}
                   {categories.slice(0, 2).map((category) => (
                     <span
                       key={`${item.id}-${category}`}
-                      className="rounded-full bg-blue-50 px-2 py-0.5 text-xs text-blue-600 dark:bg-gray-700 dark:text-dark-light"
+                      className="rounded-vb-pill bg-vb-accent-soft px-2 py-0.5 text-xs text-vb-accent"
                     >
                       {category}
                     </span>
                   ))}
                   {matchBadgeLabel && (
                     <span
-                      className={`rounded-full px-2 py-0.5 text-xs ${matchBadgeClass}`}
+                      className={`rounded-vb-pill px-2 py-0.5 text-xs ${matchBadgeClass}`}
                     >
                       {matchBadgeLabel}
                     </span>
@@ -400,10 +397,9 @@ export default function SearchCard(props: {
 
   return (
     <div
-      className="fixed w-full h-full top-0 left-0 right-0 bottom-0 justify-center items-center flex px-3 overscroll-contain"
+      className="fixed w-full h-full top-0 left-0 right-0 bottom-0 justify-center items-center flex px-3 overscroll-contain bg-vb-bg/80 backdrop-blur-sm"
       style={{
         zIndex: 100,
-        backgroundColor: "rgba(0,0,0,0.4)",
         visibility: props.visible ? "visible" : "hidden",
       }}
       onClick={(ev) => {
@@ -414,10 +410,9 @@ export default function SearchCard(props: {
     >
       <div
         ref={innerRef}
-        className="vb-surface-card w-full max-w-3xl xl:max-w-4xl p-4 rounded-xl card-shadow dark:card-shadow-dark transition-all"
+        className="vb-surface-card w-full max-w-3xl xl:max-w-4xl p-4 rounded-vb-md border border-vb-border shadow-vb-card transition-all"
         style={{
           minHeight: "280px",
-          minWidth: 320,
           transform: props.visible ? "scale(100%)" : "scale(0)",
         }}
         onTransitionEnd={() => {
@@ -426,7 +421,7 @@ export default function SearchCard(props: {
           }
         }}
       >
-        <div className="flex items-center dark:text-dark text-gray-600">
+        <div className="flex items-center text-vb-ink-secondary">
           <svg
             viewBox="0 0 1024 1024"
             version="1.1"
@@ -454,12 +449,12 @@ export default function SearchCard(props: {
             onCompositionStart={handleCompositionStart}
             onCompositionEnd={(ev) => handleCompositionEnd(ev.currentTarget.value)}
             placeholder="搜索内容"
-            className="w-full ml-2 text-sm"
+            aria-label="搜索内容"
+            className="w-full ml-2 rounded-vb-sm text-sm text-vb-ink placeholder:text-vb-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
             style={{
               height: 32,
               appearance: "none",
               border: "none",
-              outline: "medium",
               backgroundColor: "inherit",
             }}
           />
@@ -467,7 +462,7 @@ export default function SearchCard(props: {
           <button
             type="button"
             aria-label="清空搜索"
-            className="transition-all transform hover:scale-125 text-gray-600 dark:text-dark bg-transparent border-0 p-0"
+            className="rounded-vb-sm border-0 bg-transparent p-0 text-vb-ink-secondary transition-all transform hover:scale-125 hover:text-vb-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
             style={{
               visibility: showClear ? "visible" : "hidden",
             }}
@@ -491,9 +486,9 @@ export default function SearchCard(props: {
           </button>
           <KeyCard type="esc" />
         </div>
-        <hr className="my-2 dark:border-hr-dark" />
+        <hr className="my-2 border-vb-border" />
         <div
-          className="dark:text-dark overscroll-contain"
+          className="text-vb-ink overscroll-contain"
           style={{ maxHeight: 400, overflowY: "auto" }}
         >
           {renderResult()}

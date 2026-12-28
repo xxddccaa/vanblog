@@ -99,6 +99,14 @@ describe("NavBar Headroom lifecycle", () => {
     expect(headroomInstances).toHaveLength(1);
     expect(headroomInstances[0].init).toHaveBeenCalledTimes(1);
 
+    const searchButton = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="搜索"]',
+    );
+    expect(searchButton).not.toBeNull();
+    const searchIcon = searchButton?.querySelector("svg");
+    expect(searchIcon?.getAttribute("fill")).toBe("currentColor");
+    expect(searchIcon?.parentElement?.className).toContain("text-vb-ink-secondary");
+
     await act(async () => {
       root.render(
         React.createElement(NavBar, createProps({ setOpen, isOpen: true })),

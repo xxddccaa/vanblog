@@ -125,7 +125,7 @@ export default function (props: {
               type="button"
               aria-label={props.isOpen ? '收起导航' : '展开导航'}
               aria-expanded={props.isOpen}
-              className="-ml-2 grid size-10 place-items-center rounded-vb-sm lg:hidden"
+              className="-ml-2 grid size-10 place-items-center rounded-vb-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent lg:hidden"
               onClick={() => {
                 if (!props.isOpen) {
                   headroomRef.current?.pin();
@@ -182,14 +182,16 @@ export default function (props: {
               })}
             </ul>
             <div className="flex shrink-0 items-center gap-0.5 nav-action md:gap-1">
-              <div
+              <button
+                type="button"
                 onClick={() => {
                   setShowSearch(true);
                 }}
                 title="搜索"
-                className="flex items-center group rounded-vb-sm px-1.5 py-1 transition-colors hover:bg-vb-surface-muted select-none cursor-pointer"
+                aria-label="搜索"
+                className="group flex cursor-pointer select-none items-center rounded-vb-sm border-0 bg-transparent px-1.5 py-1 transition-colors hover:bg-vb-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
               >
-                <div className="flex items-center mr-0 sm:mr-2 hover:cursor-pointer transition-all text-vb-ink-secondary group-hover:text-vb-ink fill-current">
+                <span className="mr-0 flex items-center text-vb-ink-secondary transition-colors group-hover:text-vb-ink sm:mr-2">
                   <svg
                     viewBox="0 0 1024 1024"
                     version="1.1"
@@ -197,6 +199,7 @@ export default function (props: {
                     p-id="2305"
                     width="20"
                     height="20"
+                    fill="currentColor"
                   >
                     <path
                       d="M789.804097 737.772047 742.865042 784.699846 898.765741 940.600545 945.704796 893.672746Z"
@@ -207,11 +210,11 @@ export default function (props: {
                       p-id="2307"
                     ></path>
                   </svg>
-                </div>
-                <div className="flex items-center ">
+                </span>
+                <span className="flex items-center">
                   <KeyCard type="search"></KeyCard>
-                </div>
-              </div>
+                </span>
+              </button>
               <StylePresetSwitcher
                 siteStyleConfig={props.styleConfig}
                 defaultTheme={props.defaultTheme}

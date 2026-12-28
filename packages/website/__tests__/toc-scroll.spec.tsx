@@ -110,7 +110,7 @@ describe("MarkdownTocBar keyboard accessibility and scroll behavior", () => {
     });
   });
 
-  it("renders a heading and semantic item buttons in mobile mode", async () => {
+  it("collapses the mobile TOC into a semantic details summary while keeping item buttons accessible", async () => {
     const { default: Core } = await import("../components/MarkdownTocBar/core");
 
     await act(async () => {
@@ -123,11 +123,24 @@ describe("MarkdownTocBar keyboard accessibility and scroll behavior", () => {
       );
     });
 
-    expect(container.querySelector("h2")?.textContent).toBe("目录");
+    const details = container.querySelector("details.toc-mobile-details") as HTMLDetailsElement | null;
+    expect(details).toBeTruthy();
+    expect(details?.open).toBe(false);
+    expect(details?.hasAttribute("open")).toBe(false);
+    const summary = details?.querySelector("summary");
+    expect(summary?.textContent).toContain("\u6587\u7ae0\u76ee\u5f55 \u00b7 2 \u8282");
+    expect(container.querySelector("h2")).toBeNull();
+
     const itemButtons = Array.from(
       container.querySelectorAll(".markdown-navigation button.title-anchor"),
     ) as HTMLButtonElement[];
     expect(itemButtons).toHaveLength(2);
     expect(itemButtons[0].type).toBe("button");
+    expect(itemButtons[0].closest("details")).toBe(details);
+
+    await act(async () => {
+      details!.open = true;
+    });
+    expect(details?.open).toBe(true);
   });
 });
