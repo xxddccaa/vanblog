@@ -7,7 +7,6 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { StyleConfigV1 } from "@vanblog/style-engine";
 import ThemeButton from "../ThemeButton";
 import StylePresetSwitcher from "../StylePresetSwitcher";
-import KeyCard from "../KeyCard";
 import { MenuItem } from "../../api/getAllData";
 import AdminButton from "../AdminButton";
 import { ThemeContext } from "../../utils/themeContext";
@@ -189,9 +188,9 @@ export default function (props: {
                 }}
                 title="搜索"
                 aria-label="搜索"
-                className="group flex cursor-pointer select-none items-center rounded-vb-sm border-0 bg-transparent px-1.5 py-1 transition-colors hover:bg-vb-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
+                className="group flex cursor-pointer select-none items-center justify-center rounded-vb-sm border-0 bg-transparent px-1.5 py-1 transition-colors hover:bg-vb-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
               >
-                <span className="mr-0 flex items-center text-vb-ink-secondary transition-colors group-hover:text-vb-ink sm:mr-2">
+                <span className="flex items-center text-vb-ink-secondary transition-colors group-hover:text-vb-ink">
                   <svg
                     viewBox="0 0 1024 1024"
                     version="1.1"
@@ -210,9 +209,6 @@ export default function (props: {
                       p-id="2307"
                     ></path>
                   </svg>
-                </span>
-                <span className="flex items-center">
-                  <KeyCard type="search"></KeyCard>
                 </span>
               </button>
               <StylePresetSwitcher

@@ -35,7 +35,10 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("next/dynamic", () => ({
-  default: () => () => null,
+  default: () => (props: { visible?: boolean }) =>
+    props.visible
+      ? React.createElement("div", { "data-testid": "search-card" }, "search")
+      : null,
 }));
 
 vi.mock("../components/ThemeButton", () => ({
@@ -43,7 +46,8 @@ vi.mock("../components/ThemeButton", () => ({
 }));
 
 vi.mock("../components/KeyCard", () => ({
-  default: () => React.createElement("div", null, "key"),
+  default: () =>
+    React.createElement("div", { "data-testid": "key-card-shortcut" }, "key"),
 }));
 
 vi.mock("../components/AdminButton", () => ({
@@ -103,9 +107,47 @@ describe("NavBar Headroom lifecycle", () => {
       'button[aria-label="搜索"]',
     );
     expect(searchButton).not.toBeNull();
+    expect(searchButton?.getAttribute("title")).toBe("搜索");
+    expect(searchButton?.textContent).toBe("");
+    expect(searchButton?.children).toHaveLength(1);
+    expect(searchButton?.firstElementChild?.tagName).toBe("SPAN");
+    expect(searchButton?.querySelectorAll("svg")).toHaveLength(1);
+    expect(
+      container.querySelector('[data-testid="key-card-shortcut"]'),
+    ).toBeNull();
     const searchIcon = searchButton?.querySelector("svg");
     expect(searchIcon?.getAttribute("fill")).toBe("currentColor");
     expect(searchIcon?.parentElement?.className).toContain("text-vb-ink-secondary");
+    expect(container.querySelector('[data-testid="search-card"]')).toBeNull();
+
+    await act(async () => {
+      searchButton?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "k", ctrlKey: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "K", metaKey: true }),
+      );
+    });
+    expect(container.querySelector('[data-testid="search-card"]')).not.toBeNull();
 
     await act(async () => {
       root.render(

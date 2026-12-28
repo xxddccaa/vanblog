@@ -16,6 +16,16 @@ export interface PublicWorkItem {
   updatedAt: string;
 }
 
+export interface WorkFacetItem {
+  name: string;
+  count: number;
+}
+
+export interface WorkFacets {
+  categories: WorkFacetItem[];
+  tags: WorkFacetItem[];
+}
+
 export interface GetPublicWorksOptions {
   page?: number;
   pageSize?: number;

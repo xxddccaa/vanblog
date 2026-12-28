@@ -16,7 +16,12 @@ import type { SeriesListPageProps } from "../page-components/series";
 import type { SeriesDetailPageProps } from "../page-components/series-detail";
 import type { WorksPageProps } from "../page-components/works";
 import { getPublicSeriesItems, getPublicSeriesList } from "../api/series";
-import { getPublicWorks } from "../api/works";
+import {
+  getPublicWorks,
+  type PublicWorkItem,
+  type WorkFacetItem,
+  type WorkFacets,
+} from "../api/works";
 import {
   getArchiveMonthArticles,
   getArchiveSummary,
@@ -504,18 +509,78 @@ export async function getSeriesDetailPageProps(
   };
 }
 
+const collectWorkFacets = (items: PublicWorkItem[]): WorkFacets => {
+  const categoryCounts = new Map<string, number>();
+  const tagCounts = new Map<string, number>();
+
+  for (const item of items) {
+    const rawCategories =
+      Array.isArray(item.categories) && item.categories.length
+        ? item.categories
+        : item.category
+          ? [item.category]
+          : [];
+    const categories = new Set(
+      rawCategories.map((value) => String(value || "").trim()).filter(Boolean),
+    );
+    categories.forEach((name) => {
+      categoryCounts.set(name, (categoryCounts.get(name) || 0) + 1);
+    });
+
+    const tags = new Set(
+      (Array.isArray(item.tags) ? item.tags : [])
+        .map((value) => String(value || "").trim())
+        .filter(Boolean),
+    );
+    tags.forEach((name) => {
+      tagCounts.set(name, (tagCounts.get(name) || 0) + 1);
+    });
+  }
+
+  const sortFacets = (counts: Map<string, number>): WorkFacetItem[] =>
+    Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort(
+        (left, right) =>
+          right.count - left.count ||
+          (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
+      );
+
+  return {
+    categories: sortFacets(categoryCounts),
+    tags: sortFacets(tagCounts),
+  };
+};
+
 export async function getWorksPageProps(
   options: { page?: number; pageSize?: number; tag?: string; category?: string } = {},
 ): Promise<WorksPageProps> {
-  const [{ layoutProps, authorCardProps }, worksData] = await Promise.all([
+  const page = options.page || 1;
+  const pageSize = options.pageSize || 18;
+  const activeTag = options.tag ? String(options.tag).trim() : undefined;
+  const activeCategory = options.category ? String(options.category).trim() : undefined;
+  const hasFilter = Boolean(activeTag || activeCategory);
+  const shouldPrefetchFacets = hasFilter || page > 1;
+
+  const [{ layoutProps, authorCardProps }, worksData, prefetchedWorks] = await Promise.all([
     getCommonLayoutPayload(),
     getPublicWorks({
-      page: options.page || 1,
-      pageSize: options.pageSize || 18,
-      tag: options.tag,
-      category: options.category,
+      page,
+      pageSize,
+      tag: activeTag,
+      category: activeCategory,
     }),
+    shouldPrefetchFacets ? getPublicWorks({ page: 1, pageSize: 60 }) : Promise.resolve(null),
   ]);
+
+  let facetWorks = prefetchedWorks;
+  if (!facetWorks && (worksData.total > worksData.pageSize || worksData.page > 1)) {
+    facetWorks = await getPublicWorks({ page: 1, pageSize: 60 });
+  }
+  const facetSource =
+    facetWorks && !facetWorks.unavailable ? facetWorks.items : worksData.items;
+  const facets = collectWorkFacets(facetSource);
+
   return {
     layoutProps,
     authorCardProps,
@@ -523,8 +588,9 @@ export async function getWorksPageProps(
     total: worksData.total,
     page: worksData.page,
     pageSize: worksData.pageSize,
-    activeTag: options.tag ? String(options.tag).trim() : undefined,
-    activeCategory: options.category ? String(options.category).trim() : undefined,
+    activeTag,
+    activeCategory,
     unavailable: worksData.unavailable,
+    facets,
   };
 }
