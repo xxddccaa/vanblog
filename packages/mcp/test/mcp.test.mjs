@@ -2284,6 +2284,10 @@ test('MCP fails closed on tools/call when verifyToken fails, refreshes expired s
     ['manage_menus', { action: 'update', data: [{ id: 1, name: 'Bad', value: '//evil.com', level: 0 }] }],
     ['manage_nav_tools', { action: 'create', name: 'Tool', url: 'https://example.com', categoryId: 'c1', customIcon: 'javascript:alert(1)' }],
     ['manage_nav_tools', { action: 'create', name: 'Tool', url: 'https://example.com', categoryId: 'c1', logo: '/static/%2e%2e/secret.png' }],
+    ['manage_nav_tools', { action: 'create', name: 'Tool', url: 'https://example.com', categoryId: 'c1', logo: '/static/%252e%252e/secret.png' }],
+    ['manage_nav_tools', { action: 'create', name: 'Tool', url: 'https://example.com', categoryId: 'c1', logo: '/static/%255csecret.png' }],
+    ['manage_nav_tools', { action: 'create', name: 'Tool', url: 'https://example.com', categoryId: 'c1', logo: '/static/%2500.png' }],
+    ['manage_menus', { action: 'update', data: [{ id: 1, name: 'Bad', value: '/', level: 0, children: [{ id: 2, name: 'Sub', value: '/', level: 1, children: [{ id: 3, name: 'Deep', value: 'javascript:alert(1)', level: 2 }] }] }] }],
     ['create_series', { slug: 'Bad Slug!', title: 'Title' }],
     ['schedule_draft', { id: 1, scheduledAt: 'not-a-date' }],
     ['update_article', { id: 1, title: '   ' }],
@@ -2291,6 +2295,13 @@ test('MCP fails closed on tools/call when verifyToken fails, refreshes expired s
     const res = await callUnfiltered(tool, args);
     assert.equal(res.result.isError, true, `${tool} should reject invalid args`);
   }
+
+  // Anchor menu hrefs are permitted.
+  const anchorMenuRes = await callUnfiltered('manage_menus', {
+    action: 'update',
+    data: [{ id: 1, name: 'Top', value: '#top', level: 0 }],
+  });
+  assert.notEqual(anchorMenuRes.result.isError, true);
 
   // Generic MAX_UPLOAD_BYTES env var is ignored by VanBlogClient.
   const prevGeneric = process.env.MAX_UPLOAD_BYTES;

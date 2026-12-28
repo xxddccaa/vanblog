@@ -850,7 +850,12 @@ test('Caddy only exposes blog, admin, and api routes', () => {
     const healthRegex = new RegExp(healthMatch[1], 'i');
     assert.match('/api/health', healthRegex, `${label} must block /api/health`);
     assert.match('/api/HEALTH/', healthRegex, `${label} must block /api/HEALTH/`);
+    assert.match('/api/./health', healthRegex, `${label} must block /api/./health`);
+    assert.match('/api/foo/../health', healthRegex, `${label} must block /api/foo/../health`);
+    assert.match('/api/health%2f', healthRegex, `${label} must block /api/health%2f`);
+    assert.match('/api/%68ealth', healthRegex, `${label} must block /api/%68ealth`);
     assert.doesNotMatch('/api/public/meta', healthRegex, `${label} must allow /api/public/meta`);
+    assert.doesNotMatch('/api/healthcheck', healthRegex, `${label} must allow /api/healthcheck`);
     const caddyAskMatch = apiHandleMatch[1].match(
       /@caddyAsk path_regexp caddyAsk \(\?i\)(\S+)\s+respond @caddyAsk "Not Found" 404/,
     );
@@ -860,8 +865,24 @@ test('Caddy only exposes blog, admin, and api routes', () => {
     );
     assert.ok(caddyAskBypassMatch, `${label} must block encoded caddy/ask bypasses inside handle /api/*`);
     const caddyAskBypassRegex = new RegExp(caddyAskBypassMatch[1], 'i');
-    assert.match('/api/foo%2fadmin%2fcaddy%2fask', caddyAskBypassRegex, `${label} must block %2f caddy/ask bypass`);
-    assert.match('/api/./admin/caddy/ask', caddyAskBypassRegex, `${label} must block dot-segment caddy/ask bypass`);
+    for (const bypassPath of [
+      '/api/admin%2fcaddy%2fask',
+      '/api/admin%5ccaddy%5cask',
+      '/api/admin/caddy%2fask',
+      '/api/admin%2fcaddy/ask',
+      '/api/admin/./caddy/ask',
+      '/api/admin/caddy/./ask',
+      '/api/admin/foo/../caddy/ask',
+      '/api/foo%2f../admin/caddy/ask',
+      '/api/./admin/caddy/ask',
+    ]) {
+      assert.match(bypassPath, caddyAskBypassRegex, `${label} must block ${bypassPath}`);
+    }
+    assert.doesNotMatch(
+      '/api/public/article/admin/caddy/ask',
+      caddyAskBypassRegex,
+      `${label} must not false-positive /api/public/article/admin/caddy/ask`,
+    );
     const caddyAskRegex = new RegExp(caddyAskMatch[1], 'i');
     for (const blockedPath of [
       '/api/admin/caddy/ask',

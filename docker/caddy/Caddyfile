@@ -109,11 +109,11 @@
     respond "Not Found" 404
   }
   handle /api/* {
-    @health path_regexp health (?i)^/+api/+health(?:/|$)
+    @health path_regexp health (?i)^/+api(?:/+|%2f|%5c)(?:(?:\.|[^/?#]+(?:/+|%2f|%5c)\.\.)(?:/+|%2f|%5c))*(?:health|%68ealth)(?:(?:/+|%2f|%5c)|$)
     respond @health "Not Found" 404
     @caddyAsk path_regexp caddyAsk (?i)^/+api/+admin/+caddy/+ask(?:/|$)
     respond @caddyAsk "Not Found" 404
-    @caddyAskBypass path_regexp caddyAskBypass (?i)^/+api/+.*(?:/|%2f|%5c)admin(?:/|%2f|%5c)caddy(?:/|%2f|%5c)ask(?:(?:/|%2f|%5c)|$)
+    @caddyAskBypass path_regexp caddyAskBypass (?i)^/+api(?:/+|%2f|%5c)(?:(?:\.|[^/?#]+(?:/+|%2f|%5c)\.\.)(?:/+|%2f|%5c))*admin(?:/+|%2f|%5c)(?:(?:\.|[^/?#]+(?:/+|%2f|%5c)\.\.)(?:/+|%2f|%5c))*caddy(?:/+|%2f|%5c)(?:(?:\.|[^/?#]+(?:/+|%2f|%5c)\.\.)(?:/+|%2f|%5c))*ask(?:(?:/+|%2f|%5c)|$)
     respond @caddyAskBypass "Not Found" 404
     reverse_proxy server:3000 {
       import strip_internal_headers

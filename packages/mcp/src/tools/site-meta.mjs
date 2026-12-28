@@ -313,18 +313,25 @@ export const SITE_META_TOOLS = [
         if (!Array.isArray(args.data)) {
           throw new Error('data must be an array for update action');
         }
-        const validatedData = args.data.map((item, idx) => ({
-          ...item,
-          value: requireOptionalMenuHref(item.value, `data[${idx}].value`),
-          ...(Array.isArray(item.children)
-            ? {
-                children: item.children.map((child, cIdx) => ({
-                  ...child,
-                  value: requireOptionalMenuHref(child.value, `data[${idx}].children[${cIdx}].value`),
-                })),
-              }
-            : {}),
-        }));
+        const validateMenuItem = (item, pathLabel) => {
+          if (!item || typeof item !== 'object' || Array.isArray(item)) {
+            throw new Error(`${pathLabel} must be an object`);
+          }
+          return {
+            ...item,
+            value: requireOptionalMenuHref(item.value, `${pathLabel}.value`),
+            ...(Array.isArray(item.children)
+              ? {
+                  children: item.children.map((child, cIdx) =>
+                    validateMenuItem(child, `${pathLabel}.children[${cIdx}]`),
+                  ),
+                }
+              : {}),
+          };
+        };
+        const validatedData = args.data.map((item, idx) =>
+          validateMenuItem(item, `data[${idx}]`),
+        );
         return client.updateMenus(validatedData);
       }
       if (action === 'reset') {

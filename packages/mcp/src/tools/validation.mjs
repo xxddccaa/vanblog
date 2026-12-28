@@ -186,23 +186,24 @@ export const requireOptionalHttpOrStaticUrl = (value, field) => {
     return '';
   }
   if (str.startsWith('/static/')) {
-    let decoded = str;
-    try {
-      decoded = decodeURIComponent(str);
-    } catch {
-      throw new Error(`${field} contains an invalid percent-encoded static asset path`);
+    let candidate = str;
+    // Decode iteratively until stable so double/multi-encoded traversal or control chars cannot slip past.
+    for (let i = 0; i < 5; i += 1) {
+      if (candidate.includes('\\') || candidate.includes('..') || CONTROL_CHAR_RE.test(candidate)) {
+        throw new Error(`${field} contains an invalid static asset path`);
+      }
+      let next;
+      try {
+        next = decodeURIComponent(candidate);
+      } catch {
+        throw new Error(`${field} contains an invalid percent-encoded static asset path`);
+      }
+      if (next === candidate) {
+        return str;
+      }
+      candidate = next;
     }
-    if (
-      str.includes('\\') ||
-      str.includes('..') ||
-      decoded.includes('\\') ||
-      decoded.includes('..') ||
-      CONTROL_CHAR_RE.test(str) ||
-      CONTROL_CHAR_RE.test(decoded)
-    ) {
-      throw new Error(`${field} contains an invalid static asset path`);
-    }
-    return str;
+    throw new Error(`${field} contains excessively percent-encoded static asset path`);
   }
   return requireHttpUrl(str, field);
 };
@@ -217,6 +218,9 @@ export const requireOptionalMenuHref = (value, field) => {
   }
   if (CONTROL_CHAR_RE.test(str) || str.includes('\\')) {
     throw new Error(`${field} contains invalid characters`);
+  }
+  if (str.startsWith('#')) {
+    return str;
   }
   if (str.startsWith('/')) {
     if (str.startsWith('//')) {
