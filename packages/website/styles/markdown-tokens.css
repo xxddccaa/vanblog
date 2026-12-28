@@ -431,8 +431,8 @@ html:not(.dark) .hljs-selector-pseudo {
   box-sizing: border-box;
   width: max-content;
   min-width: 100%;
-  padding-left: 3em;
-  padding-right: 3em;
+  padding-left: var(--vb-katex-tag-space, 3em);
+  padding-right: var(--vb-katex-tag-space, 3em);
 }
 
 .markdown-body .vb-image-fallback {

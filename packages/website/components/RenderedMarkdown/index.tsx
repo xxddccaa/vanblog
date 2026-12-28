@@ -4,6 +4,7 @@ import '../../styles/markdown-content.css';
 import React, { useMemo, useRef } from 'react';
 import { ALL_DIAGRAM_LANGUAGES } from '../Markdown/diagrams/types';
 import { normalizeMermaidThemeMode } from '../Markdown/themeMode';
+import { enhanceKatexTagSpace } from '../Markdown/katexTagSpace';
 import { ThemeContext } from '../../utils/themeContext';
 
 const DIAGRAM_BLOCK_SELECTOR = `${ALL_DIAGRAM_LANGUAGES.map(
@@ -22,6 +23,14 @@ function RenderedMarkdownEnhancer({
   const { theme } = React.useContext(ThemeContext);
   const themeRef = useRef(normalizeMermaidThemeMode(theme));
   themeRef.current = normalizeMermaidThemeMode(theme);
+
+  React.useEffect(() => {
+    const markdownBody = containerRef.current;
+    if (!markdownBody) {
+      return;
+    }
+    return enhanceKatexTagSpace(markdownBody);
+  }, [containerRef, html]);
 
   React.useEffect(() => {
     const markdownBody = containerRef.current;
