@@ -82,11 +82,6 @@ export default function SeriesListPage(props: SeriesListPageProps) {
   const activeSortMode: SeriesSortMode = showToolbar ? sortMode : "default";
   const normalizedKeyword = activeKeyword.trim().toLowerCase();
 
-  const totalChapters = useMemo(
-    () => props.items.reduce((sum, item) => sum + toFiniteNumber(item.publishedCount), 0),
-    [props.items],
-  );
-
   const visibleItems = useMemo(() => {
     const filtered = normalizedKeyword
       ? props.items.filter((series) => {
@@ -109,23 +104,10 @@ export default function SeriesListPage(props: SeriesListPageProps) {
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
       <section className="min-w-0" aria-labelledby="series-page-title">
-        <header data-section="series" className="mb-5 sm:mb-6">
-          <span className="font-vb-mono text-[11px] font-semibold uppercase leading-none tracking-[0.2em] text-vb-accent-hover">
-            SERIES
-          </span>
-          <h1
-            id="series-page-title"
-            className="mt-2 font-vb-heading text-[30px] font-semibold leading-tight tracking-tight text-vb-ink sm:text-[32px]"
-          >
+        <header data-section="series" data-visually-hidden="true" className="sr-only">
+          <h1 id="series-page-title" className="sr-only">
             专栏
           </h1>
-          <p className="mt-2.5 text-sm leading-relaxed text-vb-ink-secondary">
-            {"共 "}
-            <span className="tabular-nums">{props.items.length}</span>
-            {" 个专栏 · 累计 "}
-            <span className="tabular-nums">{totalChapters}</span>
-            {" 篇公开章节"}
-          </p>
         </header>
 
         {showToolbar && (
@@ -229,18 +211,18 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                   <Link
                     href={`/series/${encodeURIComponent(series.slug)}`}
                     data-testid={`series-card-${series.slug}`}
-                    className="group relative flex items-center gap-3 px-3 py-4 transition-colors duration-150 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent sm:gap-4 sm:px-4 sm:py-5"
+                    className="group relative grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-4 transition-colors duration-150 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4 sm:gap-y-0 sm:px-4 sm:py-5"
                   >
                     <span
                       aria-hidden="true"
                       className="absolute inset-y-0 left-0 w-[2px] bg-vb-accent opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
                     />
 
-                    <div className="relative aspect-[3/4] w-[64px] shrink-0 overflow-hidden rounded-vb-sm bg-vb-surface-muted sm:w-[76px]">
+                    <div className="relative col-start-1 row-span-2 aspect-[3/4] w-[64px] shrink-0 overflow-hidden rounded-vb-sm bg-vb-surface-muted sm:row-span-1 sm:w-[76px]">
                       {series.coverImage ? (
                         <img
                           src={series.coverImage}
-                          alt={series.title}
+                          alt=""
                           loading="lazy"
                           decoding="async"
                           className="h-full w-full rounded-[inherit] border border-vb-border bg-vb-surface-muted object-contain"
@@ -256,7 +238,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                       )}
                     </div>
 
-                    <div className="min-w-0 flex-1">
+                    <div className="col-start-2 row-start-1 min-w-0">
                       <h2 className="line-clamp-2 text-[18px] font-semibold leading-snug tracking-[-0.01em] text-vb-ink">
                         {series.title}
                       </h2>
@@ -267,7 +249,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5 self-center whitespace-nowrap font-vb-mono text-[11px] leading-none text-vb-ink-secondary tabular-nums sm:gap-2 sm:text-xs">
+                    <div className="col-start-2 row-start-2 flex shrink-0 items-center gap-1.5 justify-self-start whitespace-nowrap font-vb-mono text-[11px] leading-none text-vb-ink-secondary tabular-nums sm:col-start-3 sm:row-start-1 sm:gap-2 sm:self-center sm:justify-self-end sm:text-xs">
                       <span>{`${publishedCount} 篇`}</span>
                       {updatedMetaLabel && (
                         <>

@@ -232,11 +232,11 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
               )}
             </li>
           ) : (
-            filteredEntries.map(({ item, position }, index) => {
+            filteredEntries.map(({ item, position }) => {
               const tags = item.tags || [];
               const positionLabel = String(position).padStart(2, "0");
               const dateLabel = formatSeriesDate(item.createdAt);
-              const isReadingStart = index === 0;
+              const isReadingStart = item.id === items[0]?.id;
 
               return (
                 <li key={item.id} className="relative border-b border-vb-border last:border-b-0">

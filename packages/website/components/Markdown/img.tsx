@@ -35,13 +35,25 @@ function isImageBroken(img: HTMLImageElement): boolean {
 
 export const enhanceImages = (markdownBody: HTMLElement) => {
   const cleanups: Array<() => void> = [];
+  const zoomInstances = new Map<HTMLImageElement, ReturnType<typeof m>>();
   const fallbackRecords = new Map<
     HTMLImageElement,
     { placeholder: HTMLSpanElement; previousDisplay: string }
   >();
 
+  const detachZoom = (img: HTMLImageElement) => {
+    const zoom = zoomInstances.get(img);
+    if (zoom) {
+      zoom.detach();
+      zoomInstances.delete(img);
+    }
+    img.removeAttribute('data-zoomed');
+  };
+
   const applyFallback = (img: HTMLImageElement) => {
     if (img.getAttribute('data-vb-img-failed') === 'true' || fallbackRecords.has(img)) return;
+    // Detach zoom if the image fails asynchronously after enhancement.
+    detachZoom(img);
     const placeholder = createImageFallbackElement(img.getAttribute('alt') || '');
     const previousDisplay = img.style.display;
     img.setAttribute('data-vb-img-failed', 'true');
@@ -80,10 +92,10 @@ export const enhanceImages = (markdownBody: HTMLElement) => {
       return;
     }
     const zoom = m(img);
+    zoomInstances.set(img, zoom);
     img.setAttribute('data-zoomed', 'true');
     cleanups.push(() => {
-      zoom.detach();
-      img.removeAttribute('data-zoomed');
+      detachZoom(img);
     });
   });
   return () => cleanups.forEach((cleanup) => cleanup());

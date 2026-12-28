@@ -136,9 +136,13 @@ describe("seoMetadata helpers", () => {
     expect(extractFirstPublicImage("![data](data:image/png;base64,aaa) ![ok](/static/a.webp)")).toBe(
       "/static/a.webp",
     );
+    expect(extractFirstPublicImage("![bad](/\\evil.example/a.png) ![ok](/static/b.webp)")).toBe(
+      "/static/b.webp",
+    );
     expect(stripMarkdownToPlainText("## Intro\n\nHello **world** `code` [docs](https://a.test)")).toBe(
       "Intro Hello world code docs",
     );
+    expect(stripMarkdownToPlainText("ab😀cd", 4)).toBe("ab😀…");
 
     const metadata = buildPostMetadata(publicMeta, article);
     expect(metadata.title).toBe("Using </script> safely - Acme Notes");

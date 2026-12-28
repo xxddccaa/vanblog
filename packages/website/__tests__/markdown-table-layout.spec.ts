@@ -30,11 +30,16 @@ describe('Markdown table layout', () => {
     ].forEach(expectCenteredScrollableTable);
   });
 
-  it('enforces max-content scrollable tables with non-crushing headers and cells in markdown-tokens.css', () => {
+  it('lets desktop tables size naturally while preserving narrow-viewport scrolling in markdown-tokens.css', () => {
     const root = postcss.parse(readRepoFile('packages/website/styles/markdown-tokens.css'));
-    const readRuleDecls = (selector: string) => {
+    const readRuleDecls = (selector: string, mobile = false) => {
       const decls: Record<string, string> = {};
       root.walkRules((rule) => {
+        const inMobile =
+          rule.parent?.type === 'atrule' &&
+          rule.parent.name === 'media' &&
+          rule.parent.params.includes('max-width: 640px');
+        if (inMobile !== mobile) return;
         if (rule.selectors.length === 1 && rule.selectors[0] === selector) {
           rule.walkDecls((decl) => {
             decls[decl.prop] = decl.value;
@@ -44,17 +49,20 @@ describe('Markdown table layout', () => {
       return decls;
     };
 
-    expect(readRuleDecls('.markdown-body table')).toMatchObject({
+    const desktopTable = readRuleDecls('.markdown-body table');
+    expect(desktopTable).toMatchObject({
       display: 'block',
-      width: 'max-content',
-      'min-width': '100%',
+      width: 'fit-content',
       'max-width': '100%',
       'margin-right': 'auto',
       'margin-left': 'auto',
       'overflow-x': 'auto',
     });
-    expect(readRuleDecls('.markdown-body table th')['white-space']).toBe('nowrap');
-    expect(readRuleDecls('.markdown-body table td')['min-width']).toBe('5.5rem');
+    expect(desktopTable['min-width']).toBeUndefined();
+    expect(readRuleDecls('.markdown-body table th')['white-space']).toBeUndefined();
+    expect(readRuleDecls('.markdown-body table td')['min-width']).toBeUndefined();
+    expect(readRuleDecls('.markdown-body table th', true)['white-space']).toBe('nowrap');
+    expect(readRuleDecls('.markdown-body table td', true)['min-width']).toBe('5.5rem');
   });
 
   it('allows block KaTeX formulas to scroll horizontally without clipping', () => {

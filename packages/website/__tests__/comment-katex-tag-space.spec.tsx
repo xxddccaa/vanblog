@@ -66,7 +66,13 @@ function loadCommentStyles() {
 
 async function flushEffects() {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.resolve();
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => resolve());
+    });
   });
 }
 

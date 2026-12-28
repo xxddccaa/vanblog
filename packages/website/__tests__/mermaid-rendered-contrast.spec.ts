@@ -635,10 +635,15 @@ describe("rendered Mermaid dark contrast", () => {
       const aggregationFill = computedColor(aggregationDiamond, "fill");
       const compositionFill = computedColor(compositionDiamond, "fill");
 
+      const surfaceHex = parseColor(palette.tokens.surface).hex;
       expect(
         aggregationFill.alpha,
-        `class-diagram aggregation marker must remain hollow (${palette.id})`,
-      ).toBe(0);
+        `class-diagram aggregation marker must be filled with surface background (${palette.id})`,
+      ).toBe(1);
+      expect(
+        aggregationFill.hex,
+        `class-diagram aggregation marker must match surface fill so crossing edges do not bleed through (${palette.id})`,
+      ).toBe(surfaceHex);
       expect(
         compositionFill.alpha,
         `class-diagram composition marker must remain solid (${palette.id})`,

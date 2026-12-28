@@ -344,8 +344,7 @@ html:not(.dark) .hljs-selector-pseudo {
 
 .markdown-body table {
   display: block;
-  width: max-content;
-  min-width: 100%;
+  width: fit-content;
   max-width: 100%;
   margin-right: auto;
   margin-left: auto;
@@ -357,7 +356,6 @@ html:not(.dark) .hljs-selector-pseudo {
 .markdown-body table th {
   background-color: var(--vb-md-table-th-bg, transparent);
   color: var(--vb-color-md-heading-2, var(--vb-color-ink));
-  white-space: nowrap;
 }
 
 #write.vb-embedded-markdown table th,
@@ -372,8 +370,17 @@ html:not(.dark) .hljs-selector-pseudo {
 }
 
 .markdown-body table td {
-  min-width: 5.5rem;
   color: var(--vb-color-ink);
+}
+
+@media (max-width: 640px) {
+  .markdown-body table th {
+    white-space: nowrap;
+  }
+
+  .markdown-body table td {
+    min-width: 5.5rem;
+  }
 }
 
 .markdown-body table tr {
@@ -433,6 +440,14 @@ html:not(.dark) .hljs-selector-pseudo {
   min-width: 100%;
   padding-left: var(--vb-katex-tag-space, 3em);
   padding-right: var(--vb-katex-tag-space, 3em);
+}
+
+@media (max-width: 640px) {
+  .markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag) {
+    /* Cap symmetric tag padding on narrow screens so wide tags do not crush short equations. */
+    padding-left: min(var(--vb-katex-tag-space, 3em), 20vw);
+    padding-right: min(var(--vb-katex-tag-space, 3em), 20vw);
+  }
 }
 
 .markdown-body .vb-image-fallback {

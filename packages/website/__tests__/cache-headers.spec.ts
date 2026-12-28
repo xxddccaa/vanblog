@@ -62,7 +62,7 @@ describe("website cache headers", () => {
     const fixedAssetRule = rules.find(
       (rule: any) =>
         rule.source ===
-        "/:path(background.svg|favicon.ico|logo.svg|markdown.css|more.png|robot.txt|robots.txt|yly_tools_logo.png)",
+        "/:path(background.svg|favicon.ico|logo.svg|markdown.css|more.png|robots.txt|yly_tools_logo.png)",
     );
 
     expectStableHeaders(postRule.headers);

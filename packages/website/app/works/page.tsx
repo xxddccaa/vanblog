@@ -49,12 +49,22 @@ export default async function WorksRoute({ searchParams }: WorksRouteProps) {
     layoutProps: props.layoutProps,
     authorCardProps: props.authorCardProps,
   };
+  const buildWorksQueryPathname = () => {
+    const search = new URLSearchParams();
+    if (page > 1) search.set("page", String(page));
+    if (tag) search.set("tag", tag);
+    if (category) search.set("category", category);
+    const qs = search.toString();
+    return qs ? `/works?${qs}` : "/works";
+  };
   const collectionJsonLd = buildCollectionPageJsonLd(siteContext, {
     name: "作品",
-    pathname: "/works",
+    pathname: buildWorksQueryPathname(),
     items: (props.items || []).map((item) => ({
       name: item.title,
-      pathname: `/post/${getArticlePath(item)}`,
+      pathname: `/post/${encodeURIComponent(
+        getArticlePath({ id: item.id, pathname: item.path || item.pathname }),
+      )}`,
     })),
   });
   const breadcrumbJsonLd = buildBreadcrumbJsonLd(siteContext, [

@@ -43,6 +43,8 @@ describe('image enhancement lifecycle', () => {
 
     expect(img.style.display).toBe('none');
     expect(img.getAttribute('src')).toBe('/missing-photo.png');
+    expect(img.hasAttribute('data-zoomed')).toBe(false);
+    expect(img.classList.contains('medium-zoom-image')).toBe(false);
     const fallback = markdownBody.querySelector('[data-vb-image-fallback="true"]');
     expect(fallback).not.toBeNull();
     expect(fallback?.getAttribute('role')).toBe('img');

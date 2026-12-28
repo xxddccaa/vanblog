@@ -6,6 +6,7 @@ import Layout from "../components/Layout";
 import AuthorCard, { type AuthorCardProps } from "../components/AuthorCard";
 import SectionHeading from "../components/SectionHeading";
 import { getTarget } from "../components/Link/tools";
+import { getArticlePath } from "../utils/getArticlePath";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import type { PublicWorkItem, WorkFacetItem, WorkFacets } from "../api/works";
 import styles from "../styles/works.module.css";
@@ -107,12 +108,12 @@ export default function WorksPage(props: WorksPageProps) {
   const computedFacets = useMemo(() => aggregateFacets(props.items), [props.items]);
   const facets = props.facets ?? computedFacets;
   const categories = facets.categories || [];
-  const visibleTags = useMemo(() => {
+  const visibleTags = useMemo<Array<{ name: string; count?: number }>>(() => {
     const topTags = (facets.tags || []).slice(0, 8);
     if (props.activeTag && !topTags.some((item) => item.name === props.activeTag)) {
       const activeFacet = (facets.tags || []).find(
         (item) => item.name === props.activeTag,
-      ) ?? { name: props.activeTag, count: 0 };
+      ) ?? { name: props.activeTag, count: undefined };
       return [...topTags, activeFacet];
     }
     return topTags;
@@ -120,15 +121,6 @@ export default function WorksPage(props: WorksPageProps) {
 
   const showCategoryRow = categories.length > 1 || Boolean(props.activeCategory);
   const showFilterToolbar = categories.length > 1 || visibleTags.length > 0 || hasActiveFilter;
-
-  const metaParts = [`共 ${props.total} 篇`];
-  if (props.activeCategory) {
-    metaParts.push(`分类 ${props.activeCategory}`);
-  }
-  if (props.activeTag) {
-    metaParts.push(`#${props.activeTag}`);
-  }
-  const headingMeta = metaParts.join(" · ");
 
   return (
     <Layout
@@ -138,7 +130,7 @@ export default function WorksPage(props: WorksPageProps) {
       sideBar={props.authorCardProps ? <AuthorCard option={props.authorCardProps} /> : null}
     >
       <section className={`vb-surface-card card-shadow ${styles.worksSection}`}>
-        <SectionHeading kind="works" title="作品" meta={headingMeta} />
+        <SectionHeading kind="works" title="作品" visuallyHidden />
 
         {showFilterToolbar && (
           <section
@@ -190,7 +182,9 @@ export default function WorksPage(props: WorksPageProps) {
                       className={`${styles.tagChip}${active ? ` ${styles.tagChipActive}` : ""}`}
                     >
                       <span className={styles.filterLabel}>#{tag.name}</span>
-                      <span className={styles.filterCount}>{tag.count}</span>
+                      {tag.count !== undefined && (
+                        <span className={styles.filterCount}>{tag.count}</span>
+                      )}
                     </Link>
                   );
                 })}
@@ -246,8 +240,9 @@ export default function WorksPage(props: WorksPageProps) {
         ) : (
           <ul className={styles.list} data-testid="works-article-list">
             {props.items.map((work) => {
-              const segment = work.path || work.pathname || String(work.id);
-              const detailHref = `/post/${encodeURIComponent(segment)}`;
+              const detailHref = `/post/${encodeURIComponent(
+                getArticlePath({ id: work.id, pathname: work.path || work.pathname }),
+              )}`;
               const dateLabel = formatDateLabel(work.createdAt);
               const summaryText = typeof work.summary === "string" ? work.summary.trim() : "";
               const coverImage = typeof work.coverImage === "string" ? work.coverImage.trim() : "";

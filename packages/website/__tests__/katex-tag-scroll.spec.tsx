@@ -169,13 +169,18 @@ describe('KaTeX display formula tag scrolling layout', () => {
     }
   });
 
-  it('re-syncs on resize and child additions and stops after cleanup', () => {
+  it('re-syncs on resize via requestAnimationFrame and cancels pending sync after cleanup', async () => {
     const tagged = renderMath(KATEX_SIX_TERM_TAGGED);
     document.body.appendChild(tagged);
     const tag = tagged.querySelector<HTMLElement>('.katex-tag')!;
     const htmlPart = tagged.querySelector<HTMLElement>('.katex-html')!;
     htmlPart.style.fontSize = '20px';
     const spy = mockTagWidth(tag, 30);
+
+    const flushFrame = () =>
+      new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
 
     const cleanup = enhanceKatexTagSpace(tagged);
     try {
@@ -193,6 +198,7 @@ describe('KaTeX display formula tag scrolling layout', () => {
         toJSON: () => ({}),
       } as DOMRect);
       window.dispatchEvent(new Event('resize'));
+      await flushFrame();
       expect(htmlPart.style.getPropertyValue(KATEX_TAG_SPACE_VAR)).toBe('70px');
 
       spy.mockReturnValue({
@@ -206,8 +212,10 @@ describe('KaTeX display formula tag scrolling layout', () => {
         height: 20,
         toJSON: () => ({}),
       } as DOMRect);
-      cleanup();
+      // Queue a resize sync and clean up before the frame fires.
       window.dispatchEvent(new Event('resize'));
+      cleanup();
+      await flushFrame();
       expect(htmlPart.style.getPropertyValue(KATEX_TAG_SPACE_VAR)).toBe('70px');
     } finally {
       cleanup();
@@ -266,16 +274,25 @@ describe('KaTeX display formula tag scrolling layout', () => {
     }
   });
 
-  it('declares variable symmetric padding and leaves KaTeX tag rules untouched', () => {
+  it('declares variable symmetric padding with a narrow-phone cap and leaves KaTeX tag rules untouched', () => {
     const css = fs.readFileSync(path.resolve(__dirname, '../styles/markdown-tokens.css'), 'utf8');
     const root = postcss.parse(css);
     const htmlRules: postcss.Rule[] = [];
+    const mobileHtmlRules: postcss.Rule[] = [];
     const tagOverrides: postcss.Rule[] = [];
     root.walkRules((rule) => {
       if (
         rule.selector === '.markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag)'
       ) {
-        htmlRules.push(rule);
+        if (
+          rule.parent?.type === 'atrule' &&
+          rule.parent.name === 'media' &&
+          rule.parent.params.includes('max-width: 640px')
+        ) {
+          mobileHtmlRules.push(rule);
+        } else {
+          htmlRules.push(rule);
+        }
       }
       if (rule.selector.trim().endsWith('.katex-tag')) {
         tagOverrides.push(rule);
@@ -283,6 +300,7 @@ describe('KaTeX display formula tag scrolling layout', () => {
     });
 
     expect(htmlRules).toHaveLength(1);
+    expect(mobileHtmlRules).toHaveLength(1);
     expect(tagOverrides).toHaveLength(0);
     const declarations = htmlRules[0].nodes
       .filter((node): node is postcss.Declaration => node.type === 'decl')
@@ -293,5 +311,11 @@ describe('KaTeX display formula tag scrolling layout', () => {
     expect(declarations).toContain('padding-left: var(--vb-katex-tag-space, 3em)');
     expect(declarations).toContain('padding-right: var(--vb-katex-tag-space, 3em)');
     expect(declarations.some((line) => line.startsWith('display:'))).toBe(false);
+
+    const mobileDeclarations = mobileHtmlRules[0].nodes
+      .filter((node): node is postcss.Declaration => node.type === 'decl')
+      .map((decl) => `${decl.prop}: ${decl.value}`);
+    expect(mobileDeclarations).toContain('padding-left: min(var(--vb-katex-tag-space, 3em), 20vw)');
+    expect(mobileDeclarations).toContain('padding-right: min(var(--vb-katex-tag-space, 3em), 20vw)');
   });
 });

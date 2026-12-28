@@ -338,13 +338,10 @@ export const getArticlesByTag = async (tagName: string) => {
     }
   }
 };
-export const getArticleByIdOrPathname = async (
-  id: string,
-  fetchInit?: Parameters<typeof getServerFetchOptions>[0],
-) => {
+export const getArticleByIdOrPathname = async (id: string) => {
   try {
     const url = `${config.baseUrl}api/public/article/${encodeURIComponent(id)}`;
-    const res = await fetch(url, getServerFetchOptions(fetchInit));
+    const res = await fetch(url, getServerFetchOptions());
     const { data } = await res.json();
     return { article: toArticleShell(data.article) };
   } catch (err) {

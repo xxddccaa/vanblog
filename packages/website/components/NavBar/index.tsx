@@ -18,10 +18,8 @@ import { useEffectiveStyleConfig } from "../../utils/styleContext";
 import { isCategoryActive, normalizeDisplayMenus } from "./navState";
 import {
   acquireKeyboardLayer,
-  hasKeyboardLayer,
   isTopKeyboardLayer,
   KEYBOARD_LAYER_SEARCH,
-  KEYBOARD_LAYER_WORK_PLAYGROUND,
 } from "../../utils/keyboardLayers";
 
 const SearchCard = dynamic(() => import("../SearchCard"), {
@@ -95,9 +93,6 @@ export default function (props: {
     const onKeyDown = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
         ev.preventDefault();
-        if (hasKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND)) {
-          return;
-        }
         setShowSearch(true);
       }
       if (

@@ -460,7 +460,7 @@ module.exports = withBundleAnalyzer({
       },
       {
         source:
-          "/:path(background.svg|favicon.ico|logo.svg|markdown.css|more.png|robot.txt|robots.txt|yly_tools_logo.png)",
+          "/:path(background.svg|favicon.ico|logo.svg|markdown.css|more.png|robots.txt|yly_tools_logo.png)",
         headers: [
           {
             key: "Cache-Control",

@@ -1429,7 +1429,22 @@ body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(ma
 html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.aggregation path, marker.aggregation polygon, marker.aggregation circle, .marker.aggregation path, .marker.aggregation polygon, .marker.aggregation circle, marker.extension path, marker.extension polygon, .marker.extension path, .marker.extension polygon),
 body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.aggregation path, marker.aggregation polygon, marker.aggregation circle, .marker.aggregation path, .marker.aggregation polygon, .marker.aggregation circle, marker.extension path, marker.extension polygon, .marker.extension path, .marker.extension polygon),
 .dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.aggregation path, marker.aggregation polygon, marker.aggregation circle, .marker.aggregation path, .marker.aggregation polygon, .marker.aggregation circle, marker.extension path, marker.extension polygon, .marker.extension path, .marker.extension polygon) {
-  fill: transparent !important;
+  /* Fill hollow UML markers with surface color so crossing edges do not bleed through. */
+  fill: var(--vb-mermaid-edge-label-fill) !important;
+  stroke: var(--vb-mermaid-node-line) !important;
+}
+
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.lollipop circle, .marker.lollipop circle, marker.zeroOrOne circle, .marker.zeroOrOne circle, marker.zeroOrMore circle, .marker.zeroOrMore circle, marker[id$='-circleStart'] circle, marker[id$='-circleEnd'] circle, marker[id$='-circleStart-margin'] circle, marker[id$='-circleEnd-margin'] circle),
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.lollipop circle, .marker.lollipop circle, marker.zeroOrOne circle, .marker.zeroOrOne circle, marker.zeroOrMore circle, .marker.zeroOrMore circle, marker[id$='-circleStart'] circle, marker[id$='-circleEnd'] circle, marker[id$='-circleStart-margin'] circle, marker[id$='-circleEnd-margin'] circle),
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.lollipop circle, .marker.lollipop circle, marker.zeroOrOne circle, .marker.zeroOrOne circle, marker.zeroOrMore circle, .marker.zeroOrMore circle, marker[id$='-circleStart'] circle, marker[id$='-circleEnd'] circle, marker[id$='-circleStart-margin'] circle, marker[id$='-circleEnd-margin'] circle) {
+  fill: var(--vb-mermaid-edge-label-fill) !important;
+  stroke: var(--vb-mermaid-node-line) !important;
+}
+
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.onlyOne path, .marker.onlyOne path, marker.zeroOrOne path, .marker.zeroOrOne path, marker.oneOrMore path, .marker.oneOrMore path, marker.zeroOrMore path, .marker.zeroOrMore path, marker.cross path, .marker.cross path, marker[id$='-crosshead'] path[fill='none'], marker[id$='-stickTopArrowHead'] path, marker[id$='-stickBottomArrowHead'] path),
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.onlyOne path, .marker.onlyOne path, marker.zeroOrOne path, .marker.zeroOrOne path, marker.oneOrMore path, .marker.oneOrMore path, marker.zeroOrMore path, .marker.zeroOrMore path, marker.cross path, .marker.cross path, marker[id$='-crosshead'] path[fill='none'], marker[id$='-stickTopArrowHead'] path, marker[id$='-stickBottomArrowHead'] path),
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.onlyOne path, .marker.onlyOne path, marker.zeroOrOne path, .marker.zeroOrOne path, marker.oneOrMore path, .marker.oneOrMore path, marker.zeroOrMore path, .marker.zeroOrMore path, marker.cross path, .marker.cross path, marker[id$='-crosshead'] path[fill='none'], marker[id$='-stickTopArrowHead'] path, marker[id$='-stickBottomArrowHead'] path) {
+  fill: none !important;
   stroke: var(--vb-mermaid-node-line) !important;
 }
 

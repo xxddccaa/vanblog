@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { proxy } from "../proxy";
 import {
+  buildPrivateSiteLoginPath,
   checkPrivateSiteAccess,
   getPrivateSiteGateCacheKeys,
   isPrivateSitePagePath,
@@ -188,5 +189,68 @@ describe("private site gate", () => {
     expect(keys.allowedKeys).toContain(key0);
     expect(keys.allowedKeys).toContain(key256);
     expect(keys.allowedKeys).not.toContain(key1);
+  });
+
+  it("rejects backslashes, control chars, and cross-origin targets in buildPrivateSiteLoginPath", () => {
+    expect(buildPrivateSiteLoginPath("/post/hello", "?page=2")).toBe(
+      `/admin/user/login?return=${encodeURIComponent("/post/hello?page=2")}`,
+    );
+    for (const [pathname, search] of [
+      ["//evil.example", ""],
+      ["/\\evil.example", ""],
+      ["/post/a\\b", ""],
+      ["/post/a\r\nSet-Cookie:x=1", ""],
+      ["/post/a\u0000b", ""],
+      ["/post/a\tb", ""],
+      ["/post/a\u007fb", ""],
+      ["https://evil.example/path", ""],
+      ["post/relative", ""],
+    ]) {
+      expect(buildPrivateSiteLoginPath(pathname, search), `${pathname}${search}`).toBe(
+        `/admin/user/login?return=${encodeURIComponent("/")}`,
+      );
+    }
+  });
+
+  it("re-validates private site status after FLAG_TTL_MS expires instead of serving stale cached allow entries", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ statusCode: 200, data: { privateSite: true, allowed: true } }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ statusCode: 200, data: { privateSite: true, allowed: false } }),
+        });
+      vi.stubGlobal("fetch", fetchMock);
+
+      expect(await checkPrivateSiteAccess("session-token")).toEqual({
+        privateSite: true,
+        allowed: true,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Within FLAG_TTL_MS (5s), the cached allow entry is reused.
+      vi.advanceTimersByTime(4_000);
+      expect(await checkPrivateSiteAccess("session-token")).toEqual({
+        privateSite: true,
+        allowed: true,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // After FLAG_TTL_MS (5s), the gate must re-query even though ALLOWED_TTL_MS is 30s.
+      vi.advanceTimersByTime(2_000);
+      expect(await checkPrivateSiteAccess("session-token")).toEqual({
+        privateSite: true,
+        allowed: false,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

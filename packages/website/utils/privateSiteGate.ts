@@ -146,10 +146,31 @@ export const readAccessCookie = (cookieHeader?: string | null) => {
   return "";
 };
 
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
 /** Only same-site relative paths are passed to the login page as return targets. */
 export const buildPrivateSiteLoginPath = (pathname: string, search = "") => {
   const target = `${pathname}${search}`;
-  const safeTarget = target.startsWith("/") && !target.startsWith("//") ? target : "/";
+  let safeTarget = "/";
+  if (
+    target.startsWith("/") &&
+    !target.startsWith("//") &&
+    !target.includes("\\") &&
+    !CONTROL_CHAR_PATTERN.test(target)
+  ) {
+    try {
+      const url = new URL(target, "http://localhost");
+      if (
+        url.origin === "http://localhost" &&
+        url.pathname.startsWith("/") &&
+        !url.pathname.startsWith("//")
+      ) {
+        safeTarget = `${url.pathname}${url.search}${url.hash}`;
+      }
+    } catch {
+      safeTarget = "/";
+    }
+  }
   return `/admin/user/login?return=${encodeURIComponent(safeTarget)}`;
 };
 
@@ -243,7 +264,7 @@ export const checkPrivateSiteAccess = async (token: string): Promise<PrivateSite
   }
 
   const cacheKey = await hashCacheKey(token);
-  if (knownPrivateSite?.value) {
+  if (knownPrivateSite && knownPrivateSite.expiresAt > now && knownPrivateSite.value) {
     if (getCachedEntry(allowedCache, cacheKey, now)) {
       return { privateSite: true, allowed: true };
     }

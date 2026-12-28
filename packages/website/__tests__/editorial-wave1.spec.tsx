@@ -220,20 +220,22 @@ describe('Wave 1 editorial frontend polish', () => {
       '友链',
     );
 
-    expectVisibleSectionHeading(
-      renderToStaticMarkup(
-        <WorksPage
-          layoutProps={layoutProps}
-          authorCardProps={{} as any}
-          items={[]}
-          total={0}
-          page={1}
-          pageSize={18}
-        />,
-      ),
-      'works',
-      '作品',
+    const worksHtml = renderToStaticMarkup(
+      <WorksPage
+        layoutProps={layoutProps}
+        authorCardProps={{} as any}
+        items={[]}
+        total={0}
+        page={1}
+        pageSize={18}
+      />,
     );
+    expect(worksHtml).toContain('data-section="works"');
+    expect(worksHtml).toContain('data-visually-hidden="true"');
+    expect(worksHtml).toMatch(
+      /<header[^>]*data-section="works"[^>]*><h1[^>]*>作品<\/h1><\/header>/,
+    );
+    expect(worksHtml).not.toContain('共 0 篇');
 
     const aboutHtml = renderToStaticMarkup(
       <Title

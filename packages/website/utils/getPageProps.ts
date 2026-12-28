@@ -552,6 +552,39 @@ const collectWorkFacets = (items: PublicWorkItem[]): WorkFacets => {
   };
 };
 
+const WORKS_FACET_PAGE_SIZE = 60;
+const WORKS_FACET_MAX_PAGES = 10;
+
+async function fetchWorksForFacets() {
+  const first = await getPublicWorks({ page: 1, pageSize: WORKS_FACET_PAGE_SIZE });
+  if (first.unavailable) {
+    return first;
+  }
+  const effectivePageSize = Math.max(1, first.pageSize || WORKS_FACET_PAGE_SIZE);
+  const totalPages = Math.min(
+    WORKS_FACET_MAX_PAGES,
+    Math.ceil((first.total || 0) / effectivePageSize),
+  );
+  if (totalPages <= 1 || first.items.length === 0) {
+    return first;
+  }
+  const remainingPages = await Promise.all(
+    Array.from({ length: totalPages - 1 }, (_, index) =>
+      getPublicWorks({ page: index + 2, pageSize: WORKS_FACET_PAGE_SIZE }),
+    ),
+  );
+  const allItems = [...first.items];
+  for (const pageResult of remainingPages) {
+    if (!pageResult.unavailable) {
+      allItems.push(...pageResult.items);
+    }
+  }
+  return {
+    ...first,
+    items: allItems,
+  };
+}
+
 export async function getWorksPageProps(
   options: { page?: number; pageSize?: number; tag?: string; category?: string } = {},
 ): Promise<WorksPageProps> {
@@ -570,12 +603,12 @@ export async function getWorksPageProps(
       tag: activeTag,
       category: activeCategory,
     }),
-    shouldPrefetchFacets ? getPublicWorks({ page: 1, pageSize: 60 }) : Promise.resolve(null),
+    shouldPrefetchFacets ? fetchWorksForFacets() : Promise.resolve(null),
   ]);
 
   let facetWorks = prefetchedWorks;
   if (!facetWorks && (worksData.total > worksData.pageSize || worksData.page > 1)) {
-    facetWorks = await getPublicWorks({ page: 1, pageSize: 60 });
+    facetWorks = await fetchWorksForFacets();
   }
   const facetSource =
     facetWorks && !facetWorks.unavailable ? facetWorks.items : worksData.items;

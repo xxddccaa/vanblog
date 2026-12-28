@@ -239,6 +239,54 @@ describe("/works API and editorial article stream", () => {
     expect(paginated.facets.categories).toHaveLength(2);
   });
 
+  it("paginates /api/public/works up to 10 pages (600 items) when collecting facets", async () => {
+    vi.resetModules();
+    const getPublicWorksMock = vi.fn(async (options: any) => {
+      if (options.pageSize === 60) {
+        const idx = options.page;
+        return {
+          items: [
+            makeWork({
+              id: idx * 100,
+              path: `work-${idx}`,
+              pathname: `work-${idx}`,
+              categories: [`Cat-${idx}`],
+              category: `Cat-${idx}`,
+              tags: [`tag-p${idx}`],
+            }),
+          ],
+          total: 720,
+          page: idx,
+          pageSize: 60,
+        };
+      }
+      return {
+        items: [makeWork({ id: 1, path: "work-1", pathname: "work-1", tags: ["tag-p1"] })],
+        total: 720,
+        page: 1,
+        pageSize: 18,
+      };
+    });
+    vi.doMock("../api/works", () => ({ getPublicWorks: getPublicWorksMock }));
+    vi.doMock("../api/getAllData", () => ({
+      getPublicMeta: vi.fn().mockResolvedValue({}),
+    }));
+    vi.doMock("../utils/getLayoutProps", () => ({
+      getLayoutProps: () => ({ siteName: "VanBlog", categories: [], menus: [] }),
+      getAuthorCardShellProps: () => ({ author: "Author" }),
+    }));
+
+    const { getWorksPageProps } = await import("../utils/getPageProps");
+    const props = await getWorksPageProps({ page: 1, pageSize: 18 });
+
+    const facetCalls = getPublicWorksMock.mock.calls.filter(([opts]) => opts.pageSize === 60);
+    expect(facetCalls).toHaveLength(10);
+    expect(facetCalls.map(([opts]) => opts.page)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(props.facets?.tags.map((item) => item.name)).toContain("tag-p10");
+    expect(props.facets?.categories.map((item) => item.name)).toContain("Cat-10");
+    expect(props.facets?.tags.map((item) => item.name)).not.toContain("tag-p11");
+  });
+
   it("renders the unified editorial layout with AuthorCard, clean heading, and single-column article stream", async () => {
     const WorksPage = await loadWorksPageWithMocks();
     const sampleItems = [
@@ -309,8 +357,10 @@ describe("/works API and editorial article stream", () => {
     expect(html).toContain('data-testid="mock-author-card"');
     expect(html).toContain("vb-surface-card card-shadow");
 
-    expect(html).toMatch(/<header[^>]*data-section="works"[^>]*><h1[^>]*>作品<\/h1>/);
-    expect(html).toContain("共 3 篇");
+    expect(html).toContain('data-section="works"');
+    expect(html).toContain('data-visually-hidden="true"');
+    expect(html).toMatch(/<header[^>]*data-section="works"[^>]*><h1[^>]*>作品<\/h1><\/header>/);
+    expect(html).not.toContain("共 3 篇");
     expect(html).not.toContain("CRAFT / INDEX");
     expect(html).not.toContain("LIVE HTML");
     expect(html).not.toContain("实时试玩");
@@ -393,7 +443,7 @@ describe("/works API and editorial article stream", () => {
       />,
     );
     const filteredDoc = parseHtml(filteredHtml);
-    expect(filteredHtml).toContain("共 25 篇 · 分类 Demos · #tag-10");
+    expect(filteredHtml).not.toContain("共 25 篇");
     expect(filteredDoc.querySelector('[data-testid="works-filter-toolbar"]')).not.toBeNull();
     expect(filteredDoc.querySelector('[data-testid="works-filter-bar"]')).not.toBeNull();
 
@@ -469,6 +519,11 @@ describe("/works API and editorial article stream", () => {
     expect(
       emptyFilteredDoc.querySelector('[data-testid="works-empty-state"] a')?.getAttribute("href"),
     ).toBe("/works");
+    const unknownActiveTagChip = emptyFilteredDoc.querySelector(
+      '[aria-label="按标签筛选"] a[aria-current="page"]',
+    );
+    expect(unknownActiveTagChip?.textContent).toBe("#missing");
+    expect(unknownActiveTagChip?.querySelectorAll("span")).toHaveLength(1);
 
     const unavailableHtml = renderToStaticMarkup(
       <WorksPage
@@ -538,6 +593,23 @@ describe("/works API and editorial article stream", () => {
     const activeBarChips = doc.querySelectorAll('[data-testid="works-filter-bar"] a');
     expect(activeBarChips[0].textContent).toBe(`分类: ${longCategory} ×`);
     expect(activeBarChips[1].textContent).toBe(`标签: ${longTag} ×`);
+  });
+
+  it("encodes work detail links consistently via getArticlePath", async () => {
+    const WorksPage = await loadWorksPageWithMocks();
+    const html = renderToStaticMarkup(
+      <WorksPage
+        layoutProps={{ articleWidthMode: "standard", menus: [], siteName: "VanBlog" } as any}
+        total={1}
+        page={1}
+        pageSize={18}
+        items={[makeWork({ id: 55, path: "wave lab", pathname: "wave lab" })]}
+      />,
+    );
+    const doc = parseHtml(html);
+    expect(doc.querySelector("h2 a.vb-stretched-link")?.getAttribute("href")).toBe(
+      "/post/wave%20lab",
+    );
   });
 });
 

@@ -173,9 +173,10 @@ export const stripMarkdownToPlainText = (
     .replace(/\s+/g, " ")
     .trim();
 
-  if (maxLength > 0 && text.length > maxLength) {
+  const codePoints = Array.from(text);
+  if (maxLength > 0 && codePoints.length > maxLength) {
     const sliceLimit = Math.max(1, maxLength - 1);
-    text = `${text.slice(0, sliceLimit).trimEnd()}…`;
+    text = `${codePoints.slice(0, sliceLimit).join("").trimEnd()}…`;
   }
   return text;
 };
@@ -184,7 +185,7 @@ const isSafePublicImageUrl = (candidate?: string): string | undefined => {
   const trimmed = String(candidate || "")
     .trim()
     .replace(/^<|>$/g, "");
-  if (!trimmed) {
+  if (!trimmed || trimmed.includes("\\")) {
     return undefined;
   }
   const lower = trimmed.toLowerCase();
@@ -240,7 +241,7 @@ const resolveDiscoverablePostSeo = (
   const isHtmlArticle = article.contentFormat === "html";
   const explicitSummary =
     typeof article.summary === "string"
-      ? article.summary.trim().replace(/\s+/g, " ").slice(0, 160)
+      ? Array.from(article.summary.trim().replace(/\s+/g, " ")).slice(0, 160).join("")
       : "";
   const htmlExcerpt = article.title
     ? `${article.title} - 单页交互 HTML 作品`

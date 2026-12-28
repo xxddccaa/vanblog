@@ -16,25 +16,41 @@ const UNICODE_NUMBER_PATTERN = /\p{N}/u;
 const NON_LETTER_PATTERN = /[^\p{L}\p{M}]+/u;
 const HAS_LETTER_PATTERN = /\p{L}/u;
 
+function splitGraphemes(value: string): string[] {
+  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
+    const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+    return Array.from(segmenter.segment(value), (part) => part.segment);
+  }
+  const clusters: string[] = [];
+  for (const ch of Array.from(value)) {
+    if (/\p{M}/u.test(ch) && clusters.length > 0) {
+      clusters[clusters.length - 1] += ch;
+    } else {
+      clusters.push(ch);
+    }
+  }
+  return clusters;
+}
+
 function getLatinMonogram(value: string): string {
   const tokens = String(value ?? "")
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
     .replace(/(^|[^\p{L}\p{M}])[\p{M}]+/gu, "$1")
     .split(NON_LETTER_PATTERN)
     .filter((token) => HAS_LETTER_PATTERN.test(token));
 
   if (tokens.length === 0) return "";
 
-  const firstToken = Array.from(tokens[0]);
+  const firstGraphemes = splitGraphemes(tokens[0]);
   if (tokens.length === 1) {
-    return firstToken.slice(0, 2).join("").toUpperCase();
+    return firstGraphemes.slice(0, 2).join("").toUpperCase();
   }
 
-  if (firstToken.length === 2 && /^\p{Lu}{2}$/u.test(tokens[0])) {
+  if (firstGraphemes.length === 2 && /^\p{Lu}{2}$/u.test(tokens[0])) {
     return tokens[0];
   }
 
-  return `${firstToken[0]}${Array.from(tokens[1])[0]}`.toUpperCase();
+  return `${firstGraphemes[0]}${splitGraphemes(tokens[1])[0]}`.toUpperCase();
 }
 
 function getMonogram(title: string): string {
@@ -94,20 +110,19 @@ export default function SeriesFallbackCover({
       </svg>
 
       <div
-        className={`relative z-10 flex min-h-0 w-full flex-1 flex-col items-start justify-between ${
+        className={`relative z-10 flex min-h-0 w-full flex-1 flex-col items-start ${
           resolvedVariant === "detail" ? "p-3 sm:p-3.5" : "p-2"
         }`}
       >
-        <span className="font-vb-mono text-[10px] font-semibold uppercase leading-none tracking-[0.14em] text-vb-accent-hover">
-          SERIES
-        </span>
-        <span
-          data-monogram={monogram}
-          className={`max-w-full truncate font-vb-mono font-semibold leading-none text-vb-ink ${monogramSizeClass}`}
-        >
-          {monogram}
-        </span>
-        <div className="flex w-full flex-col gap-1.5">
+        <div className="flex w-full flex-1 items-center">
+          <span
+            data-monogram={monogram}
+            className={`max-w-full truncate font-vb-mono font-semibold leading-none text-vb-ink ${monogramSizeClass}`}
+          >
+            {monogram}
+          </span>
+        </div>
+        <div className="flex w-full shrink-0 flex-col gap-1.5">
           <span aria-hidden="true" className="h-px w-5 bg-vb-accent" />
           <span className="whitespace-nowrap font-vb-mono text-[11px] font-medium leading-none tabular-nums text-vb-ink-secondary">
             {countLabel}

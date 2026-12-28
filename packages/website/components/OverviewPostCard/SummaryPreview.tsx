@@ -7,6 +7,9 @@ const SAVED_TABINDEX_ATTR = 'data-vb-saved-tabindex';
 const CLAMP_TOLERANCE_PX = 1;
 const INTERACTIVE_SELECTOR =
   'a[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable="true"], [tabindex]';
+const SCROLL_CONTAINER_CANDIDATE_SELECTOR =
+  'pre, table, .katex-display, .mermaid, .bytemd-mermaid, [class*="overflow-"], [style*="overflow"]';
+const FOCUS_CANDIDATE_SELECTOR = `${INTERACTIVE_SELECTOR}, ${SCROLL_CONTAINER_CANDIDATE_SELECTOR}`;
 const SCROLLABLE_OVERFLOWS = new Set(['auto', 'scroll', 'overlay']);
 
 const FADE_CLASS =
@@ -45,7 +48,8 @@ function restoreTabindices(container: HTMLElement) {
 }
 
 function syncFocusables(container: HTMLElement, clamped: boolean) {
-  container.querySelectorAll<HTMLElement>('*').forEach((element) => {
+  // Query only interactive controls and likely scroll containers to avoid getComputedStyle on syntax tokens.
+  container.querySelectorAll<HTMLElement>(FOCUS_CANDIDATE_SELECTOR).forEach((element) => {
     if (!isFocusCandidate(element)) return;
     if (
       element.getAttribute('tabindex') === '-1' &&
@@ -130,9 +134,18 @@ export default function SummaryPreview({
 
     measure();
 
-    const handleResize = () => measure();
-    window.addEventListener('resize', handleResize);
-    container.addEventListener('load', handleResize, true);
+    let disposed = false;
+    let rafId: number | null = null;
+    const scheduleMeasure = () => {
+      if (disposed || rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (!disposed) measure();
+      });
+    };
+
+    window.addEventListener('resize', scheduleMeasure);
+    container.addEventListener('load', scheduleMeasure, true);
 
     const handleFocusIn = (event: FocusEvent) => {
       const target = event.target;
@@ -154,14 +167,14 @@ export default function SummaryPreview({
 
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(() => measure());
+      observer = new ResizeObserver(scheduleMeasure);
       observer.observe(container);
       if (contentElement) observer.observe(contentElement);
     }
 
     let mutationObserver: MutationObserver | undefined;
     if (typeof MutationObserver !== 'undefined' && contentElement) {
-      mutationObserver = new MutationObserver(() => measure());
+      mutationObserver = new MutationObserver(scheduleMeasure);
       mutationObserver.observe(contentElement, {
         childList: true,
         subtree: true,
@@ -171,8 +184,13 @@ export default function SummaryPreview({
     }
 
     return () => {
-      window.removeEventListener('resize', handleResize);
-      container.removeEventListener('load', handleResize, true);
+      disposed = true;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      window.removeEventListener('resize', scheduleMeasure);
+      container.removeEventListener('load', scheduleMeasure, true);
       container.removeEventListener('focusin', handleFocusIn);
       container.removeEventListener('scroll', handleScroll);
       observer?.disconnect();

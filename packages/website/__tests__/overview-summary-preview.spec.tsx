@@ -311,6 +311,9 @@ describe('OverviewPostCard borders and summary preview clamping', () => {
     geometry.scrollHeight = 96;
     await act(async () => {
       window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
     });
 
     clampBox = el.querySelector<HTMLElement>('[data-vb-summary-clamp]')!;
