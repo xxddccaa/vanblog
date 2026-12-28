@@ -1542,6 +1542,17 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
             </div>
           </div>
         </section>
+        <section id="lazy-focus-section">
+          <div id="lazy-preview" class="bytemd-preview" style="height:320px;overflow:auto;">
+            <div id="lazy-body" class="markdown-body">
+              <a id="lazy-start" href="#ls">Lazy Start</a>
+              <pre><code data-vb-html-preview="true" data-vb-html-title="LazyA">&lt;button id="la1"&gt;LA1&lt;/button&gt;&lt;button id="la2"&gt;LA2&lt;/button&gt;</code></pre>
+              <div style="height:1200px"></div>
+              <pre><code data-vb-html-preview="true" data-vb-html-title="LazyB">&lt;button id="lb1"&gt;LB1&lt;/button&gt;&lt;button id="lb2"&gt;LB2&lt;/button&gt;</code></pre>
+              <a id="lazy-after-b" href="#lb-after">Lazy After B</a>
+            </div>
+          </div>
+        </section>
         <section id="hidden-parent" style="display:none">
           <div class="bytemd-preview" style="height:300px;overflow:auto;">
             <div id="hidden-body" class="markdown-body">
@@ -1571,6 +1582,12 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
           enhanceHtmlPreviewBlocks(document.getElementById('two-card-body'), 'light', {
             persistentOverlay: true,
             lazy: false,
+            debounceMs: 0,
+            enableSourceAndCopy: true,
+          });
+          enhanceHtmlPreviewBlocks(document.getElementById('lazy-body'), 'light', {
+            persistentOverlay: true,
+            lazy: true,
             debounceMs: 0,
             enableSourceAndCopy: true,
           });
@@ -1618,7 +1635,7 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
         await page.waitForFunction(() => (window as any).__ready === true);
         await page.waitForFunction(() => {
           const hosts = Array.from(document.querySelectorAll('.vb-html-preview-overlay-host'));
-          return hosts.length >= 3 && document.querySelectorAll('iframe.vb-html-preview-iframe').length === 5;
+          return hosts.length >= 4 && document.querySelectorAll('iframe.vb-html-preview-iframe').length === 6;
         });
         await page.waitForFunction(() => {
           const frames = Array.from(document.querySelectorAll('iframe.vb-html-preview-iframe'));
@@ -1801,6 +1818,92 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
           );
         });
         expect(twoCardsIntact).toBe(true);
+
+        // Focusing Card A first and scrolling to lazy-mount Card B must arm Card B's guards so
+        // clicking directly into Card B exits cleanly to the following link or Card B's toolbar.
+        const lazyInitialCount = await page.evaluate(() => ({
+          iframes: document.querySelectorAll('#lazy-focus-section iframe.vb-html-preview-iframe').length,
+          cards: document.querySelectorAll('#lazy-focus-section .vb-html-preview-card').length,
+        }));
+        expect(lazyInitialCount).toEqual({ iframes: 1, cards: 2 });
+
+        await page.waitForFunction(() => {
+          const f = document.querySelector('#lazy-focus-section iframe.vb-html-preview-iframe') as HTMLIFrameElement | null;
+          return Boolean(f?.contentDocument?.querySelector('iframe[sandbox="allow-scripts"]'));
+        });
+        const lazyAHandle = (await page.$('#lazy-focus-section iframe.vb-html-preview-iframe'))!;
+        const lazyAInner = (await (await (await lazyAHandle.contentFrame())!.$('iframe[sandbox="allow-scripts"]'))!.contentFrame())!;
+        await page.evaluate(() => {
+          const iframe = document.querySelector('#lazy-focus-section iframe.vb-html-preview-iframe')!;
+          (window as any).__lazyAIframe = iframe;
+          (window as any).__lazyAParent = iframe.parentElement;
+        });
+
+        await lazyAInner.click('#la1');
+        await page.waitForTimeout(20);
+        await page.$eval('#lazy-preview', (el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        await page.waitForFunction(() => {
+          const frames = document.querySelectorAll('#lazy-focus-section iframe.vb-html-preview-iframe');
+          if (frames.length !== 2) return false;
+          return Boolean((frames[1] as HTMLIFrameElement).contentDocument?.querySelector('iframe[sandbox="allow-scripts"]'));
+        });
+        await page.waitForTimeout(100);
+
+        const lazyBGuards = await page.evaluate(() => {
+          const cardB = document.querySelectorAll('#lazy-focus-section .vb-html-preview-card')[1];
+          const before = cardB.querySelector('[data-vb-focus-guard="before"]') as HTMLElement;
+          const after = cardB.querySelector('[data-vb-focus-guard="after"]') as HTMLElement;
+          const iframe = cardB.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+          (window as any).__lazyBIframe = iframe;
+          (window as any).__lazyBParent = iframe.parentElement;
+          return { before: before.tabIndex, after: after.tabIndex, iframe: iframe.tabIndex };
+        });
+        expect(lazyBGuards).toEqual({ before: 0, after: 0, iframe: -1 });
+
+        const lazyBHandle = (await page.$$('#lazy-focus-section iframe.vb-html-preview-iframe'))[1];
+        const lazyBInner = (await (await (await lazyBHandle.contentFrame())!.$('iframe[sandbox="allow-scripts"]'))!.contentFrame())!;
+        await lazyBInner.click('#lb2');
+        await page.waitForTimeout(20);
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(20);
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe('lazy-after-b');
+
+        await page.$eval('#lazy-preview', (el) => {
+          el.scrollTop = 0;
+        });
+        await page.waitForTimeout(20);
+        await lazyAInner.click('#la1');
+        await page.waitForTimeout(20);
+        await page.$eval('#lazy-preview', (el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        await page.waitForTimeout(20);
+        await lazyBInner.click('#lb1');
+        await page.waitForTimeout(20);
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(20);
+        expect(await page.evaluate(() => {
+          const active = document.activeElement as HTMLElement | null;
+          const cardB = document.querySelectorAll('#lazy-focus-section .vb-html-preview-card')[1];
+          return {
+            action: active?.getAttribute('data-vb-action'),
+            inCardB: Boolean(active && cardB?.contains(active)),
+          };
+        })).toEqual({ action: 'fullscreen', inCardB: true });
+
+        const lazyIframesIntact = await page.evaluate(() => {
+          const frames = Array.from(document.querySelectorAll('#lazy-focus-section iframe.vb-html-preview-iframe'));
+          return (
+            frames.length === 2 &&
+            frames[0] === (window as any).__lazyAIframe &&
+            frames[1] === (window as any).__lazyBIframe &&
+            frames[0].parentElement === (window as any).__lazyAParent &&
+            frames[1].parentElement === (window as any).__lazyBParent
+          );
+        });
+        expect(lazyIframesIntact).toBe(true);
 
         // Confirm the overlay iframe stayed at its exact parent node throughout.
         const iframeIntact = await page.evaluate(() => {

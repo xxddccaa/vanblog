@@ -973,6 +973,105 @@ test('htmlPreview persistentOverlay isolates dark-adapt preference and re-evalua
   }
 });
 
+test('htmlPreview persistentOverlay arms guards on cards that lazy-mount or become visible while another sandbox holds focus', async () => {
+  const previousIntersectionObserver = globalThis.IntersectionObserver;
+  try {
+    await withDom(
+      '<div class="bytemd-preview"><div class="markdown-body">' +
+        '<pre><code data-vb-html-preview="true" data-vb-html-title="A"><div>A</div></code></pre>' +
+        '<pre><code data-vb-html-preview="true" data-vb-html-title="B"><div>B</div></code></pre>' +
+        '<details><summary>Folded</summary><pre><code data-vb-html-preview="true" data-vb-html-title="C"><div>C</div></code></pre></details>' +
+        '</div></div>',
+      (dom) => {
+        const observers = [];
+        class MockIntersectionObserver {
+          constructor(callback) {
+            this.callback = callback;
+            this.target = null;
+            observers.push(this);
+          }
+          observe(target) {
+            this.target = target;
+          }
+          unobserve() {}
+          disconnect() {}
+          trigger(isIntersecting) {
+            this.callback([{ target: this.target, isIntersecting }]);
+          }
+        }
+        dom.window.IntersectionObserver = MockIntersectionObserver;
+        globalThis.IntersectionObserver = MockIntersectionObserver;
+
+        const previewEl = dom.window.document.querySelector('.bytemd-preview');
+        const markdownBody = dom.window.document.querySelector('.markdown-body');
+        const details = markdownBody.querySelector('details');
+        const cleanup = esmPlugins.enhanceHtmlPreviewBlocks(markdownBody, 'light', {
+          persistentOverlay: true,
+          lazy: true,
+          debounceMs: 0,
+        });
+        try {
+          const cards = Array.from(previewEl.querySelectorAll('.vb-html-preview-card'));
+          assert.equal(cards.length, 3);
+          assert.equal(observers.length, 2);
+
+          observers[0].trigger(true);
+          const iframeA = cards[0].querySelector('iframe.vb-html-preview-iframe');
+          assert.ok(iframeA);
+          iframeA.focus();
+
+          const bBefore = cards[1].querySelector('[data-vb-focus-guard="before"]');
+          const bAfter = cards[1].querySelector('[data-vb-focus-guard="after"]');
+          assert.equal(cards[1].querySelector('iframe.vb-html-preview-iframe'), null);
+          assert.equal(bBefore.tabIndex, -1);
+          assert.equal(bAfter.tabIndex, -1);
+
+          observers[1].trigger(true);
+          const iframeB = cards[1].querySelector('iframe.vb-html-preview-iframe');
+          assert.ok(iframeB);
+          assert.equal(bBefore.tabIndex, 0);
+          assert.equal(bAfter.tabIndex, 0);
+          assert.equal(iframeB.tabIndex, -1);
+          assert.equal(dom.window.document.activeElement, iframeA);
+
+          details.open = true;
+          details.dispatchEvent(new dom.window.Event('toggle'));
+          assert.equal(observers.length, 3);
+          observers[2].trigger(true);
+          const iframeC = cards[2].querySelector('iframe.vb-html-preview-iframe');
+          const cBefore = cards[2].querySelector('[data-vb-focus-guard="before"]');
+          const cAfter = cards[2].querySelector('[data-vb-focus-guard="after"]');
+          assert.ok(iframeC);
+          assert.equal(cBefore.tabIndex, 0);
+          assert.equal(cAfter.tabIndex, 0);
+          assert.equal(iframeC.tabIndex, -1);
+
+          details.open = false;
+          details.dispatchEvent(new dom.window.Event('toggle'));
+          assert.equal(cBefore.tabIndex, -1);
+          assert.equal(cAfter.tabIndex, -1);
+
+          details.open = true;
+          details.dispatchEvent(new dom.window.Event('toggle'));
+          assert.equal(cards[2].querySelector('iframe.vb-html-preview-iframe'), iframeC);
+          assert.equal(cBefore.tabIndex, 0);
+          assert.equal(cAfter.tabIndex, 0);
+          assert.equal(iframeC.tabIndex, -1);
+        } finally {
+          previewEl.remove();
+          cleanup();
+        }
+      },
+    );
+  } finally {
+    if (previousIntersectionObserver === undefined) {
+      delete globalThis.IntersectionObserver;
+    } else {
+      globalThis.IntersectionObserver = previousIntersectionObserver;
+    }
+  }
+});
+
 test('htmlPreview persistentOverlay configures lazy root and keeps inline fallbacks intact', async () => {
   const previousIntersectionObserver = globalThis.IntersectionObserver;
   try {

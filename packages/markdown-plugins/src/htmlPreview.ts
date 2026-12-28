@@ -201,6 +201,7 @@ function createHtmlPreviewCard(
     lazyRoot?: Element | null;
     initiallyVisible?: boolean;
     manageFocusOrder?: boolean;
+    onIframeFocusReady?: () => void;
     onIframeFocusReset?: () => void;
     onLayoutChange?: () => void;
   },
@@ -424,6 +425,7 @@ function createHtmlPreviewCard(
     } else {
       stageEl.appendChild(iframe);
     }
+    options.onIframeFocusReady?.();
   };
 
   const setSourceVisible = (nextVisible: boolean) => {
@@ -440,6 +442,9 @@ function createHtmlPreviewCard(
     sourceBtn.title = nextLabel;
     sourceBtn.setAttribute('aria-label', nextLabel);
     sourceBtn.setAttribute('aria-pressed', nextVisible ? 'true' : 'false');
+    if (!nextVisible && activeIframe) {
+      options.onIframeFocusReady?.();
+    }
     options.onLayoutChange?.();
   };
 
@@ -692,6 +697,8 @@ function createHtmlPreviewCard(
         cancelPendingMount();
       } else if (!activeIframe) {
         requestMount();
+      } else {
+        options.onIframeFocusReady?.();
       }
       options.onLayoutChange?.();
     },
@@ -1039,6 +1046,35 @@ function disarmAllOverlayGuards(state: OverlayHostState): void {
       resetEntryGuards(entry);
     });
   });
+}
+
+function isAnyDocumentOverlayArmed(state: OverlayHostState): boolean {
+  let armed = false;
+  forEachDocumentOverlayState(state, (peer) => {
+    if (peer.overlayGuardsArmed) {
+      armed = true;
+    }
+  });
+  return armed;
+}
+
+function syncEntryGuardsWithArmedState(state: OverlayHostState, entry: OverlayEntry): void {
+  const controls = entry.focusControls;
+  const iframe = controls?.getIframe();
+  if (!controls || !iframe || entry.cardEl.hidden || !controls.isIframeFocusable()) {
+    resetEntryGuards(entry);
+    return;
+  }
+  if (!isAnyDocumentOverlayArmed(state)) {
+    return;
+  }
+  // Cards that lazy-mount or become visible while focus remains inside another sandbox iframe
+  // must join the armed guard layer immediately, keeping their iframe untabbable until entered.
+  controls.beforeGuard.tabIndex = 0;
+  controls.afterGuard.tabIndex = 0;
+  if (state.previewEl.ownerDocument?.activeElement !== iframe) {
+    iframe.tabIndex = -1;
+  }
 }
 
 function armAllOverlayGuards(state: OverlayHostState, focusedEntry: OverlayEntry | null): void {
@@ -2046,6 +2082,9 @@ function enhanceOverlayHtmlPreviewBlocks(
       matchedEntry.cardEl.classList.remove(SOURCE_HOVER_ACTIVE_CLASS);
       matchedEntry.handle.setTheme(initialTheme);
       matchedEntry.handle.setVisible(visible);
+      if (visible) {
+        syncEntryGuardsWithArmedState(state, matchedEntry);
+      }
       if (matchedEntry.height > 0) {
         slotEl.style.height = `${matchedEntry.height}px`;
       }
@@ -2053,6 +2092,7 @@ function enhanceOverlayHtmlPreviewBlocks(
       return;
     }
 
+    let entryRef: OverlayEntry | null = null;
     // Overlay cards stay alive across unrelated edits, so keep dark-adapt state local to each card
     // instance instead of sharing positional prefStore keys with deleted or newly appended blocks.
     const { cardEl, handle } = createHtmlPreviewCard(codeEl, initialTheme, {
@@ -2065,6 +2105,11 @@ function enhanceOverlayHtmlPreviewBlocks(
       lazyRoot: options?.lazyRoot ?? previewEl,
       initiallyVisible: visible,
       manageFocusOrder: true,
+      onIframeFocusReady: () => {
+        if (entryRef) {
+          syncEntryGuardsWithArmedState(state, entryRef);
+        }
+      },
       onIframeFocusReset: () => {
         if (
           state.overlayGuardsArmed &&
@@ -2100,7 +2145,9 @@ function enhanceOverlayHtmlPreviewBlocks(
       context: block.context,
       visible,
     };
+    entryRef = entry;
     state.entries.set(slotKey, entry);
+    syncEntryGuardsWithArmedState(state, entry);
     state.resizeObserver?.observe(cardEl);
     bindOverlayGuards(entry, state);
     bindOverlaySlot(slotEl, entry, state);
