@@ -184,6 +184,12 @@ export class CacheProvider implements OnApplicationShutdown {
   }
 
   private storeInMemory(key: string, value: any, ttlSeconds?: number) {
+    if (ttlSeconds !== undefined && (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0)) {
+      this.memory.delete(key);
+      return;
+    }
+    const effectiveTtl =
+      ttlSeconds !== undefined ? Math.max(1, Math.floor(ttlSeconds)) : undefined;
     if (this.memory.has(key)) {
       this.memory.delete(key);
     } else if (this.memory.size >= this.memoryMaxEntries) {
@@ -198,7 +204,7 @@ export class CacheProvider implements OnApplicationShutdown {
     }
     this.memory.set(key, {
       value,
-      expireTime: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined,
+      expireTime: effectiveTtl !== undefined ? Date.now() + effectiveTtl * 1000 : undefined,
     });
   }
 
@@ -226,15 +232,29 @@ export class CacheProvider implements OnApplicationShutdown {
     if (this.invalidationGeneration !== expectedGeneration) {
       return;
     }
+    if (ttlSeconds !== undefined && (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0)) {
+      this.memory.delete(key);
+      const redis = await this.getRedis();
+      if (redis && this.invalidationGeneration === expectedGeneration) {
+        try {
+          await redis.del(key);
+        } catch (error) {
+          this.handleRedisCommandError(redis, 'del', error);
+        }
+      }
+      return;
+    }
+    const effectiveTtl =
+      ttlSeconds !== undefined ? Math.max(1, Math.floor(ttlSeconds)) : undefined;
     const redis = await this.getRedis();
     if (this.invalidationGeneration !== expectedGeneration) {
       return;
     }
     if (redis) {
+      const payload = JSON.stringify(value);
       try {
-        const payload = JSON.stringify(value);
-        if (ttlSeconds) {
-          await redis.set(key, payload, 'EX', ttlSeconds);
+        if (effectiveTtl !== undefined) {
+          await redis.set(key, payload, 'EX', effectiveTtl);
         } else {
           await redis.set(key, payload);
         }
@@ -244,33 +264,58 @@ export class CacheProvider implements OnApplicationShutdown {
       }
     }
     if (this.invalidationGeneration === expectedGeneration) {
-      this.storeInMemory(key, value, ttlSeconds);
+      this.storeInMemory(key, value, effectiveTtl);
     }
   }
 
   async get(key: string) {
     const redis = await this.getRedis();
     if (redis) {
+      let raw: string | null;
       try {
-        const raw = await redis.get(key);
-        if (!raw) {
-          return null;
-        }
-        return JSON.parse(raw);
+        raw = await redis.get(key);
       } catch (error) {
         this.handleRedisCommandError(redis, 'get', error);
+        return this.readFromMemory(key);
+      }
+      if (!raw) {
+        return null;
+      }
+      try {
+        return JSON.parse(raw);
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          this.logger.warn(
+            `Corrupt JSON cached in Redis for key "${key}", evicting entry: ${error.message}`,
+          );
+          try {
+            await redis.del(key);
+          } catch (delError) {
+            this.logger.warn(
+              `Failed to evict corrupt Redis cache key "${key}": ${(delError as any)?.message || delError}`,
+            );
+          }
+          return null;
+        }
+        throw error;
       }
     }
     return this.readFromMemory(key);
   }
 
   async set(key: string, value: any, ttlSeconds?: number) {
+    if (ttlSeconds !== undefined && (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0)) {
+      await this.del(key);
+      return;
+    }
+    const effectiveTtl =
+      ttlSeconds !== undefined ? Math.max(1, Math.floor(ttlSeconds)) : undefined;
     const redis = await this.getRedis();
     if (redis) {
+      const payload = JSON.stringify(value);
       try {
-        const payload = JSON.stringify(value);
-        if (ttlSeconds) {
-          await redis.set(key, payload, 'EX', ttlSeconds);
+        if (effectiveTtl !== undefined) {
+          await redis.set(key, payload, 'EX', effectiveTtl);
           return;
         }
         await redis.set(key, payload);
@@ -279,28 +324,46 @@ export class CacheProvider implements OnApplicationShutdown {
         this.handleRedisCommandError(redis, 'set', error);
       }
     }
-    this.storeInMemory(key, value, ttlSeconds);
+    this.storeInMemory(key, value, effectiveTtl);
   }
 
-  async setIfAbsent(key: string, value: any, ttlSeconds?: number) {
+  async setIfAbsent(
+    key: string,
+    value: any,
+    ttlSeconds?: number,
+    options?: { failClosedOnError?: boolean },
+  ): Promise<boolean> {
+    if (ttlSeconds !== undefined && (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0)) {
+      return false;
+    }
+    const effectiveTtl =
+      ttlSeconds !== undefined ? Math.max(1, Math.floor(ttlSeconds)) : undefined;
     const redis = await this.getRedis();
-    const payload = JSON.stringify(value);
     if (redis) {
+      const payload = JSON.stringify(value);
       try {
-        const result = ttlSeconds
-          ? await redis.set(key, payload, 'EX', ttlSeconds, 'NX')
-          : await redis.set(key, payload, 'NX');
+        const result =
+          effectiveTtl !== undefined
+            ? await redis.set(key, payload, 'EX', effectiveTtl, 'NX')
+            : await redis.set(key, payload, 'NX');
         return result === 'OK';
       } catch (error) {
         this.handleRedisCommandError(redis, 'setIfAbsent', error);
+        if (options?.failClosedOnError) {
+          throw error;
+        }
       }
+    } else if (options?.failClosedOnError && Boolean(config.redisUrl) && !this.redisFailed) {
+      throw new Error(`Redis lock backend unavailable for key "${key}"`);
     }
     if (this.readFromMemory(key) !== null) return false;
-    this.storeInMemory(key, value, ttlSeconds);
+    this.storeInMemory(key, value, effectiveTtl);
     return true;
   }
 
   async incrementWithTtl(key: string, ttlSeconds: number) {
+    const effectiveTtl =
+      Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? Math.max(1, Math.floor(ttlSeconds)) : 1;
     const redis = await this.getRedis();
     if (redis) {
       try {
@@ -315,7 +378,7 @@ export class CacheProvider implements OnApplicationShutdown {
             `,
             1,
             key,
-            String(ttlSeconds),
+            String(effectiveTtl),
           ),
         );
       } catch (error) {
@@ -329,10 +392,13 @@ export class CacheProvider implements OnApplicationShutdown {
     if (existing !== undefined && (!existing.expireTime || now <= existing.expireTime)) {
       const current = Number(existing.value || 0) + 1;
       this.memory.delete(key);
-      this.memory.set(key, { value: current, expireTime: existing.expireTime });
+      this.memory.set(key, {
+        value: current,
+        expireTime: existing.expireTime ?? now + effectiveTtl * 1000,
+      });
       return current;
     }
-    this.storeInMemory(key, 1, ttlSeconds);
+    this.storeInMemory(key, 1, effectiveTtl);
     return 1;
   }
 
@@ -341,12 +407,13 @@ export class CacheProvider implements OnApplicationShutdown {
     let deleted = false;
     let fellBack = false;
     if (redis) {
+      const serializedExpected = JSON.stringify(expectedValue);
       try {
         const result = await redis.eval(
           'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
           1,
           key,
-          JSON.stringify(expectedValue),
+          serializedExpected,
         );
         deleted = Number(result) > 0;
       } catch (error) {
@@ -368,15 +435,40 @@ export class CacheProvider implements OnApplicationShutdown {
   }
 
   async renewIfValue(key: string, expectedValue: any, ttlSeconds: number): Promise<boolean> {
+    const serializedExpected = JSON.stringify(expectedValue);
     const redis = await this.getRedis();
+    if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) {
+      if (redis) {
+        try {
+          await redis.eval(
+            'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end',
+            1,
+            key,
+            serializedExpected,
+          );
+          return false;
+        } catch (error) {
+          this.handleRedisCommandError(redis, 'renewIfValue', error);
+        }
+      }
+      const item = this.memory.get(key);
+      if (item) {
+        const isExpired = Boolean(item.expireTime && Date.now() > item.expireTime);
+        if (isExpired || JSON.stringify(item.value) === serializedExpected) {
+          this.memory.delete(key);
+        }
+      }
+      return false;
+    }
+    const effectiveTtl = Math.max(1, Math.floor(ttlSeconds));
     if (redis) {
       try {
         const result = await redis.eval(
           'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("expire", KEYS[1], ARGV[2]) else return 0 end',
           1,
           key,
-          JSON.stringify(expectedValue),
-          String(ttlSeconds),
+          serializedExpected,
+          String(effectiveTtl),
         );
         return Number(result) > 0;
       } catch (error) {
@@ -391,13 +483,13 @@ export class CacheProvider implements OnApplicationShutdown {
       this.memory.delete(key);
       return false;
     }
-    if (item.value !== expectedValue) {
+    if (JSON.stringify(item.value) !== serializedExpected) {
       return false;
     }
     this.memory.delete(key);
     this.memory.set(key, {
       value: item.value,
-      expireTime: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined,
+      expireTime: Date.now() + effectiveTtl * 1000,
     });
     return true;
   }

@@ -12,18 +12,48 @@ export const STRUCTURED_DATA_BATCH_SIZE = 500;
 export const STRUCTURED_DATA_PAIR_BATCH_SIZE = 2000;
 export const STRUCTURED_DATA_SCHEMA_LOCK_KEY: readonly [number, number] = [12686, 4];
 
-async function withSchemaAdvisoryLock<T>(
+const toStoreQueryExecutor = (store: PostgresStoreService): QueryExecutor => (sql, params) =>
+  params === undefined ? store.query(sql) : store.query(sql, params);
+
+export async function withSchemaAdvisoryLock<T>(
   store: PostgresStoreService,
-  callback: () => Promise<T>,
+  callback: (query: QueryExecutor, hasDedicatedLockQuery: boolean) => Promise<T>,
 ): Promise<T> {
+  const fallbackQuery = toStoreQueryExecutor(store);
   if (typeof (store as any).withAdvisoryLock === 'function') {
     return await (store as any).withAdvisoryLock(
       STRUCTURED_DATA_SCHEMA_LOCK_KEY[0],
       STRUCTURED_DATA_SCHEMA_LOCK_KEY[1],
-      callback,
+      async (lockQuery?: QueryExecutor) =>
+        await callback(lockQuery ?? fallbackQuery, typeof lockQuery === 'function'),
     );
   }
-  return await callback();
+  return await callback(fallbackQuery, false);
+}
+
+async function runInLockTransaction<T>(
+  store: PostgresStoreService,
+  lockQuery: QueryExecutor,
+  hasDedicatedLockQuery: boolean,
+  callback: (query: QueryExecutor) => Promise<T>,
+): Promise<T> {
+  if (hasDedicatedLockQuery) {
+    // Reuse the advisory-lock client so DDL never borrows a second pooled connection at poolMax=1.
+    await lockQuery('BEGIN');
+    try {
+      const result = await callback(lockQuery);
+      await lockQuery('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        await lockQuery('ROLLBACK');
+      } catch {
+        // Keep the original error; the lock holder tears down broken clients on unlock failure.
+      }
+      throw error;
+    }
+  }
+  return await runInStoreTransaction(store, callback);
 }
 
 const ARTICLE_ID_FOREIGN_KEYS = [
@@ -43,9 +73,9 @@ export async function ensureStructuredDataForeignKeys(
   store: PostgresStoreService,
   log?: (message: string) => void,
 ): Promise<void> {
-  await withSchemaAdvisoryLock(store, async () => {
+  await withSchemaAdvisoryLock(store, async (lockQuery, hasDedicatedLockQuery) => {
     for (const fk of ARTICLE_ID_FOREIGN_KEYS) {
-      await runInStoreTransaction(store, async (query) => {
+      await runInLockTransaction(store, lockQuery, hasDedicatedLockQuery, async (query) => {
         const existing = await query(
           `
             SELECT 1
@@ -120,6 +150,8 @@ type SchemaBackfillMigrationName = (typeof SCHEMA_BACKFILL_MIGRATIONS)[number];
 
 async function runOneTimeMigration(
   store: PostgresStoreService,
+  lockQuery: QueryExecutor,
+  hasDedicatedLockQuery: boolean,
   appliedMigrations: Set<string>,
   name: SchemaBackfillMigrationName,
   migrate: (query: QueryExecutor) => Promise<void>,
@@ -149,12 +181,12 @@ async function runOneTimeMigration(
     );
   };
 
-  if (typeof store.withTransaction === 'function') {
-    await store.withTransaction(async (txQuery) => {
+  if (hasDedicatedLockQuery || typeof store.withTransaction === 'function') {
+    await runInLockTransaction(store, lockQuery, hasDedicatedLockQuery, async (txQuery) => {
       await execute(txQuery, true);
     });
   } else {
-    await execute((sql, params = []) => store.query(sql, params), false);
+    await execute(lockQuery, false);
   }
   appliedMigrations.add(name);
 }
@@ -172,8 +204,8 @@ export const NUMERIC_ID_SEQUENCES = [
   { name: 'vanblog_series_id_seq', table: 'vanblog_series', column: 'id' },
 ] as const;
 
-async function ensureSeriesSchema(store: PostgresStoreService) {
-  await store.query(`
+async function ensureSeriesSchema(query: QueryExecutor) {
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_series (
         id BIGINT PRIMARY KEY,
         slug TEXT NOT NULL UNIQUE,
@@ -192,7 +224,7 @@ async function ensureSeriesSchema(store: PostgresStoreService) {
         CHECK (version > 0)
       )
     `);
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_series_items (
         series_id BIGINT NOT NULL REFERENCES vanblog_series(id) ON DELETE CASCADE,
         article_id BIGINT NOT NULL,
@@ -204,17 +236,17 @@ async function ensureSeriesSchema(store: PostgresStoreService) {
         CHECK (position > 0)
       )
     `);
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_series_items_article ON vanblog_series_items (article_id, series_id)',
   );
-  await store.query(
+  await query(
     `CREATE INDEX IF NOT EXISTS idx_vanblog_series_published_order ON vanblog_series (sort_order ASC, id ASC) WHERE status = 'published'`,
   );
 }
 
-async function ensureReactionSchema(store: PostgresStoreService) {
+async function ensureReactionSchema(query: QueryExecutor) {
   // article_id intentionally omits a hard FK because article refresh truncates vanblog_articles CASCADE.
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_article_reactions (
         article_id BIGINT NOT NULL,
         reaction TEXT NOT NULL,
@@ -226,13 +258,13 @@ async function ensureReactionSchema(store: PostgresStoreService) {
         CHECK (octet_length(voter_hash) = 32)
       )
     `);
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_article_reactions_created_article ON vanblog_article_reactions (created_at DESC, article_id)',
   );
 }
 
-async function ensureCommentSchema(store: PostgresStoreService) {
-  await store.query(`
+async function ensureCommentSchema(query: QueryExecutor) {
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_comments (
         id BIGINT PRIMARY KEY,
         target_type TEXT NOT NULL,
@@ -259,7 +291,7 @@ async function ensureCommentSchema(store: PostgresStoreService) {
         source_record_id TEXT
       )
     `);
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_comment_likes (
         comment_id BIGINT NOT NULL,
         actor_hash TEXT NOT NULL,
@@ -279,15 +311,15 @@ async function ensureCommentSchema(store: PostgresStoreService) {
     'CREATE INDEX IF NOT EXISTS idx_vanblog_comment_likes_actor_comment ON vanblog_comment_likes (actor_hash, comment_id)',
   ];
   for (const sql of indexes) {
-    await store.query(sql);
+    await query(sql);
   }
 }
 
-async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<boolean> {
+async function ensureSearchChunksSchema(query: QueryExecutor): Promise<boolean> {
   let pgvectorAvailable = false;
   try {
-    await store.query('CREATE EXTENSION IF NOT EXISTS vector');
-    const extCheck = await store.query(
+    await query('CREATE EXTENSION IF NOT EXISTS vector');
+    const extCheck = await query(
       `SELECT 1 FROM pg_type WHERE typname = 'halfvec' LIMIT 1`,
     );
     pgvectorAvailable = Array.isArray(extCheck?.rows) && extCheck.rows.length > 0;
@@ -295,7 +327,7 @@ async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<bo
     pgvectorAvailable = false;
   }
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_search_chunks (
         id BIGSERIAL PRIMARY KEY,
         visibility TEXT NOT NULL,
@@ -318,7 +350,7 @@ async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<bo
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
-  await store.query(
+  await query(
     'ALTER TABLE vanblog_search_chunks ADD COLUMN IF NOT EXISTS embedding_profile TEXT',
   );
 
@@ -332,13 +364,13 @@ async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<bo
     'CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_content_trgm ON vanblog_search_chunks USING GIN (content_plain gin_trgm_ops)',
   ];
   for (const sql of chunkIndexes) {
-    await store.query(sql);
+    await query(sql);
   }
 
   if (pgvectorAvailable) {
     let targetDimensions = SEARCH_DEFAULT_DIMENSIONS;
     try {
-      const settingRes = await store.query(
+      const settingRes = await query(
         `SELECT (setting_value->>'dimensions')::int AS dimensions FROM vanblog_settings WHERE setting_type = 'search' LIMIT 1`,
       );
       const parsed = Number(settingRes?.rows?.[0]?.dimensions);
@@ -352,14 +384,14 @@ async function ensureSearchChunksSchema(store: PostgresStoreService): Promise<bo
     } catch {
       // Keep default vector dimensions when search setting is absent or malformed.
     }
-    await ensureSearchChunkVectorColumn(store, targetDimensions);
+    await ensureSearchChunkVectorColumnWithQuery(query, targetDimensions);
   }
 
   return pgvectorAvailable;
 }
 
-export async function ensureSearchChunkVectorColumn(
-  store: PostgresStoreService,
+async function ensureSearchChunkVectorColumnWithQuery(
+  query: QueryExecutor,
   rawDimensions: number,
 ): Promise<{ pgvectorAvailable: boolean; dimensionsChanged: boolean; dimensions: number }> {
   const dimensions = Math.min(
@@ -369,13 +401,13 @@ export async function ensureSearchChunkVectorColumn(
 
   let pgvectorAvailable = false;
   try {
-    const extCheck = await store.query(
+    const extCheck = await query(
       `SELECT 1 FROM pg_type WHERE typname = 'halfvec' LIMIT 1`,
     );
     pgvectorAvailable = Array.isArray(extCheck?.rows) && extCheck.rows.length > 0;
     if (!pgvectorAvailable) {
-      await store.query('CREATE EXTENSION IF NOT EXISTS vector');
-      const retryCheck = await store.query(
+      await query('CREATE EXTENSION IF NOT EXISTS vector');
+      const retryCheck = await query(
         `SELECT 1 FROM pg_type WHERE typname = 'halfvec' LIMIT 1`,
       );
       pgvectorAvailable = Array.isArray(retryCheck?.rows) && retryCheck.rows.length > 0;
@@ -388,7 +420,7 @@ export async function ensureSearchChunkVectorColumn(
     return { pgvectorAvailable: false, dimensionsChanged: false, dimensions };
   }
 
-  const colCheck = await store.query(
+  const colCheck = await query(
     `
       SELECT format_type(a.atttypid, a.atttypmod) AS column_type
       FROM pg_attribute a
@@ -406,48 +438,62 @@ export async function ensureSearchChunkVectorColumn(
   let dimensionsChanged = false;
 
   if (!currentType) {
-    await store.query(
+    await query(
       `ALTER TABLE vanblog_search_chunks ADD COLUMN IF NOT EXISTS embedding halfvec(${dimensions})`,
     );
   } else if (currentType !== expectedType) {
-    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw');
-    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_public');
-    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_admin');
-    await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_pending_embedding');
-    await store.query('ALTER TABLE vanblog_search_chunks DROP COLUMN IF EXISTS embedding');
-    await store.query(`ALTER TABLE vanblog_search_chunks ADD COLUMN embedding halfvec(${dimensions})`);
-    await store.query('UPDATE vanblog_search_chunks SET embedding_profile = NULL');
+    await query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw');
+    await query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_public');
+    await query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw_admin');
+    await query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_pending_embedding');
+    await query('ALTER TABLE vanblog_search_chunks DROP COLUMN IF EXISTS embedding');
+    await query(`ALTER TABLE vanblog_search_chunks ADD COLUMN embedding halfvec(${dimensions})`);
+    await query('UPDATE vanblog_search_chunks SET embedding_profile = NULL');
     dimensionsChanged = true;
   }
 
-  await store.query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw');
-  await store.query(
+  await query('DROP INDEX IF EXISTS idx_vanblog_search_chunks_hnsw');
+  await query(
     `CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_hnsw_public ON vanblog_search_chunks USING hnsw (embedding halfvec_cosine_ops) WHERE visibility = 'public'`,
   );
-  await store.query(
+  await query(
     `CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_hnsw_admin ON vanblog_search_chunks USING hnsw (embedding halfvec_cosine_ops) WHERE visibility = 'admin'`,
   );
   // Created only after the embedding column is ensured because pgvector-less deployments omit that column.
-  await store.query(
+  await query(
     `CREATE INDEX IF NOT EXISTS idx_vanblog_search_chunks_pending_embedding ON vanblog_search_chunks (visibility, source_updated_at DESC, id ASC) WHERE embedding IS NULL`,
   );
 
   return { pgvectorAvailable: true, dimensionsChanged, dimensions };
 }
 
+export async function ensureSearchChunkVectorColumn(
+  store: PostgresStoreService,
+  rawDimensions: number,
+): Promise<{ pgvectorAvailable: boolean; dimensionsChanged: boolean; dimensions: number }> {
+  return await ensureSearchChunkVectorColumnWithQuery(
+    toStoreQueryExecutor(store),
+    rawDimensions,
+  );
+}
+
 export async function ensureStructuredDataSchema(store: PostgresStoreService) {
-  await withSchemaAdvisoryLock(store, async () => {
-    await ensureStructuredDataSchemaUnlocked(store);
+  await withSchemaAdvisoryLock(store, async (lockQuery, hasDedicatedLockQuery) => {
+    await ensureStructuredDataSchemaUnlocked(store, lockQuery, hasDedicatedLockQuery);
   });
 }
 
-async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
-  await store.query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
+async function ensureStructuredDataSchemaUnlocked(
+  store: PostgresStoreService,
+  query: QueryExecutor,
+  hasDedicatedLockQuery: boolean,
+) {
+  await query('CREATE EXTENSION IF NOT EXISTS pg_trgm');
   for (const sequence of NUMERIC_ID_SEQUENCES) {
-    await store.query(`CREATE SEQUENCE IF NOT EXISTS ${sequence.name} START WITH 1 INCREMENT BY 1`);
+    await query(`CREATE SEQUENCE IF NOT EXISTS ${sequence.name} START WITH 1 INCREMENT BY 1`);
   }
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_users (
         id BIGINT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
@@ -461,7 +507,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_settings (
         setting_type TEXT PRIMARY KEY,
         setting_value JSONB NOT NULL,
@@ -471,7 +517,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_meta (
         singleton_key TEXT PRIMARY KEY,
         links JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -490,7 +536,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_viewers (
         date TEXT PRIMARY KEY,
         viewer INTEGER NOT NULL DEFAULT 0,
@@ -500,7 +546,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_visits (
         date TEXT NOT NULL,
         pathname TEXT NOT NULL,
@@ -513,7 +559,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_articles (
         id BIGINT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -543,7 +589,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_article_tags (
         article_id BIGINT NOT NULL REFERENCES vanblog_articles(id) ON DELETE CASCADE,
         tag_name TEXT NOT NULL,
@@ -551,7 +597,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_article_revisions (
         id BIGINT PRIMARY KEY,
         article_id BIGINT NOT NULL,
@@ -576,7 +622,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_tags (
         name TEXT PRIMARY KEY,
         article_count INTEGER NOT NULL DEFAULT 0,
@@ -584,12 +630,12 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
-  await store.query(`
+  await query(`
       ALTER TABLE vanblog_tags
       ADD COLUMN IF NOT EXISTS public_article_count INTEGER NOT NULL DEFAULT 0
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_drafts (
         id BIGINT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -611,7 +657,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_custom_pages (
         path TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
@@ -623,7 +669,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_nav_categories (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
@@ -636,7 +682,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_nav_tools (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -654,7 +700,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_icons (
         name TEXT PRIMARY KEY,
         icon_type TEXT NOT NULL,
@@ -669,7 +715,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_pipelines (
         id BIGINT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -686,7 +732,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_tokens (
         token TEXT PRIMARY KEY,
         user_id BIGINT NOT NULL,
@@ -700,7 +746,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_statics (
         sign TEXT PRIMARY KEY,
         static_type TEXT NOT NULL,
@@ -714,7 +760,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_categories (
         id BIGINT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
@@ -729,7 +775,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_documents (
         id BIGINT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -747,7 +793,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_moments (
         id BIGINT PRIMARY KEY,
         content TEXT NOT NULL,
@@ -758,7 +804,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_mindmaps (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -773,68 +819,68 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
       )
     `);
 
-  await ensureCommentSchema(store);
-  await ensureSearchChunksSchema(store);
-  await ensureSeriesSchema(store);
-  await ensureReactionSchema(store);
+  await ensureCommentSchema(query);
+  await ensureSearchChunksSchema(query);
+  await ensureSeriesSchema(query);
+  await ensureReactionSchema(query);
 
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[]`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS categories_text TEXT NOT NULL DEFAULT ''`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS search_vector TSVECTOR NOT NULL DEFAULT ''::tsvector`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS search_content TEXT NOT NULL DEFAULT ''`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS content_format TEXT NOT NULL DEFAULT 'markdown'`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS search_content TEXT NOT NULL DEFAULT ''`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS scopes JSONB`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_tokens ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS scheduled_options JSONB`,
   );
-  await store.query(
+  await query(
     `ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS schedule_error TEXT`,
   );
-  await store.query(`ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS cover_image TEXT`);
-  await store.query(`ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS summary TEXT`);
-  await store.query(`ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS cover_image TEXT`);
-  await store.query(`ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS summary TEXT`);
-  await store.query(
+  await query(`ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS cover_image TEXT`);
+  await query(`ALTER TABLE vanblog_articles ADD COLUMN IF NOT EXISTS summary TEXT`);
+  await query(`ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS cover_image TEXT`);
+  await query(`ALTER TABLE vanblog_drafts ADD COLUMN IF NOT EXISTS summary TEXT`);
+  await query(
     `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS cover_image TEXT`,
   );
-  await store.query(`ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS summary TEXT`);
-  await store.query(
+  await query(`ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS summary TEXT`);
+  await query(
     `ALTER TABLE vanblog_article_revisions ADD COLUMN IF NOT EXISTS metadata_version INTEGER NOT NULL DEFAULT 1`,
   );
-  await store.query(`
+  await query(`
       CREATE TABLE IF NOT EXISTS vanblog_schema_migrations (
         name TEXT PRIMARY KEY,
         applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
-  const appliedMigrationsResult = await store.query<{ name: string }>(
+  const appliedMigrationsResult = await query<{ name: string }>(
     'SELECT name FROM vanblog_schema_migrations',
   );
   const appliedMigrations = new Set<string>(
@@ -845,10 +891,12 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
 
   await runOneTimeMigration(
     store,
+    query,
+    hasDedicatedLockQuery,
     appliedMigrations,
     '20260401_backfill_article_categories',
-    async (query) => {
-      await query(
+    async (txQuery) => {
+      await txQuery(
         `UPDATE vanblog_articles SET categories = ARRAY[category]::text[] WHERE category IS NOT NULL AND category <> '' AND cardinality(categories) = 0`,
       );
     },
@@ -856,16 +904,18 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
 
   await runOneTimeMigration(
     store,
+    query,
+    hasDedicatedLockQuery,
     appliedMigrations,
     '20260402_backfill_article_search_content',
-    async (query) => {
-      await query(
+    async (txQuery) => {
+      await txQuery(
         `UPDATE vanblog_articles SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
       );
-      await query(
+      await txQuery(
         `UPDATE vanblog_articles SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
       );
-      const previewArticles = await query<{
+      const previewArticles = await txQuery<{
         id: number | string;
         content: string;
         content_format: string;
@@ -881,7 +931,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
         }
       }
       for (const batch of chunkArray(updates, STRUCTURED_DATA_BATCH_SIZE)) {
-        await query(
+        await txQuery(
           `
             UPDATE vanblog_articles AS a
             SET search_content = u.search_content
@@ -896,16 +946,18 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
 
   await runOneTimeMigration(
     store,
+    query,
+    hasDedicatedLockQuery,
     appliedMigrations,
     '20260403_backfill_draft_search_content',
-    async (query) => {
-      await query(
+    async (txQuery) => {
+      await txQuery(
         `UPDATE vanblog_drafts SET search_content = content WHERE content_format <> 'html' AND content NOT ILIKE '%html-preview%' AND search_content IS DISTINCT FROM content`,
       );
-      await query(
+      await txQuery(
         `UPDATE vanblog_drafts SET search_content = '' WHERE content_format = 'html' AND search_content <> ''`,
       );
-      const previewDrafts = await query<{
+      const previewDrafts = await txQuery<{
         id: number | string;
         content: string;
         content_format: string;
@@ -921,7 +973,7 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
         }
       }
       for (const batch of chunkArray(updates, STRUCTURED_DATA_BATCH_SIZE)) {
-        await query(
+        await txQuery(
           `
             UPDATE vanblog_drafts AS d
             SET search_content = u.search_content
@@ -936,10 +988,12 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
 
   await runOneTimeMigration(
     store,
+    query,
+    hasDedicatedLockQuery,
     appliedMigrations,
     '20260404_backfill_article_search_vector',
-    async (query) => {
-      await query(`
+    async (txQuery) => {
+      await txQuery(`
       UPDATE vanblog_articles
       SET
         categories_text = array_to_string(categories, ' '),
@@ -962,25 +1016,25 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
     `);
     },
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_created_at ON vanblog_articles (created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_viewers_created_at ON vanblog_viewers (created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_visits_path_date ON vanblog_visits (pathname, date DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_visits_last_visited ON vanblog_visits (last_visited_time DESC NULLS LAST)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_visits_path_last_seen ON vanblog_visits (pathname, last_visited_time DESC NULLS LAST, date DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_public_list ON vanblog_articles (deleted, hidden, top_value DESC, created_at DESC)',
   );
-  await store.query(`
+  await query(`
     CREATE INDEX IF NOT EXISTS idx_articles_public_html_created
       ON vanblog_articles (created_at DESC, id DESC)
       WHERE content_format = 'html'
@@ -988,171 +1042,171 @@ async function ensureStructuredDataSchemaUnlocked(store: PostgresStoreService) {
         AND hidden = FALSE
         AND private_flag = FALSE
   `);
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_pathname ON vanblog_articles (pathname)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_category ON vanblog_articles (category)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_categories ON vanblog_articles USING GIN (categories)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_title_lower ON vanblog_articles (LOWER(title))',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_last_visited ON vanblog_articles (last_visited_time DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_viewer_rank ON vanblog_articles (deleted, viewer DESC, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_visited_rank ON vanblog_articles (deleted, visited DESC, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_article_tags_name ON vanblog_article_tags (tag_name, article_id)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_article_revisions_article_created ON vanblog_article_revisions (article_id, created_at DESC, id DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_tags_hot ON vanblog_tags (article_count DESC, updated_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_categories_sort ON vanblog_categories (sort_order ASC, id ASC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_created_at ON vanblog_drafts (deleted, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_updated_at ON vanblog_drafts (deleted, updated_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_title_lower ON vanblog_drafts (LOWER(title))',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_tags ON vanblog_drafts USING GIN (tags)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_scheduled_due ON vanblog_drafts (scheduled_at ASC) WHERE deleted = FALSE AND scheduled_at IS NOT NULL',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_custom_pages_name_lower ON vanblog_custom_pages (LOWER(name))',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_nav_categories_sort ON vanblog_nav_categories (sort_order ASC, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_nav_tools_category_sort ON vanblog_nav_tools (category_id, sort_order ASC, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_icons_usage_created ON vanblog_icons (usage, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_pipelines_event_name ON vanblog_pipelines (event_name, deleted, enabled)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_pipelines_created ON vanblog_pipelines (deleted, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_tokens_user_disabled ON vanblog_tokens (user_id, disabled, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_tokens_record_id ON vanblog_tokens (source_record_id)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_statics_type_updated ON vanblog_statics (static_type, updated_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_statics_storage_updated ON vanblog_statics (storage_type, updated_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_title_trgm ON vanblog_articles USING GIN (title gin_trgm_ops)',
   );
-  await store.query('DROP INDEX IF EXISTS idx_vanblog_articles_content_trgm');
-  await store.query(
+  await query('DROP INDEX IF EXISTS idx_vanblog_articles_content_trgm');
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_search_content_trgm ON vanblog_articles USING GIN (search_content gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_search_vector ON vanblog_articles USING GIN (search_vector)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_category_trgm ON vanblog_articles USING GIN (category gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_categories_text_trgm ON vanblog_articles USING GIN (categories_text gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_articles_author_trgm ON vanblog_articles USING GIN (author gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_article_tags_name_trgm ON vanblog_article_tags USING GIN (tag_name gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_title_trgm ON vanblog_drafts USING GIN (title gin_trgm_ops)',
   );
-  await store.query('DROP INDEX IF EXISTS idx_vanblog_drafts_content_trgm');
-  await store.query(
+  await query('DROP INDEX IF EXISTS idx_vanblog_drafts_content_trgm');
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_search_content_trgm ON vanblog_drafts USING GIN (search_content gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_drafts_category_trgm ON vanblog_drafts USING GIN (category gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_custom_pages_name_trgm ON vanblog_custom_pages USING GIN (name gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_custom_pages_path_trgm ON vanblog_custom_pages USING GIN (path gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_nav_categories_name_trgm ON vanblog_nav_categories USING GIN (name gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_nav_tools_name_trgm ON vanblog_nav_tools USING GIN (name gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_nav_tools_desc_trgm ON vanblog_nav_tools USING GIN (description gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_icons_name_trgm ON vanblog_icons USING GIN (name gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_icons_desc_trgm ON vanblog_icons USING GIN (description gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_pipelines_name_trgm ON vanblog_pipelines USING GIN (name gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_pipelines_desc_trgm ON vanblog_pipelines USING GIN (description gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_statics_name_trgm ON vanblog_statics USING GIN (name gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_statics_path_trgm ON vanblog_statics USING GIN (real_path gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_documents_title_trgm ON vanblog_documents USING GIN (title gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_documents_content_trgm ON vanblog_documents USING GIN (content gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_documents_tree_active ON vanblog_documents (deleted, library_id, parent_id, sort_order ASC, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_moments_content_trgm ON vanblog_moments USING GIN (content gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_moments_active_created ON vanblog_moments (deleted, created_at DESC)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_mindmaps_title_trgm ON vanblog_mindmaps USING GIN (title gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_mindmaps_desc_trgm ON vanblog_mindmaps USING GIN (description gin_trgm_ops)',
   );
-  await store.query(
+  await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_mindmaps_active_updated ON vanblog_mindmaps (deleted, updated_at DESC)',
   );
   // Full-text queries already work without dedicated expression indexes.

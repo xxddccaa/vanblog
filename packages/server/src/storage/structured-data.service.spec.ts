@@ -799,6 +799,30 @@ describe('StructuredDataService', () => {
     expect(seriesFkSql).toContain('DEFERRABLE INITIALLY DEFERRED');
   });
 
+  it('runs schema DDL and foreign-key migrations through the advisory lock executor without borrowing a second client', async () => {
+    const lockQuery = jest.fn(async (_sql: string, _params?: any[]) => ({ rows: [], rowCount: 0 }));
+    const store = {
+      query: jest.fn(async () => {
+        throw new Error('Pool exhausted (poolMax=1)');
+      }),
+      withTransaction: jest.fn(async () => {
+        throw new Error('Pool exhausted (poolMax=1)');
+      }),
+      withAdvisoryLock: jest.fn(
+        async (_k1: number, _k2: number, fn: (q: typeof lockQuery) => Promise<any>) =>
+          await fn(lockQuery),
+      ),
+    };
+    const service = new StructuredDataService(store as any);
+
+    await expect(service.ensureSchema()).resolves.toBeUndefined();
+    await expect(service.ensureForeignKeys()).resolves.toBeUndefined();
+    expect(store.query).not.toHaveBeenCalled();
+    expect(store.withTransaction).not.toHaveBeenCalled();
+    expect(lockQuery.mock.calls.some(([sql]) => String(sql) === 'BEGIN')).toBe(true);
+    expect(lockQuery.mock.calls.some(([sql]) => String(sql) === 'COMMIT')).toBe(true);
+  });
+
   it('preserves scheduled_at, scheduled_options, and schedule_error when rebuilding drafts', async () => {
     const store = {
       query: jest.fn().mockResolvedValue({ rows: [] }),
@@ -1306,6 +1330,55 @@ describe('StructuredDataService', () => {
 
       expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(false);
       expect(service.isInitialized()).toBe(false);
+    });
+
+    it('serializes cold-init check, replay, FK creation, and migration mark inside one advisory lock', async () => {
+      const events: string[] = [];
+      const { store } = createMigrationStore();
+      (store as any).withAdvisoryLock = jest.fn(async (_k1: number, _k2: number, fn: any) => {
+        events.push('lock:acquire');
+        try {
+          return await fn((sql: string, params?: any[]) => store.query(sql, params));
+        } finally {
+          events.push('lock:release');
+        }
+      });
+
+      const service = new StructuredDataService(store as any);
+      jest.spyOn(service, 'ensureSchema').mockImplementation(async () => {
+        events.push('ensureSchema');
+      });
+      jest.spyOn(service, 'refreshAllFromRecordStore').mockImplementation(async () => {
+        events.push('replay');
+      });
+      jest.spyOn(service, 'ensureForeignKeys').mockImplementation(async () => {
+        events.push('ensureForeignKeys');
+      });
+      const origQuery = store.query.getMockImplementation()!;
+      store.query.mockImplementation(async (sql: string, params?: any[]) => {
+        if (String(sql).includes('SELECT name FROM vanblog_schema_migrations WHERE name = $1')) {
+          events.push('checkMigration');
+        }
+        if (String(sql).includes('INSERT INTO vanblog_schema_migrations')) {
+          events.push(`mark:${params?.[0]}`);
+        }
+        return await origQuery(sql, params);
+      });
+
+      await service.onModuleInit();
+
+      expect((store as any).withAdvisoryLock).toHaveBeenCalledTimes(1);
+      expect((store as any).withAdvisoryLock).toHaveBeenCalledWith(12686, 4, expect.any(Function));
+      expect(events).toEqual([
+        'lock:acquire',
+        'ensureSchema',
+        'checkMigration',
+        'replay',
+        'ensureForeignKeys',
+        `mark:${STRUCTURED_DATA_COLD_INIT_MIGRATION}`,
+        `mark:${HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION}`,
+        'lock:release',
+      ]);
     });
 
     it('never overwrites retired high-frequency structured tables on VANBLOG_FORCE_STRUCTURED_REPLAY=true', async () => {

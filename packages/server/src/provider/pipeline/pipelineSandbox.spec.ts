@@ -40,6 +40,7 @@ describe('pipeline sandbox', () => {
               esmDataUrlHttpBlocked: false,
               outsideReadBlocked: false,
               rawNetworkBindingBlocked: false,
+              contextifyBindingBlocked: false,
               processWrapBindingBlocked: false,
               linkedBindingBlocked: false,
               dlopenBlocked: false,
@@ -87,6 +88,9 @@ describe('pipeline sandbox', () => {
             }
             try { process.binding('process_wrap'); } catch {
               result.processWrapBindingBlocked = true;
+            }
+            try { process.binding('contextify'); } catch {
+              result.contextifyBindingBlocked = true;
             }
             try { process._linkedBinding('tcp_wrap'); } catch {
               result.linkedBindingBlocked = true;
@@ -181,6 +185,7 @@ describe('pipeline sandbox', () => {
         esmDataUrlHttpBlocked: true,
         outsideReadBlocked: true,
         rawNetworkBindingBlocked: true,
+        contextifyBindingBlocked: true,
         processWrapBindingBlocked: true,
         linkedBindingBlocked: true,
         dlopenBlocked: true,

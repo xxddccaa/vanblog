@@ -28,6 +28,9 @@ describe('network IP utilities', () => {
     expect(isPrivateClientIp('fd00::1')).toBe(true);
     expect(isPrivateClientIp('fe80::1')).toBe(true);
     expect(isPrivateClientIp('64:ff9b::8.8.8.8')).toBe(true);
+    expect(isPrivateClientIp('64:ff9b:1::1')).toBe(true);
+    expect(isPrivateClientIp('2002:7f00:1::1')).toBe(true);
+    expect(isPrivateClientIp('2001::1')).toBe(true);
     expect(isPrivateClientIp('ff02::1')).toBe(true);
     expect(isPrivateClientIp('2606:4700:4700::1111')).toBe(false);
   });

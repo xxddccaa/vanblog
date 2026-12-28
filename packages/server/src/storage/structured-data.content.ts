@@ -28,13 +28,18 @@ import {
   chunkArray,
   runInStoreTransaction,
   STRUCTURED_DATA_BATCH_SIZE,
+  type QueryExecutor,
 } from './structured-data.schema';
 
 export class StructuredDataContentRepository {
   constructor(
     private readonly store: PostgresStoreService,
     private readonly dedupeRecords: RecordDeduper,
-    private readonly ensureSequenceAtLeast: (sequenceName: string, id: any) => Promise<void>,
+    private readonly ensureSequenceAtLeast: (
+      sequenceName: string,
+      id: any,
+      query?: QueryExecutor,
+    ) => Promise<void>,
   ) {}
 
   async replaceDrafts(drafts: any[]) {
@@ -144,11 +149,13 @@ export class StructuredDataContentRepository {
   }
 
 
-  async upsertDraft(draft: any, options: { expectedUpdatedAt?: Date | string } = {}) {
+  async upsertDraft(
+    draft: any,
+    options: { expectedUpdatedAt?: Date | string; query?: QueryExecutor } = {},
+  ) {
     if (draft?.id === undefined || !draft?.title) {
       return;
     }
-    await this.ensureSequenceAtLeast('vanblog_drafts_id_seq', draft.id);
     const scheduledAtValue = draft.scheduledAt ? asDate(draft.scheduledAt) : null;
     const scheduledOptionsValue = draft.scheduledOptions
       ? JSON.stringify(draft.scheduledOptions)
@@ -178,7 +185,8 @@ export class StructuredDataContentRepository {
     ];
     if (options.expectedUpdatedAt !== undefined && options.expectedUpdatedAt !== null) {
       const expectedIso = asDate(options.expectedUpdatedAt);
-      await runInStoreTransaction(this.store, async (query) => {
+      const executeConditionalUpdate = async (query: QueryExecutor) => {
+        await this.ensureSequenceAtLeast('vanblog_drafts_id_seq', draft.id, query);
         // Compare at millisecond precision because JS Date truncates PostgreSQL microseconds.
         const updated = await query(
           `
@@ -218,10 +226,19 @@ export class StructuredDataContentRepository {
             },
           });
         }
-      });
+      };
+      if (options.query) {
+        await executeConditionalUpdate(options.query);
+      } else {
+        await runInStoreTransaction(this.store, executeConditionalUpdate);
+      }
       return;
     }
-    await this.store.query(
+    await this.ensureSequenceAtLeast('vanblog_drafts_id_seq', draft.id, options.query);
+    const runQuery: QueryExecutor = options.query
+      ? options.query
+      : (sql, params = []) => this.store.query(sql, params);
+    await runQuery(
       `
         INSERT INTO vanblog_drafts (
           id, title, content, content_format, search_content, tags, author, category, deleted,

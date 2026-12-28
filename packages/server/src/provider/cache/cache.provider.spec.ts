@@ -559,4 +559,96 @@ describe('CacheProvider', () => {
 
     expect(await provider.get('sf:race')).toBeNull();
   });
+
+  it('evicts corrupt JSON in get() and propagates unserializable set() values without disconnecting Redis', async () => {
+    const client = new FakeRedisClient() as FakeRedisClient & { eval: jest.Mock };
+    client.get.mockResolvedValueOnce('{not-valid-json');
+    client.del.mockResolvedValueOnce(1);
+    client.set.mockResolvedValue('OK');
+    client.eval = jest.fn().mockResolvedValue(1);
+    MockedRedis.mockImplementationOnce(() => client);
+
+    const provider = createProvider();
+
+    await expect(provider.get('corrupt:key')).resolves.toBeNull();
+    expect(client.del).toHaveBeenCalledWith('corrupt:key');
+    expect(client.disconnect).not.toHaveBeenCalled();
+    expect((provider as any).redis).toBe(client);
+
+    const circular: any = {};
+    circular.self = circular;
+    await expect(provider.set('circular:key', circular, 60)).rejects.toThrow(TypeError);
+    await expect(
+      (provider as any).setIfGeneration('circular:gen', circular, 60, (provider as any).invalidationGeneration),
+    ).rejects.toThrow(TypeError);
+    await expect(provider.setIfAbsent('circular:nx', circular, 60)).rejects.toThrow(TypeError);
+    await expect(provider.renewIfValue('circular:lock', circular, 60)).rejects.toThrow(TypeError);
+    expect(client.disconnect).not.toHaveBeenCalled();
+    expect((provider as any).redis).toBe(client);
+    expect((await provider.getStats()).backend).toBe('redis');
+  });
+
+  it('fails closed in setIfAbsent when failClosedOnError is set and Redis is configured', async () => {
+    const client = new FakeRedisClient();
+    client.set.mockRejectedValueOnce(new Error('READONLY'));
+    MockedRedis.mockImplementationOnce(() => client);
+
+    const provider = createProvider();
+    (provider as any).redisReconnectBaseMs = 60_000;
+
+    await expect(
+      provider.setIfAbsent('lock:backup', 'job-1', 120, { failClosedOnError: true }),
+    ).rejects.toThrow('READONLY');
+    expect((provider as any).memory.has('lock:backup')).toBe(false);
+
+    // During backoff cooldown with Redis configured, fail-closed locks must still refuse memory fallback.
+    await expect(
+      provider.setIfAbsent('lock:backup', 'job-2', 120, { failClosedOnError: true }),
+    ).rejects.toThrow(/Redis lock backend unavailable/);
+    expect((provider as any).memory.has('lock:backup')).toBe(false);
+  });
+
+  it('handles ttlSeconds <= 0 safely in renewIfValue and incrementWithTtl and matches JSON objects in memory renewIfValue', async () => {
+    let now = 800_000;
+    jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const memProvider = createProvider();
+    (memProvider as any).redisFailed = true;
+
+    // Non-primitive JSON equality matches Redis JSON string comparison in memory fallback.
+    await memProvider.set('lock:obj', { owner: 'a', seq: 1 }, 10);
+    expect(await memProvider.renewIfValue('lock:obj', { owner: 'a', seq: 2 }, 30)).toBe(false);
+    expect(await memProvider.renewIfValue('lock:obj', { owner: 'a', seq: 1 }, 30)).toBe(true);
+    expect(await memProvider.renewIfValue('lock:obj', { owner: 'a', seq: 1 }, 0)).toBe(false);
+    expect(await memProvider.get('lock:obj')).toBeNull();
+
+    // incrementWithTtl never stores immortal entries when called with ttlSeconds <= 0.
+    expect(await memProvider.incrementWithTtl('rl:zero', 0)).toBe(1);
+    const entry = (memProvider as any).memory.get('rl:zero');
+    expect(entry.expireTime).toBeDefined();
+    expect(entry.expireTime).toBe(now + 1_000);
+    now += 1_500;
+    expect(await memProvider.incrementWithTtl('rl:zero', -5)).toBe(1);
+
+    const client = new FakeRedisClient() as FakeRedisClient & { eval: jest.Mock };
+    client.eval = jest.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(1);
+    MockedRedis.mockImplementationOnce(() => client);
+    const redisProvider = createProvider();
+
+    expect(await redisProvider.renewIfValue('lock:redis', 'job-a', 0)).toBe(false);
+    expect(client.eval).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining('del'),
+      1,
+      'lock:redis',
+      JSON.stringify('job-a'),
+    );
+    expect(await redisProvider.incrementWithTtl('rl:redis', 0)).toBe(1);
+    expect(client.eval).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('EXPIRE'),
+      1,
+      'rl:redis',
+      '1',
+    );
+  });
 });

@@ -730,7 +730,9 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
         throw error;
       }
     }
-    files.sort((a, b) => b.mtime.getTime() - a.mtime.getTime());
+    files.sort(
+      (a, b) => b.mtime.getTime() - a.mtime.getTime() || b.name.localeCompare(a.name),
+    );
     return files;
   }
 

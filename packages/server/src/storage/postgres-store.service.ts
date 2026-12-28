@@ -1,4 +1,5 @@
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Pool, PoolClient, PoolConfig, QueryResult } from 'pg';
 import { randomUUID } from 'crypto';
 import {
@@ -80,6 +81,14 @@ export interface StorageMutationContext {
 
 export interface AdvisoryLockHandle {
   release(): Promise<void>;
+}
+
+interface ActiveClientContext {
+  client: PoolClient;
+  inTransaction: boolean;
+  heldLocks: Set<string>;
+  isErrored: () => boolean;
+  markErrored: () => void;
 }
 
 type CompiledFragment = {
@@ -456,6 +465,7 @@ export const compileStorageSortPlan = (
 export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(PostgresStoreService.name);
   private readonly pool = new Pool(buildPostgresPoolConfig());
+  private readonly activeClientStorage = new AsyncLocalStorage<ActiveClientContext>();
   private readyPromise: Promise<void> | null = null;
 
   constructor() {
@@ -519,8 +529,12 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
   }
 
   async getAll(collectionName: string): Promise<any[]> {
-    await this.ensureReady();
-    const result = await this.pool.query<{ payload: any }>(
+    const active = this.activeClientStorage.getStore();
+    if (!active) {
+      await this.ensureReady();
+    }
+    const executor = active ? active.client : this.pool;
+    const result = await executor.query<{ payload: any }>(
       'SELECT payload FROM vanblog_records WHERE collection_name = $1 ORDER BY updated_at ASC, record_id ASC',
       [collectionName],
     );
@@ -586,6 +600,10 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
   }
 
   async query<T = any>(sql: string, params: any[] = []): Promise<QueryResult<T>> {
+    const active = this.activeClientStorage.getStore();
+    if (active) {
+      return await active.client.query<T>(sql, params);
+    }
     await this.ensureReady();
     return await this.pool.query<T>(sql, params);
   }
@@ -652,8 +670,37 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
   async withAdvisoryLock<T>(
     key1: number,
     key2: number,
-    callback: () => Promise<T>,
+    callback: (
+      query: <R = any>(sql: string, params?: any[]) => Promise<QueryResult<R>>,
+    ) => Promise<T>,
   ): Promise<T> {
+    const lockToken = `${key1}:${key2}`;
+    const active = this.activeClientStorage.getStore();
+    if (active?.heldLocks.has(lockToken)) {
+      return await callback((sql, params = []) => active.client.query(sql, params));
+    }
+    if (active) {
+      await active.client.query('SELECT pg_advisory_lock($1, $2)', [key1, key2]);
+      active.heldLocks.add(lockToken);
+      try {
+        return await callback((sql, params = []) => active.client.query(sql, params));
+      } finally {
+        active.heldLocks.delete(lockToken);
+        try {
+          if (!active.isErrored()) {
+            await active.client.query('SELECT pg_advisory_unlock($1, $2)', [key1, key2]);
+          }
+        } catch (error: any) {
+          active.markErrored();
+          this.logger.warn(
+            `Failed to unlock PostgreSQL advisory lock (${key1}, ${key2}): ${
+              error?.message || error
+            }`,
+          );
+        }
+      }
+    }
+
     await this.ensureReady();
     const client = await this.pool.connect();
     let lockAcquired = false;
@@ -676,8 +723,19 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
       throw error;
     }
 
+    const context: ActiveClientContext = {
+      client,
+      inTransaction: false,
+      heldLocks: new Set([lockToken]),
+      isErrored: () => clientErrored,
+      markErrored: () => {
+        clientErrored = true;
+      },
+    };
     try {
-      return await callback();
+      return await this.activeClientStorage.run(context, () =>
+        callback((sql, params = []) => client.query(sql, params)),
+      );
     } finally {
       try {
         if (lockAcquired && !clientErrored) {
@@ -703,12 +761,47 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
       query: <R = any>(sql: string, params?: any[]) => Promise<QueryResult<R>>,
     ) => Promise<T>,
   ): Promise<T> {
+    const active = this.activeClientStorage.getStore();
+    if (active) {
+      const client = active.client;
+      if (active.inTransaction) {
+        return await callback((sql, params = []) => client.query(sql, params));
+      }
+      await client.query('BEGIN');
+      const txContext: ActiveClientContext = { ...active, inTransaction: true };
+      try {
+        const result = await this.activeClientStorage.run(txContext, () =>
+          callback((sql, params = []) => client.query(sql, params)),
+        );
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          active.markErrored();
+        }
+        throw error;
+      }
+    }
+
     await this.ensureReady();
     const client = await this.pool.connect();
     let destroyClient = false;
+    const context: ActiveClientContext = {
+      client,
+      inTransaction: true,
+      heldLocks: new Set(),
+      isErrored: () => destroyClient,
+      markErrored: () => {
+        destroyClient = true;
+      },
+    };
     try {
       await client.query('BEGIN');
-      const result = await callback((sql, params = []) => client.query(sql, params));
+      const result = await this.activeClientStorage.run(context, () =>
+        callback((sql, params = []) => client.query(sql, params)),
+      );
       await client.query('COMMIT');
       return result;
     } catch (error) {
@@ -778,11 +871,18 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
     mutation: (records: StorageRecord[], context: StorageMutationContext) => Promise<T> | T,
     options: { limit?: number } = {},
   ): Promise<T> {
-    await this.ensureReady();
-    const client = await this.pool.connect();
+    const active = this.activeClientStorage.getStore();
+    const ownsClient = !active;
+    const ownsTransaction = !active?.inTransaction;
+    if (ownsClient) {
+      await this.ensureReady();
+    }
+    const client = active ? active.client : await this.pool.connect();
     let destroyClient = false;
     try {
-      await client.query('BEGIN');
+      if (ownsTransaction) {
+        await client.query('BEGIN');
+      }
       const singleRecordId =
         queryPlan.exact &&
         typeof queryPlan.singleRecordId === 'string' &&
@@ -848,17 +948,27 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
         })),
         context,
       );
-      await client.query('COMMIT');
+      if (ownsTransaction) {
+        await client.query('COMMIT');
+      }
       return result;
     } catch (error) {
-      try {
-        await client.query('ROLLBACK');
-      } catch {
-        destroyClient = true;
+      if (ownsTransaction) {
+        try {
+          await client.query('ROLLBACK');
+        } catch {
+          if (ownsClient) {
+            destroyClient = true;
+          } else {
+            active?.markErrored();
+          }
+        }
       }
       throw error;
     } finally {
-      client.release(destroyClient);
+      if (ownsClient) {
+        client.release(destroyClient);
+      }
     }
   }
 

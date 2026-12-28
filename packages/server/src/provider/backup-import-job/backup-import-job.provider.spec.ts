@@ -140,6 +140,7 @@ describe('BackupImportJobProvider', () => {
       BACKUP_IMPORT_ACTIVE_JOB_KEY,
       created.job.id,
       BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS,
+      { failClosedOnError: true },
     );
     expect(BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS).toBe(120);
 

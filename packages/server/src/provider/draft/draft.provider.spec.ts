@@ -1,4 +1,8 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { createStorageModel } from 'src/storage/collection-model';
+import { PostgresStoreService } from 'src/storage/postgres-store.service';
+import { StructuredDataService } from 'src/storage/structured-data.service';
 import { DraftProvider } from './draft.provider';
 
 describe('DraftProvider', () => {
@@ -472,5 +476,80 @@ describe('DraftProvider', () => {
       { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
     );
     expect(updateOne).not.toHaveBeenCalled();
+  });
+
+  it('rolls back vanblog_drafts update inside a single transaction when draftModel.updateOne fails', async () => {
+    const expectedUpdatedAt = '2026-12-28T10:00:00.000Z';
+    const sqlLog: string[] = [];
+    let checkedOut = 0;
+
+    const txClient = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      release: jest.fn(() => {
+        checkedOut -= 1;
+      }),
+      query: jest.fn(async (sql: string) => {
+        const normalized = String(sql).trim();
+        sqlLog.push(normalized);
+        if (normalized.includes('FROM vanblog_drafts') && normalized.includes('WHERE id = $1')) {
+          return {
+            rows: [
+              {
+                id: 81,
+                title: 'Atomic Draft',
+                content: 'original',
+                content_format: 'markdown',
+                tags: [],
+                deleted: false,
+                created_at: expectedUpdatedAt,
+                updated_at: expectedUpdatedAt,
+              },
+            ],
+          };
+        }
+        if (normalized.includes('UPDATE vanblog_drafts SET')) {
+          return { rows: [{ id: 81 }], rowCount: 1 };
+        }
+        if (normalized.includes('FROM vanblog_records')) {
+          throw new Error('record store write failed');
+        }
+        return { rows: [], rowCount: 0 };
+      }),
+    };
+
+    const store = Object.create(PostgresStoreService.prototype) as PostgresStoreService;
+    (store as any).logger = { warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+    (store as any).activeClientStorage = new AsyncLocalStorage();
+    (store as any).ensureReady = jest.fn().mockResolvedValue(undefined);
+    (store as any).pool = {
+      connect: jest.fn(async () => {
+        checkedOut += 1;
+        if (checkedOut > 1) {
+          throw new Error('Pool exhausted (poolMax=1)');
+        }
+        return txClient;
+      }),
+      query: jest.fn(async () => {
+        throw new Error('Unexpected pool.query outside active transaction');
+      }),
+    };
+
+    const structuredDataService = new StructuredDataService(store);
+    (structuredDataService as any).initialized = true;
+    const draftModel = createStorageModel<any>('drafts', store);
+    const provider = new DraftProvider(draftModel, {} as any, structuredDataService);
+
+    await expect(
+      provider.updateById(81, { content: 'new body' }, { expectedUpdatedAt }),
+    ).rejects.toThrow('record store write failed');
+
+    expect((store as any).pool.connect).toHaveBeenCalledTimes(1);
+    expect(sqlLog.filter((s) => s === 'BEGIN')).toHaveLength(1);
+    expect(sqlLog.filter((s) => s === 'COMMIT')).toHaveLength(0);
+    expect(sqlLog.filter((s) => s === 'ROLLBACK')).toHaveLength(1);
+    expect(sqlLog.some((s) => s.includes('UPDATE vanblog_drafts SET'))).toBe(true);
+    expect(sqlLog.some((s) => s.includes('FROM vanblog_records'))).toBe(true);
+    expect(txClient.release).toHaveBeenCalledWith(false);
   });
 });

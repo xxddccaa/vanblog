@@ -7,6 +7,7 @@ import {
   ensureStructuredDataForeignKeys,
   ensureStructuredDataSchema,
   runInStoreTransaction,
+  withSchemaAdvisoryLock,
   type QueryExecutor,
 } from './structured-data.schema';
 import { StructuredDataArticlesRepository } from './structured-data.articles';
@@ -70,8 +71,8 @@ export class StructuredDataService implements OnModuleInit {
       label: string,
       getKey: (record: T) => string | null | undefined,
     ) => this.dedupeRecords(records, label, getKey);
-    const ensureSeq = (sequenceName: string, id: any) =>
-      this.ensureSequenceAtLeast(sequenceName, id);
+    const ensureSeq = (sequenceName: string, id: any, query?: QueryExecutor) =>
+      this.ensureSequenceAtLeast(sequenceName, id, query);
 
     this.articlesRepo = new StructuredDataArticlesRepository(
       this.store,
@@ -161,27 +162,33 @@ export class StructuredDataService implements OnModuleInit {
   }
 
   async onModuleInit() {
-    await this.ensureSchema();
-    const forceReplay = this.isForceStructuredReplayEnabled();
-    const coldInitApplied = await this.hasColdInitMigration();
-    const needsColdInit = forceReplay || !coldInitApplied;
-    if (needsColdInit) {
-      await this.refreshAllFromRecordStore('startup');
-      // Add article_id FKs and prune true orphans only after cold backfill populates vanblog_articles.
-      await this.ensureForeignKeys();
-      // Record only after full replay succeeds so an interrupted cold start retries on next boot.
-      await this.markColdInitMigrationApplied();
-      await this.markHighFreqSsotMigrationApplied();
-    } else {
-      if (!(await this.hasHighFreqSsotMigration())) {
+    await withSchemaAdvisoryLock(this.store, async () => {
+      await this.ensureSchema();
+      const forceReplay = this.isForceStructuredReplayEnabled();
+      const coldInitApplied = await this.hasColdInitMigration();
+      const needsColdInit = forceReplay || !coldInitApplied;
+      if (needsColdInit) {
+        await this.refreshAllFromRecordStore('startup');
+        // Add article_id FKs and prune true orphans only after cold backfill populates vanblog_articles.
+        await this.ensureForeignKeys();
+        // Record only after full replay succeeds so an interrupted cold start retries on next boot.
+        await this.markColdInitMigrationApplied();
         await this.markHighFreqSsotMigrationApplied();
+      } else {
+        if (!(await this.hasHighFreqSsotMigration())) {
+          await this.markHighFreqSsotMigrationApplied();
+        }
+        await this.ensureForeignKeys();
+        this.logger.log(
+          `Skipping startup structured data replay; migration ${STRUCTURED_DATA_COLD_INIT_MIGRATION} already applied`,
+        );
       }
-      await this.ensureForeignKeys();
-      this.logger.log(
-        `Skipping startup structured data replay; migration ${STRUCTURED_DATA_COLD_INIT_MIGRATION} already applied`,
-      );
-    }
+    });
     this.initialized = true;
+  }
+
+  async withTransaction<T>(callback: (query: QueryExecutor) => Promise<T>): Promise<T> {
+    return await runInStoreTransaction(this.store, callback);
   }
 
 
@@ -496,12 +503,16 @@ export class StructuredDataService implements OnModuleInit {
   private async ensureSequenceAtLeast(
     sequenceName: string,
     numericId: number | string | null | undefined,
+    query?: QueryExecutor,
   ) {
     const parsedId = Number(numericId);
     if (!Number.isFinite(parsedId)) {
       return;
     }
-    await this.store.query(
+    const runQuery: QueryExecutor = query
+      ? query
+      : (sql, params = []) => this.store.query(sql, params);
+    await runQuery(
       `
         SELECT setval(
           $1::regclass,
@@ -1167,7 +1178,10 @@ export class StructuredDataService implements OnModuleInit {
     return await this.contentRepo.replaceDrafts(drafts);
   }
 
-  async upsertDraft(draft: any, options?: { expectedUpdatedAt?: Date | string }) {
+  async upsertDraft(
+    draft: any,
+    options?: { expectedUpdatedAt?: Date | string; query?: QueryExecutor },
+  ) {
     return await this.contentRepo.upsertDraft(draft, options);
   }
 

@@ -6,15 +6,10 @@ export const PIPELINE_SANDBOX_PRELOAD = `
   const _Error = Error;
   const _ReflectApply = Reflect.apply;
   const _setHas = Set.prototype.has;
-  const _strReplace = String.prototype.replace;
-  const _strSplit = String.prototype.split;
   const _strSlice = String.prototype.slice;
   const _strToLowerCase = String.prototype.toLowerCase;
   const _strIndexOf = String.prototype.indexOf;
-  const _regExpTest = RegExp.prototype.test;
   const _objectFreeze = Object.freeze;
-  const _nodePrefixRe = /^node:/i;
-  const _queryHashRe = /[?#]/;
   const blocked = _objectFreeze(new Set([
     '_http_agent', '_http_client', '_http_common', '_http_incoming', '_http_outgoing',
     '_http_server', '_stream_wrap', '_tls_common', '_tls_wrap',
@@ -22,7 +17,7 @@ export const PIPELINE_SANDBOX_PRELOAD = `
     'inspector', 'inspector/promises', 'module', 'net', 'repl', 'tls', 'vm', 'worker_threads'
   ]));
   const blockedBindings = _objectFreeze(new Set([
-    'cares_wrap', 'http_parser', 'inspector', 'pipe_wrap', 'process_wrap', 'spawn_sync',
+    'cares_wrap', 'contextify', 'http_parser', 'inspector', 'pipe_wrap', 'process_wrap', 'spawn_sync',
     'stream_wrap', 'tcp_wrap', 'udp_wrap'
   ]));
   const hasNodePrefix = (value) => {
@@ -47,12 +42,6 @@ export const PIPELINE_SANDBOX_PRELOAD = `
     }
     return end >= 0 ? _ReflectApply(_strSlice, raw, [0, end]) : raw;
   };
-  // Keep references to the captured regex helpers so linters/audits see all primitives captured upfront.
-  void _strReplace;
-  void _strSplit;
-  void _regExpTest;
-  void _nodePrefixRe;
-  void _queryHashRe;
   const isBlocked = (request) => _ReflectApply(_setHas, blocked, [normalize(request)]);
   const isBlockedBinding = (request) => _ReflectApply(_setHas, blockedBindings, [normalize(request)]);
   const coerceRequest = (request) => (typeof request === 'string' ? request : _String(request == null ? '' : request));

@@ -188,6 +188,7 @@ export class BackupImportJobProvider implements OnModuleDestroy {
         BACKUP_IMPORT_ACTIVE_JOB_KEY,
         jobId,
         BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS,
+        { failClosedOnError: true },
       );
       if (!lockAcquired) {
         // Reclaim a stale or finished lock once before rejecting the new import request.
@@ -197,6 +198,7 @@ export class BackupImportJobProvider implements OnModuleDestroy {
             BACKUP_IMPORT_ACTIVE_JOB_KEY,
             jobId,
             BACKUP_IMPORT_ACTIVE_LOCK_TTL_SECONDS,
+            { failClosedOnError: true },
           );
         }
         if (!lockAcquired) {

@@ -581,4 +581,34 @@ describe('AutoBackupTask', () => {
     expect(remainingPreRestore).toHaveLength(PRE_RESTORE_RETENTION_COUNT);
     expect(remaining).toContain('vanblog-backup-2026-12-01.vbe');
   });
+
+  it('tie-breaks pre-restore snapshots with identical mtime by descending filename timestamp', async () => {
+    const backupDir = path.join(tempRoot, 'backups');
+    fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    const sharedMtime = new Date('2026-12-28T12:00:00.000Z');
+    const names = [
+      'pre-restore-2026-12-28-120000-001-aaaa1111.vbe',
+      'pre-restore-2026-12-28-120000-002-aaaa1111.vbe',
+      'pre-restore-2026-12-28-120000-003-aaaa1111.vbe',
+      'pre-restore-2026-12-28-120000-004-aaaa1111.vbe',
+      'pre-restore-2026-12-28-120000-005-aaaa1111.vbe',
+      'pre-restore-2026-12-28-120000-006-aaaa1111.vbe',
+      'pre-restore-2026-12-28-120000-007-aaaa1111.vbe',
+    ];
+    // Write out of order so directory entry ordering cannot accidentally pass.
+    for (const name of [...names].reverse()) {
+      const filePath = path.join(backupDir, name);
+      fs.writeFileSync(filePath, 'snapshot');
+      fs.utimesSync(filePath, sharedMtime, sharedMtime);
+    }
+
+    const task = createTask();
+    await (task as any).cleanupOldBackups();
+
+    const remaining = fs
+      .readdirSync(backupDir)
+      .filter((name) => name.startsWith('pre-restore-'))
+      .sort();
+    expect(remaining).toEqual(names.slice(2));
+  });
 });

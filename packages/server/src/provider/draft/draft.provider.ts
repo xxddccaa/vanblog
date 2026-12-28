@@ -14,6 +14,7 @@ import { assertValidContentFormat, normalizeContentFormat } from 'src/types/cont
 import { Draft, DraftDocument } from 'src/scheme/draft.schema';
 import { ArticleProvider } from '../article/article.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
+import type { QueryExecutor } from 'src/storage/structured-data.schema';
 import { escapeRegExp } from 'src/utils/escapeRegExp';
 import { hashPasswordCredential, isArgonPasswordHash } from 'src/utils/crypto';
 import {
@@ -612,27 +613,35 @@ export class DraftProvider {
     if (hasExpectedUpdatedAt) {
       const expectedIso = new Date(options!.expectedUpdatedAt!).toISOString();
       if (this.structuredDataService?.isInitialized?.()) {
-        const current = await this.findById(id);
-        if (!current) {
-          throw new ConflictException({
-            statusCode: 409,
-            message: 'Draft was modified by another session',
-            data: { updatedAt: null },
-          });
-        }
-        const merged = {
-          ...(current?._doc || current),
-          ...updateFields,
-          updatedAt: nextUpdatedAt,
+        const runAtomic = async (txQuery?: QueryExecutor) => {
+          const current = await this.findById(id);
+          if (!current) {
+            throw new ConflictException({
+              statusCode: 409,
+              message: 'Draft was modified by another session',
+              data: { updatedAt: null },
+            });
+          }
+          const merged = {
+            ...(current?._doc || current),
+            ...updateFields,
+            updatedAt: nextUpdatedAt,
+          };
+          await this.structuredDataService.upsertDraft(
+            merged,
+            txQuery
+              ? { expectedUpdatedAt: options!.expectedUpdatedAt, query: txQuery }
+              : { expectedUpdatedAt: options!.expectedUpdatedAt },
+          );
+          return await this.draftModel.updateOne(
+            { id },
+            { ...updateFields, updatedAt: nextUpdatedAt },
+          );
         };
-        // Guard the structured table write atomically before mutating the compatibility record store.
-        await this.structuredDataService.upsertDraft(merged, {
-          expectedUpdatedAt: options!.expectedUpdatedAt,
-        });
-        return await this.draftModel.updateOne(
-          { id },
-          { ...updateFields, updatedAt: nextUpdatedAt },
-        );
+        if (typeof this.structuredDataService.withTransaction === 'function') {
+          return await this.structuredDataService.withTransaction(runAtomic);
+        }
+        return await runAtomic();
       }
 
       const result = await this.draftModel.updateOne(

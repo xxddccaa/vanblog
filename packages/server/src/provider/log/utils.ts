@@ -97,9 +97,17 @@ export function isPrivateClientIp(ip: string) {
     hextets[3] === 0 &&
     hextets[4] === 0 &&
     hextets[5] === 0;
+  // Match aiRequestUrl.ts IPv6 transition ranges: 64:ff9b:1::/48, 2002::/16, and 2001::/32.
+  const isLocalNat64 =
+    hextets[0] === 0x0064 && hextets[1] === 0xff9b && hextets[2] === 0x0001;
+  const is6to4 = hextets[0] === 0x2002;
+  const isTeredo = hextets[0] === 0x2001 && hextets[1] === 0x0000;
   const first = hextets[0];
   return (
     isNat64 ||
+    isLocalNat64 ||
+    is6to4 ||
+    isTeredo ||
     (first & 0xfe00) === 0xfc00 ||
     (first & 0xffc0) === 0xfe80 ||
     (first & 0xff00) === 0xff00

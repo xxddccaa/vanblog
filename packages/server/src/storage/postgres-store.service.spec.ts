@@ -4,6 +4,7 @@ import {
   DEFAULT_DATABASE_POOL_MAX,
   DEFAULT_DATABASE_STATEMENT_TIMEOUT,
 } from 'src/config';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   buildPostgresPoolConfig,
   compileStorageQueryPlan,
@@ -324,6 +325,7 @@ describe('PostgresStoreService.tryAdvisoryLock', () => {
   const createMockStore = (client: any) => {
     const store = Object.create(PostgresStoreService.prototype) as PostgresStoreService;
     (store as any).logger = { warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+    (store as any).activeClientStorage = new AsyncLocalStorage();
     (store as any).ensureReady = jest.fn().mockResolvedValue(undefined);
     (store as any).pool = {
       connect: jest.fn().mockResolvedValue(client),
@@ -407,6 +409,7 @@ describe('PostgresStoreService.mutateRecords locking', () => {
   const createMockStore = (client: any) => {
     const store = Object.create(PostgresStoreService.prototype) as PostgresStoreService;
     (store as any).logger = { warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+    (store as any).activeClientStorage = new AsyncLocalStorage();
     (store as any).ensureReady = jest.fn().mockResolvedValue(undefined);
     (store as any).pool = {
       connect: jest.fn().mockResolvedValue(client),
@@ -593,5 +596,69 @@ describe('PostgresStoreService.mutateRecords locking', () => {
     expect(valid.exact).toBe(false);
     const nonIso = compileStorageQueryPlan({ title: { $gte: '2026-04-01Tnot-a-date' } });
     expect(nonIso.exact).toBe(true);
+  });
+
+  it('reuses the advisory lock client across nested queries, getAll, transactions, and locks at poolMax=1', async () => {
+    const sqlLog: string[] = [];
+    let checkedOut = 0;
+    const client = {
+      on: jest.fn(),
+      removeListener: jest.fn(),
+      query: jest.fn(async (sql: string) => {
+        sqlLog.push(String(sql).trim());
+        return { rows: [], rowCount: 0 };
+      }),
+      release: jest.fn(() => {
+        checkedOut -= 1;
+      }),
+    };
+    const pool = {
+      connect: jest.fn(async () => {
+        checkedOut += 1;
+        if (checkedOut > 1) {
+          throw new Error('Pool exhausted (poolMax=1)');
+        }
+        return client;
+      }),
+      query: jest.fn(async () => {
+        throw new Error('Unexpected pool.query while holding advisory lock');
+      }),
+    };
+    const store = Object.create(PostgresStoreService.prototype) as PostgresStoreService;
+    (store as any).logger = { warn: jest.fn(), error: jest.fn(), log: jest.fn() };
+    (store as any).activeClientStorage = new AsyncLocalStorage();
+    (store as any).ensureReady = jest.fn().mockResolvedValue(undefined);
+    (store as any).pool = pool;
+
+    await store.withAdvisoryLock(12686, 4, async (lockQuery) => {
+      await lockQuery('SELECT 1');
+      await store.query('SELECT 2');
+      await store.getAll('settings');
+      await store.withAdvisoryLock(12686, 4, async (nestedLockQuery) => {
+        await nestedLockQuery('SELECT 3');
+      });
+      await store.withTransaction(async (txQuery) => {
+        await txQuery('SELECT 4');
+        await store.withTransaction(async (nestedTxQuery) => {
+          await nestedTxQuery('SELECT 5');
+        });
+      });
+    });
+
+    expect(pool.connect).toHaveBeenCalledTimes(1);
+    expect(pool.query).not.toHaveBeenCalled();
+    expect(sqlLog).toEqual([
+      'SELECT pg_advisory_lock($1, $2)',
+      'SELECT 1',
+      'SELECT 2',
+      'SELECT payload FROM vanblog_records WHERE collection_name = $1 ORDER BY updated_at ASC, record_id ASC',
+      'SELECT 3',
+      'BEGIN',
+      'SELECT 4',
+      'SELECT 5',
+      'COMMIT',
+      'SELECT pg_advisory_unlock($1, $2)',
+    ]);
+    expect(client.release).toHaveBeenCalledWith(false);
   });
 });
