@@ -98,7 +98,7 @@ export default function SeriesFallbackCover({
           resolvedVariant === "detail" ? "p-3 sm:p-3.5" : "p-2"
         }`}
       >
-        <span className="font-vb-mono text-[10px] font-semibold uppercase leading-none tracking-[0.14em] text-vb-accent">
+        <span className="font-vb-mono text-[10px] font-semibold uppercase leading-none tracking-[0.14em] text-vb-accent-hover">
           SERIES
         </span>
         <span

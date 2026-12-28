@@ -131,7 +131,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
 
             {series.description && (
               <p
-                className="mb-4 text-sm leading-relaxed text-vb-ink-secondary sm:text-[15px]"
+                className="mb-4 text-sm leading-relaxed text-vb-ink-secondary [overflow-wrap:anywhere] sm:text-[15px]"
                 data-testid="series-detail-desc"
               >
                 {series.description}

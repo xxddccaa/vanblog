@@ -77,8 +77,10 @@ function sortSeries(items: PublicSeriesSummary[], mode: SeriesSortMode): PublicS
 export default function SeriesListPage(props: SeriesListPageProps) {
   const [keyword, setKeyword] = useState("");
   const [sortMode, setSortMode] = useState<SeriesSortMode>("default");
-  const normalizedKeyword = keyword.trim().toLowerCase();
   const showToolbar = props.items.length > TOOLBAR_THRESHOLD;
+  const activeKeyword = showToolbar ? keyword : "";
+  const activeSortMode: SeriesSortMode = showToolbar ? sortMode : "default";
+  const normalizedKeyword = activeKeyword.trim().toLowerCase();
 
   const totalChapters = useMemo(
     () => props.items.reduce((sum, item) => sum + toFiniteNumber(item.publishedCount), 0),
@@ -93,8 +95,8 @@ export default function SeriesListPage(props: SeriesListPageProps) {
           return title.includes(normalizedKeyword) || description.includes(normalizedKeyword);
         })
       : props.items;
-    return sortSeries(filtered, sortMode);
-  }, [normalizedKeyword, props.items, sortMode]);
+    return sortSeries(filtered, activeSortMode);
+  }, [activeSortMode, normalizedKeyword, props.items]);
 
   const hasSourceItems = props.items.length > 0;
   const isEmpty = visibleItems.length === 0;
@@ -108,7 +110,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
     >
       <section className="min-w-0" aria-labelledby="series-page-title">
         <header data-section="series" className="mb-5 sm:mb-6">
-          <span className="font-vb-mono text-[11px] font-semibold uppercase leading-none tracking-[0.2em] text-vb-accent">
+          <span className="font-vb-mono text-[11px] font-semibold uppercase leading-none tracking-[0.2em] text-vb-accent-hover">
             SERIES
           </span>
           <h1
@@ -199,7 +201,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                 ? props.unavailable
                   ? "暂时无法加载专栏列表，请稍后重试。"
                   : "暂无已发布的专栏。"
-                : `没有找到与「${keyword.trim()}」匹配的专栏。`}
+                : `没有找到与「${activeKeyword.trim()}」匹配的专栏。`}
             </p>
             {hasSourceItems && normalizedKeyword && (
               <button
@@ -269,7 +271,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                       <span>{`${publishedCount} 篇`}</span>
                       {updatedMetaLabel && (
                         <>
-                          <span aria-hidden="true" className="text-vb-ink-muted">
+                          <span aria-hidden="true" className="text-vb-ink-secondary">
                             ·
                           </span>
                           <span>{updatedMetaLabel}</span>

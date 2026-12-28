@@ -5,6 +5,7 @@ import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BUILT_IN_PALETTES, getRawContrastRatio } from "@vanblog/style-engine";
 import type { PublicSeriesChapterItem, PublicSeriesSummary } from "../api/series";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -224,6 +225,10 @@ describe("Series list and detail pages", () => {
     expect(container.querySelector('[data-section="series"] h1')?.className).toContain("sm:text-[32px]");
     expect(container.querySelector('[data-section="series"] h1')?.className).toContain("font-semibold");
     expect(container.querySelector('[data-section="series"]')?.textContent).toContain("SERIES");
+    const eyebrow = Array.from(container.querySelectorAll('[data-section="series"] span')).find(
+      (node) => node.textContent?.trim() === "SERIES",
+    );
+    expect(eyebrow?.getAttribute("class")?.split(/\s+/)).toContain("text-vb-accent-hover");
     expect(container.querySelectorAll(".tabular-nums").length).toBeGreaterThanOrEqual(3);
     expect(html).not.toContain("vb-surface-card");
     expect(html).not.toContain("card-shadow");
@@ -325,6 +330,93 @@ describe("Series list and detail pages", () => {
     expect(fiveContainer.querySelector('[data-testid="series-sort-default"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(fiveContainer.querySelector('[data-testid="series-sort-recent"]')?.getAttribute("aria-pressed")).toBe("false");
     expect(fiveContainer.querySelector('[data-testid="series-sort-chapters"]')?.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("disables historical filtering and sorting when the toolbar hides after the series count drops", async () => {
+    const SeriesListPage = await loadListPage();
+    const fiveItems = [
+      makeSeries({
+        id: 1,
+        slug: "alpha",
+        title: "Alpha",
+        sortOrder: 2,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      }),
+      makeSeries({
+        id: 2,
+        slug: "beta",
+        title: "Beta",
+        sortOrder: 0,
+        updatedAt: "2026-12-10T00:00:00.000Z",
+      }),
+      makeSeries({
+        id: 3,
+        slug: "gamma",
+        title: "Gamma",
+        sortOrder: 1,
+        updatedAt: "2026-12-05T00:00:00.000Z",
+      }),
+      makeSeries({
+        id: 4,
+        slug: "delta",
+        title: "Delta",
+        sortOrder: 3,
+        updatedAt: "2026-12-03T00:00:00.000Z",
+      }),
+      makeSeries({
+        id: 5,
+        slug: "epsilon",
+        title: "Epsilon",
+        sortOrder: 4,
+        updatedAt: "2026-12-02T00:00:00.000Z",
+      }),
+    ];
+    const { container, root } = await mount(
+      <SeriesListPage layoutProps={layoutProps} authorCardProps={{} as any} items={fiveItems} />,
+    );
+    const input = container.querySelector('input[aria-label="搜索专栏"]') as HTMLInputElement;
+    await setInputValue(input, "alpha");
+    await clickElement(container.querySelector('[data-testid="series-sort-recent"]'));
+    expect(cardSlugs(container)).toEqual(["alpha"]);
+
+    await act(async () => {
+      root.render(
+        <SeriesListPage
+          layoutProps={layoutProps}
+          authorCardProps={{} as any}
+          items={fiveItems.slice(0, 4)}
+        />,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="series-toolbar"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="搜索专栏"]')).toBeNull();
+    expect(container.querySelector('[data-testid="series-empty-state"]')).toBeNull();
+    expect(cardSlugs(container)).toEqual(["beta", "gamma", "alpha", "delta"]);
+  });
+
+  it("uses a readable accent wordmark that reaches 6:1 contrast across built-in palettes", async () => {
+    const SeriesFallbackCover = (await import("../components/SeriesFallbackCover")).default;
+    const cover = parseHtml(
+      renderToStaticMarkup(
+        <SeriesFallbackCover title="Contrast Audit" slug="contrast-audit" articleCount={3} />,
+      ),
+    ).firstElementChild;
+    const wordmark = Array.from(cover?.querySelectorAll("span") ?? []).find(
+      (node) => node.textContent === "SERIES",
+    );
+    const wordmarkClasses = (wordmark?.getAttribute("class") ?? "").split(/\s+/);
+    expect(wordmarkClasses).toContain("text-vb-accent-hover");
+    expect(wordmarkClasses).not.toContain("text-vb-accent");
+
+    const ratios = BUILT_IN_PALETTES.map((palette) => ({
+      id: palette.id,
+      ratio: getRawContrastRatio(palette.tokens.accentHover, palette.tokens.surface),
+    }));
+    for (const entry of ratios) {
+      expect(entry.ratio, entry.id).toBeGreaterThanOrEqual(6);
+    }
+    expect(Math.min(...ratios.map((entry) => entry.ratio))).toBeGreaterThanOrEqual(6);
   });
 
   it("keeps monochrome fallback covers deterministic across renders", async () => {
@@ -659,9 +751,9 @@ describe("Series list and detail pages", () => {
     expect(cover?.parentElement?.className).toContain("aspect-[3/4]");
     expect(cover?.parentElement?.className).toContain("w-[84px]");
     expect(cover?.parentElement?.className).toContain("sm:w-[108px]");
-    expect(container.querySelector('[data-testid="series-detail-desc"]')?.textContent).toBe(
-      "Design tokens and motion notes",
-    );
+    const description = container.querySelector('[data-testid="series-detail-desc"]');
+    expect(description?.textContent).toBe("Design tokens and motion notes");
+    expect(description?.getAttribute("class")).toContain("[overflow-wrap:anywhere]");
     expect(container.textContent).toContain("共 2 篇公开章节");
     expect(container.textContent).toContain("更新于 2026-12-10");
 
@@ -838,6 +930,33 @@ describe("Series list and detail pages", () => {
     expect(listCover?.textContent).toContain("SERIES");
     expect(listCover?.textContent).toContain("KO");
     expect(listCover?.textContent).toContain("2 篇");
+  });
+
+  it("wraps long unbroken series descriptions inside the narrow mobile hero column", async () => {
+    const SeriesDetailPage = await loadDetailPage();
+    const container = parseHtml(
+      renderToStaticMarkup(
+        <SeriesDetailPage
+          layoutProps={layoutProps}
+          authorCardProps={{} as any}
+          series={makeSeries({
+            slug: "kubernetes-observability",
+            title: "Kubernetes Observability",
+            description: "KubernetesOpenTelemetryConfiguration",
+            coverImage: "/static/img/series-cover.png",
+          })}
+          total={1}
+          page={1}
+          pageSize={30}
+          items={[makeChapter({ position: 1 })]}
+        />,
+      ),
+    );
+    const hero = container.querySelector('[data-testid="series-detail-hero"]');
+    const description = container.querySelector('[data-testid="series-detail-desc"]');
+    expect(hero?.className).toContain("flex-row");
+    expect(description?.textContent).toBe("KubernetesOpenTelemetryConfiguration");
+    expect(description?.getAttribute("class")?.split(/\s+/)).toContain("[overflow-wrap:anywhere]");
   });
 
   it("filters the current chapter page by title and tags and supports clearing", async () => {
