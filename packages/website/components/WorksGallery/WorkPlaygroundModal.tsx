@@ -21,6 +21,8 @@ export const WORK_PREVIEW_CACHE_LIMIT = 12;
 export const WORK_PLAYGROUND_FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
 
+const FULLSCREEN_PREVIEW_SELECTOR = ".vb-html-preview-card--fullscreen";
+
 export interface WorkPreviewPayload {
   id: number;
   title: string;
@@ -83,8 +85,21 @@ function buildDetailHref(segment: string): string {
   return `/post/${encodeURIComponent(segment)}`;
 }
 
-function buildPreviewUrl(segment: string): string {
-  return `/works/preview/${encodeURIComponent(segment)}`;
+function buildPreviewUrl(workId: number): string {
+  return `/works/preview/${encodeURIComponent(String(workId))}`;
+}
+
+function getFullscreenCard(dialog: HTMLElement | null): HTMLElement | null {
+  return dialog?.querySelector<HTMLElement>(FULLSCREEN_PREVIEW_SELECTOR) ?? null;
+}
+
+function getPreviewFocusables(root: ParentNode): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(WORK_PLAYGROUND_FOCUSABLE_SELECTOR)).filter(
+    (node) =>
+      !node.hasAttribute("hidden") &&
+      node.getAttribute("aria-hidden") !== "true" &&
+      !node.closest("[inert]"),
+  );
 }
 
 function isAbortError(error: unknown): boolean {
@@ -111,6 +126,7 @@ export function WorkPlaygroundModal({
 }: WorkPlaygroundModalProps) {
   const safeItems = Array.isArray(items) ? items : [];
   const currentSegment = getWorkSegment(work);
+  const workId = Number(work.id);
   const currentCacheKey = buildPreviewCacheKey(work, currentSegment);
   const detailHref = buildDetailHref(currentSegment);
   const [previewState, setPreviewState] = useState<PreviewState>(() => ({
@@ -120,6 +136,9 @@ export function WorkPlaygroundModal({
   const [retryNonce, setRetryNonce] = useState(0);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
+  const focusSentinelRef = useRef<HTMLSpanElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const releaseScrollLockRef = useRef<(() => void) | null>(null);
   const activeRequestRef = useRef<AbortController | null>(null);
@@ -186,7 +205,61 @@ export function WorkPlaygroundModal({
   }, [restoreTriggerFocus]);
 
   useEffect(() => {
-    if (!currentSegment) {
+    const dialog = dialogRef.current;
+    if (!dialog) {
+      return;
+    }
+    const syncFullscreenUi = () => {
+      const fullscreen = Boolean(getFullscreenCard(dialog));
+      for (const region of [headerRef.current, footerRef.current]) {
+        if (!region) {
+          continue;
+        }
+        if (fullscreen) {
+          region.setAttribute("inert", "");
+          region.setAttribute("aria-hidden", "true");
+        } else {
+          region.removeAttribute("inert");
+          region.removeAttribute("aria-hidden");
+        }
+      }
+      if (focusSentinelRef.current) {
+        focusSentinelRef.current.tabIndex = fullscreen ? 0 : -1;
+      }
+    };
+    syncFullscreenUi();
+    const observer = new MutationObserver(syncFullscreenUi);
+    observer.observe(dialog, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const onFocusIn = (event: FocusEvent) => {
+      const dialog = dialogRef.current;
+      if (!dialog) {
+        return;
+      }
+      const fullscreenCard = getFullscreenCard(dialog);
+      if (!fullscreenCard) {
+        return;
+      }
+      const target = event.target;
+      if (target instanceof Node && fullscreenCard.contains(target)) {
+        return;
+      }
+      getPreviewFocusables(fullscreenCard)[0]?.focus({ preventScroll: true });
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, []);
+
+  useEffect(() => {
+    if (!currentSegment || !Number.isInteger(workId) || workId <= 0) {
       setPreviewState({ key: currentCacheKey, status: "error" });
       return;
     }
@@ -204,7 +277,7 @@ export function WorkPlaygroundModal({
 
     void (async () => {
       try {
-        const response = await fetch(buildPreviewUrl(currentSegment), {
+        const response = await fetch(buildPreviewUrl(workId), {
           method: "GET",
           headers: { Accept: "application/json" },
           cache: "no-store",
@@ -223,8 +296,17 @@ export function WorkPlaygroundModal({
         if (!json || typeof json.content !== "string") {
           throw new Error("Invalid preview payload");
         }
+        const responseId =
+          typeof json.id === "number"
+            ? json.id
+            : typeof json.id === "string" && json.id.trim() !== ""
+              ? Number(json.id)
+              : Number.NaN;
+        if (!Number.isFinite(responseId) || responseId !== workId) {
+          throw new Error("Preview payload does not match the requested work");
+        }
         const payload: WorkPreviewPayload = {
-          id: typeof json.id === "number" ? json.id : work.id,
+          id: responseId,
           title: typeof json.title === "string" ? json.title : work.title,
           path: typeof json.path === "string" ? json.path : currentSegment,
           content: json.content,
@@ -249,18 +331,30 @@ export function WorkPlaygroundModal({
         activeRequestRef.current = null;
       }
     };
-  }, [currentCacheKey, currentSegment, retryNonce]);
+  }, [currentCacheKey, currentSegment, retryNonce, workId]);
 
   useEffect(() => {
+    const focusFullscreenFromTop = (fullscreenCard: HTMLElement): boolean => {
+      const iframe = fullscreenCard.querySelector<HTMLIFrameElement>("iframe");
+      if (!iframe) {
+        return false;
+      }
+      // Keep the native Shift+Tab default so Chromium carries focus from the
+      // frame into the sandbox's last focusable control.
+      iframe.focus({ preventScroll: true });
+      return true;
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTopKeyboardLayer(KEYBOARD_LAYER_WORK_PLAYGROUND)) {
         return;
       }
+      const dialog = dialogRef.current;
 
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
-        const fullscreenCard = document.querySelector(".vb-html-preview-card--fullscreen");
+        const fullscreenCard = getFullscreenCard(dialog);
         if (fullscreenCard) {
           const fullscreenButton = fullscreenCard.querySelector<HTMLButtonElement>(
             '[data-vb-action="fullscreen"]',
@@ -277,7 +371,7 @@ export function WorkPlaygroundModal({
         if (isEditableTarget(event.target)) {
           return;
         }
-        if (document.querySelector(".vb-html-preview-card--fullscreen")) {
+        if (getFullscreenCard(dialog)) {
           return;
         }
         event.preventDefault();
@@ -285,19 +379,44 @@ export function WorkPlaygroundModal({
         return;
       }
 
-      if (event.key !== "Tab") {
+      if (event.key !== "Tab" || !dialog) {
         return;
       }
 
-      const dialog = dialogRef.current;
-      if (!dialog) {
+      const fullscreenCard = getFullscreenCard(dialog);
+      if (fullscreenCard) {
+        const focusables = getPreviewFocusables(fullscreenCard);
+        if (focusables.length === 0) {
+          event.preventDefault();
+          dialog.focus({ preventScroll: true });
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        const insideFullscreen = active instanceof Node && fullscreenCard.contains(active);
+        if (event.shiftKey) {
+          if (active === first || active === dialog || !insideFullscreen) {
+            if (!focusFullscreenFromTop(fullscreenCard)) {
+              event.preventDefault();
+              last.focus({ preventScroll: true });
+            }
+          }
+          return;
+        }
+        if (active === dialog || !insideFullscreen) {
+          event.preventDefault();
+          first.focus({ preventScroll: true });
+          return;
+        }
+        if (active === last && !(active instanceof HTMLIFrameElement)) {
+          event.preventDefault();
+          first.focus({ preventScroll: true });
+        }
         return;
       }
-      const focusables = Array.from(
-        dialog.querySelectorAll<HTMLElement>(WORK_PLAYGROUND_FOCUSABLE_SELECTOR),
-      ).filter(
-        (node) => !node.hasAttribute("hidden") && node.getAttribute("aria-hidden") !== "true",
-      );
+
+      const focusables = getPreviewFocusables(dialog);
       if (focusables.length === 0) {
         event.preventDefault();
         dialog.focus({ preventScroll: true });
@@ -359,7 +478,7 @@ export function WorkPlaygroundModal({
         aria-labelledby="work-playground-title"
         tabIndex={-1}
       >
-        <header className={styles.modalHeader}>
+        <header ref={headerRef} className={styles.modalHeader}>
           <div className={styles.modalTitleGroup}>
             <div className={styles.modalTitleRow}>
               <span className={styles.modalBadge}>LIVE HTML</span>
@@ -465,9 +584,21 @@ export function WorkPlaygroundModal({
               <div className={`${styles.skeletonBlock} ${styles.skeletonTall}`} />
             </div>
           )}
+          <span
+            ref={focusSentinelRef}
+            className={styles.focusSentinel}
+            data-testid="work-playground-focus-sentinel"
+            onFocus={() => {
+              const card = getFullscreenCard(dialogRef.current);
+              if (!card) {
+                return;
+              }
+              getPreviewFocusables(card)[0]?.focus({ preventScroll: true });
+            }}
+          />
         </div>
 
-        <div className={styles.modalFooter}>
+        <div ref={footerRef} className={styles.modalFooter}>
           <button
             type="button"
             className={styles.modalCloseBtn}

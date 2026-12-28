@@ -22,29 +22,57 @@ import {
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
 vi.mock("next/dynamic", () => ({
-  default: () => (props: { html?: string; title?: string; initialHeight?: number }) =>
-    React.createElement(
-      "div",
-      {
-        "data-mock-html-viewer": "true",
-        "data-initial-height": props.initialHeight,
-        "data-html": props.html,
-      },
-      React.createElement(
-        "button",
-        { type: "button", "data-vb-action": "reset" },
-        "重置",
-      ),
-      React.createElement(
-        "button",
-        { type: "button", "data-vb-action": "fullscreen" },
-        "全屏",
-      ),
-      React.createElement("iframe", {
-        "data-testid": "mock-sandbox-iframe",
-        title: props.title || "sandbox",
-      }),
-    ),
+  default: () => {
+    const MockHtmlArticleViewer = (props: {
+      html?: string;
+      title?: string;
+      initialHeight?: number;
+    }) => {
+      const [fullscreen, setFullscreen] = React.useState(false);
+      return React.createElement(
+        "div",
+        {
+          className: "vb-html-article-viewer",
+          "data-mock-html-viewer": "true",
+          "data-initial-height": props.initialHeight,
+          "data-html": props.html,
+        },
+        React.createElement(
+          "div",
+          {
+            className: `vb-html-preview-card${fullscreen ? " vb-html-preview-card--fullscreen" : ""}`,
+          },
+          React.createElement(
+            "div",
+            { className: "vb-html-preview-toolbar" },
+            React.createElement(
+              "button",
+              { type: "button", "data-vb-action": "reset" },
+              "重置",
+            ),
+            React.createElement(
+              "button",
+              {
+                type: "button",
+                "data-vb-action": "fullscreen",
+                onClick: () => setFullscreen((value) => !value),
+              },
+              fullscreen ? "退出全屏" : "全屏",
+            ),
+          ),
+          React.createElement(
+            "div",
+            { className: "vb-html-preview-stage" },
+            React.createElement("iframe", {
+              "data-testid": "mock-sandbox-iframe",
+              title: props.title || "sandbox",
+            }),
+          ),
+        ),
+      );
+    };
+    return MockHtmlArticleViewer;
+  },
 }));
 
 vi.mock("next/link", () => ({
@@ -526,10 +554,17 @@ describe("works gallery stylesheet contract", () => {
     const cardTagsRule = css.match(/\.cardTags\s*\{[^}]*\}/)?.[0] || "";
     const tagLinkRule = css.match(/\.tagLink\s*\{[^}]*\}/)?.[0] || "";
     const modalDialogRule = css.match(/\.modalDialog\s*\{[^}]*\}/)?.[0] || "";
+    const modalHeaderRule = css.match(/\.modalHeader\s*\{[^}]*\}/)?.[0] || "";
+    const modalStageRule = css.match(/\.modalStage\s*\{[^}]*\}/)?.[0] || "";
+    const modalFooterRule = css.match(/\.modalFooter\s*\{[^}]*\}/)?.[0] || "";
     expect(cardTagsRule).not.toMatch(/z-index:/);
     expect(tagLinkRule).toMatch(/position:\s*relative;/);
     expect(tagLinkRule).toMatch(/z-index:\s*2;/);
     expect(modalDialogRule).not.toMatch(/animation:[^;]*\bboth\b/);
+    expect(modalHeaderRule).toMatch(/flex-shrink:\s*0;/);
+    expect(modalStageRule).toMatch(/min-height:\s*0;/);
+    expect(modalStageRule).toMatch(/overflow:\s*auto;/);
+    expect(modalFooterRule).toMatch(/flex-shrink:\s*0;/);
 
     const radiusDeclarations = css.match(/border-radius:\s*[^;]+;/g) || [];
     expect(radiusDeclarations.length).toBeGreaterThan(5);
@@ -654,7 +689,7 @@ describe("WorkPlaygroundModal", () => {
       container.querySelector('[data-mock-html-viewer]')?.getAttribute("data-initial-height"),
     ).toBe("580");
     expect(fetchMock).toHaveBeenCalledWith(
-      "/works/preview/first-work",
+      "/works/preview/1",
       expect.objectContaining({ method: "GET", cache: "no-store" }),
     );
 
@@ -710,11 +745,12 @@ describe("WorkPlaygroundModal", () => {
       if (calls === 2) {
         return Promise.resolve({ ok: false, status: 500, json: async () => ({}) });
       }
+      const requestedId = Number(String(url).split("/").pop());
       return Promise.resolve({
         ok: true,
         status: 200,
         json: async () => ({
-          id: String(url).includes("second-work") ? 2 : 1,
+          id: requestedId,
           title: "Loaded",
           path: "second-work",
           content: "<div>loaded</div>",
@@ -764,23 +800,23 @@ describe("WorkPlaygroundModal", () => {
     });
     expect(onSelectWork).toHaveBeenCalledWith(first);
 
-    const fullscreenCard = document.createElement("div");
-    fullscreenCard.className = "vb-html-preview-card vb-html-preview-card--fullscreen";
-    const exitFullscreen = document.createElement("button");
-    exitFullscreen.setAttribute("data-vb-action", "fullscreen");
-    const exitSpy = vi.fn();
-    exitFullscreen.addEventListener("click", exitSpy);
-    fullscreenCard.appendChild(exitFullscreen);
-    document.body.appendChild(fullscreenCard);
+    const fullscreenButton = container.querySelector<HTMLButtonElement>(
+      '[data-vb-action="fullscreen"]',
+    )!;
+    await act(async () => {
+      fullscreenButton.click();
+    });
+    await waitForAssertion(() => {
+      expect(container.querySelector(".vb-html-preview-card--fullscreen")).toBeTruthy();
+    });
 
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(exitSpy).toHaveBeenCalledTimes(1);
-    expect(document.activeElement).toBe(exitFullscreen);
+    expect(container.querySelector(".vb-html-preview-card--fullscreen")).toBeNull();
+    expect(document.activeElement).toBe(fullscreenButton);
     expect(onClose).not.toHaveBeenCalled();
 
-    fullscreenCard.remove();
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
@@ -803,14 +839,15 @@ describe("WorkPlaygroundModal", () => {
 
   it("keys previews by work id and updatedAt and evicts entries beyond 12", async () => {
     let version = 0;
-    const fetchMock = vi.fn(async () => {
+    const fetchMock = vi.fn(async (url: string) => {
       version += 1;
       const current = version;
+      const requestedId = Number(String(url).split("/").pop());
       return {
         ok: true,
         status: 200,
         json: async () => ({
-          id: 1,
+          id: requestedId,
           title: "Loaded",
           path: "shared-work",
           content: `<div>version-${current}</div>`,
@@ -861,12 +898,22 @@ describe("WorkPlaygroundModal", () => {
 
     await renderAndWait(workV1, 1);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/works/preview/1",
+      expect.objectContaining({ cache: "no-store" }),
+    );
 
     await renderAndWait(workV2, 2);
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     await renderAndWait(otherWork, 3);
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/works/preview/2",
+      expect.objectContaining({ cache: "no-store" }),
+    );
 
     await renderAndWait(workV1, 1);
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -887,6 +934,274 @@ describe("WorkPlaygroundModal", () => {
 
     await renderAndWait(workV1, 16);
     expect(fetchMock).toHaveBeenCalledTimes(16);
+  });
+
+  it("requests previews by stable work id when different works reuse the same path", async () => {
+    const oldWork = makeWork({
+      id: 1,
+      title: "Legacy Work",
+      path: "reused-path",
+      pathname: "reused-path",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    });
+    const replacementWork = makeWork({
+      id: 2,
+      title: "Replacement Work",
+      path: "reused-path",
+      pathname: "reused-path",
+      updatedAt: "2026-12-10T00:00:00.000Z",
+    });
+    const contentById: Record<number, string> = {
+      1: "<div>legacy-work</div>",
+      2: "<div>replacement-work</div>",
+    };
+    const fetchMock = vi.fn(async (url: string) => {
+      const requestedId = Number(String(url).split("/").pop());
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: requestedId,
+          title: requestedId === 1 ? "Legacy Work" : "Replacement Work",
+          path: "reused-path",
+          content: contentById[requestedId],
+        }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { container, root } = mountModal({} as any);
+
+    const renderAndExpect = async (work: PublicWorkItem, expected: string) => {
+      await act(async () => {
+        root.render(
+          <WorkPlaygroundModal
+            work={work}
+            items={[oldWork, replacementWork]}
+            onClose={() => {}}
+            onSelectWork={() => {}}
+          />,
+        );
+      });
+      await waitForAssertion(() => {
+        expect(
+          container
+            .querySelector('[data-mock-html-viewer="true"]')
+            ?.getAttribute("data-html"),
+        ).toBe(expected);
+      });
+    };
+
+    await renderAndExpect(oldWork, contentById[1]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/works/preview/1",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+
+    await renderAndExpect(replacementWork, contentById[2]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/works/preview/2",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+
+    await renderAndExpect(oldWork, contentById[1]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects mismatched preview payload ids without mounting or caching them", async () => {
+    const work = makeWork({
+      id: 1,
+      title: "Selected Work",
+      path: "reused-path",
+      pathname: "reused-path",
+    });
+    const fetchMock = vi.fn(async (url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        const requestedId = Number(String(url).split("/").pop());
+        return {
+          id: 2,
+          title: "Other Work",
+          path: "reused-path",
+          content: `<div>requested-${requestedId}</div>`,
+        };
+      },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { container, root } = mountModal({} as any);
+
+    await act(async () => {
+      root.render(
+        <WorkPlaygroundModal
+          work={work}
+          items={[work]}
+          onClose={() => {}}
+          onSelectWork={() => {}}
+        />,
+      );
+    });
+    await waitForAssertion(() => {
+      expect(container.querySelector('[data-testid="work-playground-error"]')).toBeTruthy();
+    });
+    expect(container.querySelector('[data-mock-html-viewer="true"]')).toBeNull();
+    expect(container.querySelectorAll("iframe")).toHaveLength(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/works/preview/1",
+      expect.objectContaining({ cache: "no-store" }),
+    );
+
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id: 1,
+        title: "Selected Work",
+        path: "reused-path",
+        content: "<div>verified-work</div>",
+      }),
+    }));
+    const retry = container.querySelector<HTMLButtonElement>('[data-testid="work-playground-retry"]');
+    await act(async () => {
+      retry?.click();
+    });
+    await waitForAssertion(() => {
+      expect(
+        container
+          .querySelector('[data-mock-html-viewer="true"]')
+          ?.getAttribute("data-html"),
+      ).toBe("<div>verified-work</div>");
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("traps fullscreen focus inside the preview layer and restores focus when exiting", async () => {
+    const work = makeWork({
+      id: 1,
+      title: "First Work",
+      path: "first-work",
+      pathname: "first-work",
+    });
+    const trigger = document.createElement("button");
+    trigger.textContent = "open";
+    document.body.appendChild(trigger);
+    trigger.focus();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 1,
+          title: "First Work",
+          path: "first-work",
+          content: "<div>first</div>",
+        }),
+      })),
+    );
+    const onClose = vi.fn();
+    const { container, root } = mountModal({} as any);
+    await act(async () => {
+      root.render(
+        <WorkPlaygroundModal
+          work={work}
+          items={[work]}
+          onClose={onClose}
+          onSelectWork={() => {}}
+        />,
+      );
+    });
+    await waitForAssertion(() => {
+      expect(container.querySelector('[data-testid="mock-sandbox-iframe"]')).toBeTruthy();
+    });
+
+    const header = container.querySelector<HTMLElement>("header")!;
+    const footer = container.querySelector<HTMLElement>(
+      '[data-testid="work-playground-close-sandbox"]',
+    )!.parentElement!;
+    const fullscreenButton = container.querySelector<HTMLButtonElement>(
+      '[data-vb-action="fullscreen"]',
+    )!;
+    const resetButton = container.querySelector<HTMLButtonElement>('[data-vb-action="reset"]')!;
+    const iframe = container.querySelector<HTMLIFrameElement>(
+      '[data-testid="mock-sandbox-iframe"]',
+    )!;
+    const headerClose = container.querySelector<HTMLButtonElement>(
+      '[data-testid="work-playground-close"]',
+    )!;
+    const sentinel = container.querySelector<HTMLElement>(
+      '[data-testid="work-playground-focus-sentinel"]',
+    )!;
+
+    expect(header.hasAttribute("inert")).toBe(false);
+    expect(footer.hasAttribute("inert")).toBe(false);
+    expect(sentinel.tabIndex).toBe(-1);
+
+    await act(async () => {
+      fullscreenButton.click();
+    });
+    await waitForAssertion(() => {
+      expect(container.querySelector(".vb-html-preview-card--fullscreen")).toBeTruthy();
+      expect(header.hasAttribute("inert")).toBe(true);
+      expect(header.getAttribute("aria-hidden")).toBe("true");
+      expect(footer.hasAttribute("inert")).toBe(true);
+      expect(footer.getAttribute("aria-hidden")).toBe("true");
+      expect(sentinel.tabIndex).toBe(0);
+    });
+
+    resetButton.focus();
+    const reverseTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document.dispatchEvent(reverseTab);
+    });
+    expect(document.activeElement).toBe(iframe);
+    expect(document.activeElement).not.toBe(headerClose);
+
+    fullscreenButton.focus();
+    const forwardTab = new KeyboardEvent("keydown", {
+      key: "Tab",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      document.dispatchEvent(forwardTab);
+    });
+    expect(forwardTab.defaultPrevented).toBe(false);
+
+    await act(async () => {
+      sentinel.focus();
+    });
+    expect(document.activeElement).toBe(resetButton);
+
+    await act(async () => {
+      headerClose.focus();
+    });
+    expect(document.activeElement).toBe(resetButton);
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await waitForAssertion(() => {
+      expect(container.querySelector(".vb-html-preview-card--fullscreen")).toBeNull();
+      expect(header.hasAttribute("inert")).toBe(false);
+      expect(footer.hasAttribute("inert")).toBe(false);
+      expect(sentinel.tabIndex).toBe(-1);
+    });
+    expect(document.activeElement).toBe(fullscreenButton);
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("includes the sandbox iframe in the focus loop and returns keyboard users to a close control", async () => {
