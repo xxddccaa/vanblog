@@ -1,7 +1,7 @@
 "use client";
 
 import '../../styles/markdown-content.css';
-import React, { useContext, useMemo } from "react";
+import React, { useContext, useEffect, useMemo, useRef } from "react";
 import { Viewer } from "@bytemd/react";
 import gfm from '@bytemd/plugin-gfm';
 import highlight from '@bytemd/plugin-highlight-ssr';
@@ -20,6 +20,7 @@ import { ThemeContext } from "../../utils/themeContext";
 import { bracketMathPlugin } from "./bracketMath";
 import { htmlPreviewPlugin } from "./htmlPreview";
 import { configureMarkdownSanitizeSchema } from "./sanitize";
+import { enhanceKatexTagSpace } from './katexTagSpace';
 
 export default function ({
   content,
@@ -32,6 +33,15 @@ export default function ({
 }) {
   const { theme } = useContext(ThemeContext);
   const mermaidThemeMode = normalizeMermaidThemeMode(theme);
+  const wrapperRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) {
+      return;
+    }
+    return enhanceKatexTagSpace(wrapper);
+  }, []);
 
   const plugins = useMemo(
     () => [
@@ -63,6 +73,7 @@ export default function ({
   // 这里同时提供 id="write" 和 className="markdown-body"。
   return (
     <div
+      ref={wrapperRef}
       id="write"
       className={`markdown-body${embedded ? ' vb-embedded-markdown' : ''}`}
       data-vb-mermaid-theme={mermaidThemeMode}
