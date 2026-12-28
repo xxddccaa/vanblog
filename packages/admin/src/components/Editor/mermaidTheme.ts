@@ -2,6 +2,7 @@ import type { BytemdPlugin } from 'bytemd';
 import {
   ADMIN_MERMAID_FONT_FAMILY,
   createMermaidPlugin,
+  enqueueMermaidRender,
   getMermaidConfig as getSharedMermaidConfig,
   normalizeMermaidThemeMode,
   type MermaidRenderer,
@@ -9,7 +10,7 @@ import {
 } from '@vanblog/markdown-plugins/mermaid-theme';
 import { sanitizeDiagramSvg } from './sanitize';
 
-export { normalizeMermaidThemeMode, type MermaidThemeMode };
+export { enqueueMermaidRender, normalizeMermaidThemeMode, type MermaidThemeMode };
 
 let mermaidModule: MermaidRenderer | null = null;
 

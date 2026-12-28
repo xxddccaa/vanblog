@@ -81,6 +81,16 @@ const pendingRenders = new WeakMap<
 let mermaidId = 0;
 let renderQueue: Promise<void> = Promise.resolve();
 
+// Mermaid configuration is global, so callers share one FIFO queue to avoid theme races.
+export function enqueueMermaidRender<T>(task: () => Promise<T>): Promise<T> {
+  const result = renderQueue.then(task);
+  renderQueue = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
 // Follow Mermaid's official light/dark themes instead of forcing one custom base palette across both site themes.
 export function getMermaidConfig(
   themeMode: MermaidThemeMode = 'light',
@@ -155,7 +165,7 @@ export async function renderMermaidBlocks(
       pendingRenders.set(target, request);
 
       // Mermaid configuration is global, so configure and render each SVG as one queued job.
-      request.promise = renderQueue.then(async () => {
+      request.promise = enqueueMermaidRender(async () => {
         if (!canCommit()) return;
         try {
           const mermaid = await options.loadMermaid();
@@ -176,7 +186,6 @@ export async function renderMermaidBlocks(
           if (pendingRenders.get(target) === request) pendingRenders.delete(target);
         }
       });
-      renderQueue = request.promise;
       return request.promise;
     }),
   );

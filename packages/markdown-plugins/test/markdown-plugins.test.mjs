@@ -1435,3 +1435,30 @@ test('renderMermaidBlocks sanitizes SVG by default and createMermaidPlugin disco
     },
   );
 });
+
+test('enqueueMermaidRender serializes concurrent tasks and keeps queue alive after rejections', async () => {
+  const order = [];
+  let releaseFirst;
+  const firstGate = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+
+  const first = esmPlugins.enqueueMermaidRender(async () => {
+    order.push('first:start');
+    await firstGate;
+    order.push('first:fail');
+    throw new Error('boom');
+  });
+  const second = esmPlugins.enqueueMermaidRender(async () => {
+    order.push('second:start');
+    return 'ok';
+  });
+
+  await Promise.resolve();
+  assert.deepEqual(order, ['first:start']);
+  releaseFirst();
+
+  await assert.rejects(first, /boom/);
+  assert.equal(await second, 'ok');
+  assert.deepEqual(order, ['first:start', 'first:fail', 'second:start']);
+});

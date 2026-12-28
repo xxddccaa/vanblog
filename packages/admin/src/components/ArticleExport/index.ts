@@ -5,7 +5,11 @@ import 'katex/dist/katex.css';
 import '../../style/code-dark.css';
 import '../../style/code-light.css';
 import '../../style/github-markdown.css';
-import { getMermaidConfig, type MermaidThemeMode } from '../Editor/mermaidTheme';
+import {
+  enqueueMermaidRender,
+  getMermaidConfig,
+  type MermaidThemeMode,
+} from '../Editor/mermaidTheme';
 import { sanitizeDiagramSvg } from '../Editor/sanitize';
 
 const PRINT_STYLES = `
@@ -104,29 +108,31 @@ export async function renderExportMermaidBlocks(
   }
 
   // Render Mermaid in the opener context using the locally bundled package so the popup needs no scripts.
-  const { default: mermaid } = await import('mermaid');
-  mermaid.initialize(getMermaidConfig(themeMode));
+  await enqueueMermaidRender(async () => {
+    const { default: mermaid } = await import('mermaid');
+    mermaid.initialize(getMermaidConfig(themeMode));
 
-  for (const block of blocks) {
-    const pre = block.parentElement;
-    const source = block.textContent?.trim();
-    if (!pre || !source) {
-      continue;
-    }
+    for (const block of blocks) {
+      const pre = block.parentElement;
+      const source = block.textContent?.trim();
+      if (!pre || !source) {
+        continue;
+      }
 
-    try {
-      const { svg } = await mermaid.render(
-        `vb-export-mermaid-${Date.now()}-${exportMermaidSeq++}`,
-        source,
-      );
-      const wrapper = document.createElement('div');
-      wrapper.className = 'bytemd-mermaid';
-      wrapper.innerHTML = sanitizeDiagramSvg(svg);
-      pre.replaceWith(wrapper);
-    } catch (error) {
-      console.warn('Mermaid render failed during export:', error);
+      try {
+        const { svg } = await mermaid.render(
+          `vb-export-mermaid-${Date.now()}-${exportMermaidSeq++}`,
+          source,
+        );
+        const wrapper = document.createElement('div');
+        wrapper.className = 'bytemd-mermaid';
+        wrapper.innerHTML = sanitizeDiagramSvg(svg);
+        pre.replaceWith(wrapper);
+      } catch (error) {
+        console.warn('Mermaid render failed during export:', error);
+      }
     }
-  }
+  });
 
   return container.innerHTML;
 }
