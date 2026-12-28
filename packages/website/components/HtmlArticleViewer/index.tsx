@@ -217,6 +217,8 @@ export default function HtmlArticleViewer(props: {
 
     setLoading(true);
     window.addEventListener('message', onWindowMessage);
+    // Attach the message listener before navigating so cached host/runner boots cannot be missed while passive effects lag.
+    iframe.src = HTML_SANDBOX_HOST_URL;
 
     return () => {
       disposed = true;
@@ -310,7 +312,6 @@ export default function HtmlArticleViewer(props: {
             className="vb-html-preview-iframe"
             referrerPolicy="no-referrer"
             title={title || '单页交互 HTML 作品'}
-            src={HTML_SANDBOX_HOST_URL}
           />
         </div>
       </div>

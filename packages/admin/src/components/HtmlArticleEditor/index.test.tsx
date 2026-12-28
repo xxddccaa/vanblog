@@ -38,6 +38,25 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
   });
 
   it('remounts sandbox iframe with new html after debounce without clicking Reset and exits fullscreen via MessagePort Escape', async () => {
+    const events: string[] = [];
+    const origAddEventListener = window.addEventListener.bind(window);
+    vi.spyOn(window, 'addEventListener').mockImplementation((type, listener, options) => {
+      if (type === 'message') {
+        events.push('listen:message');
+      }
+      return origAddEventListener(type, listener, options);
+    });
+    const srcDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src')!;
+    vi.spyOn(HTMLIFrameElement.prototype, 'src', 'set').mockImplementation(function (
+      this: HTMLIFrameElement,
+      val: string,
+    ) {
+      if (val === HTML_SANDBOX_HOST_URL) {
+        events.push('iframe:src');
+      }
+      return srcDesc.set!.call(this, val);
+    });
+
     const onChange = vi.fn();
     const { rerender } = render(
       <HtmlArticleEditor value="<h1>Initial Work</h1>" onChange={onChange} />,
@@ -46,6 +65,8 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
     const initialIframe = document.querySelector('iframe.vb-html-editor-iframe') as HTMLIFrameElement;
     expect(initialIframe).toBeTruthy();
     expect(initialIframe.getAttribute('src')).toBe(HTML_SANDBOX_HOST_URL);
+    expect(events.indexOf('listen:message')).toBeGreaterThan(-1);
+    expect(events.indexOf('iframe:src')).toBeGreaterThan(events.indexOf('listen:message'));
 
     const updatedHtml = '<h1>Updated Live Work</h1>';
     rerender(<HtmlArticleEditor value={updatedHtml} onChange={onChange} />);

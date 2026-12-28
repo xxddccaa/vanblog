@@ -1,10 +1,18 @@
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { buildContentSecurityPolicy } from '../proxy';
 import {
+  HTML_SANDBOX_HOST_PATH,
   HTML_SANDBOX_HOST_SCRIPT_HASH,
   HTML_SANDBOX_HOST_URL,
   HTML_SANDBOX_HOST_VERSION,
   HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL,
+  HTML_SANDBOX_RUNNER_PATH,
   HTML_SANDBOX_RUNNER_URL,
   HTML_SANDBOX_RUNNER_VERSION,
   buildHtmlSandboxCacheControl,
@@ -17,6 +25,44 @@ import {
 } from '../utils/htmlSandbox';
 import { GET as getHtmlHost } from '../app/sandbox/html-host/route';
 import { GET as getHtmlRunner } from '../app/sandbox/html-runner/route';
+
+const reqFromAdmin = createRequire(path.resolve(__dirname, '../../admin/package.json'));
+const reqFromWebsite = createRequire(path.resolve(__dirname, '../package.json'));
+const { chromium } = reqFromAdmin('@playwright/test');
+const esbuild = createRequire(reqFromWebsite.resolve('vitest'))('esbuild');
+
+function resolveChromiumExecutablePath(): string | undefined {
+  const candidates = [
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    typeof chromium.executablePath === 'function' ? chromium.executablePath() : '',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean) as string[];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const cacheRoot =
+    process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
+  if (fs.existsSync(cacheRoot)) {
+    const entries = fs
+      .readdirSync(cacheRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^chromium-\d+$/.test(entry.name))
+      .sort(
+        (a, b) =>
+          Number(b.name.replace('chromium-', '')) - Number(a.name.replace('chromium-', '')),
+      );
+    for (const entry of entries) {
+      const linux64 = path.join(cacheRoot, entry.name, 'chrome-linux64', 'chrome');
+      if (fs.existsSync(linux64)) return linux64;
+      const linux = path.join(cacheRoot, entry.name, 'chrome-linux', 'chrome');
+      if (fs.existsSync(linux)) return linux;
+    }
+  }
+  return undefined;
+}
+
+const chromiumExecutablePath = resolveChromiumExecutablePath();
 
 describe('HTML sandbox protocol and route handler', () => {
   it('builds a zero-network strict sandbox CSP without unsafe-eval or external origins', () => {
@@ -264,4 +310,241 @@ describe('HTML sandbox protocol and route handler', () => {
     expect(runnerHtml).toContain('vb-sandbox-adapt-state');
     expect(runnerHtml).toContain('html[data-vb-dark-adapt=\\\\\\"invert\\\\\\"] img');
   });
+
+  it.skipIf(!chromiumExecutablePath)(
+    'mounts and resets real HtmlArticleViewer with warm immutable cache even when passive effects are delayed under strict production CSP',
+    async () => {
+      const websiteDir = path.resolve(__dirname, '..');
+      const cssPath = path.resolve(websiteDir, 'styles/html-preview.css');
+      const entrySource = `
+        import React, { useEffect, useLayoutEffect } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import HtmlArticleViewer from './components/HtmlArticleViewer/index.tsx';
+        import { ThemeContext } from './utils/themeContext';
+
+        const artworkHtml = [
+          '<!doctype html><html><body>',
+          '<button id="act" onclick="window.__clicks=(window.__clicks||0)+1;document.getElementById(\\'state\\').textContent=\\'clicked:\\'+window.__clicks;">Run</button>',
+          '<div id="state">init</div>',
+          '<script>',
+          'window.__scriptRan=true;',
+          'window.__origin=window.origin;',
+          'try{void window.parent.document;window.__parentDomBlocked=false;}catch(_){window.__parentDomBlocked=true;}',
+          'try{void document.cookie;window.__cookieBlocked=false;}catch(_){window.__cookieBlocked=true;}',
+          'document.getElementById("state").textContent="script-ok";',
+          '</script>',
+          '</body></html>',
+        ].join('');
+
+        function DelayProbe({ busyMs }) {
+          const startedAt = React.useRef(0);
+          useLayoutEffect(() => {
+            if (!busyMs) return;
+            startedAt.current = performance.now();
+            window.__layoutStartedAt = startedAt.current;
+            while (performance.now() - startedAt.current < busyMs) {
+              // Simulate high-priority React work blocking passive effects after DOM commit.
+            }
+          }, [busyMs]);
+          useEffect(() => {
+            if (!busyMs) return;
+            window.__passiveDelayMs = performance.now() - startedAt.current;
+          }, [busyMs]);
+          return null;
+        }
+
+        const busyMs = Number(new URLSearchParams(window.location.search).get('busy') || '0');
+        createRoot(document.getElementById('app')).render(
+          React.createElement(
+            ThemeContext.Provider,
+            { value: { theme: 'light', setTheme: () => {} } },
+            React.createElement(
+              React.Fragment,
+              null,
+              React.createElement(HtmlArticleViewer, { html: artworkHtml, title: 'Warm Viewer' }),
+              React.createElement(DelayProbe, { busyMs }),
+            ),
+          ),
+        );
+      `;
+
+      const built = await esbuild.build({
+        stdin: {
+          contents: entrySource,
+          resolveDir: websiteDir,
+          sourcefile: 'viewer-entry.js',
+          loader: 'jsx',
+        },
+        bundle: true,
+        write: false,
+        format: 'esm',
+        platform: 'browser',
+        target: ['es2022'],
+        define: {
+          'process.env.NODE_ENV': '"production"',
+        },
+        plugins: [
+          {
+            name: 'stub-css',
+            setup(build: any) {
+              build.onLoad({ filter: /\.css$/ }, () => ({ contents: '', loader: 'js' }));
+            },
+          },
+        ],
+      });
+      const bundleJs = built.outputFiles[0].text;
+      const nonce = 'YWJjZGVmMDEyMzQ1Njc4OQ==';
+      const websiteCsp = buildContentSecurityPolicy(nonce, false);
+
+      const counts = { host: 0, runner: 0 };
+      const cacheHeaders: string[] = [];
+
+      const sendRouteResponse = async (routeRes: Response, res: http.ServerResponse) => {
+        const headers: Record<string, string> = {};
+        routeRes.headers.forEach((value, key) => {
+          headers[key] = value;
+        });
+        res.writeHead(routeRes.status, headers);
+        res.end(await routeRes.text());
+      };
+
+      const server = http.createServer(async (req, res) => {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        if (reqUrl.pathname === HTML_SANDBOX_HOST_PATH) {
+          counts.host += 1;
+          const routeRes = await getHtmlHost(new Request(`http://127.0.0.1${req.url}`));
+          cacheHeaders.push(`host:${routeRes.headers.get('cache-control')}`);
+          await sendRouteResponse(routeRes, res);
+          return;
+        }
+        if (reqUrl.pathname === HTML_SANDBOX_RUNNER_PATH) {
+          counts.runner += 1;
+          const routeRes = await getHtmlRunner(new Request(`http://127.0.0.1${req.url}`));
+          cacheHeaders.push(`runner:${routeRes.headers.get('cache-control')}`);
+          await sendRouteResponse(routeRes, res);
+          return;
+        }
+        if (reqUrl.pathname === '/viewer.js') {
+          res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+          res.end(bundleJs);
+          return;
+        }
+        if (reqUrl.pathname === '/html-preview.css') {
+          res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+          res.end(fs.readFileSync(cssPath));
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': websiteCsp,
+        });
+        res.end(
+          `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/html-preview.css"></head><body><div id="app"></div><script type="module" nonce="${nonce}" src="/viewer.js"></script></body></html>`,
+        );
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      const baseUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+      const browser = await chromium.launch({ executablePath: chromiumExecutablePath });
+      try {
+        const context = await browser.newContext();
+        const page = await context.newPage();
+        await context.addCookies([
+          { name: 'vanblog_token', value: 'secret-session', url: baseUrl },
+        ]);
+        const consoleErrors: string[] = [];
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') consoleErrors.push(msg.text());
+        });
+
+        const pollUntil = async (check: () => Promise<boolean>, label: string, timeoutMs = 5000) => {
+          const deadline = Date.now() + timeoutMs;
+          while (Date.now() < deadline) {
+            if (await check()) return;
+            await page.waitForTimeout(25);
+          }
+          throw new Error(`Timed out waiting for: ${label}`);
+        };
+
+        const verifyViewerReady = async (label: string) => {
+          await pollUntil(
+            () =>
+              page.evaluate(() => {
+                const loadingEl = document.querySelector('.vb-html-preview-loading') as HTMLElement | null;
+                const iframe = document.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement | null;
+                const inner = iframe?.contentDocument?.querySelector('iframe[sandbox="allow-scripts"]');
+                return Boolean(loadingEl && loadingEl.hidden && inner);
+              }),
+            `${label} viewer ready and loading hidden`,
+          );
+          const hostHandle = await page.$('iframe.vb-html-preview-iframe');
+          const hostFrame = await hostHandle!.contentFrame();
+          const innerHandle = await hostFrame!.$('iframe[sandbox="allow-scripts"]');
+          const inner = (await innerHandle!.contentFrame())!;
+          await pollUntil(
+            () => inner.evaluate(() => (window as any).__scriptRan === true),
+            `${label} inline script executed`,
+          );
+          const state = await inner.evaluate(() => ({
+            origin: window.origin,
+            parentDomBlocked: (window as any).__parentDomBlocked,
+            cookieBlocked: (window as any).__cookieBlocked,
+            status: document.getElementById('state')?.textContent,
+          }));
+          expect(state).toEqual({
+            origin: 'null',
+            parentDomBlocked: true,
+            cookieBlocked: true,
+            status: 'script-ok',
+          });
+          await inner.click('#act');
+          await pollUntil(
+            () => inner.evaluate(() => document.getElementById('state')?.textContent === 'clicked:1'),
+            `${label} inline onclick executed`,
+          );
+        };
+
+        // Cold load warms both immutable versioned sandbox documents.
+        await page.goto(`${baseUrl}/viewer`);
+        await verifyViewerReady('cold');
+        expect(counts).toEqual({ host: 1, runner: 1 });
+        expect(cacheHeaders).toEqual([
+          `host:${HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL}`,
+          `runner:${HTML_SANDBOX_IMMUTABLE_CACHE_CONTROL}`,
+        ]);
+        expect(consoleErrors).toEqual([]);
+
+        // Warm cached load with a ~500ms layout-phase block delaying passive useEffect.
+        await page.goto(`${baseUrl}/viewer?busy=500`);
+        await verifyViewerReady('warm-busy');
+        const passiveDelayMs = await page.evaluate(() => (window as any).__passiveDelayMs as number);
+        expect(passiveDelayMs).toBeGreaterThanOrEqual(450);
+        expect(counts).toEqual({ host: 1, runner: 1 });
+        expect(consoleErrors).toEqual([]);
+
+        // Clicking Reset must mount a fresh cached sandbox iframe with zero extra HTTP requests.
+        const iframeBeforeReset = await page.$('iframe.vb-html-preview-iframe');
+        await page.click('button[data-vb-action="reset"]');
+        await pollUntil(
+          () =>
+            page.evaluate(
+              (prev) => {
+                const cur = document.querySelector('iframe.vb-html-preview-iframe');
+                return Boolean(cur && cur !== prev);
+              },
+              iframeBeforeReset!,
+            ),
+          'reset replaced iframe element',
+        );
+        await verifyViewerReady('warm-reset');
+        expect(counts).toEqual({ host: 1, runner: 1 });
+        expect(consoleErrors).toEqual([]);
+      } finally {
+        await browser.close();
+        server.close();
+      }
+    },
+    30000,
+  );
 });

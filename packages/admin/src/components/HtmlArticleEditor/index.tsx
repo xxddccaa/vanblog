@@ -273,6 +273,8 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
 
     setPreviewLoading(true);
     window.addEventListener('message', onWindowMessage);
+    // Attach the message listener before navigating so cached host/runner boots cannot be missed while passive effects lag.
+    iframe.src = HTML_SANDBOX_HOST_URL;
 
     return () => {
       disposed = true;
@@ -544,7 +546,6 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                   className="vb-html-editor-iframe"
                   referrerPolicy="no-referrer"
                   title="单页 HTML 作品实时预览"
-                  src={HTML_SANDBOX_HOST_URL}
                 />
               </div>
             </div>
