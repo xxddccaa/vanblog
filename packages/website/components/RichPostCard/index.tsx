@@ -198,16 +198,6 @@ export default function RichPostCard(props: {
           id={props.id}
           title={props.title}
           actions={shareTrigger}
-          aboutMeta={
-            props.type === 'about'
-              ? [
-                  props.author,
-                  props.updatedAt && dayjs(props.updatedAt).isValid()
-                    ? `更新于 ${dayjs(props.updatedAt).format('YYYY-MM-DD')}`
-                    : null,
-                ].filter(Boolean).join(' · ')
-              : undefined
-          }
           openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
           showEditButton={props.showEditButton}
         />

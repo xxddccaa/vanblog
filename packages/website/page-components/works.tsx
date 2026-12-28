@@ -1,14 +1,14 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo } from "react";
 import Link from "../components/Link";
 import Layout from "../components/Layout";
-import { WorkCraftArtwork } from "../components/WorksGallery/WorkCraftArtwork";
-import { WorkPlaygroundModal } from "../components/WorksGallery/WorkPlaygroundModal";
-import type { AuthorCardProps } from "../components/AuthorCard";
+import AuthorCard, { type AuthorCardProps } from "../components/AuthorCard";
+import SectionHeading from "../components/SectionHeading";
+import { getTarget } from "../components/Link/tools";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import type { PublicWorkItem, WorkFacetItem, WorkFacets } from "../api/works";
-import styles from "../styles/works-gallery.module.css";
+import styles from "../styles/works.module.css";
 
 export type { WorkFacetItem, WorkFacets } from "../api/works";
 
@@ -44,7 +44,21 @@ function formatDateLabel(raw?: string): string {
   if (!raw) return "";
   const time = Date.parse(raw);
   if (Number.isNaN(time)) return "";
+  // Format in UTC so SSR and client hydration produce the same calendar day.
   return new Date(time).toISOString().slice(0, 10);
+}
+
+function uniqueTrimmed(values?: string[]): string[] {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const trimmed = String(value || "").trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
 }
 
 function aggregateFacets(items: PublicWorkItem[]): WorkFacets {
@@ -58,21 +72,12 @@ function aggregateFacets(items: PublicWorkItem[]): WorkFacets {
         : item.category
           ? [item.category]
           : [];
-    const categories = new Set(
-      rawCategories.map((value) => String(value || "").trim()).filter(Boolean),
-    );
-    categories.forEach((name) => {
+    for (const name of uniqueTrimmed(rawCategories)) {
       categoryCounts.set(name, (categoryCounts.get(name) || 0) + 1);
-    });
-
-    const tags = new Set(
-      (Array.isArray(item.tags) ? item.tags : [])
-        .map((value) => String(value || "").trim())
-        .filter(Boolean),
-    );
-    tags.forEach((name) => {
+    }
+    for (const name of uniqueTrimmed(item.tags)) {
       tagCounts.set(name, (tagCounts.get(name) || 0) + 1);
-    });
+    }
   }
 
   const sortFacets = (counts: Map<string, number>): WorkFacetItem[] =>
@@ -91,86 +96,87 @@ function aggregateFacets(items: PublicWorkItem[]): WorkFacets {
 }
 
 export default function WorksPage(props: WorksPageProps) {
-  const [selectedWork, setSelectedWork] = useState<PublicWorkItem | null>(null);
   const totalPages = Math.max(
     1,
     Math.ceil((props.total || 0) / Math.max(1, props.pageSize || 18)),
   );
   const currentPage = Math.min(Math.max(1, props.page || 1), totalPages);
-  const isFirstPage = !props.page || props.page === 1;
   const hasActiveFilter = Boolean(props.activeTag || props.activeCategory);
+  const openInNewWindow = props.layoutProps.openArticleLinksInNewWindow === "true";
+
   const computedFacets = useMemo(() => aggregateFacets(props.items), [props.items]);
   const facets = props.facets ?? computedFacets;
   const categories = facets.categories || [];
   const visibleTags = useMemo(() => {
-    const topTags = (facets.tags || []).slice(0, 10);
+    const topTags = (facets.tags || []).slice(0, 8);
     if (props.activeTag && !topTags.some((item) => item.name === props.activeTag)) {
       const activeFacet = (facets.tags || []).find(
         (item) => item.name === props.activeTag,
       ) ?? { name: props.activeTag, count: 0 };
-      return [activeFacet, ...topTags].slice(0, 11);
+      return [...topTags, activeFacet];
     }
     return topTags;
   }, [facets.tags, props.activeTag]);
 
+  const showCategoryRow = categories.length > 1 || Boolean(props.activeCategory);
+  const showFilterToolbar = categories.length > 1 || visibleTags.length > 0 || hasActiveFilter;
+
+  const metaParts = [`共 ${props.total} 篇`];
+  if (props.activeCategory) {
+    metaParts.push(`分类 ${props.activeCategory}`);
+  }
+  if (props.activeTag) {
+    metaParts.push(`#${props.activeTag}`);
+  }
+  const headingMeta = metaParts.join(" · ");
+
   return (
     <Layout
       option={props.layoutProps}
-      contentWidthMode="ultraWide"
+      contentWidthMode={props.layoutProps.articleWidthMode}
       title="作品"
-      sideBar={null}
+      sideBar={props.authorCardProps ? <AuthorCard option={props.authorCardProps} /> : null}
     >
-      <div className={styles.exhibition}>
-        <header data-section="works" className={styles.exhibitionHeader}>
-          <h1 className={`font-vb-heading ${styles.headerTitle}`}>作品</h1>
-          <div className={styles.headerAside}>
-            <span className={styles.eyebrow}>CRAFT / INDEX</span>
-            <span className={styles.countBadge} data-testid="works-count">
-              共 {props.total} 件作品
-            </span>
-          </div>
-          <p className={styles.subtitle}>交互式单页实验与前端原型，支持原地沙箱试玩。</p>
-        </header>
+      <section className={`vb-surface-card card-shadow ${styles.worksSection}`}>
+        <SectionHeading kind="works" title="作品" meta={headingMeta} />
 
-        <section
-          className={styles.filterToolbar}
-          data-testid="works-filter-toolbar"
-          aria-label="作品筛选"
-        >
-          <div className={styles.filterRow}>
-            <span className={styles.filterLabel}>分类</span>
-            <nav className={styles.segmented} aria-label="按分类筛选">
-              <Link
-                href={buildWorksFilterHref({ tag: props.activeTag })}
-                aria-current={!props.activeCategory ? "page" : undefined}
-                className={`${styles.segmentedItem}${!props.activeCategory ? ` ${styles.segmentedItemActive}` : ""}`}
-              >
-                <span>全部</span>
-              </Link>
-              {categories.map((category) => {
-                const active = props.activeCategory === category.name;
-                const href = active
-                  ? buildWorksFilterHref({ tag: props.activeTag })
-                  : buildWorksFilterHref({ category: category.name, tag: props.activeTag });
-                return (
-                  <Link
-                    key={category.name}
-                    href={href}
-                    aria-current={active ? "page" : undefined}
-                    className={`${styles.segmentedItem}${active ? ` ${styles.segmentedItemActive}` : ""}`}
-                  >
-                    <span>{category.name}</span>
-                    <span className={styles.pillCount}>{category.count}</span>
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
+        {showFilterToolbar && (
+          <section
+            className={styles.filterToolbar}
+            data-testid="works-filter-toolbar"
+            aria-label="作品筛选"
+          >
+            {showCategoryRow && (
+              <nav className={styles.categoryNav} aria-label="按分类筛选">
+                <Link
+                  href={buildWorksFilterHref({ tag: props.activeTag })}
+                  aria-current={!props.activeCategory ? "page" : undefined}
+                  className={`${styles.categoryTab}${!props.activeCategory ? ` ${styles.categoryTabActive}` : ""}`}
+                >
+                  <span>全部</span>
+                </Link>
+                {categories.map((category) => {
+                  const active = props.activeCategory === category.name;
+                  const href = active
+                    ? buildWorksFilterHref({ tag: props.activeTag })
+                    : buildWorksFilterHref({ category: category.name, tag: props.activeTag });
+                  return (
+                    <Link
+                      key={category.name}
+                      href={href}
+                      aria-current={active ? "page" : undefined}
+                      className={`${styles.categoryTab}${active ? ` ${styles.categoryTabActive}` : ""}`}
+                    >
+                      <span>{category.name}</span>
+                      <span className={styles.filterCount}>{category.count}</span>
+                    </Link>
+                  );
+                })}
+              </nav>
+            )}
 
-          {visibleTags.length > 0 && (
-            <div className={styles.filterRow}>
-              <span className={styles.filterLabel}>标签</span>
-              <div className={styles.filterTags} role="group" aria-label="按技术标签筛选">
+            {visibleTags.length > 0 && (
+              <div className={styles.tagGroup} role="group" aria-label="按标签筛选">
                 {visibleTags.map((tag) => {
                   const active = props.activeTag === tag.name;
                   const href = active
@@ -181,141 +187,155 @@ export default function WorksPage(props: WorksPageProps) {
                       key={tag.name}
                       href={href}
                       aria-current={active ? "page" : undefined}
-                      className={`${styles.pill}${active ? ` ${styles.pillActive}` : ""}`}
+                      className={`${styles.tagChip}${active ? ` ${styles.tagChipActive}` : ""}`}
                     >
-                      <span>{tag.name}</span>
-                      <span className={styles.pillCount}>{tag.count}</span>
+                      <span>#{tag.name}</span>
+                      <span className={styles.filterCount}>{tag.count}</span>
                     </Link>
                   );
                 })}
               </div>
-            </div>
-          )}
-        </section>
+            )}
 
-        {hasActiveFilter && (
-          <div className={styles.activeFilterBar} data-testid="works-filter-bar">
-            {props.activeCategory && (
-              <Link
-                href={buildWorksFilterHref({ tag: props.activeTag })}
-                className={styles.activeFilterChip}
-              >
-                分类: {props.activeCategory} ×
-              </Link>
+            {hasActiveFilter && (
+              <div className={styles.activeFilterBar} data-testid="works-filter-bar">
+                {props.activeCategory && (
+                  <Link
+                    href={buildWorksFilterHref({ tag: props.activeTag })}
+                    className={styles.activeFilterChip}
+                  >
+                    分类: {props.activeCategory} ×
+                  </Link>
+                )}
+                {props.activeTag && (
+                  <Link
+                    href={buildWorksFilterHref({ category: props.activeCategory })}
+                    className={styles.activeFilterChip}
+                  >
+                    标签: {props.activeTag} ×
+                  </Link>
+                )}
+                <Link href="/works" className={styles.resetLink}>
+                  重置筛选
+                </Link>
+              </div>
             )}
-            {props.activeTag && (
-              <Link
-                href={buildWorksFilterHref({ category: props.activeCategory })}
-                className={styles.activeFilterChip}
-              >
-                标签: {props.activeTag} ×
-              </Link>
-            )}
-            <Link href="/works" className={styles.resetLink}>
-              重置筛选
-            </Link>
-          </div>
+          </section>
         )}
 
         {props.items.length === 0 ? (
           <div className={styles.emptyState} data-testid="works-empty-state">
-            {props.unavailable ? "暂时无法加载作品列表，请稍后重试。" : "暂无可展示的作品。"}
+            {props.unavailable ? (
+              <p className={styles.emptyMessage}>暂时无法加载作品列表，请稍后重试。</p>
+            ) : hasActiveFilter ? (
+              <>
+                <p className={styles.emptyMessage}>当前筛选条件下暂无作品。</p>
+                <Link href="/works" className={styles.emptyAction}>
+                  查看全部作品
+                </Link>
+              </>
+            ) : (
+              <>
+                <p className={styles.emptyMessage}>暂无公开作品。</p>
+                <Link href="/" className={styles.emptyAction}>
+                  返回首页
+                </Link>
+              </>
+            )}
           </div>
         ) : (
-          <div
-            className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 ${styles.galleryGrid}`}
-            data-testid="works-gallery-grid"
-          >
-            {props.items.map((work, index) => {
+          <ul className={styles.list} data-testid="works-article-list">
+            {props.items.map((work) => {
               const segment = work.path || work.pathname || String(work.id);
               const detailHref = `/post/${encodeURIComponent(segment)}`;
               const dateLabel = formatDateLabel(work.createdAt);
-              const isHero =
-                isFirstPage && !hasActiveFilter && props.items.length >= 2 && index === 0;
-              const cardTags = (Array.isArray(work.tags) ? work.tags : [])
-                .map((tag) => String(tag || "").trim())
-                .filter(Boolean)
-                .slice(0, 3);
-              const cardClassName = `${styles.workCard} vb-stretched-card${isHero ? ` ${styles.heroCard} sm:col-span-2 md:col-span-2 lg:col-span-2` : ""}`;
+              const summaryText = typeof work.summary === "string" ? work.summary.trim() : "";
+              const coverImage = typeof work.coverImage === "string" ? work.coverImage.trim() : "";
+              const itemCategories = uniqueTrimmed(
+                Array.isArray(work.categories) && work.categories.length
+                  ? work.categories
+                  : work.category
+                    ? [work.category]
+                    : [],
+              );
+              const itemTags = uniqueTrimmed(work.tags).slice(0, 3);
+              const hasMeta = Boolean(dateLabel || itemCategories.length > 0 || itemTags.length > 0);
 
               return (
-                <article
-                  key={work.id}
-                  data-testid={`work-card-${work.id}`}
-                  data-bento-hero={isHero ? "true" : undefined}
-                  className={cardClassName}
-                >
-                  <div className={isHero ? styles.heroInner : styles.cardInner}>
-                    <div className={styles.cardMedia}>
-                      {work.coverImage ? (
-                        <img
-                          src={work.coverImage}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                          className={styles.coverImage}
-                        />
-                      ) : (
-                        <WorkCraftArtwork work={work} variant={isHero ? "hero" : "card"} />
-                      )}
-                      <span className={styles.cardArrow} aria-hidden="true">
-                        ↗
-                      </span>
-                    </div>
-
-                    <div className={styles.cardBody}>
-                      <h2
-                        className={`${styles.cardTitle}${isHero ? ` ${styles.heroTitle}` : ""}`}
-                      >
+                <li key={work.id} className={styles.listItem}>
+                  <article
+                    data-testid={`work-item-${work.id}`}
+                    className={`vb-stretched-card ${styles.item}`}
+                  >
+                    <div className={styles.itemBody}>
+                      <h2 className={styles.itemTitle}>
+                        {work.top > 0 && <span className={styles.pinBadge}>置顶</span>}
                         <Link
                           href={detailHref}
-                          className={`${styles.stretchedLink} vb-stretched-link`}
+                          target={getTarget(openInNewWindow)}
+                          className={`vb-stretched-link font-vb-heading ${styles.itemLink}`}
                         >
                           {work.title}
                         </Link>
                       </h2>
-                      {work.summary && (
-                        <p
-                          className={`${styles.cardSummary}${isHero ? ` ${styles.heroSummary}` : ""}`}
-                        >
-                          {work.summary}
-                        </p>
-                      )}
-                      {cardTags.length > 0 && (
-                        <div className={styles.cardTags}>
-                          {cardTags.map((tag) => (
-                            <Link
-                              key={tag}
-                              href={buildWorksFilterHref({ tag })}
-                              className={styles.tagLink}
-                            >
-                              {tag}
-                            </Link>
+                      {summaryText && <p className={styles.itemSummary}>{summaryText}</p>}
+                      {hasMeta && (
+                        <div className={styles.itemMeta}>
+                          {dateLabel && (
+                            <time dateTime={work.createdAt} className={styles.metaDate}>
+                              {dateLabel}
+                            </time>
+                          )}
+                          {itemCategories.map((category, index) => (
+                            <React.Fragment key={`cat-${category}`}>
+                              {(dateLabel || index > 0) && (
+                                <span className={styles.metaSep} aria-hidden="true">
+                                  ·
+                                </span>
+                              )}
+                              <Link
+                                href={buildWorksFilterHref({ category })}
+                                className={styles.metaLink}
+                              >
+                                {category}
+                              </Link>
+                            </React.Fragment>
+                          ))}
+                          {itemTags.map((tag, index) => (
+                            <React.Fragment key={`tag-${tag}`}>
+                              {(dateLabel || itemCategories.length > 0 || index > 0) && (
+                                <span className={styles.metaSep} aria-hidden="true">
+                                  ·
+                                </span>
+                              )}
+                              <Link
+                                href={buildWorksFilterHref({ tag })}
+                                className={styles.metaTag}
+                              >
+                                #{tag}
+                              </Link>
+                            </React.Fragment>
                           ))}
                         </div>
                       )}
-                      <div className={styles.cardFooter}>
-                        <button
-                          type="button"
-                          className={styles.cardAction}
-                          data-testid={`work-preview-btn-${work.id}`}
-                          aria-haspopup="dialog"
-                          onClick={() => setSelectedWork(work)}
-                        >
-                          ▶ 实时试玩
-                        </button>
-                        {dateLabel && (
-                          <time className={styles.cardDate} dateTime={work.createdAt}>
-                            {dateLabel}
-                          </time>
-                        )}
-                      </div>
                     </div>
-                  </div>
-                </article>
+
+                    {coverImage && (
+                      <div className={styles.thumb}>
+                        <img
+                          src={coverImage}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          className={styles.thumbImg}
+                        />
+                      </div>
+                    )}
+                  </article>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
 
         {totalPages > 1 && (
@@ -349,16 +369,7 @@ export default function WorksPage(props: WorksPageProps) {
             )}
           </nav>
         )}
-      </div>
-
-      {selectedWork && (
-        <WorkPlaygroundModal
-          work={selectedWork}
-          items={props.items}
-          onClose={() => setSelectedWork(null)}
-          onSelectWork={setSelectedWork}
-        />
-      )}
+      </section>
     </Layout>
   );
 }

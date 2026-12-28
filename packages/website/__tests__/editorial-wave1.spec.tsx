@@ -249,6 +249,43 @@ describe('Wave 1 editorial frontend polish', () => {
     expect(aboutHtml).toContain('2026-12-01');
   });
 
+  it('omits author and updated-at metadata on RichPostCard about pages while preserving article SubTitle metadata', async () => {
+    const { default: RichPostCard } = await import('../components/RichPostCard');
+    const sharedProps = {
+      id: 'about',
+      updatedAt: new Date('2026-12-12T00:00:00.000Z'),
+      createdAt: new Date('2026-12-01T00:00:00.000Z'),
+      catelog: 'Tech',
+      categories: ['Tech'],
+      initialContent: 'Hello',
+      initialRenderedHtml: '<p>Hello</p>',
+      author: 'VanBlog',
+      enableComment: 'false' as const,
+      top: 0,
+      private: false,
+      openArticleLinksInNewWindow: false,
+      copyrightAggreement: '',
+      customCopyRight: null,
+      showExpirationReminder: false,
+      showEditButton: false,
+    };
+
+    const aboutHtml = renderToStaticMarkup(
+      <RichPostCard {...sharedProps} type="about" title="关于我" />,
+    );
+    expectVisibleSectionHeading(aboutHtml, 'about', '关于我');
+    expect(aboutHtml).not.toContain('更新于');
+    expect(aboutHtml).not.toContain('2026-12-12');
+    expect(aboutHtml).not.toContain('VanBlog ·');
+
+    const articleHtml = renderToStaticMarkup(
+      <RichPostCard {...sharedProps} id={42} type="article" title="普通文章" />,
+    );
+    expect(articleHtml).toContain('普通文章');
+    expect(articleHtml).toContain('2026-12-01');
+    expect(articleHtml).toContain('Tech');
+  });
+
   it('marks only zero-count category rows with data-empty and softens them via CSS', async () => {
     const { default: CategoryPage } = await import('../components/CategoryPage');
     const html = renderToStaticMarkup(
