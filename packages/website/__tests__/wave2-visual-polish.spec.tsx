@@ -67,6 +67,13 @@ describe("wave 2 visual polish", () => {
     ).toBe(true);
     expect(html).not.toContain("rotate-45");
     expect(html).not.toContain("<svg");
+
+    const inlineHtml = renderToStaticMarkup(React.createElement(TopPinIcon, { inline: true }));
+    expect(inlineHtml).toContain('data-vb-pin-badge="true"');
+    expect(inlineHtml).not.toContain("absolute");
+    expect(inlineHtml).toContain("rounded-vb-pill border border-vb-accent/[0.35] bg-vb-accent-soft");
+    expect(inlineHtml).toContain("font-semibold");
+    expect(inlineHtml).toContain("tracking-[0.08em]");
   });
 
   it("generates the arbitrary-opacity border and semantic active hover overrides", async () => {

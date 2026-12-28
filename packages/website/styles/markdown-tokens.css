@@ -444,9 +444,14 @@ html:not(.dark) .hljs-selector-pseudo {
 
 @media (max-width: 640px) {
   .markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag) {
-    /* Cap symmetric tag padding on narrow screens so wide tags do not crush short equations. */
-    padding-left: min(var(--vb-katex-tag-space, 3em), 20vw);
-    padding-right: min(var(--vb-katex-tag-space, 3em), 20vw);
+    /* Keep full padding on the tag side so wide tags never collide with equations; cap only the opposite side. */
+    padding-left: min(var(--vb-katex-tag-space, 3em), 8vw);
+    padding-right: var(--vb-katex-tag-space, 3em);
+  }
+
+  .markdown-body .katex-display.leqno > .katex > .katex-html:has(> .katex-tag) {
+    padding-left: var(--vb-katex-tag-space, 3em);
+    padding-right: min(var(--vb-katex-tag-space, 3em), 8vw);
   }
 }
 

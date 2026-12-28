@@ -287,6 +287,63 @@ describe("/works API and editorial article stream", () => {
     expect(props.facets?.tags.map((item) => item.name)).not.toContain("tag-p11");
   });
 
+  it("fetches facet pages in bounded batches of 3 and warns on truncation or failed pages", async () => {
+    vi.resetModules();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const getPublicWorksMock = vi.fn(async (options: any) => {
+      if (options.pageSize === 60) {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight -= 1;
+        if (options.page === 4) {
+          return { items: [], total: 720, page: 4, pageSize: 60, unavailable: true };
+        }
+        return {
+          items: [
+            makeWork({
+              id: options.page * 100,
+              path: `work-${options.page}`,
+              pathname: `work-${options.page}`,
+              tags: [`tag-p${options.page}`],
+            }),
+          ],
+          total: 720,
+          page: options.page,
+          pageSize: 60,
+        };
+      }
+      return {
+        items: [makeWork({ id: 1, path: "work-1", pathname: "work-1", tags: ["tag-p1"] })],
+        total: 720,
+        page: 1,
+        pageSize: 18,
+      };
+    });
+    vi.doMock("../api/works", () => ({ getPublicWorks: getPublicWorksMock }));
+    vi.doMock("../api/getAllData", () => ({
+      getPublicMeta: vi.fn().mockResolvedValue({}),
+    }));
+    vi.doMock("../utils/getLayoutProps", () => ({
+      getLayoutProps: () => ({ siteName: "VanBlog", categories: [], menus: [] }),
+      getAuthorCardShellProps: () => ({ author: "Author" }),
+    }));
+
+    try {
+      const { getWorksPageProps } = await import("../utils/getPageProps");
+      const props = await getWorksPageProps({ page: 1, pageSize: 18 });
+
+      expect(maxInFlight).toBeLessThanOrEqual(3);
+      expect(props.facets?.tags.map((item) => item.name)).not.toContain("tag-p4");
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("truncated"));
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("page 4"));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it("renders the unified editorial layout with AuthorCard, clean heading, and single-column article stream", async () => {
     const WorksPage = await loadWorksPageWithMocks();
     const sampleItems = [
@@ -375,7 +432,9 @@ describe("/works API and editorial article stream", () => {
     const whitespaceCoverArticle = doc.querySelector('[data-testid="work-item-3"]')!;
 
     expect(coveredArticle.textContent).toContain("置顶");
+    expect(coveredArticle.querySelector('[data-vb-pin-badge="true"]')).not.toBeNull();
     expect(plainArticle.textContent).not.toContain("置顶");
+    expect(plainArticle.querySelector('[data-vb-pin-badge="true"]')).toBeNull();
 
     const coveredImg = coveredArticle.querySelector("img");
     expect(coveredImg?.getAttribute("src")).toBe("/static/img/c.png");
@@ -447,14 +506,7 @@ describe("/works API and editorial article stream", () => {
     expect(filteredDoc.querySelector('[data-testid="works-filter-toolbar"]')).not.toBeNull();
     expect(filteredDoc.querySelector('[data-testid="works-filter-bar"]')).not.toBeNull();
 
-    const tagLinks = Array.from(
-      filteredDoc.querySelectorAll('[aria-label="按标签筛选"] a'),
-    );
-    expect(tagLinks).toHaveLength(9);
-    expect(tagLinks[8].textContent).toContain("#tag-10");
-    expect(tagLinks[8].getAttribute("aria-current")).toBe("page");
-    expect(tagLinks[8].getAttribute("href")).toBe("/works?category=Demos");
-
+    expect(filteredDoc.querySelector('[aria-label="按标签筛选"]')).toBeNull();
     expect(filteredDoc.querySelector('[aria-label="按分类筛选"]')).toBeNull();
 
     expect(filteredHtml).toContain("分类: Demos ×");
@@ -515,11 +567,7 @@ describe("/works API and editorial article stream", () => {
     expect(
       emptyFilteredDoc.querySelector('[data-testid="works-empty-state"] a')?.getAttribute("href"),
     ).toBe("/works");
-    const unknownActiveTagChip = emptyFilteredDoc.querySelector(
-      '[aria-label="按标签筛选"] a[aria-current="page"]',
-    );
-    expect(unknownActiveTagChip?.textContent).toBe("#missing");
-    expect(unknownActiveTagChip?.querySelectorAll("span")).toHaveLength(1);
+    expect(emptyFilteredDoc.querySelector('[aria-label="按标签筛选"]')).toBeNull();
 
     const unavailableHtml = renderToStaticMarkup(
       <WorksPage
@@ -573,13 +621,7 @@ describe("/works API and editorial article stream", () => {
     const doc = parseHtml(html);
 
     expect(doc.querySelector('[aria-label="按分类筛选"]')).toBeNull();
-
-    const activeTagChip = doc.querySelector('[aria-label="按标签筛选"] a[aria-current="page"]')!;
-    const activeTagSpans = activeTagChip.querySelectorAll("span");
-    expect(activeTagSpans).toHaveLength(2);
-    expect(activeTagSpans[0].textContent).toBe(`#${longTag}`);
-    expect(activeTagSpans[0].className).not.toBe(activeTagSpans[1].className);
-    expect(activeTagSpans[1].textContent).toBe("2");
+    expect(doc.querySelector('[aria-label="按标签筛选"]')).toBeNull();
 
     const activeBarChips = doc.querySelectorAll('[data-testid="works-filter-bar"] a');
     expect(activeBarChips[0].textContent).toBe(`分类: ${longCategory} ×`);
@@ -638,28 +680,15 @@ describe("works article-stream stylesheet contract", () => {
     expect(coarseMetaRule).toMatch(/min-width:\s*44px;/);
     expect(coarseMetaRule).toMatch(/min-height:\s*44px;/);
 
-    const activeCountRule =
-      css.match(/\.tagChipActive\s+\.filterCount\s*\{[^}]*\}/)?.[0] || "";
-    expect(activeCountRule).not.toBe("");
-    expect(activeCountRule).not.toContain("opacity");
-    expect(activeCountRule).toMatch(/color:\s*inherit;/);
-
-    const filterLabelRule = css.match(/\.filterLabel\s*\{[^}]*\}/)?.[0] || "";
-    expect(filterLabelRule).toMatch(/min-width:\s*0;/);
-    expect(filterLabelRule).toMatch(/max-width:\s*100%;/);
-    expect(filterLabelRule).toMatch(/overflow-wrap:\s*anywhere;/);
-
-    const filterCountRule = css.match(/\.filterCount\s*\{[^}]*\}/)?.[0] || "";
-    expect(filterCountRule).toMatch(/flex-shrink:\s*0;/);
-
-    for (const selector of [".tagChip", ".activeFilterChip"]) {
-      const rule = css.match(new RegExp(`\\${selector}\\s*\\{[^}]*\\}`))?.[0] || "";
-      expect(rule).toMatch(/max-width:\s*100%;/);
-      expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);
-    }
+    const activeFilterChipRule = css.match(/\.activeFilterChip\s*\{[^}]*\}/)?.[0] || "";
+    expect(activeFilterChipRule).toMatch(/max-width:\s*100%;/);
+    expect(activeFilterChipRule).toMatch(/overflow-wrap:\s*anywhere;/);
+    expect(css).not.toContain(".pinBadge");
+    expect(css).not.toContain(".tagGroup");
+    expect(css).not.toContain(".tagChip");
 
     const radiusDeclarations = css.match(/border-radius:\s*[^;]+;/g) || [];
-    expect(radiusDeclarations.length).toBeGreaterThan(3);
+    expect(radiusDeclarations.length).toBeGreaterThanOrEqual(3);
     for (const declaration of radiusDeclarations) {
       expect(declaration).toContain("var(--vb-radius-");
     }

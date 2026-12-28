@@ -34,7 +34,9 @@ function splitGraphemes(value: string): string[] {
 
 function getLatinMonogram(value: string): string {
   const tokens = String(value ?? "")
-    .replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2")
+    .normalize("NFC")
+    // Keep combining marks attached to the preceding lowercase letter so NFD camelCase still splits.
+    .replace(/(\p{Ll}\p{M}*)(\p{Lu})/gu, "$1 $2")
     .replace(/(^|[^\p{L}\p{M}])[\p{M}]+/gu, "$1")
     .split(NON_LETTER_PATTERN)
     .filter((token) => HAS_LETTER_PATTERN.test(token));

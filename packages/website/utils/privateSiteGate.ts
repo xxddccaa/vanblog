@@ -280,7 +280,14 @@ export const checkPrivateSiteAccess = async (token: string): Promise<PrivateSite
       return { privateSite: true, allowed: false, unavailable: true };
     }
     const privateSite = knownPrivateSite.value;
-    return { privateSite, allowed: !privateSite };
+    if (privateSite) {
+      // Preserve valid sessions during transient backend errors instead of bouncing admins to login.
+      if (getCachedEntry(allowedCache, cacheKey, now)) {
+        return { privateSite: true, allowed: true };
+      }
+      return { privateSite: true, allowed: false, unavailable: true };
+    }
+    return { privateSite: false, allowed: true };
   }
 
   knownPrivateSite = { value: access.privateSite, expiresAt: now + FLAG_TTL_MS };

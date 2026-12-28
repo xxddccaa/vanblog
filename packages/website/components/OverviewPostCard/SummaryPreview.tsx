@@ -8,7 +8,7 @@ const CLAMP_TOLERANCE_PX = 1;
 const INTERACTIVE_SELECTOR =
   'a[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable="true"], [tabindex]';
 const SCROLL_CONTAINER_CANDIDATE_SELECTOR =
-  'pre, table, .katex-display, .mermaid, .bytemd-mermaid, [class*="overflow-"], [style*="overflow"]';
+  'pre, table, .katex-display, .mermaid, .bytemd-mermaid, .code-content-wrapper, .vb-diagram-container, [class*="overflow-"], [style*="overflow"]';
 const FOCUS_CANDIDATE_SELECTOR = `${INTERACTIVE_SELECTOR}, ${SCROLL_CONTAINER_CANDIDATE_SELECTOR}`;
 const SCROLLABLE_OVERFLOWS = new Set(['auto', 'scroll', 'overlay']);
 

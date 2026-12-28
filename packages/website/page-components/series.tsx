@@ -197,7 +197,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
           </div>
         ) : (
           <ul
-            className="m-0 flex list-none flex-col divide-y divide-vb-border border-y border-vb-border p-0"
+            className="m-0 flex list-none flex-col divide-y divide-vb-border p-0"
             style={{ listStyle: "none" }}
             data-testid="series-list"
           >
@@ -249,7 +249,7 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                       )}
                     </div>
 
-                    <div className="col-start-2 row-start-2 flex shrink-0 items-center gap-1.5 justify-self-start whitespace-nowrap font-vb-mono text-[11px] leading-none text-vb-ink-secondary tabular-nums sm:col-start-3 sm:row-start-1 sm:gap-2 sm:self-center sm:justify-self-end sm:text-xs">
+                    <div className="col-start-2 row-start-2 flex flex-wrap items-center gap-1.5 justify-self-start whitespace-nowrap font-vb-mono text-[11px] leading-none text-vb-ink-secondary tabular-nums sm:col-start-3 sm:row-start-1 sm:flex-nowrap sm:gap-2 sm:self-center sm:justify-self-end sm:text-xs">
                       <span>{`${publishedCount} 篇`}</span>
                       {updatedMetaLabel && (
                         <>

@@ -44,12 +44,8 @@ export default function OverviewPostCard(props: {
           className="vb-stretched-card overflow-hidden post-card vb-surface-card vb-overview-card rounded-vb-md bg-vb-surface shadow-vb-sm transition-colors"
         >
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
-            <h2 className="post-card-title min-w-0 flex-1 text-left flex items-baseline gap-2">
-              {props.top !== 0 ? (
-                <span className="inline-flex shrink-0 items-center rounded-vb-pill bg-vb-accent-soft px-2 py-0.5 text-[11px] font-medium text-vb-accent">
-                  置顶
-                </span>
-              ) : null}
+            <h2 className="post-card-title block min-w-0 flex-1 text-left">
+              {props.top !== 0 ? <TopPinIcon inline /> : null}
               <Link
                 href={`/post/${props.id}`}
                 target={getTarget(props.openArticleLinksInNewWindow)}

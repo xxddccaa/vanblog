@@ -347,4 +347,38 @@ describe('OverviewPostCard borders and summary preview clamping', () => {
     expect(privateEl.innerHTML).not.toContain('max-h-[10.5rem]');
     expect(privateEl.innerHTML).not.toContain('after:bg-gradient-to-b');
   });
+
+  it('excludes clipped .code-content-wrapper and .vb-diagram-container scroll regions from Tab order and restores them when unclamped', async () => {
+    const style = document.createElement('style');
+    style.setAttribute('data-test-style', 'true');
+    style.textContent = '.code-content-wrapper, .vb-diagram-container { overflow-x: auto; }';
+    document.head.appendChild(style);
+
+    const geometry = { clientHeight: 168, scrollHeight: 600 };
+    cleanups.push(installGeometryMock(geometry));
+    const html =
+      '<p><a id="visible-top" href="/top" data-y="20">Visible link</a></p>' +
+      '<div id="clipped-code-wrapper" class="code-content-wrapper" data-y="220" data-h="60">const x = 1;</div>' +
+      '<div id="clipped-diagram" class="vb-diagram-container" data-y="290" data-h="60">diagram</div>';
+    const el = await renderCard({ summaryHtml: html });
+    const card = el.querySelector<HTMLElement>('.post-card')!;
+    const clampBox = card.querySelector<HTMLElement>('[data-vb-summary-clamp]')!;
+
+    expect(clampBox.querySelector('#clipped-code-wrapper')?.getAttribute('tabindex')).toBe('-1');
+    expect(clampBox.querySelector('#clipped-diagram')?.getAttribute('tabindex')).toBe('-1');
+    const tabbableIds = getSequentialTabbables(card).map((node) => node.id);
+    expect(tabbableIds).not.toContain('clipped-code-wrapper');
+    expect(tabbableIds).not.toContain('clipped-diagram');
+
+    geometry.scrollHeight = 96;
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'));
+      await new Promise<void>((resolve) => {
+        window.requestAnimationFrame(() => resolve());
+      });
+    });
+
+    expect(clampBox.querySelector('#clipped-code-wrapper')?.getAttribute('tabindex')).toBeNull();
+    expect(clampBox.querySelector('#clipped-diagram')?.getAttribute('tabindex')).toBeNull();
+  });
 });

@@ -554,6 +554,7 @@ const collectWorkFacets = (items: PublicWorkItem[]): WorkFacets => {
 
 const WORKS_FACET_PAGE_SIZE = 60;
 const WORKS_FACET_MAX_PAGES = 10;
+const WORKS_FACET_CONCURRENCY = 3;
 
 async function fetchWorksForFacets() {
   const first = await getPublicWorks({ page: 1, pageSize: WORKS_FACET_PAGE_SIZE });
@@ -561,6 +562,12 @@ async function fetchWorksForFacets() {
     return first;
   }
   const effectivePageSize = Math.max(1, first.pageSize || WORKS_FACET_PAGE_SIZE);
+  const maxFacetItems = WORKS_FACET_MAX_PAGES * effectivePageSize;
+  if ((first.total || 0) > maxFacetItems) {
+    console.warn(
+      `[getWorksPageProps] Works facet scan truncated to ${maxFacetItems} of ${first.total} items.`,
+    );
+  }
   const totalPages = Math.min(
     WORKS_FACET_MAX_PAGES,
     Math.ceil((first.total || 0) / effectivePageSize),
@@ -568,16 +575,22 @@ async function fetchWorksForFacets() {
   if (totalPages <= 1 || first.items.length === 0) {
     return first;
   }
-  const remainingPages = await Promise.all(
-    Array.from({ length: totalPages - 1 }, (_, index) =>
-      getPublicWorks({ page: index + 2, pageSize: WORKS_FACET_PAGE_SIZE }),
-    ),
-  );
   const allItems = [...first.items];
-  for (const pageResult of remainingPages) {
-    if (!pageResult.unavailable) {
+  for (let nextPage = 2; nextPage <= totalPages; nextPage += WORKS_FACET_CONCURRENCY) {
+    const batchPages = Array.from(
+      { length: Math.min(WORKS_FACET_CONCURRENCY, totalPages - nextPage + 1) },
+      (_, offset) => nextPage + offset,
+    );
+    const batchResults = await Promise.all(
+      batchPages.map((page) => getPublicWorks({ page, pageSize: WORKS_FACET_PAGE_SIZE })),
+    );
+    batchResults.forEach((pageResult, index) => {
+      if (pageResult.unavailable) {
+        console.warn(`[getWorksPageProps] Failed to fetch works facet page ${batchPages[index]}.`);
+        return;
+      }
       allItems.push(...pageResult.items);
-    }
+    });
   }
   return {
     ...first,

@@ -274,25 +274,33 @@ describe('KaTeX display formula tag scrolling layout', () => {
     }
   });
 
-  it('declares variable symmetric padding with a narrow-phone cap and leaves KaTeX tag rules untouched', () => {
+  it('declares full tag-side padding with a narrow-phone cap on the opposite side and leaves KaTeX tag rules untouched', () => {
     const css = fs.readFileSync(path.resolve(__dirname, '../styles/markdown-tokens.css'), 'utf8');
     const root = postcss.parse(css);
     const htmlRules: postcss.Rule[] = [];
     const mobileHtmlRules: postcss.Rule[] = [];
+    const mobileLeqnoRules: postcss.Rule[] = [];
     const tagOverrides: postcss.Rule[] = [];
     root.walkRules((rule) => {
+      const inMobileMedia =
+        rule.parent?.type === 'atrule' &&
+        rule.parent.name === 'media' &&
+        rule.parent.params.includes('max-width: 640px');
       if (
         rule.selector === '.markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag)'
       ) {
-        if (
-          rule.parent?.type === 'atrule' &&
-          rule.parent.name === 'media' &&
-          rule.parent.params.includes('max-width: 640px')
-        ) {
+        if (inMobileMedia) {
           mobileHtmlRules.push(rule);
         } else {
           htmlRules.push(rule);
         }
+      }
+      if (
+        inMobileMedia &&
+        rule.selector ===
+          '.markdown-body .katex-display.leqno > .katex > .katex-html:has(> .katex-tag)'
+      ) {
+        mobileLeqnoRules.push(rule);
       }
       if (rule.selector.trim().endsWith('.katex-tag')) {
         tagOverrides.push(rule);
@@ -301,6 +309,7 @@ describe('KaTeX display formula tag scrolling layout', () => {
 
     expect(htmlRules).toHaveLength(1);
     expect(mobileHtmlRules).toHaveLength(1);
+    expect(mobileLeqnoRules).toHaveLength(1);
     expect(tagOverrides).toHaveLength(0);
     const declarations = htmlRules[0].nodes
       .filter((node): node is postcss.Declaration => node.type === 'decl')
@@ -315,7 +324,15 @@ describe('KaTeX display formula tag scrolling layout', () => {
     const mobileDeclarations = mobileHtmlRules[0].nodes
       .filter((node): node is postcss.Declaration => node.type === 'decl')
       .map((decl) => `${decl.prop}: ${decl.value}`);
-    expect(mobileDeclarations).toContain('padding-left: min(var(--vb-katex-tag-space, 3em), 20vw)');
-    expect(mobileDeclarations).toContain('padding-right: min(var(--vb-katex-tag-space, 3em), 20vw)');
+    expect(mobileDeclarations).toContain('padding-left: min(var(--vb-katex-tag-space, 3em), 8vw)');
+    expect(mobileDeclarations).toContain('padding-right: var(--vb-katex-tag-space, 3em)');
+
+    const mobileLeqnoDeclarations = mobileLeqnoRules[0].nodes
+      .filter((node): node is postcss.Declaration => node.type === 'decl')
+      .map((decl) => `${decl.prop}: ${decl.value}`);
+    expect(mobileLeqnoDeclarations).toContain('padding-left: var(--vb-katex-tag-space, 3em)');
+    expect(mobileLeqnoDeclarations).toContain(
+      'padding-right: min(var(--vb-katex-tag-space, 3em), 8vw)',
+    );
   });
 });

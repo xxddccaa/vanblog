@@ -253,4 +253,46 @@ describe("private site gate", () => {
       vi.useRealTimers();
     }
   });
+
+  it("keeps unexpired allowed sessions and returns unavailable for uncached requests on transient refresh failure", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-01T00:00:00.000Z"));
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ statusCode: 200, data: { privateSite: true, allowed: true } }),
+        })
+        .mockRejectedValue(new Error("transient outage"));
+      vi.stubGlobal("fetch", fetchMock);
+
+      expect(await checkPrivateSiteAccess("admin-session")).toEqual({
+        privateSite: true,
+        allowed: true,
+      });
+
+      // FLAG_TTL_MS (5s) expires, but ALLOWED_TTL_MS (30s) is still valid.
+      vi.advanceTimersByTime(6_000);
+      expect(await checkPrivateSiteAccess("admin-session")).toEqual({
+        privateSite: true,
+        allowed: true,
+      });
+      expect(await checkPrivateSiteAccess("unknown-session")).toEqual({
+        privateSite: true,
+        allowed: false,
+        unavailable: true,
+      });
+
+      // Once ALLOWED_TTL_MS (30s) also expires, fail closed with unavailable: true.
+      vi.advanceTimersByTime(25_000);
+      expect(await checkPrivateSiteAccess("admin-session")).toEqual({
+        privateSite: true,
+        allowed: false,
+        unavailable: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

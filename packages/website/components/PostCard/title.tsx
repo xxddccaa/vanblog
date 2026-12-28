@@ -15,7 +15,6 @@ export function Title(props: {
   title: string;
   openArticleLinksInNewWindow: boolean;
   showEditButton: boolean;
-  aboutMeta?: React.ReactNode;
   actions?: React.ReactNode;
 }) {
   // Defer client token check until after hydration so SSR and initial client HTML match.

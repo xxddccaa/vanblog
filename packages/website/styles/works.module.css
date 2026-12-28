@@ -15,64 +15,6 @@
   border-bottom: 1px solid rgb(var(--vb-color-border-rgb) / 0.55);
 }
 
-/* Allow long unbroken taxonomy labels inside flex links to shrink and wrap on narrow viewports. */
-.filterLabel {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.filterCount {
-  flex-shrink: 0;
-  color: var(--vb-color-ink-muted);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.tagChipActive .filterCount {
-  color: inherit;
-}
-
-.tagGroup {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.tagChip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 24px;
-  max-width: 100%;
-  min-height: 24px;
-  padding: 4px 8px;
-  border: 1px solid rgb(var(--vb-color-border-rgb) / 0.65);
-  border-radius: var(--vb-radius-sm);
-  background: transparent;
-  color: var(--vb-color-ink-secondary);
-  font-size: 0.75rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  text-decoration: none;
-  transition:
-    color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 120ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.tagChipActive {
-  border-color: rgb(var(--vb-color-accent-rgb) / 0.45);
-  background: var(--vb-color-accent-soft);
-  color: var(--vb-color-accent);
-  font-weight: 500;
-}
-
 .activeFilterBar {
   display: flex;
   flex-wrap: wrap;
@@ -135,7 +77,7 @@
 }
 
 .listItem:first-child .item {
-  padding-top: 12px;
+  padding-top: 4px;
 }
 
 .listItem:last-child .item {
@@ -148,23 +90,9 @@
 }
 
 .itemTitle {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: block;
   min-width: 0;
   margin: 0;
-}
-
-.pinBadge {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: var(--vb-radius-sm);
-  background: var(--vb-color-accent-soft);
-  color: var(--vb-color-accent);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 1.4;
 }
 
 .itemLink {
@@ -199,7 +127,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 4px;
+  gap: 4px 12px;
   min-width: 0;
   max-width: 100%;
   margin-top: 8px;
@@ -210,11 +138,6 @@
 
 .metaDate {
   font-variant-numeric: tabular-nums;
-}
-
-.metaSep {
-  color: var(--vb-color-ink-muted);
-  user-select: none;
 }
 
 /* Lift secondary taxonomy links above the stretched-link ::after overlay with real hit-box bounds. */
@@ -335,14 +258,12 @@
   opacity: 0.78;
 }
 
-.tagChip:active,
 .activeFilterChip:active,
 .emptyAction:active,
 .pageLink:active {
   transform: scale(0.97);
 }
 
-.tagChip:focus-visible,
 .activeFilterChip:focus-visible,
 .resetLink:focus-visible,
 .metaLink:focus-visible,
@@ -359,16 +280,6 @@
   .metaLink:hover,
   .resetLink:hover,
   .pageLink:hover {
-    color: var(--vb-color-accent);
-  }
-
-  .tagChip:hover {
-    border-color: rgb(var(--vb-color-border-rgb) / 0.95);
-    color: var(--vb-color-ink);
-  }
-
-  .tagChipActive:hover {
-    border-color: rgb(var(--vb-color-accent-rgb) / 0.6);
     color: var(--vb-color-accent);
   }
 
@@ -407,7 +318,6 @@
 }
 
 @media (pointer: coarse) {
-  .tagChip,
   .activeFilterChip,
   .resetLink,
   .emptyAction,
@@ -416,7 +326,6 @@
     min-height: 44px;
   }
 
-  .tagChip,
   .activeFilterChip {
     padding: 8px 12px;
   }
@@ -430,7 +339,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tagChip,
   .activeFilterChip,
   .resetLink,
   .itemLink,
@@ -441,7 +349,6 @@
     transition: none;
   }
 
-  .tagChip:active,
   .activeFilterChip:active,
   .emptyAction:active,
   .pageLink:active {
@@ -456,7 +363,6 @@
     border-color: var(--vb-color-border-strong);
   }
 
-  .tagChip,
   .activeFilterChip,
   .thumb,
   .emptyAction,

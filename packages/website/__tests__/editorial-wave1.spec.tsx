@@ -240,7 +240,6 @@ describe('Wave 1 editorial frontend polish', () => {
         title="关于我们"
         openArticleLinksInNewWindow={false}
         showEditButton={false}
-        aboutMeta={<span>2026-12-01</span>}
       />,
     );
     expectHiddenSectionHeading(aboutHtml, 'about', '关于我们');
