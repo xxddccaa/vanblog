@@ -25,6 +25,8 @@ const OVERLAY_SLOT_CLASS = 'vb-html-preview-slot';
 const OVERLAY_SLOT_KEY_ATTRIBUTE = 'data-vb-html-slot-key';
 const OVERLAY_RELEASE_DELAY_MS = 80;
 const CARD_FULLSCREEN_CLASS = 'vb-html-preview-card--fullscreen';
+const FOCUS_GUARD_CLASS = 'vb-html-preview-focus-guard';
+const FOCUS_GUARD_ATTRIBUTE = 'data-vb-focus-guard';
 const SOURCE_START_ATTRIBUTE = 'data-vb-source-start';
 const SOURCE_END_ATTRIBUTE = 'data-vb-source-end';
 const SOURCE_HOVER_ACTIVE_CLASS = 'vb-source-hover-active';
@@ -68,7 +70,15 @@ interface AstHtmlPreviewEntry {
   source: string;
 }
 
+interface OverlayCardFocusControls {
+  beforeGuard: HTMLSpanElement;
+  afterGuard: HTMLSpanElement;
+  getIframe: () => HTMLIFrameElement | null;
+  isIframeFocusable: () => boolean;
+}
+
 const cardHandles = new WeakMap<HTMLElement, HtmlPreviewCardHandle>();
+const cardFocusControls = new WeakMap<HTMLElement, OverlayCardFocusControls>();
 const persistedDarkAdaptPrefs = new WeakMap<Element, Map<string, PersistedDarkAdaptEntry>>();
 
 function buildCardPrefKey(index: number, title: string, source: string): string {
@@ -159,6 +169,26 @@ function acquireDefaultBodyScrollLock(): () => void {
   };
 }
 
+function createFocusGuard(position: 'before' | 'after'): HTMLSpanElement {
+  const guard = document.createElement('span');
+  guard.className = FOCUS_GUARD_CLASS;
+  guard.setAttribute(FOCUS_GUARD_ATTRIBUTE, position);
+  guard.setAttribute('aria-hidden', 'true');
+  guard.tabIndex = -1;
+  // Inline visually-hidden styles keep guards zero-footprint even without external CSS loaded.
+  guard.style.position = 'absolute';
+  guard.style.width = '1px';
+  guard.style.height = '1px';
+  guard.style.margin = '-1px';
+  guard.style.padding = '0';
+  guard.style.border = '0';
+  guard.style.overflow = 'hidden';
+  guard.style.clip = 'rect(0, 0, 0, 0)';
+  guard.style.clipPath = 'inset(50%)';
+  guard.style.pointerEvents = 'none';
+  return guard;
+}
+
 function createHtmlPreviewCard(
   codeEl: HTMLElement,
   initialTheme: SandboxThemeMode,
@@ -171,6 +201,7 @@ function createHtmlPreviewCard(
     lazyRoot?: Element | null;
     initiallyVisible?: boolean;
     manageFocusOrder?: boolean;
+    onIframeFocusReset?: () => void;
     onLayoutChange?: () => void;
   },
 ): { cardEl: HTMLElement; handle: HtmlPreviewCardHandle } {
@@ -277,6 +308,22 @@ function createHtmlPreviewCard(
   loadingEl.textContent = options.debounceMs > 0 ? '准备交互预览中...' : '加载交互预览中...';
   stageEl.appendChild(loadingEl);
 
+  const beforeGuard = options.manageFocusOrder ? createFocusGuard('before') : null;
+  const afterGuard = options.manageFocusOrder ? createFocusGuard('after') : null;
+  if (beforeGuard && afterGuard) {
+    stageEl.appendChild(beforeGuard);
+    stageEl.appendChild(afterGuard);
+  }
+
+  const resetIframeGuards = () => {
+    if (beforeGuard) beforeGuard.tabIndex = -1;
+    if (afterGuard) afterGuard.tabIndex = -1;
+    if (options.manageFocusOrder && activeIframe) {
+      activeIframe.tabIndex = -1;
+    }
+    options.onIframeFocusReset?.();
+  };
+
   let sourceWrapEl: HTMLDivElement | null = null;
   if (options.enableSourceAndCopy) {
     sourceWrapEl = document.createElement('div');
@@ -310,6 +357,7 @@ function createHtmlPreviewCard(
   };
 
   const teardownSandbox = () => {
+    resetIframeGuards();
     closePort(activeInitPort);
     activeInitPort = null;
     closePort(activeLivePort);
@@ -339,6 +387,7 @@ function createHtmlPreviewCard(
       cardEl.removeAttribute('inert');
       cardEl.style.removeProperty('pointer-events');
     } else {
+      resetIframeGuards();
       cardEl.setAttribute('aria-hidden', 'true');
       cardEl.setAttribute('inert', '');
       cardEl.style.pointerEvents = 'none';
@@ -370,12 +419,19 @@ function createHtmlPreviewCard(
     }
 
     activeIframe = iframe;
-    stageEl.appendChild(iframe);
+    if (afterGuard) {
+      stageEl.insertBefore(iframe, afterGuard);
+    } else {
+      stageEl.appendChild(iframe);
+    }
   };
 
   const setSourceVisible = (nextVisible: boolean) => {
     if (!sourceWrapEl || !sourceBtn) return;
     showingSource = nextVisible;
+    if (nextVisible) {
+      resetIframeGuards();
+    }
     stageEl.hidden = nextVisible;
     sourceWrapEl.hidden = !nextVisible;
     cardEl.dataset.vbHtmlMode = nextVisible ? 'source' : 'preview';
@@ -655,10 +711,39 @@ function createHtmlPreviewCard(
       document.removeEventListener('keydown', onEscapeKey);
       teardownSandbox();
       cardHandles.delete(cardEl);
+      cardFocusControls.delete(cardEl);
     },
   };
 
+  if (beforeGuard && afterGuard) {
+    cardFocusControls.set(cardEl, {
+      beforeGuard,
+      afterGuard,
+      getIframe: () => activeIframe,
+      isIframeFocusable: () =>
+        !destroyed &&
+        cardVisible &&
+        !showingSource &&
+        activeIframe !== null &&
+        activeIframe.isConnected &&
+        isElementVisibleInLayout(activeIframe),
+    });
+  }
+
   return { cardEl, handle };
+}
+
+interface OverlayAncestorContext {
+  tagName: string;
+  prev: string | null;
+  next: string | null;
+}
+
+interface OverlayContextInfo {
+  prev: string | null;
+  next: string | null;
+  nearestHeading: string | null;
+  ancestors: OverlayAncestorContext[];
 }
 
 interface OverlayEntry {
@@ -666,12 +751,12 @@ interface OverlayEntry {
   signature: string;
   cardEl: HTMLElement;
   handle: HtmlPreviewCardHandle;
+  focusControls: OverlayCardFocusControls | null;
   slotEl: HTMLElement;
   height: number;
   lastClaimedGeneration: number;
   orderIndex: number;
-  contextPrev: string | null;
-  contextNext: string | null;
+  context: OverlayContextInfo;
   visible: boolean;
 }
 
@@ -683,11 +768,16 @@ interface OverlayHostState {
   generation: number;
   pendingReleasedGeneration: number;
   releaseTimer: number | null;
+  focusSettleTimer: number | null;
   layoutCancel: (() => void) | null;
   resizeObserver: ResizeObserver | null;
   domObserver: MutationObserver | null;
   keydownCapture: ((event: KeyboardEvent) => void) | null;
+  focusInListener: ((event: FocusEvent) => void) | null;
+  windowBlurListener: (() => void) | null;
+  windowFocusListener: (() => void) | null;
   toggleListener: (() => void) | null;
+  activeIframeEntry: OverlayEntry | null;
   lastTabDirection: 1 | -1;
   disposed: boolean;
   syncLayout: (immediate?: boolean) => void;
@@ -803,7 +893,10 @@ function isTabbableElement(element: HTMLElement): boolean {
 function collectTabbableElements(ownerDocument: Document): HTMLElement[] {
   const candidates = Array.from(
     ownerDocument.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
-  ).filter((element) => isTabbableElement(element));
+  ).filter((element) => {
+    if (element.closest(`.${OVERLAY_HOST_CLASS}`)) return false;
+    return isTabbableElement(element);
+  });
   const positive: HTMLElement[] = [];
   const zero: HTMLElement[] = [];
   candidates.forEach((element) => {
@@ -853,10 +946,55 @@ function getCardControls(cardEl: HTMLElement): HTMLElement[] {
   return Array.from(
     cardEl.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]'),
   ).filter((element) => {
-    if (element === cardEl || element.tagName === 'IFRAME') return false;
+    if (
+      element === cardEl ||
+      element.tagName === 'IFRAME' ||
+      element.hasAttribute(FOCUS_GUARD_ATTRIBUTE)
+    ) {
+      return false;
+    }
     if ((element as HTMLButtonElement).disabled || element.hidden) return false;
     return isElementVisibleInLayout(element);
   });
+}
+
+function setIframeGuards(
+  state: OverlayHostState,
+  entry: OverlayEntry,
+  active: boolean,
+  includeBefore: boolean,
+): void {
+  const controls = entry.focusControls;
+  if (!controls) return;
+  const iframe = controls.getIframe();
+  if (!active || !iframe || !controls.isIframeFocusable()) {
+    controls.beforeGuard.tabIndex = -1;
+    controls.afterGuard.tabIndex = -1;
+    if (iframe) iframe.tabIndex = -1;
+    if (state.activeIframeEntry === entry) {
+      state.activeIframeEntry = null;
+    }
+    return;
+  }
+  if (state.activeIframeEntry && state.activeIframeEntry !== entry) {
+    setIframeGuards(state, state.activeIframeEntry, false, false);
+  }
+  // Keep beforeGuard out of the tab stop when stepping forward from the toolbar so Tab enters
+  // the sandbox in one press; blur/focusin immediately turns it on for Shift+Tab exit.
+  controls.beforeGuard.tabIndex = includeBefore ? 0 : -1;
+  controls.afterGuard.tabIndex = 0;
+  iframe.tabIndex = 0;
+  state.activeIframeEntry = entry;
+}
+
+function focusCardIframe(state: OverlayHostState, entry: OverlayEntry): boolean {
+  const controls = entry.focusControls;
+  if (!controls || entry.cardEl.hidden || !controls.isIframeFocusable()) return false;
+  const iframe = controls.getIframe();
+  if (!iframe) return false;
+  setIframeGuards(state, entry, true, true);
+  iframe.focus();
+  return true;
 }
 
 function focusCardEdge(entry: OverlayEntry, edge: 'first' | 'last'): boolean {
@@ -868,20 +1006,62 @@ function focusCardEdge(entry: OverlayEntry, edge: 'first' | 'last'): boolean {
   return true;
 }
 
+function bindOverlayGuards(entry: OverlayEntry, state: OverlayHostState): void {
+  const controls = entry.focusControls;
+  if (!controls) return;
+  controls.beforeGuard.addEventListener('focus', () => {
+    if (state.disposed) return;
+    // Keydowns inside an opaque-origin sandbox iframe never reach the parent capture listener,
+    // so reset direction here before delegating focus to an adjacent slot.
+    state.lastTabDirection = -1;
+    setIframeGuards(state, entry, false, false);
+    if (!focusCardEdge(entry, 'last') && !focusAdjacentTabbable(entry.slotEl, true)) {
+      controls.beforeGuard.blur();
+    }
+  });
+  controls.afterGuard.addEventListener('focus', () => {
+    if (state.disposed) return;
+    state.lastTabDirection = 1;
+    setIframeGuards(state, entry, false, false);
+    if (entry.cardEl.classList.contains(CARD_FULLSCREEN_CLASS)) {
+      if (!focusCardEdge(entry, 'first')) {
+        controls.afterGuard.blur();
+      }
+      return;
+    }
+    if (!focusAdjacentTabbable(entry.slotEl, false)) {
+      controls.afterGuard.blur();
+    }
+  });
+}
+
 function bindOverlaySlot(slotEl: HTMLElement, entry: OverlayEntry, state: OverlayHostState): void {
   slotEl.addEventListener('focus', () => {
     if (state.disposed || entry.slotEl !== slotEl) return;
-    const edge = state.lastTabDirection < 0 ? 'last' : 'first';
-    if (focusCardEdge(entry, edge)) return;
-    focusAdjacentTabbable(slotEl, state.lastTabDirection < 0);
+    if (state.lastTabDirection < 0) {
+      if (focusCardIframe(state, entry)) return;
+      if (focusCardEdge(entry, 'last')) return;
+      focusAdjacentTabbable(slotEl, true);
+      return;
+    }
+    if (focusCardEdge(entry, 'first')) return;
+    if (focusCardIframe(state, entry)) return;
+    focusAdjacentTabbable(slotEl, false);
   });
   slotEl.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab') return;
     if (state.disposed || entry.slotEl !== slotEl) return;
     const backwards = event.shiftKey;
-    if (focusCardEdge(entry, backwards ? 'last' : 'first')) {
+    if (backwards) {
+      if (focusCardIframe(state, entry) || focusCardEdge(entry, 'last')) {
+        event.preventDefault();
+        return;
+      }
+    } else if (focusCardEdge(entry, 'first') || focusCardIframe(state, entry)) {
       event.preventDefault();
-    } else if (focusAdjacentTabbable(slotEl, backwards)) {
+      return;
+    }
+    if (focusAdjacentTabbable(slotEl, backwards)) {
       event.preventDefault();
     }
   });
@@ -913,7 +1093,9 @@ function bindOverlayCardFocus(
       }
       if (isFullscreen) {
         event.preventDefault();
-        controls[controls.length - 1].focus();
+        if (!focusCardIframe(state, entry)) {
+          controls[controls.length - 1].focus();
+        }
         return;
       }
       if (focusAdjacentTabbable(entry.slotEl, true)) {
@@ -924,6 +1106,10 @@ function bindOverlayCardFocus(
     if (currentIndex < controls.length - 1) {
       event.preventDefault();
       controls[currentIndex + 1].focus();
+      return;
+    }
+    if (entry.focusControls?.isIframeFocusable()) {
+      setIframeGuards(state, entry, true, false);
       return;
     }
     if (isFullscreen) {
@@ -963,12 +1149,34 @@ function layoutOverlayEntry(
   }
 }
 
+function updateOverlayEntryVisibility(state: OverlayHostState): boolean {
+  if (state.disposed) return false;
+  let visibilityChanged = false;
+  state.entries.forEach((entry) => {
+    const claimed = entry.lastClaimedGeneration === state.generation;
+    const visible = claimed && entry.slotEl.isConnected && isElementVisibleInLayout(entry.slotEl);
+    entry.slotEl.tabIndex = visible ? 0 : -1;
+    if (!visible) {
+      setIframeGuards(state, entry, false, false);
+    }
+    if (entry.visible !== visible) {
+      entry.visible = visible;
+      visibilityChanged = true;
+    }
+    entry.handle.setVisible(visible);
+  });
+  return visibilityChanged;
+}
+
 function layoutOverlayEntries(state: OverlayHostState): void {
   if (state.disposed) return;
   if (!state.previewEl.isConnected) {
     state.dispose();
     return;
   }
+  // Re-evaluate slot visibility during relayout so ancestor display toggles (e.g. display:none
+  // -> display:block) unhide cards and trigger lazy mounts even without mutations inside markdownBody.
+  updateOverlayEntryVisibility(state);
   const previewRect = state.previewEl.getBoundingClientRect();
   const scrollTop = state.previewEl.scrollTop;
   const scrollLeft = state.previewEl.scrollLeft;
@@ -982,19 +1190,7 @@ function layoutOverlayEntries(state: OverlayHostState): void {
 }
 
 function syncOverlayEntryVisibility(state: OverlayHostState): void {
-  if (state.disposed) return;
-  let visibilityChanged = false;
-  state.entries.forEach((entry) => {
-    const claimed = entry.lastClaimedGeneration === state.generation;
-    const visible = claimed && entry.slotEl.isConnected && isElementVisibleInLayout(entry.slotEl);
-    entry.slotEl.tabIndex = visible ? 0 : -1;
-    if (entry.visible !== visible) {
-      entry.visible = visible;
-      visibilityChanged = true;
-    }
-    entry.handle.setVisible(visible);
-  });
-  if (visibilityChanged) {
+  if (updateOverlayEntryVisibility(state)) {
     state.syncLayout(true);
   }
 }
@@ -1006,6 +1202,10 @@ function disposeOverlayState(state: OverlayHostState): void {
     window.clearTimeout(state.releaseTimer);
     state.releaseTimer = null;
   }
+  if (state.focusSettleTimer !== null) {
+    window.clearTimeout(state.focusSettleTimer);
+    state.focusSettleTimer = null;
+  }
   if (state.layoutCancel) {
     state.layoutCancel();
     state.layoutCancel = null;
@@ -1014,14 +1214,29 @@ function disposeOverlayState(state: OverlayHostState): void {
   state.resizeObserver = null;
   state.domObserver?.disconnect();
   state.domObserver = null;
+  const ownerDocument = state.previewEl.ownerDocument;
+  const view = ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
   if (state.keydownCapture) {
-    state.previewEl.ownerDocument?.removeEventListener('keydown', state.keydownCapture, true);
+    ownerDocument?.removeEventListener('keydown', state.keydownCapture, true);
     state.keydownCapture = null;
+  }
+  if (state.focusInListener) {
+    ownerDocument?.removeEventListener('focusin', state.focusInListener);
+    state.focusInListener = null;
+  }
+  if (state.windowBlurListener) {
+    view?.removeEventListener('blur', state.windowBlurListener);
+    state.windowBlurListener = null;
+  }
+  if (state.windowFocusListener) {
+    view?.removeEventListener('focus', state.windowFocusListener);
+    state.windowFocusListener = null;
   }
   if (state.toggleListener) {
     state.previewEl.removeEventListener('toggle', state.toggleListener, true);
     state.toggleListener = null;
   }
+  state.activeIframeEntry = null;
   Array.from(state.entries.values()).forEach((entry) => {
     entry.handle.destroy();
     entry.cardEl.remove();
@@ -1067,11 +1282,16 @@ function createOverlayHostState(
     generation: 0,
     pendingReleasedGeneration: 0,
     releaseTimer: null,
+    focusSettleTimer: null,
     layoutCancel: null,
     resizeObserver: null,
     domObserver: null,
     keydownCapture: null,
+    focusInListener: null,
+    windowBlurListener: null,
+    windowFocusListener: null,
     toggleListener: null,
+    activeIframeEntry: null,
     lastTabDirection: 1,
     disposed: false,
     syncLayout(immediate = false) {
@@ -1119,6 +1339,76 @@ function createOverlayHostState(
     };
     state.keydownCapture = onDocumentKeyDown;
     ownerDocument.addEventListener('keydown', onDocumentKeyDown, true);
+
+    const onDocumentFocusIn = (event: FocusEvent) => {
+      if (state.disposed) return;
+      const target = event.target as Element | null;
+      if (!target) return;
+      for (const entry of state.entries.values()) {
+        const controls = entry.focusControls;
+        if (!controls) continue;
+        if (target === controls.beforeGuard || target === controls.afterGuard) {
+          return;
+        }
+        if (target === controls.getIframe()) {
+          setIframeGuards(state, entry, true, true);
+          return;
+        }
+      }
+      if (state.activeIframeEntry) {
+        const activeElement = ownerDocument?.activeElement;
+        const activeControls = state.activeIframeEntry.focusControls;
+        if (
+          activeElement !== activeControls?.getIframe() &&
+          activeElement !== activeControls?.beforeGuard &&
+          activeElement !== activeControls?.afterGuard
+        ) {
+          setIframeGuards(state, state.activeIframeEntry, false, false);
+        }
+      }
+    };
+    state.focusInListener = onDocumentFocusIn;
+    ownerDocument.addEventListener('focusin', onDocumentFocusIn);
+  }
+
+  if (view) {
+    const onWindowBlur = () => {
+      if (state.disposed) return;
+      const activeElement = ownerDocument?.activeElement;
+      if (!activeElement || activeElement.tagName !== 'IFRAME') return;
+      for (const entry of state.entries.values()) {
+        if (entry.focusControls?.getIframe() === activeElement) {
+          setIframeGuards(state, entry, true, true);
+          return;
+        }
+      }
+    };
+    state.windowBlurListener = onWindowBlur;
+    view.addEventListener('blur', onWindowBlur);
+
+    const onWindowFocus = () => {
+      if (state.disposed || !state.activeIframeEntry) return;
+      if (state.focusSettleTimer !== null) {
+        window.clearTimeout(state.focusSettleTimer);
+      }
+      // Wait one tick so tabbing out of a sandbox iframe finishes focusing the guard before we
+      // decide whether focus landed on non-focusable page background instead.
+      state.focusSettleTimer = window.setTimeout(() => {
+        state.focusSettleTimer = null;
+        if (state.disposed || !state.activeIframeEntry) return;
+        const activeElement = ownerDocument?.activeElement;
+        const controls = state.activeIframeEntry.focusControls;
+        if (
+          activeElement !== controls?.getIframe() &&
+          activeElement !== controls?.beforeGuard &&
+          activeElement !== controls?.afterGuard
+        ) {
+          setIframeGuards(state, state.activeIframeEntry, false, false);
+        }
+      }, 0);
+    };
+    state.windowFocusListener = onWindowFocus;
+    view.addEventListener('focus', onWindowFocus);
   }
 
   const onToggle = () => {
@@ -1257,8 +1547,7 @@ interface OverlayPreviewBlock {
   sourceStart: string | null;
   sourceEnd: string | null;
   orderIndex: number;
-  contextPrev: string | null;
-  contextNext: string | null;
+  context: OverlayContextInfo;
   matchedEntry: OverlayEntry | null;
   assignedSlotKey: string | null;
 }
@@ -1285,6 +1574,40 @@ function buildOverlayNeighborSignature(element: Element | null): string | null {
   return `${element.tagName}:${text.length.toString(36)}-${(hash >>> 0).toString(36)}`;
 }
 
+function findNearestPrecedingHeading(element: Element, container: HTMLElement): string | null {
+  let current: Element | null = element;
+  while (current && current !== container) {
+    let sibling: Element | null = current.previousElementSibling;
+    while (sibling) {
+      if (/^H[1-6]$/.test(sibling.tagName)) {
+        return buildOverlayNeighborSignature(sibling);
+      }
+      sibling = sibling.previousElementSibling;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
+function buildOverlayContextInfo(preEl: HTMLElement, container: HTMLElement): OverlayContextInfo {
+  const ancestors: OverlayAncestorContext[] = [];
+  let current: HTMLElement | null = preEl.parentElement;
+  while (current && current !== container) {
+    ancestors.push({
+      tagName: current.tagName,
+      prev: buildOverlayNeighborSignature(current.previousElementSibling),
+      next: buildOverlayNeighborSignature(current.nextElementSibling),
+    });
+    current = current.parentElement;
+  }
+  return {
+    prev: buildOverlayNeighborSignature(preEl.previousElementSibling),
+    next: buildOverlayNeighborSignature(preEl.nextElementSibling),
+    nearestHeading: findNearestPrecedingHeading(preEl, container),
+    ancestors,
+  };
+}
+
 function collectOverlayPreviewBlocks(container: HTMLElement): OverlayPreviewBlock[] {
   const codeNodes = Array.from(
     container.querySelectorAll<HTMLElement>('pre > code[data-vb-html-preview="true"]'),
@@ -1308,8 +1631,7 @@ function collectOverlayPreviewBlocks(container: HTMLElement): OverlayPreviewBloc
       sourceStart: preEl.getAttribute(SOURCE_START_ATTRIBUTE),
       sourceEnd: preEl.getAttribute(SOURCE_END_ATTRIBUTE),
       orderIndex: blocks.length,
-      contextPrev: buildOverlayNeighborSignature(preEl.previousElementSibling),
-      contextNext: buildOverlayNeighborSignature(preEl.nextElementSibling),
+      context: buildOverlayContextInfo(preEl, container),
       matchedEntry: null,
       assignedSlotKey: null,
     });
@@ -1317,10 +1639,72 @@ function collectOverlayPreviewBlocks(container: HTMLElement): OverlayPreviewBloc
   return blocks;
 }
 
-function scoreOverlayMatch(block: OverlayPreviewBlock, entry: OverlayEntry): number {
+interface OverlayMatchFlags {
+  usePrev: boolean;
+  useNext: boolean;
+  useHeading: boolean;
+  useAncestorPrev: boolean[];
+  useAncestorNext: boolean[];
+}
+
+function hasContextVariation(values: Array<string | null>): boolean {
+  return new Set(values).size > 1;
+}
+
+function buildOverlayMatchFlags(
+  entries: OverlayEntry[],
+  blocks: OverlayPreviewBlock[],
+): OverlayMatchFlags {
+  const contexts = [...entries.map((entry) => entry.context), ...blocks.map((block) => block.context)];
+  const maxDepth = contexts.reduce((depth, context) => Math.max(depth, context.ancestors.length), 0);
+  const useAncestorPrev: boolean[] = [];
+  const useAncestorNext: boolean[] = [];
+  for (let depth = 0; depth < maxDepth; depth += 1) {
+    useAncestorPrev.push(hasContextVariation(contexts.map((ctx) => ctx.ancestors[depth]?.prev ?? null)));
+    useAncestorNext.push(hasContextVariation(contexts.map((ctx) => ctx.ancestors[depth]?.next ?? null)));
+  }
+  return {
+    usePrev: hasContextVariation(contexts.map((ctx) => ctx.prev)),
+    useNext: hasContextVariation(contexts.map((ctx) => ctx.next)),
+    useHeading: hasContextVariation(contexts.map((ctx) => ctx.nearestHeading)),
+    useAncestorPrev,
+    useAncestorNext,
+  };
+}
+
+function scoreOverlayMatch(
+  block: OverlayPreviewBlock,
+  entry: OverlayEntry,
+  flags: OverlayMatchFlags,
+): number {
   let score = 0;
-  if (block.contextPrev === entry.contextPrev) score += 2;
-  if (block.contextNext === entry.contextNext) score += 2;
+  if (flags.usePrev && block.context.prev === entry.context.prev) {
+    // Boundary nulls still distinguish first/last children when other entries have siblings,
+    // but carry lower weight than a real sibling or heading match.
+    score += block.context.prev !== null ? 4 : 1;
+  }
+  if (flags.useNext && block.context.next === entry.context.next) {
+    score += block.context.next !== null ? 4 : 1;
+  }
+  if (
+    flags.useHeading &&
+    block.context.nearestHeading !== null &&
+    block.context.nearestHeading === entry.context.nearestHeading
+  ) {
+    score += 3;
+  }
+  const sharedDepth = Math.min(block.context.ancestors.length, entry.context.ancestors.length);
+  for (let depth = 0; depth < sharedDepth; depth += 1) {
+    const blockAnc = block.context.ancestors[depth];
+    const entryAnc = entry.context.ancestors[depth];
+    if (blockAnc.tagName !== entryAnc.tagName) continue;
+    if (flags.useAncestorPrev[depth] && blockAnc.prev === entryAnc.prev) {
+      score += blockAnc.prev !== null ? 2 : 1;
+    }
+    if (flags.useAncestorNext[depth] && blockAnc.next === entryAnc.next) {
+      score += blockAnc.next !== null ? 2 : 1;
+    }
+  }
   return score;
 }
 
@@ -1331,21 +1715,20 @@ function matchOverlayGroup(
   const entryCount = entries.length;
   const blockCount = blocks.length;
   if (entryCount === 0 || blockCount === 0) return [];
-  if (entryCount === blockCount) {
-    return blocks.map((block, index) => [block, entries[index]]);
-  }
+
+  const flags = buildOverlayMatchFlags(entries, blocks);
 
   interface MatchCandidate {
-    count: number;
     score: number;
+    count: number;
     oldIndexSum: number;
     newIndexSum: number;
     pairs: Array<[number, number]>;
   }
 
   const empty: MatchCandidate = {
-    count: 0,
     score: 0,
+    count: 0,
     oldIndexSum: 0,
     newIndexSum: 0,
     pairs: [],
@@ -1353,8 +1736,8 @@ function matchOverlayGroup(
   const preferLaterOld = entryCount > blockCount;
   const memo = new Map<string, MatchCandidate>();
   const isBetter = (candidate: MatchCandidate, current: MatchCandidate): boolean => {
-    if (candidate.count !== current.count) return candidate.count > current.count;
     if (candidate.score !== current.score) return candidate.score > current.score;
+    if (candidate.count !== current.count) return candidate.count > current.count;
     if (candidate.oldIndexSum !== current.oldIndexSum) {
       return preferLaterOld
         ? candidate.oldIndexSum > current.oldIndexSum
@@ -1367,27 +1750,52 @@ function matchOverlayGroup(
     const key = `${blockIndex}:${entryIndex}`;
     const cached = memo.get(key);
     if (cached) return cached;
-    const restMatch = solve(blockIndex + 1, entryIndex + 1);
-    const match: MatchCandidate = {
-      count: restMatch.count + 1,
-      score: restMatch.score + scoreOverlayMatch(blocks[blockIndex], entries[entryIndex]),
-      oldIndexSum: restMatch.oldIndexSum + entryIndex,
-      newIndexSum: restMatch.newIndexSum + blockIndex,
-      pairs: [[blockIndex, entryIndex], ...restMatch.pairs],
-    };
     const skipBlock = solve(blockIndex + 1, entryIndex);
     const skipEntry = solve(blockIndex, entryIndex + 1);
-    let best = match;
-    if (isBetter(skipBlock, best)) best = skipBlock;
+    let best = skipBlock;
     if (isBetter(skipEntry, best)) best = skipEntry;
+    const pairScore = scoreOverlayMatch(blocks[blockIndex], entries[entryIndex], flags);
+    // Pass 1 only anchors pairs with distinguishing non-null context so simultaneous
+    // delete-first/keep-middle/add-last edits never force unrelated blocks to trade iframes.
+    if (pairScore > 0) {
+      const restMatch = solve(blockIndex + 1, entryIndex + 1);
+      const match: MatchCandidate = {
+        score: restMatch.score + pairScore,
+        count: restMatch.count + 1,
+        oldIndexSum: restMatch.oldIndexSum + entryIndex,
+        newIndexSum: restMatch.newIndexSum + blockIndex,
+        pairs: [[blockIndex, entryIndex], ...restMatch.pairs],
+      };
+      if (isBetter(match, best)) best = match;
+    }
     memo.set(key, best);
     return best;
   };
 
-  return solve(0, 0).pairs.map(([blockIndex, entryIndex]) => [
-    blocks[blockIndex],
-    entries[entryIndex],
-  ]);
+  const anchoredPairs = solve(0, 0).pairs;
+  const finalPairs: Array<[number, number]> = [];
+  let prevBlock = 0;
+  let prevEntry = 0;
+
+  const pairGap = (blockEnd: number, entryEnd: number) => {
+    const gapBlocks = blockEnd - prevBlock;
+    const gapEntries = entryEnd - prevEntry;
+    const matchLen = Math.min(gapBlocks, gapEntries);
+    const entryOffset = gapEntries > gapBlocks ? gapEntries - matchLen : 0;
+    for (let offset = 0; offset < matchLen; offset += 1) {
+      finalPairs.push([prevBlock + offset, prevEntry + entryOffset + offset]);
+    }
+  };
+
+  anchoredPairs.forEach(([blockIndex, entryIndex]) => {
+    pairGap(blockIndex, entryIndex);
+    finalPairs.push([blockIndex, entryIndex]);
+    prevBlock = blockIndex + 1;
+    prevEntry = entryIndex + 1;
+  });
+  pairGap(blockCount, entryCount);
+
+  return finalPairs.map(([blockIndex, entryIndex]) => [blocks[blockIndex], entries[entryIndex]]);
 }
 
 function matchOverlayBlocks(state: OverlayHostState, blocks: OverlayPreviewBlock[]): void {
@@ -1445,13 +1853,12 @@ function enhanceOverlayHtmlPreviewBlocks(
   const state = getOverlayHostState(previewEl, container);
   const generation = state.generation + 1;
   state.generation = generation;
-  const prefStore = getPrefStore(
-    container,
-    options?.prefScopeSelector ?? '#write, .document-viewer, .editor-wrapper',
-  );
 
   Array.from(state.entries.entries()).forEach(([slotKey, entry]) => {
     if (entry.cardEl.isConnected) return;
+    if (state.activeIframeEntry === entry) {
+      state.activeIframeEntry = null;
+    }
     state.resizeObserver?.unobserve(entry.cardEl);
     entry.handle.destroy();
     entry.cardEl.remove();
@@ -1483,9 +1890,11 @@ function enhanceOverlayHtmlPreviewBlocks(
       matchedEntry.lastClaimedGeneration = generation;
       matchedEntry.signature = block.signature;
       matchedEntry.orderIndex = block.orderIndex;
-      matchedEntry.contextPrev = block.contextPrev;
-      matchedEntry.contextNext = block.contextNext;
+      matchedEntry.context = block.context;
       matchedEntry.visible = visible;
+      if (!visible) {
+        setIframeGuards(state, matchedEntry, false, false);
+      }
       applySourceRangeAttributes(
         matchedEntry.cardEl,
         block.sourceStart,
@@ -1502,17 +1911,24 @@ function enhanceOverlayHtmlPreviewBlocks(
       return;
     }
 
-    const prefKey = buildCardPrefKey(block.orderIndex, block.title, block.source);
+    let entryRef: OverlayEntry | null = null;
+    // Overlay cards stay alive across unrelated edits, so keep dark-adapt state local to each card
+    // instance instead of sharing positional prefStore keys with deleted or newly appended blocks.
     const { cardEl, handle } = createHtmlPreviewCard(codeEl, initialTheme, {
       ...options,
       lazy: options?.lazy !== false,
       debounceMs: options?.debounceMs ?? 0,
       enableSourceAndCopy: Boolean(options?.enableSourceAndCopy),
-      prefStore,
-      prefKey,
+      prefStore: undefined,
+      prefKey: undefined,
       lazyRoot: options?.lazyRoot ?? previewEl,
       initiallyVisible: visible,
       manageFocusOrder: true,
+      onIframeFocusReset: () => {
+        if (entryRef && state.activeIframeEntry === entryRef) {
+          state.activeIframeEntry = null;
+        }
+      },
       onLayoutChange: () => state.syncLayout(),
     });
     applySourceRangeAttributes(
@@ -1529,16 +1945,18 @@ function enhanceOverlayHtmlPreviewBlocks(
       signature: block.signature,
       cardEl,
       handle,
+      focusControls: cardFocusControls.get(cardEl) ?? null,
       slotEl,
       height: 0,
       lastClaimedGeneration: generation,
       orderIndex: block.orderIndex,
-      contextPrev: block.contextPrev,
-      contextNext: block.contextNext,
+      context: block.context,
       visible,
     };
+    entryRef = entry;
     state.entries.set(slotKey, entry);
     state.resizeObserver?.observe(cardEl);
+    bindOverlayGuards(entry, state);
     bindOverlaySlot(slotEl, entry, state);
     bindOverlayCardFocus(cardEl, entry, state);
   });
@@ -1547,6 +1965,7 @@ function enhanceOverlayHtmlPreviewBlocks(
     if (entry.lastClaimedGeneration === generation) return;
     entry.visible = false;
     entry.slotEl.tabIndex = -1;
+    setIframeGuards(state, entry, false, false);
     entry.handle.setVisible(false);
   });
 

@@ -616,6 +616,282 @@ test('htmlPreview persistentOverlay keeps the later duplicate when an earlier du
   );
 });
 
+test('htmlPreview persistentOverlay keeps unchanged titled-blockquote card and matches equal-count shift edits by context', async () => {
+  const parseMarkdown = (md) => getProcessor({}).parse(md);
+  const plugin = esmPlugins.createHtmlPreviewPlugin({
+    parseMarkdown,
+    themeMode: 'light',
+    persistentOverlay: true,
+    lazy: false,
+    debounceMs: 0,
+    enableSourceAndCopy: true,
+  });
+  const render = (markdown) =>
+    String(
+      getProcessor({
+        plugins: [gfm(), plugin],
+        remarkRehype: { allowDangerousHtml: true },
+        sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+      }).processSync(markdown),
+    );
+
+  await withDom(
+    '<div class="bytemd-preview"><div class="markdown-body"></div></div>',
+    async (dom) => {
+      const previewEl = dom.window.document.querySelector('.bytemd-preview');
+      const markdownBody = dom.window.document.querySelector('.markdown-body');
+      let cleanup = null;
+      const apply = (markdown) => {
+        cleanup?.();
+        markdownBody.innerHTML = render(markdown);
+        cleanup = plugin.viewerEffect({ markdownBody });
+      };
+
+      try {
+        // Case 1: identical fences inside separate blockquotes with headings outside each quote.
+        apply(
+          [
+            '## Quote A',
+            '',
+            '> ```html-preview title="Dup"',
+            '> <div>Same</div>',
+            '> ```',
+            '',
+            '## Quote B',
+            '',
+            '> ```html-preview title="Dup"',
+            '> <div>Same</div>',
+            '> ```',
+          ].join('\n'),
+        );
+        const host = previewEl.querySelector('.vb-html-preview-overlay-host');
+        let cards = Array.from(host.querySelectorAll('.vb-html-preview-card'));
+        let iframes = cards.map((card) => card.querySelector('iframe.vb-html-preview-iframe'));
+        assert.equal(cards.length, 2);
+
+        cards[1].querySelector('button[data-vb-action="source"]').click();
+        assert.equal(cards[1].getAttribute('data-vb-html-mode'), 'source');
+
+        apply(
+          [
+            '## Quote A',
+            '',
+            '> ```html-preview title="Dup"',
+            '> <div>Same</div>',
+            '> ```',
+            '',
+            '## Quote B',
+            '',
+            '> ```html-preview title="Dup"',
+            '> <div>Second Edited</div>',
+            '> ```',
+          ].join('\n'),
+        );
+        assert.equal(cards[0].hidden, false);
+        assert.equal(cards[0].getAttribute('data-vb-html-mode'), 'preview');
+        assert.equal(cards[0].querySelector('iframe.vb-html-preview-iframe'), iframes[0]);
+        assert.equal(document.contains(iframes[0]), true);
+        assert.equal(cards[1].hidden, true);
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        assert.equal(document.contains(cards[1]), false);
+
+        // Case 2: equal-count update deletes first duplicate, keeps middle, and appends one at end.
+        apply(
+          [
+            'Section A',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Section B',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Section C',
+          ].join('\n'),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        cards = Array.from(host.querySelectorAll('.vb-html-preview-card'));
+        iframes = cards.map((card) => card.querySelector('iframe.vb-html-preview-iframe'));
+        assert.equal(cards.length, 2);
+        const [firstCard, middleCard] = cards;
+        const [firstIframe, middleIframe] = iframes;
+
+        apply(
+          [
+            'Section A',
+            '',
+            'Section B',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Section C',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+          ].join('\n'),
+        );
+        assert.equal(firstCard.hidden, true);
+        assert.equal(middleCard.hidden, false);
+        assert.equal(middleCard.querySelector('iframe.vb-html-preview-iframe'), middleIframe);
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        assert.equal(document.contains(firstCard), false);
+        assert.equal(document.contains(firstIframe), false);
+        const finalCards = Array.from(host.querySelectorAll('.vb-html-preview-card'));
+        assert.equal(finalCards.length, 2);
+        assert.equal(finalCards[0], middleCard);
+        assert.notEqual(finalCards[1], firstCard);
+        assert.notEqual(finalCards[1], middleCard);
+      } finally {
+        previewEl.remove();
+        cleanup?.();
+      }
+    },
+  );
+});
+
+test('htmlPreview persistentOverlay isolates dark-adapt preference and re-evaluates visibility on relayout', async () => {
+  const parseMarkdown = (md) => getProcessor({}).parse(md);
+  const plugin = esmPlugins.createHtmlPreviewPlugin({
+    parseMarkdown,
+    themeMode: 'dark',
+    persistentOverlay: true,
+    lazy: false,
+    debounceMs: 0,
+    enableSourceAndCopy: true,
+  });
+  const render = (markdown) =>
+    String(
+      getProcessor({
+        plugins: [gfm(), plugin],
+        remarkRehype: { allowDangerousHtml: true },
+        sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+      }).processSync(markdown),
+    );
+
+  await withDom(
+    '<div class="editor-wrapper"><div class="bytemd-preview"><div class="markdown-body"></div></div></div>',
+    async (dom) => {
+      const previewEl = dom.window.document.querySelector('.bytemd-preview');
+      const markdownBody = dom.window.document.querySelector('.markdown-body');
+      let cleanup = null;
+      const apply = (markdown) => {
+        cleanup?.();
+        markdownBody.innerHTML = render(markdown);
+        cleanup = plugin.viewerEffect({ markdownBody });
+      };
+
+      try {
+        apply(
+          [
+            '```html-preview title="Dup" dark="off"',
+            '<div>Same</div>',
+            '```',
+            '',
+            '```html-preview title="Dup" dark="off"',
+            '<div>Same</div>',
+            '```',
+          ].join('\n'),
+        );
+        const host = previewEl.querySelector('.vb-html-preview-overlay-host');
+        const initialCards = Array.from(host.querySelectorAll('.vb-html-preview-card'));
+        assert.equal(initialCards.length, 2);
+        const survivor = initialCards[1];
+
+        apply(
+          ['```html-preview title="Dup" dark="off"', '<div>Same</div>', '```'].join('\n'),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        const survivorBtn = survivor.querySelector('button[data-vb-action="dark-adapt"]');
+        survivorBtn.click();
+        assert.equal(survivorBtn.getAttribute('aria-pressed'), 'true');
+
+        apply(
+          [
+            '```html-preview title="Dup" dark="off"',
+            '<div>Same</div>',
+            '```',
+            '',
+            '```html-preview title="Dup" dark="off"',
+            '<div>Same</div>',
+            '```',
+          ].join('\n'),
+        );
+        const afterAppend = Array.from(host.querySelectorAll('.vb-html-preview-card'));
+        assert.equal(afterAppend.length, 2);
+        const appended = afterAppend.find((card) => card !== survivor);
+        assert.ok(appended);
+        assert.equal(
+          appended.querySelector('button[data-vb-action="dark-adapt"]').getAttribute('aria-pressed'),
+          'false',
+        );
+        assert.equal(survivorBtn.getAttribute('aria-pressed'), 'true');
+      } finally {
+        previewEl.remove();
+        cleanup?.();
+      }
+    },
+  );
+
+  const previousResizeObserver = globalThis.ResizeObserver;
+  try {
+    await withDom(
+      '<div id="wrap" style="display:none"><div class="bytemd-preview"><div class="markdown-body"><pre class="vb-html-preview-pre"><code data-vb-html-preview="true" data-vb-html-title="HiddenParent"><div>Wake</div></code></pre></div></div></div>',
+      async (dom) => {
+        const resizeCallbacks = [];
+        class MockResizeObserver {
+          constructor(callback) {
+            resizeCallbacks.push(callback);
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+        dom.window.ResizeObserver = MockResizeObserver;
+        globalThis.ResizeObserver = MockResizeObserver;
+        const wrap = dom.window.document.getElementById('wrap');
+        const previewEl = dom.window.document.querySelector('.bytemd-preview');
+        const markdownBody = dom.window.document.querySelector('.markdown-body');
+        const cleanup = esmPlugins.enhanceHtmlPreviewBlocks(markdownBody, 'light', {
+          persistentOverlay: true,
+          lazy: false,
+          debounceMs: 0,
+        });
+        try {
+          const slot = markdownBody.querySelector('.vb-html-preview-slot');
+          const card = previewEl.querySelector('.vb-html-preview-card');
+          assert.equal(slot.tabIndex, -1);
+          assert.equal(card.hidden, true);
+          assert.equal(card.querySelector('iframe.vb-html-preview-iframe'), null);
+
+          wrap.style.display = 'block';
+          resizeCallbacks.forEach((callback) => callback([]));
+          await new Promise((resolve) => setTimeout(resolve, 40));
+
+          assert.equal(slot.tabIndex, 0);
+          assert.equal(card.hidden, false);
+          assert.ok(card.querySelector('iframe.vb-html-preview-iframe'));
+        } finally {
+          wrap.remove();
+          cleanup();
+        }
+      },
+    );
+  } finally {
+    if (previousResizeObserver === undefined) {
+      delete globalThis.ResizeObserver;
+    } else {
+      globalThis.ResizeObserver = previousResizeObserver;
+    }
+  }
+});
+
 test('htmlPreview persistentOverlay configures lazy root and keeps inline fallbacks intact', async () => {
   const previousIntersectionObserver = globalThis.IntersectionObserver;
   try {

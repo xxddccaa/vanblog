@@ -1,4 +1,9 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import gfm from '@bytemd/plugin-gfm';
+import { chromium } from '@playwright/test';
 import { syncHtmlPreviewTheme } from '@vanblog/markdown-plugins/html-preview';
 import { waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
@@ -7,6 +12,44 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sourceHoverPlugin } from '../../MarkdownEditor/plugins/sourceHover';
 import { configureMarkdownSanitizeSchema } from '../sanitize';
 import { htmlPreviewPlugin } from './htmlPreview';
+
+function resolveChromiumExecutablePath(): string | undefined {
+  const candidates = [
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    typeof chromium.executablePath === 'function' ? chromium.executablePath() : '',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean) as string[];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  const cacheRoot =
+    process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
+  if (fs.existsSync(cacheRoot)) {
+    const entries = fs
+      .readdirSync(cacheRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^chromium-\d+$/.test(entry.name))
+      .sort(
+        (a, b) =>
+          Number(b.name.replace('chromium-', '')) - Number(a.name.replace('chromium-', '')),
+      );
+    for (const entry of entries) {
+      const linux64 = path.join(cacheRoot, entry.name, 'chrome-linux64', 'chrome');
+      if (fs.existsSync(linux64)) return linux64;
+      const linux = path.join(cacheRoot, entry.name, 'chrome-linux', 'chrome');
+      if (fs.existsSync(linux)) return linux;
+    }
+  }
+
+  return undefined;
+}
+
+const chromiumExecutablePath = resolveChromiumExecutablePath();
 
 type AdminPreviewPlugin = ReturnType<typeof htmlPreviewPlugin>;
 
@@ -1034,7 +1077,7 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
     }
   });
 
-  it('restores logical Tab order through overlay preview controls without moving the iframe', async () => {
+  it('restores logical Tab order through overlay preview controls and iframe guards without moving the iframe', async () => {
     const user = userEvent.setup();
     const markdown = [
       '[Link A](#a)',
@@ -1056,6 +1099,8 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
       const slot = markdownBody.querySelector('.vb-html-preview-slot') as HTMLElement;
       const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
       const iframe = card.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+      const beforeGuard = card.querySelector('[data-vb-focus-guard="before"]') as HTMLElement;
+      const afterGuard = card.querySelector('[data-vb-focus-guard="after"]') as HTMLElement;
       const controls = ['source', 'copy', 'reset', 'fullscreen'].map(
         (action) => card.querySelector(`button[data-vb-action="${action}"]`) as HTMLButtonElement,
       );
@@ -1066,6 +1111,8 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
         expect(control.tabIndex).toBe(-1);
       });
       expect(iframe.tabIndex).toBe(-1);
+      expect(beforeGuard.tabIndex).toBe(-1);
+      expect(afterGuard.tabIndex).toBe(-1);
       const iframeParent = iframe.parentElement;
 
       linkA.focus();
@@ -1076,8 +1123,19 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
         expect(document.activeElement).toBe(controls[index]);
       }
       await user.tab();
+      expect(document.activeElement).toBe(iframe);
+      expect(beforeGuard.tabIndex).toBe(0);
+      expect(afterGuard.tabIndex).toBe(0);
+      await user.tab();
       expect(document.activeElement).toBe(linkB);
+      expect(iframe.tabIndex).toBe(-1);
+      expect(beforeGuard.tabIndex).toBe(-1);
+      expect(afterGuard.tabIndex).toBe(-1);
 
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(iframe);
+      expect(beforeGuard.tabIndex).toBe(0);
+      expect(afterGuard.tabIndex).toBe(0);
       await user.tab({ shift: true });
       expect(document.activeElement).toBe(controls[controls.length - 1]);
       for (let index = controls.length - 2; index >= 0; index -= 1) {
@@ -1095,6 +1153,538 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
       simulator.unmount();
     }
   });
+
+  it('preserves unchanged titled-blockquote card and handles equal-count delete-first/keep-middle/add-end edits', async () => {
+    const { previewEl, markdownBody } = createPreviewShell();
+    const initialPlugin = htmlPreviewPlugin('light', {
+      debounceMs: 0,
+      persistentOverlay: true,
+      lazy: true,
+    });
+    const simulator = createBytemdSimulator(initialPlugin, markdownBody);
+    try {
+      const titledQuotes = [
+        '## Quote A',
+        '',
+        '> ```html-preview title="Dup"',
+        '> <div>Same</div>',
+        '> ```',
+        '',
+        '## Quote B',
+        '',
+        '> ```html-preview title="Dup"',
+        '> <div>Same</div>',
+        '> ```',
+      ].join('\n');
+      simulator.update(renderAdminPreviewMarkdown(titledQuotes).html, initialPlugin);
+      const host = findOverlayHost(previewEl)!;
+      let cards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      let iframes = cards.map(
+        (card) => card.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement,
+      );
+      expect(cards).toHaveLength(2);
+      const secondSourceBtn = cards[1].querySelector(
+        'button[data-vb-action="source"]',
+      ) as HTMLButtonElement;
+      secondSourceBtn.click();
+      expect(cards[1].getAttribute('data-vb-html-mode')).toBe('source');
+
+      const editedQuotes = titledQuotes.replace(
+        '## Quote B\n\n> ```html-preview title="Dup"\n> <div>Same</div>',
+        '## Quote B\n\n> ```html-preview title="Dup"\n> <div>Second Edited</div>',
+      );
+      simulator.update(renderAdminPreviewMarkdown(editedQuotes).html, initialPlugin);
+      expect(cards[0].hidden).toBe(false);
+      expect(cards[0].getAttribute('data-vb-html-mode')).toBe('preview');
+      expect(cards[0].querySelector('iframe.vb-html-preview-iframe')).toBe(iframes[0]);
+      expect(cards[1].hidden).toBe(true);
+
+      await waitFor(() => {
+        expect(document.contains(cards[1])).toBe(false);
+      });
+
+      const equalBefore = [
+        'Section A',
+        '',
+        '```html-preview title="Dup"',
+        '<div>ShiftSame</div>',
+        '```',
+        '',
+        'Section B',
+        '',
+        '```html-preview title="Dup"',
+        '<div>ShiftSame</div>',
+        '```',
+        '',
+        'Section C',
+      ].join('\n');
+      simulator.update(renderAdminPreviewMarkdown(equalBefore).html, initialPlugin);
+      await waitFor(() => {
+        expect(host.querySelectorAll('.vb-html-preview-card')).toHaveLength(2);
+      });
+      cards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      iframes = cards.map(
+        (card) => card.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement,
+      );
+      const [firstCard, middleCard] = cards;
+      const [firstIframe, middleIframe] = iframes;
+
+      const equalAfter = [
+        'Section A',
+        '',
+        'Section B',
+        '',
+        '```html-preview title="Dup"',
+        '<div>ShiftSame</div>',
+        '```',
+        '',
+        'Section C',
+        '',
+        '```html-preview title="Dup"',
+        '<div>ShiftSame</div>',
+        '```',
+      ].join('\n');
+      simulator.update(renderAdminPreviewMarkdown(equalAfter).html, initialPlugin);
+      expect(firstCard.hidden).toBe(true);
+      expect(middleCard.hidden).toBe(false);
+      expect(middleCard.querySelector('iframe.vb-html-preview-iframe')).toBe(middleIframe);
+
+      await waitFor(() => {
+        expect(document.contains(firstCard)).toBe(false);
+        expect(document.contains(firstIframe)).toBe(false);
+      });
+      const finalCards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      expect(finalCards).toHaveLength(2);
+      expect(finalCards[0]).toBe(middleCard);
+      expect(finalCards[1]).not.toBe(firstCard);
+      expect(finalCards[1]).not.toBe(middleCard);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('isolates dark-adapt preference per overlay card instance after deleting an earlier duplicate', async () => {
+    const markdownTwo = [
+      '```html-preview title="Dup" dark="off"',
+      '<div>SameDark</div>',
+      '```',
+      '',
+      '```html-preview title="Dup" dark="off"',
+      '<div>SameDark</div>',
+      '```',
+    ].join('\n');
+    const markdownOne = ['```html-preview title="Dup" dark="off"', '<div>SameDark</div>', '```'].join(
+      '\n',
+    );
+    const { plugin, html } = renderAdminPreviewMarkdown(markdownTwo, 'dark');
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const initialCards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      expect(initialCards).toHaveLength(2);
+      const survivor = initialCards[1];
+
+      simulator.update(renderAdminPreviewMarkdown(markdownOne, 'dark').html, plugin);
+      await waitFor(() => {
+        expect(host.querySelectorAll('.vb-html-preview-card')).toHaveLength(1);
+      });
+
+      const survivorDarkBtn = survivor.querySelector(
+        'button[data-vb-action="dark-adapt"]',
+      ) as HTMLButtonElement;
+      expect(survivorDarkBtn.hidden).toBe(false);
+      survivorDarkBtn.click();
+      expect(survivorDarkBtn.getAttribute('aria-pressed')).toBe('true');
+
+      simulator.update(renderAdminPreviewMarkdown(markdownTwo, 'dark').html, plugin);
+      const afterAppend = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      expect(afterAppend).toHaveLength(2);
+      const appended = afterAppend.find((card) => card !== survivor)!;
+      const appendedDarkBtn = appended.querySelector(
+        'button[data-vb-action="dark-adapt"]',
+      ) as HTMLButtonElement;
+      expect(appendedDarkBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(survivorDarkBtn.getAttribute('aria-pressed')).toBe('true');
+
+      const appendedIframe = appended.querySelector(
+        'iframe.vb-html-preview-iframe',
+      ) as HTMLIFrameElement;
+      const posted: any[] = [];
+      const mockHost = {
+        postMessage: (m: any, o: string, t?: Transferable[]) => posted.push({ m, o, t }),
+      };
+      Object.defineProperty(appendedIframe, 'contentWindow', {
+        configurable: true,
+        value: mockHost,
+      });
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'vb-sandbox-boot' },
+          source: mockHost as any,
+          origin: window.location.origin,
+        }),
+      );
+      const initPort = posted[0].t[0] as MessagePort;
+      try {
+        let renderPayload: any = null;
+        initPort.onmessage = (ev: MessageEvent) => {
+          renderPayload = ev.data;
+        };
+        await waitFor(() => {
+          expect(renderPayload?.type).toBe('vb-sandbox-render');
+        });
+        expect(renderPayload.darkAdapt).toBe('off');
+      } finally {
+        initPort.close();
+      }
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('re-evaluates overlay slot visibility on relayout when a hidden parent container becomes visible', async () => {
+    const markdown = ['```html-preview title="DeferredParent"', '<div>Wake</div>', '```'].join(
+      '\n',
+    );
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const wrap = document.createElement('div');
+    wrap.style.display = 'none';
+    const previewEl = document.createElement('div');
+    previewEl.className = 'bytemd-preview';
+    const markdownBody = document.createElement('div');
+    markdownBody.className = 'markdown-body';
+    previewEl.appendChild(markdownBody);
+    wrap.appendChild(previewEl);
+    document.body.appendChild(wrap);
+
+    const resizeCallbacks: Array<() => void> = [];
+    class MockResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallbacks.push(() => callback([], this as unknown as ResizeObserver));
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const slot = markdownBody.querySelector('.vb-html-preview-slot') as HTMLElement;
+      const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      expect(slot.tabIndex).toBe(-1);
+      expect(card.hidden).toBe(true);
+      expect(card.querySelector('iframe.vb-html-preview-iframe')).toBeNull();
+
+      wrap.style.display = 'block';
+      resizeCallbacks.forEach((callback) => callback());
+      await waitFor(() => {
+        expect(slot.tabIndex).toBe(0);
+        expect(card.hidden).toBe(false);
+        expect(card.querySelector('iframe.vb-html-preview-iframe')).not.toBeNull();
+      });
+    } finally {
+      wrap.remove();
+      simulator.unmount();
+    }
+  });
+
+  it.skipIf(!chromiumExecutablePath)(
+    'routes keyboard Tab/Shift+Tab through a real sandboxed iframe and wakes hidden overlay cards in Chromium',
+    async () => {
+      const esmDir = path.resolve(__dirname, '../../../../../markdown-plugins/dist/esm');
+      const cssPath = path.resolve(__dirname, '../../../style/html-preview.css');
+      const sandboxHostHtml = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:0;}</style></head><body><script>
+        let inner = null;
+        let activeToken = '';
+        let livePort = null;
+        window.addEventListener('message', (event) => {
+          if (event.source !== window.parent || event.origin !== window.location.origin) return;
+          const data = event.data;
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'vb-sandbox-init' && event.ports[0]) {
+            const port = event.ports[0];
+            port.onmessage = (portEvent) => {
+              const msg = portEvent.data;
+              if (!msg || msg.type !== 'vb-sandbox-render') return;
+              activeToken = msg.token;
+              if (inner) inner.remove();
+              inner = document.createElement('iframe');
+              inner.setAttribute('sandbox', 'allow-scripts');
+              inner.style.cssText = 'width:100%;height:120px;border:0;display:block;';
+              inner.srcdoc = '<!doctype html><html><body>' + msg.html + '</body></html>';
+              inner.addEventListener('load', () => {
+                window.parent.postMessage({ type: 'vb-sandbox-mounted', token: activeToken }, window.location.origin);
+              }, { once: true });
+              document.body.appendChild(inner);
+            };
+            return;
+          }
+          if (data.type === 'vb-sandbox-live-init' && data.token === activeToken && event.ports[0]) {
+            livePort = event.ports[0];
+            livePort.postMessage({ type: 'vb-sandbox-height', height: 180 });
+          }
+        });
+        window.parent.postMessage({ type: 'vb-sandbox-boot' }, window.location.origin);
+      </script></body></html>`;
+
+      const pageHtml = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/html-preview.css"></head><body>
+        <section id="inline-section">
+          <a id="inline-a" href="#ia">Inline A</a>
+          <div id="inline-body" class="markdown-body">
+            <pre><code data-vb-html-preview="true" data-vb-html-title="Inline">&lt;button id="i1"&gt;I1&lt;/button&gt;&lt;button id="i2"&gt;I2&lt;/button&gt;</code></pre>
+          </div>
+          <a id="inline-b" href="#ib">Inline B</a>
+        </section>
+        <section id="overlay-section">
+          <div class="bytemd-preview" style="height:500px;overflow:auto;">
+            <div id="overlay-body" class="markdown-body">
+              <a id="ov-a" href="#oa">Overlay A</a>
+              <pre><code data-vb-html-preview="true" data-vb-html-title="Overlay">&lt;button id="s1"&gt;S1&lt;/button&gt;&lt;button id="s2"&gt;S2&lt;/button&gt;</code></pre>
+              <a id="ov-b" href="#ob">Overlay B</a>
+            </div>
+          </div>
+          <a id="ov-c" href="#oc">Overlay C</a>
+        </section>
+        <section id="empty-section">
+          <div class="bytemd-preview" style="height:300px;overflow:auto;">
+            <div id="empty-body" class="markdown-body">
+              <a id="em-a" href="#ea">Empty A</a>
+              <pre><code data-vb-html-preview="true" data-vb-html-title="Empty">&lt;p&gt;No buttons&lt;/p&gt;</code></pre>
+              <a id="em-b" href="#eb">Empty B</a>
+            </div>
+          </div>
+        </section>
+        <section id="hidden-parent" style="display:none">
+          <div class="bytemd-preview" style="height:300px;overflow:auto;">
+            <div id="hidden-body" class="markdown-body">
+              <pre><code data-vb-html-preview="true" data-vb-html-title="Hidden">&lt;button id="h1"&gt;H1&lt;/button&gt;</code></pre>
+            </div>
+          </div>
+        </section>
+        <script type="module">
+          import { enhanceHtmlPreviewBlocks } from '/esm/htmlPreview.js';
+          enhanceHtmlPreviewBlocks(document.getElementById('inline-body'), 'light', {
+            lazy: false,
+            debounceMs: 0,
+            enableSourceAndCopy: true,
+          });
+          enhanceHtmlPreviewBlocks(document.getElementById('overlay-body'), 'light', {
+            persistentOverlay: true,
+            lazy: false,
+            debounceMs: 0,
+            enableSourceAndCopy: true,
+          });
+          enhanceHtmlPreviewBlocks(document.getElementById('empty-body'), 'light', {
+            persistentOverlay: true,
+            lazy: false,
+            debounceMs: 0,
+            enableSourceAndCopy: true,
+          });
+          enhanceHtmlPreviewBlocks(document.getElementById('hidden-body'), 'light', {
+            persistentOverlay: true,
+            lazy: false,
+            debounceMs: 0,
+            enableSourceAndCopy: true,
+          });
+          window.__ready = true;
+        </script>
+      </body></html>`;
+
+      const server = http.createServer((req, res) => {
+        const urlPath = (req.url || '/').split('?')[0];
+        if (urlPath === '/sandbox/html-host') {
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end(sandboxHostHtml);
+          return;
+        }
+        if (urlPath === '/html-preview.css') {
+          res.writeHead(200, { 'content-type': 'text/css; charset=utf-8' });
+          res.end(fs.readFileSync(cssPath));
+          return;
+        }
+        if (urlPath.startsWith('/esm/') && urlPath.endsWith('.js')) {
+          const target = path.join(esmDir, path.basename(urlPath));
+          if (fs.existsSync(target)) {
+            res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+            res.end(fs.readFileSync(target));
+            return;
+          }
+        }
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(pageHtml);
+      });
+
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      const baseUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+      const browser = await chromium.launch({ executablePath: chromiumExecutablePath });
+      try {
+        const page = await browser.newPage();
+        await page.goto(baseUrl);
+        await page.waitForFunction(() => (window as any).__ready === true);
+        await page.waitForFunction(() => {
+          const hosts = Array.from(document.querySelectorAll('.vb-html-preview-overlay-host'));
+          return hosts.length >= 2 && document.querySelectorAll('iframe.vb-html-preview-iframe').length === 3;
+        });
+        await page.waitForFunction(() => {
+          const frames = Array.from(document.querySelectorAll('iframe.vb-html-preview-iframe'));
+          return frames.every((f) => Boolean((f as HTMLIFrameElement).contentDocument?.querySelector('iframe[sandbox="allow-scripts"]')));
+        });
+        await page.waitForTimeout(200);
+
+        const getInnerFrameForSection = async (sectionId: string) => {
+          const frameHandle = await page.$(
+            sectionId === 'inline-section'
+              ? '#inline-section iframe.vb-html-preview-iframe'
+              : `#${sectionId} .vb-html-preview-overlay-host iframe.vb-html-preview-iframe`,
+          );
+          const hostFrame = await frameHandle!.contentFrame();
+          const innerHandle = await hostFrame!.$('iframe[sandbox="allow-scripts"]');
+          return (await innerHandle!.contentFrame())!;
+        };
+
+        const inlineInner = await getInnerFrameForSection('inline-section');
+        const overlayInner = await getInnerFrameForSection('overlay-section');
+
+        const describe = async (innerFrame: typeof overlayInner) => ({
+          outer: await page.evaluate(() => {
+            const el = document.activeElement as HTMLElement | null;
+            if (!el) return null;
+            if (el.id) return el.id;
+            const action = el.getAttribute('data-vb-action');
+            if (action) return `action:${action}`;
+            return el.tagName;
+          }),
+          inner: await innerFrame.evaluate(() => document.activeElement?.id || document.activeElement?.tagName),
+        });
+
+        // Track iframe parent identity in overlay section to prove the iframe is never moved.
+        await page.evaluate(() => {
+          const iframe = document.querySelector('#overlay-section .vb-html-preview-overlay-host iframe.vb-html-preview-iframe')!;
+          (window as any).__trackedIframe = iframe;
+          (window as any).__trackedParent = iframe.parentElement;
+        });
+
+        // Inline card baseline: Tab enters the sandboxed controls.
+        await page.$eval('#inline-a', (el) => (el as HTMLElement).focus());
+        for (let i = 0; i < 5; i += 1) {
+          await page.keyboard.press('Tab');
+        }
+        expect((await describe(inlineInner)).inner).toBe('i1');
+
+        // Overlay card forward Tab: ov-a -> source -> copy -> reset -> fullscreen -> s1 -> s2 -> ov-b -> ov-c.
+        await page.$eval('#ov-a', (el) => (el as HTMLElement).focus());
+        const forwardTrace = [];
+        for (let i = 0; i < 8; i += 1) {
+          await page.keyboard.press('Tab');
+          await page.waitForTimeout(20);
+          forwardTrace.push(await describe(overlayInner));
+        }
+        expect(forwardTrace).toEqual([
+          { outer: 'action:source', inner: 'BODY' },
+          { outer: 'action:copy', inner: 'BODY' },
+          { outer: 'action:reset', inner: 'BODY' },
+          { outer: 'action:fullscreen', inner: 'BODY' },
+          { outer: 'IFRAME', inner: 's1' },
+          { outer: 'IFRAME', inner: 's2' },
+          { outer: 'ov-b', inner: 'BODY' },
+          { outer: 'ov-c', inner: 'BODY' },
+        ]);
+
+        // Overlay card backward Shift+Tab from ov-b exits back through s2 -> s1 -> fullscreen -> ... -> ov-a.
+        await page.$eval('#ov-b', (el) => (el as HTMLElement).focus());
+        const backwardTrace = [];
+        for (let i = 0; i < 8; i += 1) {
+          await page.keyboard.press('Shift+Tab');
+          await page.waitForTimeout(20);
+          backwardTrace.push(await describe(overlayInner));
+        }
+        expect(backwardTrace).toEqual([
+          { outer: 'IFRAME', inner: 'BODY' },
+          { outer: 'IFRAME', inner: 's2' },
+          { outer: 'IFRAME', inner: 's1' },
+          { outer: 'action:fullscreen', inner: 'BODY' },
+          { outer: 'action:reset', inner: 'BODY' },
+          { outer: 'action:copy', inner: 'BODY' },
+          { outer: 'action:source', inner: 'BODY' },
+          { outer: 'ov-a', inner: 'BODY' },
+        ]);
+
+        // Direct click inside sandbox iframe activates guards for both Shift+Tab and Tab exit.
+        await overlayInner.click('#s1');
+        await page.waitForTimeout(30);
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(20);
+        expect((await describe(overlayInner)).outer).toBe('action:fullscreen');
+
+        await overlayInner.click('#s2');
+        await page.waitForTimeout(30);
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(20);
+        expect((await describe(overlayInner)).outer).toBe('ov-b');
+
+        // Fullscreen mode traps Tab across toolbar buttons and sandboxed controls.
+        await page.click('#overlay-section button[data-vb-action="fullscreen"]');
+        await page.$eval('#overlay-section button[data-vb-action="fullscreen"]', (el) => (el as HTMLElement).focus());
+        const fsTrace = [];
+        for (let i = 0; i < 3; i += 1) {
+          await page.keyboard.press('Tab');
+          await page.waitForTimeout(20);
+          fsTrace.push(await describe(overlayInner));
+        }
+        expect(fsTrace).toEqual([
+          { outer: 'IFRAME', inner: 's1' },
+          { outer: 'IFRAME', inner: 's2' },
+          { outer: 'action:source', inner: 'BODY' },
+        ]);
+        await page.click('#overlay-section button[data-vb-action="fullscreen"]');
+
+        // Empty sandbox skips directly from fullscreen button to next content link.
+        await page.$eval('#empty-section button[data-vb-action="fullscreen"]', (el) => (el as HTMLElement).focus());
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(20);
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe('em-b');
+
+        // Confirm the overlay iframe stayed at its exact parent node throughout.
+        const iframeIntact = await page.evaluate(() => {
+          const current = document.querySelector('#overlay-section .vb-html-preview-overlay-host iframe.vb-html-preview-iframe');
+          return (
+            current === (window as any).__trackedIframe &&
+            current?.parentElement === (window as any).__trackedParent
+          );
+        });
+        expect(iframeIntact).toBe(true);
+
+        // Parent container starting at display:none must wake card and mount iframe once displayed.
+        const beforeReveal = await page.evaluate(() => ({
+          slotTab: (document.querySelector('#hidden-body .vb-html-preview-slot') as HTMLElement)?.tabIndex,
+          cardHidden: (document.querySelector('#hidden-parent .vb-html-preview-card') as HTMLElement)?.hidden,
+          iframeCount: document.querySelectorAll('#hidden-parent iframe.vb-html-preview-iframe').length,
+        }));
+        expect(beforeReveal).toEqual({ slotTab: -1, cardHidden: true, iframeCount: 0 });
+
+        await page.$eval('#hidden-parent', (el) => {
+          (el as HTMLElement).style.display = 'block';
+        });
+        await page.waitForFunction(() => {
+          const slot = document.querySelector('#hidden-body .vb-html-preview-slot') as HTMLElement | null;
+          const card = document.querySelector('#hidden-parent .vb-html-preview-card') as HTMLElement | null;
+          const iframe = document.querySelector('#hidden-parent iframe.vb-html-preview-iframe');
+          return Boolean(slot && slot.tabIndex === 0 && card && !card.hidden && iframe);
+        });
+      } finally {
+        await browser.close();
+        server.close();
+      }
+    },
+  );
 
   it('keeps DocumentViewer callers on the non-lazy inline path with the original mount delay', async () => {
     let observerCount = 0;
