@@ -1,6 +1,7 @@
 import gfm from '@bytemd/plugin-gfm';
 import { syncHtmlPreviewTheme } from '@vanblog/markdown-plugins/html-preview';
 import { waitFor } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import { getProcessor } from 'bytemd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sourceHoverPlugin } from '../../MarkdownEditor/plugins/sourceHover';
@@ -10,7 +11,11 @@ import { htmlPreviewPlugin } from './htmlPreview';
 type AdminPreviewPlugin = ReturnType<typeof htmlPreviewPlugin>;
 
 function renderAdminPreviewMarkdown(markdown: string, theme: 'light' | 'dark' = 'light') {
-  const plugin = htmlPreviewPlugin(theme, { debounceMs: 0 });
+  const plugin = htmlPreviewPlugin(theme, {
+    debounceMs: 0,
+    persistentOverlay: true,
+    lazy: true,
+  });
   const html = String(
     getProcessor({
       plugins: [gfm(), plugin, sourceHoverPlugin()],
@@ -741,6 +746,414 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
     } finally {
       previewEl.remove();
       simulator.unmount();
+    }
+  });
+
+  it('preserves the later duplicate card, iframe and preview state when the earlier duplicate is edited', async () => {
+    const markdown = [
+      'Intro paragraph',
+      '',
+      '```html-preview title="Dup"',
+      '<div>Same</div>',
+      '```',
+      '',
+      '```html-preview title="Dup"',
+      '<div>Same</div>',
+      '```',
+      '',
+      'Tail paragraph',
+    ].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const slots = Array.from(markdownBody.querySelectorAll<HTMLElement>('.vb-html-preview-slot'));
+      expect(slots).toHaveLength(2);
+      const originalKeys = slots.map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+      const cards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      const [firstCard, secondCard] = cards;
+      const firstIframe = firstCard.querySelector(
+        'iframe.vb-html-preview-iframe',
+      ) as HTMLIFrameElement;
+      const secondIframe = secondCard.querySelector(
+        'iframe.vb-html-preview-iframe',
+      ) as HTMLIFrameElement;
+
+      const firstSourceBtn = firstCard.querySelector(
+        'button[data-vb-action="source"]',
+      ) as HTMLButtonElement;
+      firstSourceBtn.click();
+      expect(firstCard.getAttribute('data-vb-html-mode')).toBe('source');
+
+      const edited = renderAdminPreviewMarkdown(
+        markdown.replace('<div>Same</div>', '<div>First Edited</div>'),
+      );
+      simulator.update(edited.html, plugin);
+
+      const slotsAfterEdit = Array.from(
+        markdownBody.querySelectorAll<HTMLElement>('.vb-html-preview-slot'),
+      );
+      expect(slotsAfterEdit).toHaveLength(2);
+      expect(slotsAfterEdit[0].getAttribute('data-vb-html-slot-key')).not.toBe(originalKeys[0]);
+      expect(slotsAfterEdit[1].getAttribute('data-vb-html-slot-key')).toBe(originalKeys[1]);
+
+      expect(document.contains(firstCard)).toBe(true);
+      expect(firstCard.hidden).toBe(true);
+      expect(firstCard.hasAttribute('inert')).toBe(true);
+      expect(firstCard.style.pointerEvents).toBe('none');
+      expect(firstSourceBtn.disabled).toBe(true);
+
+      expect(secondCard.hidden).toBe(false);
+      expect(secondCard.hasAttribute('inert')).toBe(false);
+      expect(secondCard.getAttribute('data-vb-html-mode')).toBe('preview');
+      expect(secondCard.querySelector('iframe.vb-html-preview-iframe')).toBe(secondIframe);
+      expect(document.contains(secondIframe)).toBe(true);
+      const secondSourceBtn = secondCard.querySelector(
+        'button[data-vb-action="source"]',
+      ) as HTMLButtonElement;
+      expect(secondSourceBtn.textContent).toBe('查看源码');
+
+      const cardsAfterEdit = Array.from(
+        host.querySelectorAll<HTMLElement>('.vb-html-preview-card'),
+      );
+      expect(cardsAfterEdit).toHaveLength(3);
+      const newFirstCard = cardsAfterEdit.find(
+        (card) => card !== firstCard && card !== secondCard,
+      )!;
+      expect(newFirstCard.hidden).toBe(false);
+      const newFirstIframe = newFirstCard.querySelector(
+        'iframe.vb-html-preview-iframe',
+      ) as HTMLIFrameElement;
+      expect(newFirstIframe).not.toBe(firstIframe);
+      expect(newFirstIframe).not.toBe(secondIframe);
+
+      await waitFor(() => {
+        expect(document.contains(firstCard)).toBe(false);
+        expect(document.contains(firstIframe)).toBe(false);
+      });
+      expect(host.querySelectorAll('.vb-html-preview-card')).toHaveLength(2);
+      expect(document.contains(secondCard)).toBe(true);
+      expect(document.contains(secondIframe)).toBe(true);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('preserves the later duplicate iframe when the earlier duplicate is deleted', async () => {
+    const markdown = [
+      'Intro paragraph',
+      '',
+      '```html-preview title="Dup"',
+      '<div>Same</div>',
+      '```',
+      '',
+      '```html-preview title="Dup"',
+      '<div>Same</div>',
+      '```',
+      '',
+      'Tail paragraph',
+    ].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const slots = Array.from(markdownBody.querySelectorAll<HTMLElement>('.vb-html-preview-slot'));
+      const originalKeys = slots.map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+      const cards = Array.from(host.querySelectorAll<HTMLElement>('.vb-html-preview-card'));
+      const [firstCard, secondCard] = cards;
+      const secondIframe = secondCard.querySelector(
+        'iframe.vb-html-preview-iframe',
+      ) as HTMLIFrameElement;
+
+      const deleted = renderAdminPreviewMarkdown(
+        [
+          'Intro paragraph',
+          '',
+          '```html-preview title="Dup"',
+          '<div>Same</div>',
+          '```',
+          '',
+          'Tail paragraph',
+        ].join('\n'),
+      );
+      simulator.update(deleted.html, plugin);
+
+      const slotsAfterDelete = Array.from(
+        markdownBody.querySelectorAll<HTMLElement>('.vb-html-preview-slot'),
+      );
+      expect(slotsAfterDelete).toHaveLength(1);
+      expect(slotsAfterDelete[0].getAttribute('data-vb-html-slot-key')).toBe(originalKeys[1]);
+      expect(secondCard.hidden).toBe(false);
+      expect(secondCard.hasAttribute('inert')).toBe(false);
+      expect(secondCard.getAttribute('data-vb-html-mode')).toBe('preview');
+      expect(secondCard.querySelector('iframe.vb-html-preview-iframe')).toBe(secondIframe);
+      expect(firstCard.hidden).toBe(true);
+      expect(firstCard.hasAttribute('inert')).toBe(true);
+
+      await waitFor(() => {
+        expect(document.contains(firstCard)).toBe(false);
+      });
+      expect(document.contains(secondCard)).toBe(true);
+      expect(document.contains(secondIframe)).toBe(true);
+      expect(host.querySelectorAll('.vb-html-preview-card')).toHaveLength(1);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('hides cards inside closed details and gates mounting, interactivity and tab order on slot visibility', async () => {
+    const markdown = [
+      '<details>',
+      '<summary>Toggle</summary>',
+      '',
+      '```html-preview title="Folded"',
+      '<div>Folded</div>',
+      '```',
+      '',
+      '</details>',
+    ].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    const createSpy = vi.spyOn(document, 'createElement');
+    const createdIframeCount = () =>
+      createSpy.mock.calls.filter(([tagName]) => tagName === 'iframe').length;
+    try {
+      simulator.update(html);
+      const details = markdownBody.querySelector('details') as HTMLDetailsElement;
+      const slot = markdownBody.querySelector('.vb-html-preview-slot') as HTMLElement;
+      const host = findOverlayHost(previewEl)!;
+      const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      const actionButtons = Array.from(card.querySelectorAll<HTMLButtonElement>('button'));
+      expect(actionButtons.length).toBeGreaterThan(0);
+      expect(details.open).toBe(false);
+      expect(slot.tabIndex).toBe(-1);
+      expect(card.hidden).toBe(true);
+      expect(card.getAttribute('aria-hidden')).toBe('true');
+      expect(card.hasAttribute('inert')).toBe(true);
+      expect(card.style.pointerEvents).toBe('none');
+      actionButtons.forEach((button) => expect(button.disabled).toBe(true));
+      expect(card.querySelector('iframe.vb-html-preview-iframe')).toBeNull();
+      expect(createdIframeCount()).toBe(0);
+
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+      await waitFor(() => {
+        expect(card.hidden).toBe(false);
+        expect(card.hasAttribute('inert')).toBe(false);
+        expect(slot.tabIndex).toBe(0);
+        expect(card.querySelector('iframe.vb-html-preview-iframe')).not.toBeNull();
+      });
+      actionButtons.forEach((button) => expect(button.disabled).toBe(false));
+      const iframe = card.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+      expect(createdIframeCount()).toBe(1);
+
+      details.open = false;
+      details.dispatchEvent(new Event('toggle'));
+      await waitFor(() => {
+        expect(card.hidden).toBe(true);
+        expect(card.hasAttribute('inert')).toBe(true);
+        expect(slot.tabIndex).toBe(-1);
+      });
+      actionButtons.forEach((button) => expect(button.disabled).toBe(true));
+      expect(card.querySelector('iframe.vb-html-preview-iframe')).toBe(iframe);
+      expect(card.contains(iframe)).toBe(true);
+      expect(document.contains(iframe)).toBe(true);
+
+      createSpy.mockClear();
+      details.open = true;
+      details.dispatchEvent(new Event('toggle'));
+      await waitFor(() => {
+        expect(card.hidden).toBe(false);
+        expect(slot.tabIndex).toBe(0);
+      });
+      expect(createdIframeCount()).toBe(0);
+      expect(card.querySelector('iframe.vb-html-preview-iframe')).toBe(iframe);
+      expect(document.contains(iframe)).toBe(true);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('hides unclaimed cards during the release grace period so replacement content is immediately interactive', async () => {
+    const firstMarkdown = [
+      '```html-preview title="First"',
+      '<div>First</div>',
+      '```',
+      '',
+      'Tail paragraph',
+    ].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(firstMarkdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const oldCard = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      const oldIframe = oldCard.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+      expect(document.contains(oldCard)).toBe(true);
+
+      const replacement = renderAdminPreviewMarkdown(
+        ['[Fresh Link](#fresh)', '', 'Tail paragraph'].join('\n'),
+      );
+      simulator.update(replacement.html, plugin);
+
+      expect(document.contains(oldCard)).toBe(true);
+      expect(oldCard.hidden).toBe(true);
+      expect(oldCard.getAttribute('aria-hidden')).toBe('true');
+      expect(oldCard.hasAttribute('inert')).toBe(true);
+      expect(oldCard.style.pointerEvents).toBe('none');
+      const oldButtons = Array.from(oldCard.querySelectorAll<HTMLButtonElement>('button'));
+      oldButtons.forEach((button) => expect(button.disabled).toBe(true));
+
+      const link = markdownBody.querySelector('a') as HTMLAnchorElement;
+      expect(link).toBeTruthy();
+      expect(link.getAttribute('href')).toBe('#fresh');
+      let clicked = 0;
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        clicked += 1;
+      });
+      link.click();
+      expect(clicked).toBe(1);
+
+      await waitFor(() => {
+        expect(document.contains(oldCard)).toBe(false);
+        expect(document.contains(oldIframe)).toBe(false);
+      });
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('restores logical Tab order through overlay preview controls without moving the iframe', async () => {
+    const user = userEvent.setup();
+    const markdown = [
+      '[Link A](#a)',
+      '',
+      '```html-preview title="Focus"',
+      '<div>Focus</div>',
+      '```',
+      '',
+      '[Link B](#b)',
+    ].join('\n');
+    const { plugin, html } = renderAdminPreviewMarkdown(markdown);
+    const { previewEl, markdownBody } = createPreviewShell();
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      simulator.update(html);
+      const host = findOverlayHost(previewEl)!;
+      const links = Array.from(markdownBody.querySelectorAll<HTMLAnchorElement>('a'));
+      const [linkA, linkB] = links;
+      const slot = markdownBody.querySelector('.vb-html-preview-slot') as HTMLElement;
+      const card = host.querySelector('.vb-html-preview-card') as HTMLElement;
+      const iframe = card.querySelector('iframe.vb-html-preview-iframe') as HTMLIFrameElement;
+      const controls = ['source', 'copy', 'reset', 'fullscreen'].map(
+        (action) => card.querySelector(`button[data-vb-action="${action}"]`) as HTMLButtonElement,
+      );
+      expect(links).toHaveLength(2);
+      expect(slot.tabIndex).toBe(0);
+      controls.forEach((control) => {
+        expect(control).toBeTruthy();
+        expect(control.tabIndex).toBe(-1);
+      });
+      expect(iframe.tabIndex).toBe(-1);
+      const iframeParent = iframe.parentElement;
+
+      linkA.focus();
+      await user.tab();
+      expect(document.activeElement).toBe(controls[0]);
+      for (let index = 1; index < controls.length; index += 1) {
+        await user.tab();
+        expect(document.activeElement).toBe(controls[index]);
+      }
+      await user.tab();
+      expect(document.activeElement).toBe(linkB);
+
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(controls[controls.length - 1]);
+      for (let index = controls.length - 2; index >= 0; index -= 1) {
+        await user.tab({ shift: true });
+        expect(document.activeElement).toBe(controls[index]);
+      }
+      await user.tab({ shift: true });
+      expect(document.activeElement).toBe(linkA);
+
+      expect(iframe.parentElement).toBe(iframeParent);
+      expect(card.contains(iframe)).toBe(true);
+      expect(document.contains(iframe)).toBe(true);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
+  it('keeps DocumentViewer callers on the non-lazy inline path with the original mount delay', async () => {
+    let observerCount = 0;
+    class MockIntersectionObserver {
+      constructor() {
+        observerCount += 1;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() {
+        return [];
+      }
+    }
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+    const markdown = ['```html-preview title="Viewer"', '<div>Viewer</div>', '```'].join('\n');
+    const plugin = htmlPreviewPlugin('light', { debounceMs: 350 });
+    const html = String(
+      getProcessor({
+        plugins: [gfm(), plugin],
+        remarkRehype: { allowDangerousHtml: true },
+        sanitize: configureMarkdownSanitizeSchema,
+      }).processSync(markdown),
+    );
+    const viewer = document.createElement('div');
+    viewer.className = 'document-viewer';
+    const markdownBody = document.createElement('div');
+    markdownBody.className = 'markdown-body';
+    viewer.appendChild(markdownBody);
+    document.body.appendChild(viewer);
+    let cleanup: (() => void) | null = null;
+    try {
+      markdownBody.innerHTML = html;
+      const result = plugin.viewerEffect?.({ markdownBody } as any);
+      cleanup = typeof result === 'function' ? result : null;
+
+      expect(document.querySelector('.vb-html-preview-overlay-host')).toBeNull();
+      const card = markdownBody.querySelector('.vb-html-preview-card') as HTMLElement;
+      expect(card).toBeTruthy();
+      expect(card.parentElement).toBe(markdownBody);
+      expect(card.querySelector('iframe.vb-html-preview-iframe')).toBeNull();
+      expect(observerCount).toBe(0);
+
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(card.querySelector('iframe.vb-html-preview-iframe')).toBeNull();
+      expect(observerCount).toBe(0);
+
+      await waitFor(
+        () => {
+          expect(card.querySelector('iframe.vb-html-preview-iframe')).not.toBeNull();
+        },
+        { timeout: 1500 },
+      );
+      expect(observerCount).toBe(0);
+      expect(document.querySelector('.vb-html-preview-overlay-host')).toBeNull();
+    } finally {
+      viewer.remove();
+      cleanup?.();
     }
   });
 });

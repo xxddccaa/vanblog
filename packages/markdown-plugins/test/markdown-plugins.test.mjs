@@ -509,6 +509,113 @@ test('htmlPreview persistentOverlay reuses cards through deferred cleanup and is
   );
 });
 
+test('htmlPreview persistentOverlay keeps the later duplicate when an earlier duplicate is edited or deleted', async () => {
+  const parseMarkdown = (md) => getProcessor({}).parse(md);
+  const plugin = esmPlugins.createHtmlPreviewPlugin({
+    parseMarkdown,
+    themeMode: 'light',
+    persistentOverlay: true,
+    lazy: false,
+    debounceMs: 0,
+    enableSourceAndCopy: true,
+  });
+  const render = (markdown) =>
+    String(
+      getProcessor({
+        plugins: [gfm(), plugin],
+        remarkRehype: { allowDangerousHtml: true },
+        sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+      }).processSync(markdown),
+    );
+  const baseMarkdown = [
+    'Intro paragraph',
+    '',
+    '```html-preview title="Dup"',
+    '<div>Same</div>',
+    '```',
+    '',
+    '```html-preview title="Dup"',
+    '<div>Same</div>',
+    '```',
+    '',
+    'Tail paragraph',
+  ].join('\n');
+
+  await withDom(
+    '<div class="bytemd-preview"><div class="markdown-body"></div></div>',
+    async (dom) => {
+      const previewEl = dom.window.document.querySelector('.bytemd-preview');
+      const markdownBody = dom.window.document.querySelector('.markdown-body');
+      let cleanup = null;
+      const apply = (markdown) => {
+        cleanup?.();
+        markdownBody.innerHTML = render(markdown);
+        cleanup = plugin.viewerEffect({ markdownBody });
+      };
+
+      try {
+        apply(baseMarkdown);
+        const host = previewEl.querySelector('.vb-html-preview-overlay-host');
+        const initialSlots = Array.from(markdownBody.querySelectorAll('.vb-html-preview-slot'));
+        const slotKeys = initialSlots.map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+        const cards = Array.from(host.querySelectorAll('.vb-html-preview-card'));
+        const iframes = cards.map((card) => card.querySelector('iframe.vb-html-preview-iframe'));
+        assert.equal(cards.length, 2);
+        assert.ok(iframes.every((iframe) => iframe && document.contains(iframe)));
+
+        cards[0].querySelector('button[data-vb-action="source"]').click();
+        assert.equal(cards[0].getAttribute('data-vb-html-mode'), 'source');
+
+        apply(baseMarkdown.replace('<div>Same</div>', '<div>First Edited</div>'));
+        const slotsAfterEdit = Array.from(markdownBody.querySelectorAll('.vb-html-preview-slot'));
+        assert.notEqual(slotsAfterEdit[0].getAttribute('data-vb-html-slot-key'), slotKeys[0]);
+        assert.equal(slotsAfterEdit[1].getAttribute('data-vb-html-slot-key'), slotKeys[1]);
+        assert.equal(document.contains(cards[0]), true);
+        assert.equal(cards[0].hidden, true);
+        assert.equal(cards[0].hasAttribute('inert'), true);
+        assert.equal(cards[1].hidden, false);
+        assert.equal(cards[1].getAttribute('data-vb-html-mode'), 'preview');
+        assert.equal(cards[1].querySelector('iframe.vb-html-preview-iframe'), iframes[1]);
+        assert.equal(document.contains(iframes[1]), true);
+        assert.equal(host.querySelectorAll('.vb-html-preview-card').length, 3);
+
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        assert.equal(document.contains(cards[0]), false);
+        assert.equal(document.contains(iframes[0]), false);
+        assert.equal(document.contains(cards[1]), true);
+        assert.equal(document.contains(iframes[1]), true);
+
+        apply(
+          [
+            'Intro paragraph',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Tail paragraph',
+          ].join('\n'),
+        );
+        const slotsAfterDelete = Array.from(markdownBody.querySelectorAll('.vb-html-preview-slot'));
+        assert.equal(slotsAfterDelete.length, 1);
+        assert.equal(slotsAfterDelete[0].getAttribute('data-vb-html-slot-key'), slotKeys[1]);
+        assert.equal(cards[1].hidden, false);
+        assert.equal(cards[1].getAttribute('data-vb-html-mode'), 'preview');
+        assert.equal(cards[1].querySelector('iframe.vb-html-preview-iframe'), iframes[1]);
+        assert.equal(document.contains(iframes[1]), true);
+
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        assert.equal(host.querySelectorAll('.vb-html-preview-card').length, 1);
+        assert.equal(document.contains(cards[1]), true);
+        assert.equal(document.contains(iframes[1]), true);
+      } finally {
+        previewEl.remove();
+        cleanup?.();
+      }
+    },
+  );
+});
+
 test('htmlPreview persistentOverlay configures lazy root and keeps inline fallbacks intact', async () => {
   const previousIntersectionObserver = globalThis.IntersectionObserver;
   try {

@@ -31,6 +31,7 @@ const SOURCE_HOVER_ACTIVE_CLASS = 'vb-source-hover-active';
 
 export interface HtmlPreviewCardHandle {
   setTheme: (theme: SandboxThemeMode) => void;
+  setVisible: (visible: boolean) => void;
   destroy: () => void;
 }
 
@@ -168,6 +169,8 @@ function createHtmlPreviewCard(
     prefStore?: Map<string, PersistedDarkAdaptEntry>;
     prefKey?: string;
     lazyRoot?: Element | null;
+    initiallyVisible?: boolean;
+    manageFocusOrder?: boolean;
     onLayoutChange?: () => void;
   },
 ): { cardEl: HTMLElement; handle: HtmlPreviewCardHandle } {
@@ -193,6 +196,7 @@ function createHtmlPreviewCard(
   let showingSource = false;
   let isFullscreen = false;
   let destroyed = false;
+  let cardVisible = options.initiallyVisible !== false;
 
   let activeIframe: HTMLIFrameElement | null = null;
   let activeToken = '';
@@ -234,6 +238,14 @@ function createHtmlPreviewCard(
   const darkAdaptBtn = createActionButton('智能暗色', 'dark-adapt', false);
   const resetBtn = createActionButton('重置', 'reset');
   const fullscreenBtn = createActionButton('全屏', 'fullscreen', false);
+  const actionButtons = [sourceBtn, copyBtn, darkAdaptBtn, resetBtn, fullscreenBtn].filter(
+    (button): button is HTMLButtonElement => Boolean(button),
+  );
+  if (options.manageFocusOrder) {
+    actionButtons.forEach((button) => {
+      button.tabIndex = -1;
+    });
+  }
 
   const syncDarkAdaptButton = () => {
     const isInverted = effectiveAdapt === 'invert';
@@ -309,8 +321,35 @@ function createHtmlPreviewCard(
     }
   };
 
+  const cancelPendingMount = () => {
+    if (debounceTimer !== null) {
+      window.clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+  };
+
+  const applyCardVisibility = () => {
+    cardEl.hidden = !cardVisible;
+    if (cardVisible) {
+      cardEl.removeAttribute('aria-hidden');
+      cardEl.removeAttribute('inert');
+      cardEl.style.removeProperty('pointer-events');
+    } else {
+      cardEl.setAttribute('aria-hidden', 'true');
+      cardEl.setAttribute('inert', '');
+      cardEl.style.pointerEvents = 'none';
+    }
+    actionButtons.forEach((button) => {
+      button.disabled = !cardVisible;
+    });
+  };
+
   const mountSandbox = () => {
-    if (destroyed) return;
+    if (destroyed || !cardVisible) return;
     if (observer) {
       observer.disconnect();
       observer = null;
@@ -326,6 +365,9 @@ function createHtmlPreviewCard(
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.setAttribute('title', title || '交互式 HTML 预览');
     iframe.src = HTML_SANDBOX_HOST_PATH;
+    if (options.manageFocusOrder) {
+      iframe.tabIndex = -1;
+    }
 
     activeIframe = iframe;
     stageEl.appendChild(iframe);
@@ -366,11 +408,8 @@ function createHtmlPreviewCard(
         ? options.acquireScrollLock()
         : acquireDefaultBodyScrollLock();
       document.addEventListener('keydown', onEscapeKey);
-      if (!activeIframe) {
-        if (debounceTimer !== null) {
-          window.clearTimeout(debounceTimer);
-          debounceTimer = null;
-        }
+      if (!activeIframe && cardVisible) {
+        cancelPendingMount();
         mountSandbox();
       }
       fullscreenBtn.textContent = '退出全屏';
@@ -521,11 +560,10 @@ function createHtmlPreviewCard(
     if (showingSource) {
       setSourceVisible(false);
     }
-    if (debounceTimer !== null) {
-      window.clearTimeout(debounceTimer);
-      debounceTimer = null;
+    cancelPendingMount();
+    if (cardVisible) {
+      mountSandbox();
     }
-    mountSandbox();
   });
 
   fullscreenBtn.addEventListener('click', () => {
@@ -541,7 +579,7 @@ function createHtmlPreviewCard(
     : () => {};
 
   const scheduleMount = () => {
-    if (destroyed) return;
+    if (destroyed || !cardVisible || activeIframe) return;
     if (options.lazy && typeof IntersectionObserver === 'function') {
       observer = new IntersectionObserver(
         (entries) => {
@@ -559,14 +597,24 @@ function createHtmlPreviewCard(
     mountSandbox();
   };
 
-  if (options.debounceMs > 0) {
-    debounceTimer = window.setTimeout(() => {
-      debounceTimer = null;
-      scheduleMount();
-    }, options.debounceMs);
-  } else {
+  const requestMount = () => {
+    if (destroyed || !cardVisible || activeIframe || debounceTimer !== null || observer) {
+      return;
+    }
+    if (options.debounceMs > 0) {
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        if (!destroyed && cardVisible) {
+          scheduleMount();
+        }
+      }, options.debounceMs);
+      return;
+    }
     scheduleMount();
-  }
+  };
+
+  applyCardVisibility();
+  requestMount();
 
   const handle: HtmlPreviewCardHandle = {
     setTheme(nextTheme: SandboxThemeMode) {
@@ -580,20 +628,24 @@ function createHtmlPreviewCard(
         activeLivePort.postMessage(buildThemePayload(normalized));
       }
     },
+    setVisible(nextVisible: boolean) {
+      if (cardVisible === nextVisible) return;
+      cardVisible = nextVisible;
+      applyCardVisibility();
+      if (!cardVisible) {
+        cancelPendingMount();
+      } else if (!activeIframe) {
+        requestMount();
+      }
+      options.onLayoutChange?.();
+    },
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
+      cancelPendingMount();
       if (copyFeedbackTimer !== null) {
         window.clearTimeout(copyFeedbackTimer);
         copyFeedbackTimer = null;
-      }
-      if (observer) {
-        observer.disconnect();
-        observer = null;
       }
       if (isFullscreen) {
         setFullscreen(false);
@@ -611,11 +663,16 @@ function createHtmlPreviewCard(
 
 interface OverlayEntry {
   slotKey: string;
+  signature: string;
   cardEl: HTMLElement;
   handle: HtmlPreviewCardHandle;
   slotEl: HTMLElement;
   height: number;
   lastClaimedGeneration: number;
+  orderIndex: number;
+  contextPrev: string | null;
+  contextNext: string | null;
+  visible: boolean;
 }
 
 interface OverlayHostState {
@@ -628,9 +685,13 @@ interface OverlayHostState {
   releaseTimer: number | null;
   layoutCancel: (() => void) | null;
   resizeObserver: ResizeObserver | null;
-  hoverObserver: MutationObserver | null;
+  domObserver: MutationObserver | null;
+  keydownCapture: ((event: KeyboardEvent) => void) | null;
+  toggleListener: (() => void) | null;
+  lastTabDirection: 1 | -1;
   disposed: boolean;
   syncLayout: (immediate?: boolean) => void;
+  syncVisibility: () => void;
   dispose: () => void;
 }
 
@@ -660,6 +721,222 @@ function applySourceRangeAttributes(
   target.removeAttribute(SOURCE_END_ATTRIBUTE);
 }
 
+function isElementVisibleInLayout(element: HTMLElement): boolean {
+  const view =
+    element.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  let current: HTMLElement | null = element;
+  while (current) {
+    if (current.hasAttribute('hidden')) return false;
+    const parent: HTMLElement | null = current.parentElement;
+    if (
+      parent &&
+      parent.tagName === 'DETAILS' &&
+      !parent.hasAttribute('open') &&
+      current.tagName !== 'SUMMARY'
+    ) {
+      return false;
+    }
+    const style = view?.getComputedStyle(current);
+    if (
+      style &&
+      (style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.visibility === 'collapse' ||
+        style.getPropertyValue('content-visibility') === 'hidden')
+    ) {
+      return false;
+    }
+    current = parent;
+  }
+  return true;
+}
+
+const TABBABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  'iframe',
+  'summary',
+  '[contenteditable="true"]',
+  '[tabindex]',
+].join(', ');
+const DOCUMENT_POSITION_PRECEDING = 2;
+const DOCUMENT_POSITION_FOLLOWING = 4;
+
+function getNaturalTabIndex(element: HTMLElement): number {
+  const attr = element.getAttribute('tabindex');
+  if (attr !== null) {
+    const parsed = Number.parseInt(attr, 10);
+    return Number.isFinite(parsed) ? parsed : -1;
+  }
+  if (element.isContentEditable) return 0;
+  switch (element.tagName) {
+    case 'A':
+    case 'AREA':
+      return element.hasAttribute('href') ? 0 : -1;
+    case 'BUTTON':
+    case 'SELECT':
+    case 'TEXTAREA':
+      return element.hasAttribute('disabled') ? -1 : 0;
+    case 'INPUT':
+      return element.hasAttribute('disabled') || (element as HTMLInputElement).type === 'hidden'
+        ? -1
+        : 0;
+    case 'IFRAME':
+    case 'SUMMARY':
+      return 0;
+    default:
+      return -1;
+  }
+}
+
+function isTabbableElement(element: HTMLElement): boolean {
+  if (element.hasAttribute('disabled')) return false;
+  if (element.closest('[inert]')) return false;
+  if (getNaturalTabIndex(element) < 0) return false;
+  return isElementVisibleInLayout(element);
+}
+
+function collectTabbableElements(ownerDocument: Document): HTMLElement[] {
+  const candidates = Array.from(
+    ownerDocument.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR),
+  ).filter((element) => isTabbableElement(element));
+  const positive: HTMLElement[] = [];
+  const zero: HTMLElement[] = [];
+  candidates.forEach((element) => {
+    if (getNaturalTabIndex(element) > 0) positive.push(element);
+    else zero.push(element);
+  });
+  positive.sort((left, right) => {
+    const delta = getNaturalTabIndex(left) - getNaturalTabIndex(right);
+    if (delta !== 0) return delta;
+    return left.compareDocumentPosition(right) & DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  });
+  return [...positive, ...zero];
+}
+
+function findAdjacentTabbable(slotEl: HTMLElement, backwards: boolean): HTMLElement | null {
+  const ownerDocument = slotEl.ownerDocument;
+  if (!ownerDocument) return null;
+  const tabbables = collectTabbableElements(ownerDocument);
+  const slotIndex = tabbables.indexOf(slotEl);
+  if (slotIndex !== -1) {
+    return tabbables[slotIndex + (backwards ? -1 : 1)] ?? null;
+  }
+  if (backwards) {
+    for (let index = tabbables.length - 1; index >= 0; index -= 1) {
+      if (slotEl.compareDocumentPosition(tabbables[index]) & DOCUMENT_POSITION_PRECEDING) {
+        return tabbables[index];
+      }
+    }
+    return null;
+  }
+  for (const tabbable of tabbables) {
+    if (slotEl.compareDocumentPosition(tabbable) & DOCUMENT_POSITION_FOLLOWING) {
+      return tabbable;
+    }
+  }
+  return null;
+}
+
+function focusAdjacentTabbable(slotEl: HTMLElement, backwards: boolean): boolean {
+  const target = findAdjacentTabbable(slotEl, backwards);
+  if (!target) return false;
+  target.focus();
+  return true;
+}
+
+function getCardControls(cardEl: HTMLElement): HTMLElement[] {
+  return Array.from(
+    cardEl.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex]'),
+  ).filter((element) => {
+    if (element === cardEl || element.tagName === 'IFRAME') return false;
+    if ((element as HTMLButtonElement).disabled || element.hidden) return false;
+    return isElementVisibleInLayout(element);
+  });
+}
+
+function focusCardEdge(entry: OverlayEntry, edge: 'first' | 'last'): boolean {
+  if (entry.cardEl.hidden) return false;
+  const controls = getCardControls(entry.cardEl);
+  if (controls.length === 0) return false;
+  const target = edge === 'first' ? controls[0] : controls[controls.length - 1];
+  target.focus();
+  return true;
+}
+
+function bindOverlaySlot(slotEl: HTMLElement, entry: OverlayEntry, state: OverlayHostState): void {
+  slotEl.addEventListener('focus', () => {
+    if (state.disposed || entry.slotEl !== slotEl) return;
+    const edge = state.lastTabDirection < 0 ? 'last' : 'first';
+    if (focusCardEdge(entry, edge)) return;
+    focusAdjacentTabbable(slotEl, state.lastTabDirection < 0);
+  });
+  slotEl.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab') return;
+    if (state.disposed || entry.slotEl !== slotEl) return;
+    const backwards = event.shiftKey;
+    if (focusCardEdge(entry, backwards ? 'last' : 'first')) {
+      event.preventDefault();
+    } else if (focusAdjacentTabbable(slotEl, backwards)) {
+      event.preventDefault();
+    }
+  });
+}
+
+function bindOverlayCardFocus(
+  cardEl: HTMLElement,
+  entry: OverlayEntry,
+  state: OverlayHostState,
+): void {
+  cardEl.addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || state.disposed) return;
+    const activeElement = cardEl.ownerDocument.activeElement as HTMLElement | null;
+    const controls = getCardControls(cardEl);
+    if (controls.length === 0) {
+      if (focusAdjacentTabbable(entry.slotEl, event.shiftKey)) {
+        event.preventDefault();
+      }
+      return;
+    }
+    const currentIndex = activeElement ? controls.indexOf(activeElement) : -1;
+    if (currentIndex === -1) return;
+    const isFullscreen = cardEl.classList.contains(CARD_FULLSCREEN_CLASS);
+    if (event.shiftKey) {
+      if (currentIndex > 0) {
+        event.preventDefault();
+        controls[currentIndex - 1].focus();
+        return;
+      }
+      if (isFullscreen) {
+        event.preventDefault();
+        controls[controls.length - 1].focus();
+        return;
+      }
+      if (focusAdjacentTabbable(entry.slotEl, true)) {
+        event.preventDefault();
+      }
+      return;
+    }
+    if (currentIndex < controls.length - 1) {
+      event.preventDefault();
+      controls[currentIndex + 1].focus();
+      return;
+    }
+    if (isFullscreen) {
+      event.preventDefault();
+      controls[0].focus();
+      return;
+    }
+    if (focusAdjacentTabbable(entry.slotEl, false)) {
+      event.preventDefault();
+    }
+  });
+}
+
 function layoutOverlayEntry(
   state: OverlayHostState,
   entry: OverlayEntry,
@@ -668,7 +945,7 @@ function layoutOverlayEntry(
   scrollLeft: number,
 ): void {
   const { cardEl, slotEl } = entry;
-  if (!cardEl.isConnected || !slotEl.isConnected) return;
+  if (!entry.visible || cardEl.hidden || !cardEl.isConnected || !slotEl.isConnected) return;
   if (cardEl.classList.contains(CARD_FULLSCREEN_CLASS)) return;
 
   const slotRect = slotEl.getBoundingClientRect();
@@ -704,6 +981,24 @@ function layoutOverlayEntries(state: OverlayHostState): void {
   });
 }
 
+function syncOverlayEntryVisibility(state: OverlayHostState): void {
+  if (state.disposed) return;
+  let visibilityChanged = false;
+  state.entries.forEach((entry) => {
+    const claimed = entry.lastClaimedGeneration === state.generation;
+    const visible = claimed && entry.slotEl.isConnected && isElementVisibleInLayout(entry.slotEl);
+    entry.slotEl.tabIndex = visible ? 0 : -1;
+    if (entry.visible !== visible) {
+      entry.visible = visible;
+      visibilityChanged = true;
+    }
+    entry.handle.setVisible(visible);
+  });
+  if (visibilityChanged) {
+    state.syncLayout(true);
+  }
+}
+
 function disposeOverlayState(state: OverlayHostState): void {
   if (state.disposed) return;
   state.disposed = true;
@@ -717,8 +1012,16 @@ function disposeOverlayState(state: OverlayHostState): void {
   }
   state.resizeObserver?.disconnect();
   state.resizeObserver = null;
-  state.hoverObserver?.disconnect();
-  state.hoverObserver = null;
+  state.domObserver?.disconnect();
+  state.domObserver = null;
+  if (state.keydownCapture) {
+    state.previewEl.ownerDocument?.removeEventListener('keydown', state.keydownCapture, true);
+    state.keydownCapture = null;
+  }
+  if (state.toggleListener) {
+    state.previewEl.removeEventListener('toggle', state.toggleListener, true);
+    state.toggleListener = null;
+  }
   Array.from(state.entries.values()).forEach((entry) => {
     entry.handle.destroy();
     entry.cardEl.remove();
@@ -766,7 +1069,10 @@ function createOverlayHostState(
     releaseTimer: null,
     layoutCancel: null,
     resizeObserver: null,
-    hoverObserver: null,
+    domObserver: null,
+    keydownCapture: null,
+    toggleListener: null,
+    lastTabDirection: 1,
     disposed: false,
     syncLayout(immediate = false) {
       if (state.disposed) return;
@@ -783,6 +1089,9 @@ function createOverlayHostState(
         state.layoutCancel = null;
         layoutOverlayEntries(state);
       });
+    },
+    syncVisibility() {
+      syncOverlayEntryVisibility(state);
     },
     dispose() {
       disposeOverlayState(state);
@@ -802,25 +1111,59 @@ function createOverlayHostState(
     state.resizeObserver.observe(markdownBody);
   }
 
+  const ownerDocument = previewEl.ownerDocument;
+  if (ownerDocument) {
+    const onDocumentKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Tab') return;
+      state.lastTabDirection = event.shiftKey ? -1 : 1;
+    };
+    state.keydownCapture = onDocumentKeyDown;
+    ownerDocument.addEventListener('keydown', onDocumentKeyDown, true);
+  }
+
+  const onToggle = () => {
+    if (state.disposed) return;
+    state.syncVisibility();
+    state.syncLayout();
+  };
+  state.toggleListener = onToggle;
+  previewEl.addEventListener('toggle', onToggle, true);
+
   if (typeof MutationObserver === 'function') {
-    state.hoverObserver = new MutationObserver((records) => {
+    state.domObserver = new MutationObserver((records) => {
+      let shouldSyncVisibility = false;
       records.forEach((record) => {
         if (record.type !== 'attributes') return;
         const target = record.target as HTMLElement | null;
-        if (!target?.classList?.contains(OVERLAY_SLOT_CLASS)) return;
-        const slotKey = target.getAttribute(OVERLAY_SLOT_KEY_ATTRIBUTE);
-        if (!slotKey) return;
-        const entry = state.entries.get(slotKey);
-        if (!entry || entry.slotEl !== target) return;
-        entry.cardEl.classList.toggle(
-          SOURCE_HOVER_ACTIVE_CLASS,
-          target.classList.contains(SOURCE_HOVER_ACTIVE_CLASS),
-        );
+        if (!target) return;
+        if (target.classList?.contains(OVERLAY_SLOT_CLASS)) {
+          const slotKey = target.getAttribute(OVERLAY_SLOT_KEY_ATTRIBUTE);
+          if (slotKey) {
+            const entry = state.entries.get(slotKey);
+            if (entry && entry.slotEl === target) {
+              entry.cardEl.classList.toggle(
+                SOURCE_HOVER_ACTIVE_CLASS,
+                target.classList.contains(SOURCE_HOVER_ACTIVE_CLASS),
+              );
+            }
+          }
+        }
+        if (
+          record.attributeName === 'class' ||
+          record.attributeName === 'open' ||
+          record.attributeName === 'hidden' ||
+          record.attributeName === 'style'
+        ) {
+          shouldSyncVisibility = true;
+        }
       });
+      if (shouldSyncVisibility) {
+        state.syncVisibility();
+      }
     });
-    state.hoverObserver.observe(markdownBody, {
+    state.domObserver.observe(markdownBody, {
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ['class', 'open', 'hidden', 'style'],
       subtree: true,
     });
   }
@@ -842,10 +1185,10 @@ function getOverlayHostState(previewEl: HTMLElement, markdownBody: HTMLElement):
     existing.resizeObserver?.unobserve(existing.markdownBody);
     existing.markdownBody = markdownBody;
     existing.resizeObserver?.observe(markdownBody);
-    existing.hoverObserver?.disconnect();
-    existing.hoverObserver?.observe(markdownBody, {
+    existing.domObserver?.disconnect();
+    existing.domObserver?.observe(markdownBody, {
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: ['class', 'open', 'hidden', 'style'],
       subtree: true,
     });
   }
@@ -903,6 +1246,196 @@ export function syncHtmlPreviewTheme(container: HTMLElement, theme: SandboxTheme
   container.querySelectorAll<HTMLElement>('.vb-html-preview-card').forEach(applyTheme);
 }
 
+interface OverlayPreviewBlock {
+  codeEl: HTMLElement;
+  preEl: HTMLElement;
+  source: string;
+  title: string;
+  height: string;
+  dark: string;
+  signature: string;
+  sourceStart: string | null;
+  sourceEnd: string | null;
+  orderIndex: number;
+  contextPrev: string | null;
+  contextNext: string | null;
+  matchedEntry: OverlayEntry | null;
+  assignedSlotKey: string | null;
+}
+
+function buildOverlayNeighborSignature(element: Element | null): string | null {
+  if (!element) return null;
+  if (element.tagName === 'PRE') {
+    const codeEl = element.querySelector<HTMLElement>('code[data-vb-html-preview="true"]');
+    if (codeEl) {
+      return `preview:${buildHtmlPreviewContentSignature(
+        codeEl.textContent || '',
+        (codeEl.getAttribute('data-vb-html-title') || '').trim(),
+        codeEl.getAttribute('data-vb-html-height') || '',
+        codeEl.getAttribute('data-vb-html-dark') || '',
+      )}`;
+    }
+  }
+  const text = element.textContent || '';
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${element.tagName}:${text.length.toString(36)}-${(hash >>> 0).toString(36)}`;
+}
+
+function collectOverlayPreviewBlocks(container: HTMLElement): OverlayPreviewBlock[] {
+  const codeNodes = Array.from(
+    container.querySelectorAll<HTMLElement>('pre > code[data-vb-html-preview="true"]'),
+  );
+  const blocks: OverlayPreviewBlock[] = [];
+  codeNodes.forEach((codeEl) => {
+    const preEl = codeEl.parentElement;
+    if (!preEl || !preEl.parentNode || preEl.closest('.vb-html-preview-card')) return;
+    const source = codeEl.textContent || '';
+    const title = (codeEl.getAttribute('data-vb-html-title') || '').trim();
+    const height = codeEl.getAttribute('data-vb-html-height') || '';
+    const dark = codeEl.getAttribute('data-vb-html-dark') || '';
+    blocks.push({
+      codeEl,
+      preEl,
+      source,
+      title,
+      height,
+      dark,
+      signature: buildHtmlPreviewContentSignature(source, title, height, dark),
+      sourceStart: preEl.getAttribute(SOURCE_START_ATTRIBUTE),
+      sourceEnd: preEl.getAttribute(SOURCE_END_ATTRIBUTE),
+      orderIndex: blocks.length,
+      contextPrev: buildOverlayNeighborSignature(preEl.previousElementSibling),
+      contextNext: buildOverlayNeighborSignature(preEl.nextElementSibling),
+      matchedEntry: null,
+      assignedSlotKey: null,
+    });
+  });
+  return blocks;
+}
+
+function scoreOverlayMatch(block: OverlayPreviewBlock, entry: OverlayEntry): number {
+  let score = 0;
+  if (block.contextPrev === entry.contextPrev) score += 2;
+  if (block.contextNext === entry.contextNext) score += 2;
+  return score;
+}
+
+function matchOverlayGroup(
+  entries: OverlayEntry[],
+  blocks: OverlayPreviewBlock[],
+): Array<[OverlayPreviewBlock, OverlayEntry]> {
+  const entryCount = entries.length;
+  const blockCount = blocks.length;
+  if (entryCount === 0 || blockCount === 0) return [];
+  if (entryCount === blockCount) {
+    return blocks.map((block, index) => [block, entries[index]]);
+  }
+
+  interface MatchCandidate {
+    count: number;
+    score: number;
+    oldIndexSum: number;
+    newIndexSum: number;
+    pairs: Array<[number, number]>;
+  }
+
+  const empty: MatchCandidate = {
+    count: 0,
+    score: 0,
+    oldIndexSum: 0,
+    newIndexSum: 0,
+    pairs: [],
+  };
+  const preferLaterOld = entryCount > blockCount;
+  const memo = new Map<string, MatchCandidate>();
+  const isBetter = (candidate: MatchCandidate, current: MatchCandidate): boolean => {
+    if (candidate.count !== current.count) return candidate.count > current.count;
+    if (candidate.score !== current.score) return candidate.score > current.score;
+    if (candidate.oldIndexSum !== current.oldIndexSum) {
+      return preferLaterOld
+        ? candidate.oldIndexSum > current.oldIndexSum
+        : candidate.oldIndexSum < current.oldIndexSum;
+    }
+    return candidate.newIndexSum < current.newIndexSum;
+  };
+  const solve = (blockIndex: number, entryIndex: number): MatchCandidate => {
+    if (blockIndex >= blockCount || entryIndex >= entryCount) return empty;
+    const key = `${blockIndex}:${entryIndex}`;
+    const cached = memo.get(key);
+    if (cached) return cached;
+    const restMatch = solve(blockIndex + 1, entryIndex + 1);
+    const match: MatchCandidate = {
+      count: restMatch.count + 1,
+      score: restMatch.score + scoreOverlayMatch(blocks[blockIndex], entries[entryIndex]),
+      oldIndexSum: restMatch.oldIndexSum + entryIndex,
+      newIndexSum: restMatch.newIndexSum + blockIndex,
+      pairs: [[blockIndex, entryIndex], ...restMatch.pairs],
+    };
+    const skipBlock = solve(blockIndex + 1, entryIndex);
+    const skipEntry = solve(blockIndex, entryIndex + 1);
+    let best = match;
+    if (isBetter(skipBlock, best)) best = skipBlock;
+    if (isBetter(skipEntry, best)) best = skipEntry;
+    memo.set(key, best);
+    return best;
+  };
+
+  return solve(0, 0).pairs.map(([blockIndex, entryIndex]) => [
+    blocks[blockIndex],
+    entries[entryIndex],
+  ]);
+}
+
+function matchOverlayBlocks(state: OverlayHostState, blocks: OverlayPreviewBlock[]): void {
+  const entriesBySignature = new Map<string, OverlayEntry[]>();
+  state.entries.forEach((entry) => {
+    const list = entriesBySignature.get(entry.signature);
+    if (list) list.push(entry);
+    else entriesBySignature.set(entry.signature, [entry]);
+  });
+  entriesBySignature.forEach((entries) => {
+    entries.sort((left, right) => left.orderIndex - right.orderIndex);
+  });
+
+  const blocksBySignature = new Map<string, OverlayPreviewBlock[]>();
+  blocks.forEach((block) => {
+    const list = blocksBySignature.get(block.signature);
+    if (list) list.push(block);
+    else blocksBySignature.set(block.signature, [block]);
+  });
+  blocksBySignature.forEach((blockGroup, signature) => {
+    const entryGroup = entriesBySignature.get(signature);
+    if (!entryGroup || entryGroup.length === 0) return;
+    matchOverlayGroup(entryGroup, blockGroup).forEach(([block, entry]) => {
+      block.matchedEntry = entry;
+    });
+  });
+}
+
+function assignOverlaySlotKeys(state: OverlayHostState, blocks: OverlayPreviewBlock[]): void {
+  const usedKeys = new Set(state.entries.keys());
+  const nextOccurrenceBySignature = new Map<string, number>();
+  blocks.forEach((block) => {
+    if (block.matchedEntry) {
+      block.assignedSlotKey = block.matchedEntry.slotKey;
+      return;
+    }
+    let occurrence = nextOccurrenceBySignature.get(block.signature) ?? 0;
+    let slotKey = `${block.signature}#${occurrence}`;
+    while (usedKeys.has(slotKey)) {
+      occurrence += 1;
+      slotKey = `${block.signature}#${occurrence}`;
+    }
+    usedKeys.add(slotKey);
+    nextOccurrenceBySignature.set(block.signature, occurrence + 1);
+    block.assignedSlotKey = slotKey;
+  });
+}
+
 function enhanceOverlayHtmlPreviewBlocks(
   container: HTMLElement,
   previewEl: HTMLElement,
@@ -916,62 +1449,60 @@ function enhanceOverlayHtmlPreviewBlocks(
     container,
     options?.prefScopeSelector ?? '#write, .document-viewer, .editor-wrapper',
   );
-  const codeNodes = container.querySelectorAll<HTMLElement>(
-    'pre > code[data-vb-html-preview="true"]',
-  );
-  const occurrenceBySignature = new Map<string, number>();
 
-  codeNodes.forEach((codeEl, index) => {
-    const preEl = codeEl.parentElement;
-    if (!preEl || !preEl.parentNode || preEl.closest('.vb-html-preview-card')) {
-      return;
-    }
+  Array.from(state.entries.entries()).forEach(([slotKey, entry]) => {
+    if (entry.cardEl.isConnected) return;
+    state.resizeObserver?.unobserve(entry.cardEl);
+    entry.handle.destroy();
+    entry.cardEl.remove();
+    state.entries.delete(slotKey);
+  });
 
-    const source = codeEl.textContent || '';
-    const title = (codeEl.getAttribute('data-vb-html-title') || '').trim();
-    const height = codeEl.getAttribute('data-vb-html-height') || '';
-    const dark = codeEl.getAttribute('data-vb-html-dark') || '';
-    const contentSignature = buildHtmlPreviewContentSignature(source, title, height, dark);
-    const occurrence = occurrenceBySignature.get(contentSignature) ?? 0;
-    occurrenceBySignature.set(contentSignature, occurrence + 1);
-    const slotKey = `${contentSignature}#${occurrence}`;
-    const sourceStart = preEl.getAttribute(SOURCE_START_ATTRIBUTE);
-    const sourceEnd = preEl.getAttribute(SOURCE_END_ATTRIBUTE);
+  const blocks = collectOverlayPreviewBlocks(container);
+  matchOverlayBlocks(state, blocks);
+  assignOverlaySlotKeys(state, blocks);
+
+  blocks.forEach((block) => {
+    const { preEl, codeEl, matchedEntry } = block;
+    const slotKey = block.assignedSlotKey;
+    if (!slotKey) return;
 
     const slotEl = document.createElement('div');
     slotEl.className = OVERLAY_SLOT_CLASS;
     slotEl.setAttribute(OVERLAY_SLOT_KEY_ATTRIBUTE, slotKey);
-    if (sourceStart && sourceEnd) {
-      slotEl.setAttribute(SOURCE_START_ATTRIBUTE, sourceStart);
-      slotEl.setAttribute(SOURCE_END_ATTRIBUTE, sourceEnd);
+    if (block.sourceStart && block.sourceEnd) {
+      slotEl.setAttribute(SOURCE_START_ATTRIBUTE, block.sourceStart);
+      slotEl.setAttribute(SOURCE_END_ATTRIBUTE, block.sourceEnd);
     }
     preEl.replaceWith(slotEl);
+    const visible = isElementVisibleInLayout(slotEl);
+    slotEl.tabIndex = visible ? 0 : -1;
 
-    const existing = state.entries.get(slotKey);
-    if (existing && existing.cardEl.isConnected) {
-      existing.slotEl = slotEl;
-      existing.lastClaimedGeneration = generation;
+    if (matchedEntry) {
+      matchedEntry.slotEl = slotEl;
+      matchedEntry.lastClaimedGeneration = generation;
+      matchedEntry.signature = block.signature;
+      matchedEntry.orderIndex = block.orderIndex;
+      matchedEntry.contextPrev = block.contextPrev;
+      matchedEntry.contextNext = block.contextNext;
+      matchedEntry.visible = visible;
       applySourceRangeAttributes(
-        existing.cardEl,
-        sourceStart,
-        sourceEnd,
+        matchedEntry.cardEl,
+        block.sourceStart,
+        block.sourceEnd,
         Boolean(options?.preserveSourceLineAttributes),
       );
-      existing.cardEl.classList.remove(SOURCE_HOVER_ACTIVE_CLASS);
-      existing.handle.setTheme(initialTheme);
-      if (existing.height > 0) {
-        slotEl.style.height = `${existing.height}px`;
+      matchedEntry.cardEl.classList.remove(SOURCE_HOVER_ACTIVE_CLASS);
+      matchedEntry.handle.setTheme(initialTheme);
+      matchedEntry.handle.setVisible(visible);
+      if (matchedEntry.height > 0) {
+        slotEl.style.height = `${matchedEntry.height}px`;
       }
+      bindOverlaySlot(slotEl, matchedEntry, state);
       return;
     }
-    if (existing) {
-      state.resizeObserver?.unobserve(existing.cardEl);
-      existing.handle.destroy();
-      existing.cardEl.remove();
-      state.entries.delete(slotKey);
-    }
 
-    const prefKey = buildCardPrefKey(index, title, source);
+    const prefKey = buildCardPrefKey(block.orderIndex, block.title, block.source);
     const { cardEl, handle } = createHtmlPreviewCard(codeEl, initialTheme, {
       ...options,
       lazy: options?.lazy !== false,
@@ -980,12 +1511,14 @@ function enhanceOverlayHtmlPreviewBlocks(
       prefStore,
       prefKey,
       lazyRoot: options?.lazyRoot ?? previewEl,
+      initiallyVisible: visible,
+      manageFocusOrder: true,
       onLayoutChange: () => state.syncLayout(),
     });
     applySourceRangeAttributes(
       cardEl,
-      sourceStart,
-      sourceEnd,
+      block.sourceStart,
+      block.sourceEnd,
       Boolean(options?.preserveSourceLineAttributes),
     );
     cardHandles.set(cardEl, handle);
@@ -993,14 +1526,28 @@ function enhanceOverlayHtmlPreviewBlocks(
 
     const entry: OverlayEntry = {
       slotKey,
+      signature: block.signature,
       cardEl,
       handle,
       slotEl,
       height: 0,
       lastClaimedGeneration: generation,
+      orderIndex: block.orderIndex,
+      contextPrev: block.contextPrev,
+      contextNext: block.contextNext,
+      visible,
     };
     state.entries.set(slotKey, entry);
     state.resizeObserver?.observe(cardEl);
+    bindOverlaySlot(slotEl, entry, state);
+    bindOverlayCardFocus(cardEl, entry, state);
+  });
+
+  state.entries.forEach((entry) => {
+    if (entry.lastClaimedGeneration === generation) return;
+    entry.visible = false;
+    entry.slotEl.tabIndex = -1;
+    entry.handle.setVisible(false);
   });
 
   state.resizeObserver?.observe(container);

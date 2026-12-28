@@ -12,14 +12,20 @@ export type AdminSandboxDarkAdaptMode = SandboxDarkAdaptMode;
 
 const parseMarkdown = (markdown: string) => getProcessor({}).parse(markdown);
 
+export interface AdminHtmlPreviewPluginOptions {
+  debounceMs?: number;
+  lazy?: boolean;
+  persistentOverlay?: boolean;
+}
+
 export function htmlPreviewPlugin(
   themeMode: AdminSandboxThemeMode,
-  options?: { debounceMs?: number },
+  options?: AdminHtmlPreviewPluginOptions,
 ): BytemdPlugin {
   return createHtmlPreviewPlugin({
     themeMode,
-    persistentOverlay: true,
-    lazy: true,
+    persistentOverlay: options?.persistentOverlay ?? false,
+    lazy: options?.lazy ?? false,
     debounceMs: options?.debounceMs ?? 350,
     enableSourceAndCopy: true,
     prefScopeSelector: '.document-viewer, .editor-wrapper',

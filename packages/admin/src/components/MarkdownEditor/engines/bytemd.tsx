@@ -99,7 +99,11 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
       rawHTML(),
       historyIcon(),
       Heading(),
-      htmlPreviewPlugin(mermaidThemeMode, { debounceMs: 350 }),
+      htmlPreviewPlugin(mermaidThemeMode, {
+        debounceMs: 350,
+        persistentOverlay: true,
+        lazy: true,
+      }),
       customCodeBlock(editorCodeMaxLines),
       LinkTarget(),
       smartCodeBlock(),

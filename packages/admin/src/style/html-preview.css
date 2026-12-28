@@ -57,6 +57,13 @@
   pointer-events: auto;
 }
 
+.markdown-body .vb-html-preview-card[hidden],
+.document-viewer .markdown-body .vb-html-preview-card[hidden],
+.vb-html-preview-overlay-host .vb-html-preview-card[hidden] {
+  display: none !important;
+  pointer-events: none !important;
+}
+
 .markdown-body .vb-html-preview-toolbar,
 .document-viewer .markdown-body .vb-html-preview-toolbar,
 .vb-html-preview-overlay-host .vb-html-preview-toolbar {
