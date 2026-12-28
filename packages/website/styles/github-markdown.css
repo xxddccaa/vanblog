@@ -1329,9 +1329,9 @@ body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg,
   --vb-mermaid-edge-label-fill: var(--vb-color-surface, #0f172a);
 }
 
-html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.node > rect, .node > polygon, .node > circle, .node > ellipse, .node > path, .node .label-container > rect, .node .label-container > polygon, .node .label-container > circle, .node .label-container > ellipse, .node .label-container > path, rect.actor, rect.activation0, rect.activation1, rect.activation2, rect.labelBox, polygon.labelBox, rect.classGroup, rect.stateGroup),
-body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.node > rect, .node > polygon, .node > circle, .node > ellipse, .node > path, .node .label-container > rect, .node .label-container > polygon, .node .label-container > circle, .node .label-container > ellipse, .node .label-container > path, rect.actor, rect.activation0, rect.activation1, rect.activation2, rect.labelBox, polygon.labelBox, rect.classGroup, rect.stateGroup),
-.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.node > rect, .node > polygon, .node > circle, .node > ellipse, .node > path, .node .label-container > rect, .node .label-container > polygon, .node .label-container > circle, .node .label-container > ellipse, .node .label-container > path, rect.actor, rect.activation0, rect.activation1, rect.activation2, rect.labelBox, polygon.labelBox, rect.classGroup, rect.stateGroup) {
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.node > rect, .node > polygon, .node > circle, .node > ellipse, .node > path, .node .label-container > rect, .node .label-container > polygon, .node .label-container > circle, .node .label-container > ellipse, .node .label-container > path, rect.actor, .actor-man circle, rect.activation0, rect.activation1, rect.activation2, rect.labelBox, polygon.labelBox, rect.classGroup, rect.stateGroup),
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.node > rect, .node > polygon, .node > circle, .node > ellipse, .node > path, .node .label-container > rect, .node .label-container > polygon, .node .label-container > circle, .node .label-container > ellipse, .node .label-container > path, rect.actor, .actor-man circle, rect.activation0, rect.activation1, rect.activation2, rect.labelBox, polygon.labelBox, rect.classGroup, rect.stateGroup),
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.node > rect, .node > polygon, .node > circle, .node > ellipse, .node > path, .node .label-container > rect, .node .label-container > polygon, .node .label-container > circle, .node .label-container > ellipse, .node .label-container > path, rect.actor, .actor-man circle, rect.activation0, rect.activation1, rect.activation2, rect.labelBox, polygon.labelBox, rect.classGroup, rect.stateGroup) {
   fill: var(--vb-mermaid-node-fill) !important;
   stroke: var(--vb-mermaid-node-border) !important;
   stroke-width: 1.25px;
@@ -1364,12 +1364,37 @@ body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.a
   color: var(--vb-mermaid-node-text) !important;
 }
 
-html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(path.flowchart-link, path.relation, path.transition, line.actor-line, line.messageLine0, line.messageLine1, line.loopLine, .edgePath path, .edgePath .path, .classGroup .divider, .stateGroup .divider),
-body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(path.flowchart-link, path.relation, path.transition, line.actor-line, line.messageLine0, line.messageLine1, line.loopLine, .edgePath path, .edgePath .path, .classGroup .divider, .stateGroup .divider),
-.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(path.flowchart-link, path.relation, path.transition, line.actor-line, line.messageLine0, line.messageLine1, line.loopLine, .edgePath path, .edgePath .path, .classGroup .divider, .stateGroup .divider) {
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(path.flowchart-link, path.relation, path.transition, path.messageLine0, path.messageLine1, path.relationshipLine, line.actor-line, line.messageLine0, line.messageLine1, line.loopLine, .actor-man line, .edgePath path, .edgePath .path, .classGroup .divider, .stateGroup .divider),
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(path.flowchart-link, path.relation, path.transition, path.messageLine0, path.messageLine1, path.relationshipLine, line.actor-line, line.messageLine0, line.messageLine1, line.loopLine, .actor-man line, .edgePath path, .edgePath .path, .classGroup .divider, .stateGroup .divider),
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(path.flowchart-link, path.relation, path.transition, path.messageLine0, path.messageLine1, path.relationshipLine, line.actor-line, line.messageLine0, line.messageLine1, line.loopLine, .actor-man line, .edgePath path, .edgePath .path, .classGroup .divider, .stateGroup .divider) {
   fill: none !important;
   stroke: var(--vb-mermaid-node-line) !important;
   stroke-width: 1.25px;
+}
+
+/* Restore flowchart edge thickness and stroke patterns removed with Mermaid's sanitized theme CSS. */
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-thickness-thick,
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-thickness-thick,
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-thickness-thick {
+  stroke-width: 3.5px !important;
+}
+
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-dashed,
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-dashed,
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-dashed {
+  stroke-dasharray: 6 4 !important;
+}
+
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-dotted,
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-dotted,
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-dotted {
+  stroke-dasharray: 2 4 !important;
+}
+
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-solid:not(.edge-pattern-dotted):not(.edge-pattern-dashed),
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-solid:not(.edge-pattern-dotted):not(.edge-pattern-dashed),
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg .edge-pattern-solid:not(.edge-pattern-dotted):not(.edge-pattern-dashed) {
+  stroke-dasharray: none !important;
 }
 
 html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg .messageLine1,
@@ -1397,6 +1422,20 @@ body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(.c
 html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker path, marker polygon, marker circle, .marker path, .marker polygon, .marker circle, .arrowMarkerPath),
 body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker path, marker polygon, marker circle, .marker path, .marker polygon, .marker circle, .arrowMarkerPath),
 .dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker path, marker polygon, marker circle, .marker path, .marker polygon, .marker circle, .arrowMarkerPath) {
+  fill: var(--vb-mermaid-node-line) !important;
+  stroke: var(--vb-mermaid-node-line) !important;
+}
+
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.aggregation path, marker.aggregation polygon, marker.aggregation circle, .marker.aggregation path, .marker.aggregation polygon, .marker.aggregation circle, marker.extension path, marker.extension polygon, .marker.extension path, .marker.extension polygon),
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.aggregation path, marker.aggregation polygon, marker.aggregation circle, .marker.aggregation path, .marker.aggregation polygon, .marker.aggregation circle, marker.extension path, marker.extension polygon, .marker.extension path, .marker.extension polygon),
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.aggregation path, marker.aggregation polygon, marker.aggregation circle, .marker.aggregation path, .marker.aggregation polygon, .marker.aggregation circle, marker.extension path, marker.extension polygon, .marker.extension path, .marker.extension polygon) {
+  fill: transparent !important;
+  stroke: var(--vb-mermaid-node-line) !important;
+}
+
+html[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.composition path, marker.composition polygon, .marker.composition path, .marker.composition polygon, marker.dependency path, marker.dependency polygon, .marker.dependency path, .marker.dependency polygon),
+body[data-theme='dark'] .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.composition path, marker.composition polygon, .marker.composition path, .marker.composition polygon, marker.dependency path, marker.dependency polygon, .marker.dependency path, .marker.dependency polygon),
+.dark .markdown-body :is(.mermaid, .bytemd-mermaid) svg :is(marker.composition path, marker.composition polygon, .marker.composition path, .marker.composition polygon, marker.dependency path, marker.dependency polygon, .marker.dependency path, .marker.dependency polygon) {
   fill: var(--vb-mermaid-node-line) !important;
   stroke: var(--vb-mermaid-node-line) !important;
 }

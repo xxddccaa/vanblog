@@ -101,6 +101,30 @@ function computedColor(
   return parseColor(resolveCssVariables(raw, styles));
 }
 
+function computedStrokeWidth(element: Element): number | null {
+  const styles = getComputedStyle(element);
+  const raw = resolveCssVariables(
+    styles.getPropertyValue("stroke-width").trim(),
+    styles,
+  ).trim();
+  if (!raw || raw === "none") return null;
+  const value = Number.parseFloat(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function computedStrokeDashArray(element: Element): number[] {
+  const styles = getComputedStyle(element);
+  const raw = resolveCssVariables(
+    styles.getPropertyValue("stroke-dasharray").trim(),
+    styles,
+  ).trim();
+  if (!raw || raw === "none") return [];
+  return raw
+    .split(/[\s,]+/)
+    .map((value) => Number.parseFloat(value))
+    .filter((value) => Number.isFinite(value) && value > 0);
+}
+
 function queryElement<T extends Element>(root: ParentNode, selector: string): T {
   const element = root.querySelector<T>(selector);
   if (!element) {
@@ -190,6 +214,8 @@ function assertContrastAgainstSurface(
 
 let sanitizedFlowSvg = "";
 let sanitizedSequenceSvg = "";
+let sanitizedErSvg = "";
+let sanitizedClassSvg = "";
 
 beforeAll(async () => {
   Object.defineProperty(globalThis, "btoa", {
@@ -256,6 +282,8 @@ beforeAll(async () => {
       "  A[Start] -->|edge label| B[Inside]",
       "  subgraph SG[Subgraph title]",
       "    B --> C[Done]",
+      "    C -.-> D[Dotted]",
+      "    D ==> E[Thick]",
       "  end",
     ].join("\n"),
   );
@@ -266,14 +294,29 @@ beforeAll(async () => {
     "mermaid-contrast-sequence",
     [
       "sequenceDiagram",
-      "  participant A as Alice",
-      "  participant B as Bob",
-      "  A->>B: Hello",
-      "  Note over A,B: Shared note",
-      "  B-->>A: Reply",
+      "  actor Alice",
+      "  participant Bob",
+      "  Alice->>Alice: Self call",
+      "  Alice->>Bob: Hello",
+      "  Note over Alice,Bob: Shared note",
+      "  Bob-->>Alice: Reply",
     ].join("\n"),
   );
   sanitizedSequenceSvg = sanitizeDiagramSvg(sequence.svg);
+
+  mermaid.initialize(config);
+  const er = await mermaid.render(
+    "mermaid-contrast-er",
+    ["erDiagram", "  CUSTOMER ||--o{ ORDER : places"].join("\n"),
+  );
+  sanitizedErSvg = sanitizeDiagramSvg(er.svg);
+
+  mermaid.initialize(config);
+  const classDiagram = await mermaid.render(
+    "mermaid-contrast-class",
+    ["classDiagram", "  A o-- B", "  C *-- D"].join("\n"),
+  );
+  sanitizedClassSvg = sanitizeDiagramSvg(classDiagram.svg);
   removeDisconnectedStyleSheets();
   document.head.replaceChildren();
   document.body.replaceChildren();
@@ -287,7 +330,7 @@ afterAll(() => {
 });
 
 describe("rendered Mermaid dark contrast", () => {
-  it("keeps sanitized flowchart clusters, nodes, labels, edges, and markers at 4.5:1 or better", () => {
+  it("keeps sanitized flowchart clusters, nodes, labels, edge semantics, and markers at 4.5:1 or better", () => {
     for (const palette of DARK_PALETTES) {
       applyPalette(palette);
       const svg = mountSanitizedSvg(sanitizedFlowSvg);
@@ -303,7 +346,24 @@ describe("rendered Mermaid dark contrast", () => {
       const clusterLabel = queryElement<SVGElement>(svg, "g.cluster-label text");
       const nodeShape = queryElement<SVGElement>(svg, "g.node > rect");
       const nodeLabel = queryElement<SVGElement>(svg, "g.node text");
-      const edge = queryElement<SVGElement>(svg, "path.flowchart-link");
+      const flowEdges = Array.from(
+        svg.querySelectorAll<SVGPathElement>("path.flowchart-link"),
+      );
+      const solidNormalEdge = flowEdges.find(
+        (candidate) =>
+          !candidate.classList.contains("edge-pattern-dotted") &&
+          !candidate.classList.contains("edge-pattern-dashed") &&
+          !candidate.classList.contains("edge-thickness-thick"),
+      );
+      const dottedEdge = flowEdges.find((candidate) =>
+        candidate.classList.contains("edge-pattern-dotted"),
+      );
+      const thickEdge = flowEdges.find((candidate) =>
+        candidate.classList.contains("edge-thickness-thick"),
+      );
+      if (!solidNormalEdge || !dottedEdge || !thickEdge) {
+        throw new Error("Missing rendered flowchart edge semantics");
+      }
       const markerShape = queryElement<SVGElement>(
         svg,
         "marker path, marker polygon, marker circle",
@@ -361,8 +421,20 @@ describe("rendered Mermaid dark contrast", () => {
         palette,
       );
       assertContrastAgainstSurface(
-        "flowchart edge line on surface",
-        edge,
+        "flowchart solid edge line on surface",
+        solidNormalEdge,
+        "stroke",
+        palette,
+      );
+      assertContrastAgainstSurface(
+        "flowchart dotted edge line on surface",
+        dottedEdge,
+        "stroke",
+        palette,
+      );
+      assertContrastAgainstSurface(
+        "flowchart thick edge line on surface",
+        thickEdge,
         "stroke",
         palette,
       );
@@ -372,6 +444,33 @@ describe("rendered Mermaid dark contrast", () => {
         "fill",
         palette,
       );
+
+      const normalStrokeWidth = computedStrokeWidth(solidNormalEdge);
+      const thickStrokeWidth = computedStrokeWidth(thickEdge);
+      expect(
+        normalStrokeWidth,
+        `flowchart normal edge must have a stroke width (${palette.id})`,
+      ).not.toBeNull();
+      expect(
+        thickStrokeWidth,
+        `flowchart thick edge must have a stroke width (${palette.id})`,
+      ).not.toBeNull();
+      expect(
+        normalStrokeWidth ?? 0,
+        `flowchart normal edge stroke width (${palette.id})`,
+      ).toBeGreaterThan(0);
+      expect(
+        thickStrokeWidth ?? 0,
+        `flowchart thick edge must remain thicker than normal (${palette.id})`,
+      ).toBeGreaterThan(normalStrokeWidth ?? 0);
+      expect(
+        computedStrokeDashArray(solidNormalEdge),
+        `flowchart solid edge must remain solid (${palette.id})`,
+      ).toEqual([]);
+      expect(
+        computedStrokeDashArray(dottedEdge).length,
+        `flowchart dotted edge must remain dashed (${palette.id})`,
+      ).toBeGreaterThan(0);
     }
   });
 
@@ -388,9 +487,14 @@ describe("rendered Mermaid dark contrast", () => {
         "rect.actor.actor-top",
       );
       const actorLabel = queryElement<SVGElement>(svg, "text.actor.actor-box");
+      const actorMan = queryElement<SVGGElement>(svg, "g.actor-man");
+      const actorManLine = queryElement<SVGElement>(actorMan, "line");
+      const actorManCircle = queryElement<SVGElement>(actorMan, "circle");
+      const actorManLabel = queryElement<SVGElement>(actorMan, "text");
       const noteShape = queryElement<SVGElement>(svg, "rect.note");
       const noteLabel = queryElement<SVGElement>(svg, "text.noteText");
       const messageLine = queryElement<SVGElement>(svg, "line.messageLine0");
+      const selfCallLine = queryElement<SVGElement>(svg, "path.messageLine0");
       const markerShape = queryElement<SVGElement>(svg, "marker path");
 
       assertContrast(
@@ -426,8 +530,36 @@ describe("rendered Mermaid dark contrast", () => {
         palette,
       );
       assertContrastAgainstSurface(
+        "sequence actor-man line on surface",
+        actorManLine,
+        "stroke",
+        palette,
+      );
+      assertContrast(
+        "sequence actor-man circle border on fill",
+        actorManCircle,
+        "stroke",
+        actorManCircle,
+        "fill",
+        palette,
+      );
+      assertContrast(
+        "sequence actor-man text on fill",
+        actorManLabel,
+        "fill",
+        actorManCircle,
+        "fill",
+        palette,
+      );
+      assertContrastAgainstSurface(
         "sequence message line on surface",
         messageLine,
+        "stroke",
+        palette,
+      );
+      assertContrastAgainstSurface(
+        "sequence self-call line on surface",
+        selfCallLine,
         "stroke",
         palette,
       );
@@ -446,6 +578,97 @@ describe("rendered Mermaid dark contrast", () => {
         computedColor(noteLabel, "stroke").alpha,
         `note text must not receive the note shape stroke (${palette.id})`,
       ).toBe(0);
+      expect(
+        computedColor(actorManLabel, "stroke").alpha,
+        `actor-man text must not receive the actor-man shape stroke (${palette.id})`,
+      ).toBe(0);
+    }
+  });
+
+  it("keeps sanitized ER relationship lines at 4.5:1 or better", () => {
+    for (const palette of DARK_PALETTES) {
+      applyPalette(palette);
+      const svg = mountSanitizedSvg(sanitizedErSvg);
+
+      expect(svg.querySelector("style")).toBeNull();
+      expect(svg.querySelector("[style]")).toBeNull();
+
+      const relationshipLine = queryElement<SVGElement>(
+        svg,
+        "path.relationshipLine",
+      );
+      expect(
+        computedColor(relationshipLine, "fill").alpha,
+        `ER relationship line must not be filled (${palette.id})`,
+      ).toBe(0);
+      assertContrastAgainstSurface(
+        "ER relationship line on surface",
+        relationshipLine,
+        "stroke",
+        palette,
+      );
+    }
+  });
+
+  it("keeps sanitized class-diagram aggregation hollow and composition solid at 4.5:1 or better", () => {
+    for (const palette of DARK_PALETTES) {
+      applyPalette(palette);
+      const svg = mountSanitizedSvg(sanitizedClassSvg);
+
+      expect(svg.querySelector("style")).toBeNull();
+      expect(svg.querySelector("[style]")).toBeNull();
+
+      const relationLines = Array.from(
+        svg.querySelectorAll<SVGPathElement>("path.relation"),
+      );
+      if (relationLines.length < 2) {
+        throw new Error("Missing rendered class-diagram relation lines");
+      }
+      const aggregationDiamond = queryElement<SVGElement>(
+        svg,
+        "marker.aggregation path",
+      );
+      const compositionDiamond = queryElement<SVGElement>(
+        svg,
+        "marker.composition path",
+      );
+      const aggregationFill = computedColor(aggregationDiamond, "fill");
+      const compositionFill = computedColor(compositionDiamond, "fill");
+
+      expect(
+        aggregationFill.alpha,
+        `class-diagram aggregation marker must remain hollow (${palette.id})`,
+      ).toBe(0);
+      expect(
+        compositionFill.alpha,
+        `class-diagram composition marker must remain solid (${palette.id})`,
+      ).toBe(1);
+      assertContrastAgainstSurface(
+        "class-diagram aggregation diamond stroke on surface",
+        aggregationDiamond,
+        "stroke",
+        palette,
+      );
+      assertContrastAgainstSurface(
+        "class-diagram composition diamond stroke on surface",
+        compositionDiamond,
+        "stroke",
+        palette,
+      );
+      assertContrastAgainstSurface(
+        "class-diagram composition diamond fill on surface",
+        compositionDiamond,
+        "fill",
+        palette,
+      );
+      for (const relationLine of relationLines) {
+        assertContrastAgainstSurface(
+          "class-diagram relation line on surface",
+          relationLine,
+          "stroke",
+          palette,
+        );
+      }
     }
   });
 });
