@@ -754,6 +754,87 @@ test('htmlPreview persistentOverlay keeps unchanged titled-blockquote card and m
       }
     },
   );
+
+  // Case 3: renaming an outside heading to match another identical block's heading must keep both
+  // unchanged instances and their per-card UI modes in place.
+  await withDom(
+    '<div class="bytemd-preview"><div class="markdown-body"></div></div>',
+    async (dom) => {
+      const previewEl = dom.window.document.querySelector('.bytemd-preview');
+      const markdownBody = dom.window.document.querySelector('.markdown-body');
+      let cleanup = null;
+      const apply = (markdown) => {
+        cleanup?.();
+        markdownBody.innerHTML = render(markdown);
+        cleanup = plugin.viewerEffect({ markdownBody });
+      };
+
+      try {
+        apply(
+          [
+            '## Demo draft',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Same paragraph',
+            '',
+            '## Demo',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Same paragraph',
+          ].join('\n'),
+        );
+        const host = previewEl.querySelector('.vb-html-preview-overlay-host');
+        const initialSlots = Array.from(markdownBody.querySelectorAll('.vb-html-preview-slot'));
+        const initialKeys = initialSlots.map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+        const [firstCard, secondCard] = Array.from(host.querySelectorAll('.vb-html-preview-card'));
+        const firstIframe = firstCard.querySelector('iframe.vb-html-preview-iframe');
+        const secondIframe = secondCard.querySelector('iframe.vb-html-preview-iframe');
+
+        secondCard.querySelector('button[data-vb-action="source"]').click();
+        assert.equal(secondCard.getAttribute('data-vb-html-mode'), 'source');
+
+        apply(
+          [
+            '## Demo',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Same paragraph',
+            '',
+            '## Demo',
+            '',
+            '```html-preview title="Dup"',
+            '<div>Same</div>',
+            '```',
+            '',
+            'Same paragraph',
+          ].join('\n'),
+        );
+        const updatedSlots = Array.from(markdownBody.querySelectorAll('.vb-html-preview-slot'));
+        const updatedKeys = updatedSlots.map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+        assert.deepEqual(updatedKeys, initialKeys);
+        assert.equal(firstCard.hidden, false);
+        assert.equal(secondCard.hidden, false);
+        assert.equal(firstCard.getAttribute('data-vb-html-mode'), 'preview');
+        assert.equal(secondCard.getAttribute('data-vb-html-mode'), 'source');
+        assert.equal(firstCard.querySelector('iframe.vb-html-preview-iframe'), firstIframe);
+        assert.equal(secondCard.querySelector('iframe.vb-html-preview-iframe'), secondIframe);
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        assert.equal(host.querySelectorAll('.vb-html-preview-card').length, 2);
+      } finally {
+        previewEl.remove();
+        cleanup?.();
+      }
+    },
+  );
 });
 
 test('htmlPreview persistentOverlay isolates dark-adapt preference and re-evaluates visibility on relayout', async () => {

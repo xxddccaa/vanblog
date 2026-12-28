@@ -777,7 +777,8 @@ interface OverlayHostState {
   windowBlurListener: (() => void) | null;
   windowFocusListener: (() => void) | null;
   toggleListener: (() => void) | null;
-  activeIframeEntry: OverlayEntry | null;
+  overlayGuardsArmed: boolean;
+  suppressAfterGuardEntry: OverlayEntry | null;
   lastTabDirection: 1 | -1;
   disposed: boolean;
   syncLayout: (immediate?: boolean) => void;
@@ -786,6 +787,34 @@ interface OverlayHostState {
 }
 
 const overlayHostStates = new WeakMap<HTMLElement, OverlayHostState>();
+const overlayStatesByDocument = new WeakMap<Document, Set<OverlayHostState>>();
+
+function getDocumentOverlayStates(ownerDocument: Document | null): Set<OverlayHostState> | null {
+  if (!ownerDocument) return null;
+  return overlayStatesByDocument.get(ownerDocument) ?? null;
+}
+
+function registerOverlayState(state: OverlayHostState): void {
+  const ownerDocument = state.previewEl.ownerDocument;
+  if (!ownerDocument) return;
+  let set = overlayStatesByDocument.get(ownerDocument);
+  if (!set) {
+    set = new Set();
+    overlayStatesByDocument.set(ownerDocument, set);
+  }
+  set.add(state);
+}
+
+function unregisterOverlayState(state: OverlayHostState): void {
+  const ownerDocument = state.previewEl.ownerDocument;
+  if (!ownerDocument) return;
+  const set = overlayStatesByDocument.get(ownerDocument);
+  if (!set) return;
+  set.delete(state);
+  if (set.size === 0) {
+    overlayStatesByDocument.delete(ownerDocument);
+  }
+}
 
 function scheduleLayoutFrame(callback: () => void): () => void {
   if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
@@ -958,33 +987,130 @@ function getCardControls(cardEl: HTMLElement): HTMLElement[] {
   });
 }
 
-function setIframeGuards(
-  state: OverlayHostState,
-  entry: OverlayEntry,
-  active: boolean,
-  includeBefore: boolean,
-): void {
+function resetEntryGuards(entry: OverlayEntry): void {
   const controls = entry.focusControls;
   if (!controls) return;
+  controls.beforeGuard.tabIndex = -1;
+  controls.afterGuard.tabIndex = -1;
   const iframe = controls.getIframe();
-  if (!active || !iframe || !controls.isIframeFocusable()) {
-    controls.beforeGuard.tabIndex = -1;
-    controls.afterGuard.tabIndex = -1;
-    if (iframe) iframe.tabIndex = -1;
-    if (state.activeIframeEntry === entry) {
-      state.activeIframeEntry = null;
-    }
+  if (iframe) iframe.tabIndex = -1;
+}
+
+function forEachDocumentOverlayState(
+  state: OverlayHostState,
+  callback: (peer: OverlayHostState) => void,
+): void {
+  const peers = getDocumentOverlayStates(state.previewEl.ownerDocument);
+  if (!peers || peers.size === 0) {
+    callback(state);
     return;
   }
-  if (state.activeIframeEntry && state.activeIframeEntry !== entry) {
-    setIframeGuards(state, state.activeIframeEntry, false, false);
+  peers.forEach((peer) => {
+    if (!peer.disposed) callback(peer);
+  });
+}
+
+function isAnyOverlayIframeFocusTarget(state: OverlayHostState, target: Element | null): boolean {
+  if (!target) return false;
+  let matched = false;
+  forEachDocumentOverlayState(state, (peer) => {
+    if (matched) return;
+    for (const entry of peer.entries.values()) {
+      const controls = entry.focusControls;
+      if (!controls) continue;
+      if (
+        target === controls.getIframe() ||
+        target === controls.beforeGuard ||
+        target === controls.afterGuard
+      ) {
+        matched = true;
+        return;
+      }
+    }
+  });
+  return matched;
+}
+
+function disarmAllOverlayGuards(state: OverlayHostState): void {
+  forEachDocumentOverlayState(state, (peer) => {
+    peer.overlayGuardsArmed = false;
+    peer.suppressAfterGuardEntry = null;
+    peer.entries.forEach((entry) => {
+      resetEntryGuards(entry);
+    });
+  });
+}
+
+function armAllOverlayGuards(state: OverlayHostState, focusedEntry: OverlayEntry | null): void {
+  forEachDocumentOverlayState(state, (peer) => {
+    peer.overlayGuardsArmed = true;
+    peer.entries.forEach((entry) => {
+      const controls = entry.focusControls;
+      const iframe = controls?.getIframe();
+      if (!controls || !iframe || entry.cardEl.hidden || !controls.isIframeFocusable()) {
+        resetEntryGuards(entry);
+        return;
+      }
+      // Arm guards on every visible sandbox card while focus is inside the iframe layer so direct
+      // opaque-iframe-to-iframe mouse clicks (which emit no parent events) still hit the right guard.
+      controls.beforeGuard.tabIndex = 0;
+      controls.afterGuard.tabIndex = 0;
+      iframe.tabIndex = entry === focusedEntry ? 0 : -1;
+    });
+  });
+}
+
+function armEntryForForwardTab(state: OverlayHostState, entry: OverlayEntry): void {
+  const controls = entry.focusControls;
+  const iframe = controls?.getIframe();
+  if (!controls || !iframe || entry.cardEl.hidden || !controls.isIframeFocusable()) {
+    disarmAllOverlayGuards(state);
+    return;
   }
+  disarmAllOverlayGuards(state);
   // Keep beforeGuard out of the tab stop when stepping forward from the toolbar so Tab enters
-  // the sandbox in one press; blur/focusin immediately turns it on for Shift+Tab exit.
-  controls.beforeGuard.tabIndex = includeBefore ? 0 : -1;
+  // the sandbox in one press; blur/focusin immediately arms all guards for exit.
+  controls.beforeGuard.tabIndex = -1;
   controls.afterGuard.tabIndex = 0;
   iframe.tabIndex = 0;
-  state.activeIframeEntry = entry;
+  state.overlayGuardsArmed = true;
+}
+
+function armAfterGuardForNativeShiftTab(state: OverlayHostState, entry: OverlayEntry): boolean {
+  const controls = entry.focusControls;
+  const iframe = controls?.getIframe();
+  if (!controls || !iframe || entry.cardEl.hidden || !controls.isIframeFocusable()) {
+    return false;
+  }
+  disarmAllOverlayGuards(state);
+  controls.beforeGuard.tabIndex = 0;
+  iframe.tabIndex = 0;
+  controls.afterGuard.tabIndex = 0;
+  state.suppressAfterGuardEntry = entry;
+  try {
+    // Move focus to afterGuard without preventing default so the browser runs a real Shift+Tab
+    // into the sandbox iframe's last focusable control in a single keypress.
+    controls.afterGuard.focus({ preventScroll: true });
+  } finally {
+    state.suppressAfterGuardEntry = null;
+  }
+  state.overlayGuardsArmed = true;
+  return true;
+}
+
+function findEntryBySlot(state: OverlayHostState, slotEl: HTMLElement | null): OverlayEntry | null {
+  if (!slotEl || !slotEl.classList.contains(OVERLAY_SLOT_CLASS)) return null;
+  const slotKey = slotEl.getAttribute(OVERLAY_SLOT_KEY_ATTRIBUTE);
+  if (!slotKey) return null;
+  const entry = state.entries.get(slotKey);
+  return entry && entry.slotEl === slotEl ? entry : null;
+}
+
+function prepareBackwardIframeEntry(state: OverlayHostState, currentEl: HTMLElement): boolean {
+  const prev = findAdjacentTabbable(currentEl, true);
+  const targetEntry = findEntryBySlot(state, prev);
+  if (!targetEntry) return false;
+  return armAfterGuardForNativeShiftTab(state, targetEntry);
 }
 
 function focusCardIframe(state: OverlayHostState, entry: OverlayEntry): boolean {
@@ -992,7 +1118,7 @@ function focusCardIframe(state: OverlayHostState, entry: OverlayEntry): boolean 
   if (!controls || entry.cardEl.hidden || !controls.isIframeFocusable()) return false;
   const iframe = controls.getIframe();
   if (!iframe) return false;
-  setIframeGuards(state, entry, true, true);
+  armAllOverlayGuards(state, entry);
   iframe.focus();
   return true;
 }
@@ -1014,15 +1140,16 @@ function bindOverlayGuards(entry: OverlayEntry, state: OverlayHostState): void {
     // Keydowns inside an opaque-origin sandbox iframe never reach the parent capture listener,
     // so reset direction here before delegating focus to an adjacent slot.
     state.lastTabDirection = -1;
-    setIframeGuards(state, entry, false, false);
+    disarmAllOverlayGuards(state);
     if (!focusCardEdge(entry, 'last') && !focusAdjacentTabbable(entry.slotEl, true)) {
       controls.beforeGuard.blur();
     }
   });
   controls.afterGuard.addEventListener('focus', () => {
     if (state.disposed) return;
+    if (state.suppressAfterGuardEntry === entry) return;
     state.lastTabDirection = 1;
-    setIframeGuards(state, entry, false, false);
+    disarmAllOverlayGuards(state);
     if (entry.cardEl.classList.contains(CARD_FULLSCREEN_CLASS)) {
       if (!focusCardEdge(entry, 'first')) {
         controls.afterGuard.blur();
@@ -1092,10 +1219,14 @@ function bindOverlayCardFocus(
         return;
       }
       if (isFullscreen) {
-        event.preventDefault();
-        if (!focusCardIframe(state, entry)) {
-          controls[controls.length - 1].focus();
+        if (armAfterGuardForNativeShiftTab(state, entry)) {
+          return;
         }
+        event.preventDefault();
+        controls[controls.length - 1].focus();
+        return;
+      }
+      if (prepareBackwardIframeEntry(state, entry.slotEl)) {
         return;
       }
       if (focusAdjacentTabbable(entry.slotEl, true)) {
@@ -1109,7 +1240,7 @@ function bindOverlayCardFocus(
       return;
     }
     if (entry.focusControls?.isIframeFocusable()) {
-      setIframeGuards(state, entry, true, false);
+      armEntryForForwardTab(state, entry);
       return;
     }
     if (isFullscreen) {
@@ -1157,7 +1288,7 @@ function updateOverlayEntryVisibility(state: OverlayHostState): boolean {
     const visible = claimed && entry.slotEl.isConnected && isElementVisibleInLayout(entry.slotEl);
     entry.slotEl.tabIndex = visible ? 0 : -1;
     if (!visible) {
-      setIframeGuards(state, entry, false, false);
+      resetEntryGuards(entry);
     }
     if (entry.visible !== visible) {
       entry.visible = visible;
@@ -1236,13 +1367,15 @@ function disposeOverlayState(state: OverlayHostState): void {
     state.previewEl.removeEventListener('toggle', state.toggleListener, true);
     state.toggleListener = null;
   }
-  state.activeIframeEntry = null;
+  state.overlayGuardsArmed = false;
+  state.suppressAfterGuardEntry = null;
   Array.from(state.entries.values()).forEach((entry) => {
     entry.handle.destroy();
     entry.cardEl.remove();
   });
   state.entries.clear();
   state.hostEl.remove();
+  unregisterOverlayState(state);
   if (overlayHostStates.get(state.previewEl) === state) {
     overlayHostStates.delete(state.previewEl);
   }
@@ -1291,7 +1424,8 @@ function createOverlayHostState(
     windowBlurListener: null,
     windowFocusListener: null,
     toggleListener: null,
-    activeIframeEntry: null,
+    overlayGuardsArmed: false,
+    suppressAfterGuardEntry: null,
     lastTabDirection: 1,
     disposed: false,
     syncLayout(immediate = false) {
@@ -1336,6 +1470,14 @@ function createOverlayHostState(
     const onDocumentKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
       state.lastTabDirection = event.shiftKey ? -1 : 1;
+      if (
+        event.shiftKey &&
+        !state.disposed &&
+        event.target instanceof HTMLElement &&
+        !event.target.closest(`.${OVERLAY_HOST_CLASS}`)
+      ) {
+        prepareBackwardIframeEntry(state, event.target);
+      }
     };
     state.keydownCapture = onDocumentKeyDown;
     ownerDocument.addEventListener('keydown', onDocumentKeyDown, true);
@@ -1351,20 +1493,15 @@ function createOverlayHostState(
           return;
         }
         if (target === controls.getIframe()) {
-          setIframeGuards(state, entry, true, true);
+          armAllOverlayGuards(state, entry);
           return;
         }
       }
-      if (state.activeIframeEntry) {
-        const activeElement = ownerDocument?.activeElement;
-        const activeControls = state.activeIframeEntry.focusControls;
-        if (
-          activeElement !== activeControls?.getIframe() &&
-          activeElement !== activeControls?.beforeGuard &&
-          activeElement !== activeControls?.afterGuard
-        ) {
-          setIframeGuards(state, state.activeIframeEntry, false, false);
-        }
+      if (isAnyOverlayIframeFocusTarget(state, target)) {
+        return;
+      }
+      if (state.overlayGuardsArmed && !isAnyOverlayIframeFocusTarget(state, ownerDocument?.activeElement ?? null)) {
+        disarmAllOverlayGuards(state);
       }
     };
     state.focusInListener = onDocumentFocusIn;
@@ -1378,7 +1515,7 @@ function createOverlayHostState(
       if (!activeElement || activeElement.tagName !== 'IFRAME') return;
       for (const entry of state.entries.values()) {
         if (entry.focusControls?.getIframe() === activeElement) {
-          setIframeGuards(state, entry, true, true);
+          armAllOverlayGuards(state, entry);
           return;
         }
       }
@@ -1387,7 +1524,7 @@ function createOverlayHostState(
     view.addEventListener('blur', onWindowBlur);
 
     const onWindowFocus = () => {
-      if (state.disposed || !state.activeIframeEntry) return;
+      if (state.disposed || !state.overlayGuardsArmed) return;
       if (state.focusSettleTimer !== null) {
         window.clearTimeout(state.focusSettleTimer);
       }
@@ -1395,15 +1532,9 @@ function createOverlayHostState(
       // decide whether focus landed on non-focusable page background instead.
       state.focusSettleTimer = window.setTimeout(() => {
         state.focusSettleTimer = null;
-        if (state.disposed || !state.activeIframeEntry) return;
-        const activeElement = ownerDocument?.activeElement;
-        const controls = state.activeIframeEntry.focusControls;
-        if (
-          activeElement !== controls?.getIframe() &&
-          activeElement !== controls?.beforeGuard &&
-          activeElement !== controls?.afterGuard
-        ) {
-          setIframeGuards(state, state.activeIframeEntry, false, false);
+        if (state.disposed || !state.overlayGuardsArmed) return;
+        if (!isAnyOverlayIframeFocusTarget(state, ownerDocument?.activeElement ?? null)) {
+          disarmAllOverlayGuards(state);
         }
       }, 0);
     };
@@ -1459,6 +1590,7 @@ function createOverlayHostState(
   }
 
   overlayHostStates.set(previewEl, state);
+  registerOverlayState(state);
   return state;
 }
 
@@ -1717,6 +1849,22 @@ function matchOverlayGroup(
   if (entryCount === 0 || blockCount === 0) return [];
 
   const flags = buildOverlayMatchFlags(entries, blocks);
+  const scores = blocks.map((block) =>
+    entries.map((entry) => scoreOverlayMatch(block, entry, flags)),
+  );
+  // Only anchor pairs that are mutually unique best context matches; editing an outside heading
+  // to collide with another block's heading must preserve both existing instances in order.
+  const isUniqueAnchor = (blockIndex: number, entryIndex: number): boolean => {
+    const pairScore = scores[blockIndex][entryIndex];
+    if (pairScore <= 0) return false;
+    for (let e = 0; e < entryCount; e += 1) {
+      if (e !== entryIndex && scores[blockIndex][e] >= pairScore) return false;
+    }
+    for (let b = 0; b < blockCount; b += 1) {
+      if (b !== blockIndex && scores[b][entryIndex] >= pairScore) return false;
+    }
+    return true;
+  };
 
   interface MatchCandidate {
     score: number;
@@ -1754,13 +1902,10 @@ function matchOverlayGroup(
     const skipEntry = solve(blockIndex, entryIndex + 1);
     let best = skipBlock;
     if (isBetter(skipEntry, best)) best = skipEntry;
-    const pairScore = scoreOverlayMatch(blocks[blockIndex], entries[entryIndex], flags);
-    // Pass 1 only anchors pairs with distinguishing non-null context so simultaneous
-    // delete-first/keep-middle/add-last edits never force unrelated blocks to trade iframes.
-    if (pairScore > 0) {
+    if (isUniqueAnchor(blockIndex, entryIndex)) {
       const restMatch = solve(blockIndex + 1, entryIndex + 1);
       const match: MatchCandidate = {
-        score: restMatch.score + pairScore,
+        score: restMatch.score + scores[blockIndex][entryIndex],
         count: restMatch.count + 1,
         oldIndexSum: restMatch.oldIndexSum + entryIndex,
         newIndexSum: restMatch.newIndexSum + blockIndex,
@@ -1856,9 +2001,6 @@ function enhanceOverlayHtmlPreviewBlocks(
 
   Array.from(state.entries.entries()).forEach(([slotKey, entry]) => {
     if (entry.cardEl.isConnected) return;
-    if (state.activeIframeEntry === entry) {
-      state.activeIframeEntry = null;
-    }
     state.resizeObserver?.unobserve(entry.cardEl);
     entry.handle.destroy();
     entry.cardEl.remove();
@@ -1893,7 +2035,7 @@ function enhanceOverlayHtmlPreviewBlocks(
       matchedEntry.context = block.context;
       matchedEntry.visible = visible;
       if (!visible) {
-        setIframeGuards(state, matchedEntry, false, false);
+        resetEntryGuards(matchedEntry);
       }
       applySourceRangeAttributes(
         matchedEntry.cardEl,
@@ -1911,7 +2053,6 @@ function enhanceOverlayHtmlPreviewBlocks(
       return;
     }
 
-    let entryRef: OverlayEntry | null = null;
     // Overlay cards stay alive across unrelated edits, so keep dark-adapt state local to each card
     // instance instead of sharing positional prefStore keys with deleted or newly appended blocks.
     const { cardEl, handle } = createHtmlPreviewCard(codeEl, initialTheme, {
@@ -1925,8 +2066,14 @@ function enhanceOverlayHtmlPreviewBlocks(
       initiallyVisible: visible,
       manageFocusOrder: true,
       onIframeFocusReset: () => {
-        if (entryRef && state.activeIframeEntry === entryRef) {
-          state.activeIframeEntry = null;
+        if (
+          state.overlayGuardsArmed &&
+          !isAnyOverlayIframeFocusTarget(
+            state,
+            previewEl.ownerDocument?.activeElement ?? null,
+          )
+        ) {
+          disarmAllOverlayGuards(state);
         }
       },
       onLayoutChange: () => state.syncLayout(),
@@ -1953,7 +2100,6 @@ function enhanceOverlayHtmlPreviewBlocks(
       context: block.context,
       visible,
     };
-    entryRef = entry;
     state.entries.set(slotKey, entry);
     state.resizeObserver?.observe(cardEl);
     bindOverlayGuards(entry, state);
@@ -1965,7 +2111,7 @@ function enhanceOverlayHtmlPreviewBlocks(
     if (entry.lastClaimedGeneration === generation) return;
     entry.visible = false;
     entry.slotEl.tabIndex = -1;
-    setIframeGuards(state, entry, false, false);
+    resetEntryGuards(entry);
     entry.handle.setVisible(false);
   });
 

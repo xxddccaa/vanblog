@@ -1264,6 +1264,76 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
     }
   });
 
+  it('preserves both duplicate instances and their modes when an outside heading is edited to collide', async () => {
+    const { previewEl, markdownBody } = createPreviewShell();
+    const plugin = htmlPreviewPlugin('light', {
+      debounceMs: 0,
+      persistentOverlay: true,
+      lazy: true,
+    });
+    const simulator = createBytemdSimulator(plugin, markdownBody);
+    try {
+      const before = [
+        '## Demo draft',
+        '',
+        '```html-preview title="Dup"',
+        '<div>Same</div>',
+        '```',
+        '',
+        'Same paragraph',
+        '',
+        '## Demo',
+        '',
+        '```html-preview title="Dup"',
+        '<div>Same</div>',
+        '```',
+        '',
+        'Same paragraph',
+      ].join('\n');
+      simulator.update(renderAdminPreviewMarkdown(before).html, plugin);
+      const host = findOverlayHost(previewEl)!;
+      const initialKeys = Array.from(
+        markdownBody.querySelectorAll<HTMLElement>('.vb-html-preview-slot'),
+      ).map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+      const [firstCard, secondCard] = Array.from(
+        host.querySelectorAll<HTMLElement>('.vb-html-preview-card'),
+      );
+      const firstIframe = firstCard.querySelector(
+        'iframe.vb-html-preview-iframe',
+      ) as HTMLIFrameElement;
+      const secondIframe = secondCard.querySelector(
+        'iframe.vb-html-preview-iframe',
+      ) as HTMLIFrameElement;
+
+      const secondSourceBtn = secondCard.querySelector(
+        'button[data-vb-action="source"]',
+      ) as HTMLButtonElement;
+      secondSourceBtn.click();
+      expect(secondCard.getAttribute('data-vb-html-mode')).toBe('source');
+
+      const after = before.replace('## Demo draft', '## Demo');
+      simulator.update(renderAdminPreviewMarkdown(after).html, plugin);
+      const updatedKeys = Array.from(
+        markdownBody.querySelectorAll<HTMLElement>('.vb-html-preview-slot'),
+      ).map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+      expect(updatedKeys).toEqual(initialKeys);
+      expect(firstCard.hidden).toBe(false);
+      expect(secondCard.hidden).toBe(false);
+      expect(firstCard.getAttribute('data-vb-html-mode')).toBe('preview');
+      expect(secondCard.getAttribute('data-vb-html-mode')).toBe('source');
+      expect(firstCard.querySelector('iframe.vb-html-preview-iframe')).toBe(firstIframe);
+      expect(secondCard.querySelector('iframe.vb-html-preview-iframe')).toBe(secondIframe);
+
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      expect(host.querySelectorAll('.vb-html-preview-card')).toHaveLength(2);
+      expect(document.contains(firstIframe)).toBe(true);
+      expect(document.contains(secondIframe)).toBe(true);
+    } finally {
+      previewEl.remove();
+      simulator.unmount();
+    }
+  });
+
   it('isolates dark-adapt preference per overlay card instance after deleting an earlier duplicate', async () => {
     const markdownTwo = [
       '```html-preview title="Dup" dark="off"',
@@ -1461,6 +1531,17 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
             </div>
           </div>
         </section>
+        <section id="two-card-section">
+          <div class="bytemd-preview" style="height:640px;overflow:auto;">
+            <div id="two-card-body" class="markdown-body">
+              <a id="two-start" href="#ts">Two Start</a>
+              <pre><code data-vb-html-preview="true" data-vb-html-title="CardA">&lt;button id="a1"&gt;A1&lt;/button&gt;&lt;button id="a2"&gt;A2&lt;/button&gt;</code></pre>
+              <a id="two-mid" href="#tm">Two Mid</a>
+              <pre><code data-vb-html-preview="true" data-vb-html-title="CardB">&lt;button id="b1"&gt;B1&lt;/button&gt;&lt;button id="b2"&gt;B2&lt;/button&gt;</code></pre>
+              <a id="two-end" href="#te">Two End</a>
+            </div>
+          </div>
+        </section>
         <section id="hidden-parent" style="display:none">
           <div class="bytemd-preview" style="height:300px;overflow:auto;">
             <div id="hidden-body" class="markdown-body">
@@ -1482,6 +1563,12 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
             enableSourceAndCopy: true,
           });
           enhanceHtmlPreviewBlocks(document.getElementById('empty-body'), 'light', {
+            persistentOverlay: true,
+            lazy: false,
+            debounceMs: 0,
+            enableSourceAndCopy: true,
+          });
+          enhanceHtmlPreviewBlocks(document.getElementById('two-card-body'), 'light', {
             persistentOverlay: true,
             lazy: false,
             debounceMs: 0,
@@ -1531,7 +1618,7 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
         await page.waitForFunction(() => (window as any).__ready === true);
         await page.waitForFunction(() => {
           const hosts = Array.from(document.querySelectorAll('.vb-html-preview-overlay-host'));
-          return hosts.length >= 2 && document.querySelectorAll('iframe.vb-html-preview-iframe').length === 3;
+          return hosts.length >= 3 && document.querySelectorAll('iframe.vb-html-preview-iframe').length === 5;
         });
         await page.waitForFunction(() => {
           const frames = Array.from(document.querySelectorAll('iframe.vb-html-preview-iframe'));
@@ -1572,12 +1659,23 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
           (window as any).__trackedParent = iframe.parentElement;
         });
 
-        // Inline card baseline: Tab enters the sandboxed controls.
+        // Inline card baseline: Tab enters the sandboxed controls, and a single Shift+Tab from
+        // the trailing link focuses the sandbox's last button directly.
         await page.$eval('#inline-a', (el) => (el as HTMLElement).focus());
         for (let i = 0; i < 5; i += 1) {
           await page.keyboard.press('Tab');
         }
+        await page.waitForTimeout(20);
         expect((await describe(inlineInner)).inner).toBe('i1');
+        // Exit the nested sandbox iframe via Tab first because programmatic focus() alone does not
+        // always reclaim keyboard focus from an opaque-origin frame in Chromium.
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(20);
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe('inline-b');
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(20);
+        expect((await describe(inlineInner)).inner).toBe('i2');
 
         // Overlay card forward Tab: ov-a -> source -> copy -> reset -> fullscreen -> s1 -> s2 -> ov-b -> ov-c.
         await page.$eval('#ov-a', (el) => (el as HTMLElement).focus());
@@ -1598,16 +1696,15 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
           { outer: 'ov-c', inner: 'BODY' },
         ]);
 
-        // Overlay card backward Shift+Tab from ov-b exits back through s2 -> s1 -> fullscreen -> ... -> ov-a.
+        // Overlay card backward Shift+Tab from ov-b enters s2 in a single keypress, matching inline.
         await page.$eval('#ov-b', (el) => (el as HTMLElement).focus());
         const backwardTrace = [];
-        for (let i = 0; i < 8; i += 1) {
+        for (let i = 0; i < 7; i += 1) {
           await page.keyboard.press('Shift+Tab');
           await page.waitForTimeout(20);
           backwardTrace.push(await describe(overlayInner));
         }
         expect(backwardTrace).toEqual([
-          { outer: 'IFRAME', inner: 'BODY' },
           { outer: 'IFRAME', inner: 's2' },
           { outer: 'IFRAME', inner: 's1' },
           { outer: 'action:fullscreen', inner: 'BODY' },
@@ -1630,7 +1727,7 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
         await page.waitForTimeout(20);
         expect((await describe(overlayInner)).outer).toBe('ov-b');
 
-        // Fullscreen mode traps Tab across toolbar buttons and sandboxed controls.
+        // Fullscreen mode wraps forward and enters s2 in one Shift+Tab from the source button.
         await page.click('#overlay-section button[data-vb-action="fullscreen"]');
         await page.$eval('#overlay-section button[data-vb-action="fullscreen"]', (el) => (el as HTMLElement).focus());
         const fsTrace = [];
@@ -1644,13 +1741,66 @@ describe('admin htmlPreviewPlugin persistent overlay', () => {
           { outer: 'IFRAME', inner: 's2' },
           { outer: 'action:source', inner: 'BODY' },
         ]);
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(20);
+        expect(await describe(overlayInner)).toEqual({ outer: 'IFRAME', inner: 's2' });
         await page.click('#overlay-section button[data-vb-action="fullscreen"]');
 
-        // Empty sandbox skips directly from fullscreen button to next content link.
+        // Empty sandbox skips directly both forward and backward.
         await page.$eval('#empty-section button[data-vb-action="fullscreen"]', (el) => (el as HTMLElement).focus());
         await page.keyboard.press('Tab');
         await page.waitForTimeout(20);
         expect(await page.evaluate(() => document.activeElement?.id)).toBe('em-b');
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(20);
+        expect(await page.evaluate(() => document.activeElement?.getAttribute('data-vb-action'))).toBe('fullscreen');
+
+        // Direct mouse clicks switching between two opaque-origin sandbox iframes must still exit
+        // via the newly focused card's own guards in both directions without moving either iframe.
+        const twoCardHandles = await page.$$('#two-card-section .vb-html-preview-overlay-host iframe.vb-html-preview-iframe');
+        expect(twoCardHandles).toHaveLength(2);
+        const cardAInner = (await (await (await twoCardHandles[0].contentFrame())!.$('iframe[sandbox="allow-scripts"]'))!.contentFrame())!;
+        const cardBInner = (await (await (await twoCardHandles[1].contentFrame())!.$('iframe[sandbox="allow-scripts"]'))!.contentFrame())!;
+        await page.evaluate(() => {
+          const iframes = Array.from(document.querySelectorAll('#two-card-section .vb-html-preview-overlay-host iframe.vb-html-preview-iframe'));
+          (window as any).__twoIframes = iframes;
+          (window as any).__twoParents = iframes.map((el) => el.parentElement);
+        });
+
+        await cardBInner.click('#b1');
+        await page.waitForTimeout(20);
+        await cardAInner.click('#a2');
+        await page.waitForTimeout(20);
+        await page.keyboard.press('Tab');
+        await page.waitForTimeout(20);
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe('two-mid');
+
+        await cardAInner.click('#a1');
+        await page.waitForTimeout(20);
+        await cardBInner.click('#b1');
+        await page.waitForTimeout(20);
+        await page.keyboard.press('Shift+Tab');
+        await page.waitForTimeout(20);
+        expect(await page.evaluate(() => {
+          const active = document.activeElement as HTMLElement | null;
+          const cardB = document.querySelectorAll('#two-card-section .vb-html-preview-card')[1];
+          return {
+            action: active?.getAttribute('data-vb-action'),
+            inCardB: Boolean(active && cardB?.contains(active)),
+          };
+        })).toEqual({ action: 'fullscreen', inCardB: true });
+
+        const twoCardsIntact = await page.evaluate(() => {
+          const current = Array.from(document.querySelectorAll('#two-card-section .vb-html-preview-overlay-host iframe.vb-html-preview-iframe'));
+          return (
+            current.length === 2 &&
+            current[0] === (window as any).__twoIframes[0] &&
+            current[1] === (window as any).__twoIframes[1] &&
+            current[0].parentElement === (window as any).__twoParents[0] &&
+            current[1].parentElement === (window as any).__twoParents[1]
+          );
+        });
+        expect(twoCardsIntact).toBe(true);
 
         // Confirm the overlay iframe stayed at its exact parent node throughout.
         const iframeIntact = await page.evaluate(() => {
