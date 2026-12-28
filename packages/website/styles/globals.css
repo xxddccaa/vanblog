@@ -476,6 +476,10 @@ html[data-vb-elevation="flat"] .post-card.vb-surface-card.vb-overview-card {
   border-left: 2px solid var(--vb-color-accent);
 }
 
+html[data-vb-elevation="flat"] .post-card.vb-surface-card.vb-overview-card[data-vb-featured="true"] {
+  border-left: 2px solid var(--vb-color-accent);
+}
+
 /* Unlayered rules outrank Tailwind utilities, so the card owns its own padding
    instead of letting per-page px/py utilities fight the density tokens. */
 .post-card,

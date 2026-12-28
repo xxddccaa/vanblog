@@ -4,50 +4,91 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import RenderedMarkdown from '../RenderedMarkdown';
 
 const SAVED_TABINDEX_ATTR = 'data-vb-saved-tabindex';
-const CLIPPED_FOCUS_ATTR = 'data-vb-clipped-focus';
 const CLAMP_TOLERANCE_PX = 1;
-const FOCUSABLE_SELECTOR =
-  'a[href], button, input, select, textarea, summary, [tabindex]';
+const INTERACTIVE_SELECTOR =
+  'a[href], button, input, select, textarea, summary, iframe, audio[controls], video[controls], [contenteditable="true"], [tabindex]';
+const SCROLLABLE_OVERFLOWS = new Set(['auto', 'scroll', 'overlay']);
 
 const FADE_CLASS =
   "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-10 after:bg-gradient-to-b after:from-transparent after:to-vb-surface after:content-['']";
 
-function isOutsideVisibleArea(element: HTMLElement, containerRect: DOMRect): boolean {
+function isScrollableOverflowElement(element: HTMLElement): boolean {
+  const style = window.getComputedStyle(element);
+  return SCROLLABLE_OVERFLOWS.has(style.overflowX) || SCROLLABLE_OVERFLOWS.has(style.overflowY);
+}
+
+function isFocusCandidate(element: HTMLElement): boolean {
+  if (element.hasAttribute('disabled') || element.closest('[inert]')) return false;
+  return element.matches(INTERACTIVE_SELECTOR) || isScrollableOverflowElement(element);
+}
+
+function isFullyVisibleInUnscrolledViewport(element: HTMLElement, container: HTMLElement): boolean {
   const rect = element.getBoundingClientRect();
   if (rect.height === 0 && rect.width === 0) return false;
-  return rect.top >= containerRect.bottom - 1 || rect.bottom <= containerRect.top + 1;
+  const containerTop = container.getBoundingClientRect().top + (container.clientTop || 0);
+  const top = rect.top - containerTop + container.scrollTop;
+  const bottom = rect.bottom - containerTop + container.scrollTop;
+  return top >= -CLAMP_TOLERANCE_PX && bottom <= container.clientHeight + CLAMP_TOLERANCE_PX;
+}
+
+function restoreElementTabindex(element: HTMLElement) {
+  const saved = element.getAttribute(SAVED_TABINDEX_ATTR) ?? '';
+  if (saved === '') element.removeAttribute('tabindex');
+  else element.setAttribute('tabindex', saved);
+  element.removeAttribute(SAVED_TABINDEX_ATTR);
 }
 
 function restoreTabindices(container: HTMLElement) {
   container.querySelectorAll<HTMLElement>(`[${SAVED_TABINDEX_ATTR}]`).forEach((element) => {
-    const saved = element.getAttribute(SAVED_TABINDEX_ATTR) ?? '';
-    if (saved === '') element.removeAttribute('tabindex');
-    else element.setAttribute('tabindex', saved);
-    element.removeAttribute(SAVED_TABINDEX_ATTR);
-    element.removeAttribute(CLIPPED_FOCUS_ATTR);
+    restoreElementTabindex(element);
   });
 }
 
 function syncFocusables(container: HTMLElement, clamped: boolean) {
-  const containerRect = container.getBoundingClientRect();
-  container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR).forEach((element) => {
-    if (element.getAttribute('tabindex') === '-1' && element.getAttribute(SAVED_TABINDEX_ATTR) === null) {
+  container.querySelectorAll<HTMLElement>('*').forEach((element) => {
+    if (!isFocusCandidate(element)) return;
+    if (
+      element.getAttribute('tabindex') === '-1' &&
+      element.getAttribute(SAVED_TABINDEX_ATTR) === null
+    ) {
       return;
     }
+    const rect = element.getBoundingClientRect();
+    const rendered = rect.width > 0 || rect.height > 0;
+    const keepTabbable =
+      !clamped || (rendered && isFullyVisibleInUnscrolledViewport(element, container));
+
+    if (keepTabbable) {
+      if (element.getAttribute(SAVED_TABINDEX_ATTR) !== null) {
+        restoreElementTabindex(element);
+      }
+      return;
+    }
+    if (!rendered) return;
+
     if (element.getAttribute(SAVED_TABINDEX_ATTR) === null) {
       element.setAttribute(SAVED_TABINDEX_ATTR, element.getAttribute('tabindex') ?? '');
     }
-    const saved = element.getAttribute(SAVED_TABINDEX_ATTR) ?? '';
-    if (clamped && isOutsideVisibleArea(element, containerRect)) {
+    if (element.getAttribute('tabindex') !== '-1') {
       element.setAttribute('tabindex', '-1');
-      element.setAttribute(CLIPPED_FOCUS_ATTR, 'true');
-      return;
     }
-    if (saved === '') element.removeAttribute('tabindex');
-    else element.setAttribute('tabindex', saved);
-    element.removeAttribute(SAVED_TABINDEX_ATTR);
-    element.removeAttribute(CLIPPED_FOCUS_ATTR);
   });
+}
+
+function redirectClippedFocus(box: HTMLElement, target: HTMLElement) {
+  box.scrollTop = 0;
+  const cardRoot = box.closest('.vb-stretched-card');
+  const titleLink = cardRoot?.querySelector<HTMLElement>('.vb-stretched-link');
+  if (titleLink) {
+    try {
+      titleLink.focus({ preventScroll: true });
+    } catch {
+      titleLink.focus();
+    }
+  } else {
+    target.blur();
+  }
+  box.scrollTop = 0;
 }
 
 export default function SummaryPreview({
@@ -69,7 +110,17 @@ export default function SummaryPreview({
     const nextClamped = container.scrollHeight > container.clientHeight + CLAMP_TOLERANCE_PX;
     setIsClamped(nextClamped);
     syncFocusables(container, nextClamped);
-    if (!nextClamped && container.scrollTop !== 0) container.scrollTop = 0;
+    if (container.scrollTop !== 0) container.scrollTop = 0;
+
+    const active = document.activeElement;
+    if (
+      nextClamped &&
+      active instanceof HTMLElement &&
+      container.contains(active) &&
+      !isFullyVisibleInUnscrolledViewport(active, container)
+    ) {
+      redirectClippedFocus(container, active);
+    }
   }, []);
 
   useEffect(() => {
@@ -86,22 +137,20 @@ export default function SummaryPreview({
     const handleFocusIn = (event: FocusEvent) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
-      const containerRect = container.getBoundingClientRect();
-      if (!isOutsideVisibleArea(target, containerRect)) return;
-      const cardRoot = container.closest('.vb-stretched-card');
-      const titleLink = cardRoot?.querySelector<HTMLElement>('.vb-stretched-link');
-      if (titleLink) {
-        try {
-          titleLink.focus({ preventScroll: true });
-        } catch {
-          titleLink.focus();
-        }
-      } else {
-        target.blur();
+      if (!container.contains(target)) return;
+      const currentlyClamped = container.scrollHeight > container.clientHeight + CLAMP_TOLERANCE_PX;
+      if (!currentlyClamped || isFullyVisibleInUnscrolledViewport(target, container)) {
+        if (container.scrollTop !== 0) container.scrollTop = 0;
+        return;
       }
-      container.scrollTop = 0;
+      redirectClippedFocus(container, target);
     };
     container.addEventListener('focusin', handleFocusIn);
+
+    const handleScroll = () => {
+      if (container.scrollTop !== 0) container.scrollTop = 0;
+    };
+    container.addEventListener('scroll', handleScroll, { passive: true });
 
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== 'undefined') {
@@ -110,11 +159,24 @@ export default function SummaryPreview({
       if (contentElement) observer.observe(contentElement);
     }
 
+    let mutationObserver: MutationObserver | undefined;
+    if (typeof MutationObserver !== 'undefined' && contentElement) {
+      mutationObserver = new MutationObserver(() => measure());
+      mutationObserver.observe(contentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['open', 'style', 'class'],
+      });
+    }
+
     return () => {
       window.removeEventListener('resize', handleResize);
       container.removeEventListener('load', handleResize, true);
       container.removeEventListener('focusin', handleFocusIn);
+      container.removeEventListener('scroll', handleScroll);
       observer?.disconnect();
+      mutationObserver?.disconnect();
       restoreTabindices(container);
     };
   }, [html, measure]);

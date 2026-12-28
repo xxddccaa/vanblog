@@ -24,23 +24,30 @@ const baseProps: React.ComponentProps<typeof OverviewPostCard> = {
 };
 
 const LONG_SUMMARY_HTML =
-  '<p><a href="/visible-summary-link" data-y="20">Visible summary link</a></p>' +
-  Array.from({ length: 24 }, (_, i) => `<p>Row ${i + 1} content line</p>`).join('') +
-  '<p><a href="/clipped-summary-link" data-y="500">Clipped summary link</a></p>' +
-  '<p><a href="/custom-tabindex-link" data-y="560" tabindex="0">Custom tabindex link</a></p>';
+  '<p><a id="visible-top" href="/visible-summary-link" data-y="20">Visible summary link</a></p>' +
+  '<p><a id="straddle-link" href="/straddle-summary-link" data-y="145" data-h="62">Straddling summary link</a></p>' +
+  Array.from({ length: 8 }, (_, i) => `<p>Row ${i + 1} content line</p>`).join('') +
+  '<p><a id="visible-mid" href="/visible-mid-link" data-y="120" data-h="24">Second visible link</a></p>' +
+  '<table id="clipped-table" data-y="210" data-h="60" style="display: block; overflow-x: auto;"><tr><td>Wide table cell</td></tr></table>' +
+  '<div id="clipped-scroll-div" data-y="155" data-h="50" style="overflow-x: auto;">Scrollable region</div>' +
+  '<p><a id="clipped-link" href="/clipped-summary-link" data-y="500">Clipped summary link</a></p>' +
+  '<p><a id="custom-tabindex-link" href="/custom-tabindex-link" data-y="560" tabindex="0">Custom tabindex link</a></p>';
 
 const SHORT_SUMMARY_HTML =
   '<p><a href="/short-visible-link" data-y="20">Short summary link</a></p><p>Short body</p>';
 
-function makeRect(top: number, height: number): DOMRect {
+const CLAMP_VIEWPORT_TOP = 49;
+const ACCENT_RGB = 'rgb(37, 99, 235)';
+
+function makeRect(top: number, height: number, width = 326): DOMRect {
   return {
     x: 0,
     y: top,
     left: 0,
-    right: 320,
+    right: width,
     top,
     bottom: top + height,
-    width: 320,
+    width,
     height,
     toJSON: () => ({}),
   } as DOMRect;
@@ -70,14 +77,19 @@ function installGeometryMock(geometry: { clientHeight: number; scrollHeight: num
     writable: true,
     value(this: HTMLElement) {
       if (this.hasAttribute('data-vb-summary-clamp')) {
-        return makeRect(100, geometry.clientHeight);
+        return makeRect(CLAMP_VIEWPORT_TOP, geometry.clientHeight);
       }
-      if (this.closest('[data-vb-summary-clamp]') && this.tagName === 'A') {
-        const offset = Number(this.getAttribute('data-y') || '0');
-        return makeRect(100 + offset, 20);
+      const clamp = this.closest<HTMLElement>('[data-vb-summary-clamp]');
+      if (clamp && this.hasAttribute('data-y')) {
+        const offsetY = Number(this.getAttribute('data-y') || '0');
+        const height = Number(this.getAttribute('data-h') || '24');
+        return makeRect(CLAMP_VIEWPORT_TOP + offsetY - clamp.scrollTop, height);
       }
       if (this.classList.contains('vb-stretched-link')) {
         return makeRect(10, 24);
+      }
+      if (this.tagName === 'A' && this.closest('.post-card')) {
+        return makeRect(40, 20);
       }
       return rectDesc.value.call(this);
     },
@@ -88,6 +100,29 @@ function installGeometryMock(geometry: { clientHeight: number; scrollHeight: num
     Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeightDesc);
     Object.defineProperty(Element.prototype, 'getBoundingClientRect', rectDesc);
   };
+}
+
+function isScrollableInTest(element: HTMLElement): boolean {
+  const style = getComputedStyle(element);
+  return (
+    ['auto', 'scroll'].includes(style.overflowX) || ['auto', 'scroll'].includes(style.overflowY)
+  );
+}
+
+function getSequentialTabbables(card: HTMLElement): HTMLElement[] {
+  const result: HTMLElement[] = [];
+  card.querySelectorAll<HTMLElement>('*').forEach((el) => {
+    if (el.hasAttribute('disabled')) return;
+    const tabindex = el.getAttribute('tabindex');
+    if (tabindex === '-1') return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return;
+    const nativeFocusable =
+      el.matches('a[href], button, input, select, textarea, summary, iframe') ||
+      isScrollableInTest(el);
+    if (tabindex !== null || nativeFocusable) result.push(el);
+  });
+  return result;
 }
 
 describe('OverviewPostCard borders and summary preview clamping', () => {
@@ -108,21 +143,21 @@ describe('OverviewPostCard borders and summary preview clamping', () => {
     delete document.documentElement.dataset.vbElevation;
   });
 
-  function mountCard(props: Partial<React.ComponentProps<typeof OverviewPostCard>>) {
+  function mountCard() {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
   }
 
   async function renderCard(props: Partial<React.ComponentProps<typeof OverviewPostCard>>) {
-    if (!root) mountCard(props);
+    if (!root) mountCard();
     await act(async () => {
       root!.render(<OverviewPostCard {...baseProps} {...props} />);
     });
     return container!;
   }
 
-  it('produces effective 1px borders in light, dark, featured, and flat modes from globals.css rules', () => {
+  it('produces effective borders and keeps featured left accent color in light, dark, and flat modes', () => {
     const globalsCss = fs.readFileSync(new URL('../styles/globals.css', import.meta.url), 'utf8');
     const productionResetCss = `
       :root {
@@ -136,39 +171,50 @@ describe('OverviewPostCard borders and summary preview clamping', () => {
     `;
     const style = document.createElement('style');
     style.setAttribute('data-test-style', 'true');
-    style.textContent = `${globalsCss.replaceAll('var(--vb-color-border-rgb)', '148 163 184').replaceAll('var(--vb-color-accent)', '#2563eb')}\n${productionResetCss}`;
+    style.textContent = `${globalsCss
+      .replaceAll('var(--vb-color-border-rgb)', '148 163 184')
+      .replaceAll('var(--vb-color-accent)', '#2563eb')}\n${productionResetCss}`;
     document.head.appendChild(style);
 
     const html = renderToStaticMarkup(
       <>
         <OverviewPostCard {...baseProps} summaryHtml={SHORT_SUMMARY_HTML} />
-        <OverviewPostCard {...baseProps} id={2} variant="featured" summaryHtml={SHORT_SUMMARY_HTML} />
+        <OverviewPostCard
+          {...baseProps}
+          id={2}
+          variant="featured"
+          summaryHtml={SHORT_SUMMARY_HTML}
+        />
       </>,
     );
     container = document.createElement('div');
     document.body.appendChild(container);
     container.innerHTML = html;
-    const [regularCard, featuredCard] = Array.from(container.querySelectorAll<HTMLElement>('.vb-overview-card'));
+    const [regularCard, featuredCard] = Array.from(
+      container.querySelectorAll<HTMLElement>('.vb-overview-card'),
+    );
 
-    expect(getComputedStyle(regularCard).borderTopStyle).toBe('solid');
-    expect(getComputedStyle(regularCard).borderTopWidth).toBe('1px');
-    expect(getComputedStyle(regularCard).borderTopColor).not.toBe('rgba(0, 0, 0, 0)');
+    for (const dark of [false, true]) {
+      document.documentElement.classList.toggle('dark', dark);
+      for (const flat of [false, true]) {
+        if (flat) document.documentElement.dataset.vbElevation = 'flat';
+        else delete document.documentElement.dataset.vbElevation;
 
-    document.documentElement.classList.add('dark');
-    expect(getComputedStyle(regularCard).borderTopStyle).toBe('solid');
-    expect(getComputedStyle(regularCard).borderTopWidth).toBe('1px');
-    expect(getComputedStyle(regularCard).borderTopColor).not.toBe('rgba(0, 0, 0, 0)');
+        expect(getComputedStyle(regularCard).borderTopStyle).toBe('solid');
+        expect(getComputedStyle(regularCard).borderTopWidth).toBe('1px');
+        expect(getComputedStyle(regularCard).borderTopColor).not.toBe(ACCENT_RGB);
+        expect(getComputedStyle(regularCard).borderTopColor).not.toBe('rgba(0, 0, 0, 0)');
 
-    expect(getComputedStyle(featuredCard).borderLeftStyle).toBe('solid');
-    expect(getComputedStyle(featuredCard).borderLeftWidth).toBe('2px');
-    expect(getComputedStyle(featuredCard).borderLeftColor).toBe('rgb(37, 99, 235)');
-    expect(getComputedStyle(featuredCard).borderRightWidth).toBe('1px');
-
-    document.documentElement.dataset.vbElevation = 'flat';
-    expect(getComputedStyle(regularCard).borderTopStyle).toBe('solid');
-    expect(getComputedStyle(regularCard).borderTopWidth).toBe('1px');
-    expect(getComputedStyle(regularCard).boxShadow).toBe('none');
-    expect(getComputedStyle(featuredCard).borderLeftWidth).toBe('2px');
+        expect(getComputedStyle(featuredCard).borderLeftStyle).toBe('solid');
+        expect(getComputedStyle(featuredCard).borderLeftWidth).toBe('2px');
+        expect(getComputedStyle(featuredCard).borderLeftColor).toBe(ACCENT_RGB);
+        expect(getComputedStyle(featuredCard).borderRightWidth).toBe('1px');
+        if (flat) {
+          expect(getComputedStyle(regularCard).boxShadow).toBe('none');
+          expect(getComputedStyle(featuredCard).boxShadow).toBe('none');
+        }
+      }
+    }
   });
 
   it('shows the fade only when a long summary actually overflows and removes clipped links from Tab order', async () => {
@@ -180,21 +226,79 @@ describe('OverviewPostCard borders and summary preview clamping', () => {
     expect(clampBox.getAttribute('data-vb-summary-clamped')).toBe('true');
     expect(clampBox.className).toContain('after:bg-gradient-to-b');
 
-    const visibleLink = clampBox.querySelector<HTMLAnchorElement>('a[href="/visible-summary-link"]')!;
-    const clippedLink = clampBox.querySelector<HTMLAnchorElement>('a[href="/clipped-summary-link"]')!;
-    const customLink = clampBox.querySelector<HTMLAnchorElement>('a[href="/custom-tabindex-link"]')!;
+    expect(clampBox.querySelector('#visible-top')?.getAttribute('tabindex')).toBeNull();
+    expect(clampBox.querySelector('#visible-mid')?.getAttribute('tabindex')).toBeNull();
+    expect(clampBox.querySelector('#straddle-link')?.getAttribute('tabindex')).toBe('-1');
+    expect(clampBox.querySelector('#clipped-link')?.getAttribute('tabindex')).toBe('-1');
+    expect(clampBox.querySelector('#custom-tabindex-link')?.getAttribute('tabindex')).toBe('-1');
+    expect(clampBox.querySelector('#clipped-table')?.getAttribute('tabindex')).toBe('-1');
+    expect(clampBox.querySelector('#clipped-scroll-div')?.getAttribute('tabindex')).toBe('-1');
+  });
 
-    expect(visibleLink.getAttribute('tabindex')).toBeNull();
-    expect(clippedLink.getAttribute('tabindex')).toBe('-1');
-    expect(customLink.getAttribute('tabindex')).toBe('-1');
+  it('keeps straddling links and clipped native scroll regions out of a sequential Tab walk while preserving visible controls', async () => {
+    cleanups.push(installGeometryMock({ clientHeight: 168, scrollHeight: 600 }));
+    const el = await renderCard({ summaryHtml: LONG_SUMMARY_HTML });
+    const card = el.querySelector<HTMLElement>('.post-card')!;
+    const clampBox = card.querySelector<HTMLElement>('[data-vb-summary-clamp]')!;
 
-    clampBox.scrollTop = 493;
-    act(() => {
-      clippedLink.focus();
-    });
+    const tabbables = getSequentialTabbables(card);
+    const tabbableIds = tabbables.map((node) => node.id);
+    expect(tabbableIds).not.toContain('straddle-link');
+    expect(tabbableIds).not.toContain('clipped-link');
+    expect(tabbableIds).not.toContain('custom-tabindex-link');
+    expect(tabbableIds).not.toContain('clipped-table');
+    expect(tabbableIds).not.toContain('clipped-scroll-div');
+    expect(tabbableIds).toContain('visible-top');
+    expect(tabbableIds).toContain('visible-mid');
+
+    const focusedIds: string[] = [];
+    for (const target of tabbables) {
+      await act(async () => {
+        target.focus();
+      });
+      expect(clampBox.scrollTop).toBe(0);
+      focusedIds.push(document.activeElement?.id || '');
+    }
+
+    expect(focusedIds).toContain('visible-top');
+    expect(focusedIds).toContain('visible-mid');
+    expect(focusedIds).not.toContain('straddle-link');
+    expect(focusedIds).not.toContain('clipped-table');
+    expect(focusedIds).not.toContain('clipped-scroll-div');
     expect(clampBox.scrollTop).toBe(0);
-    expect(document.activeElement).not.toBe(clippedLink);
+
+    await act(async () => {
+      clampBox.querySelector<HTMLElement>('#visible-mid')!.focus();
+    });
+    expect(document.activeElement?.id).toBe('visible-mid');
+    expect(clampBox.scrollTop).toBe(0);
+  });
+
+  it('recovers from focusin after the browser has already scrolled to a cross-boundary link or table', async () => {
+    cleanups.push(installGeometryMock({ clientHeight: 168, scrollHeight: 600 }));
+    const el = await renderCard({ summaryHtml: LONG_SUMMARY_HTML });
+    const clampBox = el.querySelector<HTMLElement>('[data-vb-summary-clamp]')!;
+    const straddleLink = clampBox.querySelector<HTMLAnchorElement>('#straddle-link')!;
+    const clippedTable = clampBox.querySelector<HTMLElement>('#clipped-table')!;
+
+    clampBox.scrollTop = 49;
+    await act(async () => {
+      straddleLink.focus();
+    });
+    expect(document.activeElement).not.toBe(straddleLink);
     expect(document.activeElement?.classList.contains('vb-stretched-link')).toBe(true);
+    expect(clampBox.scrollTop).toBe(0);
+
+    await act(async () => {
+      clampBox.querySelector<HTMLElement>('#visible-top')!.focus();
+    });
+    clampBox.scrollTop = 200;
+    await act(async () => {
+      clippedTable.focus();
+    });
+    expect(document.activeElement).not.toBe(clippedTable);
+    expect(document.activeElement?.classList.contains('vb-stretched-link')).toBe(true);
+    expect(clampBox.scrollTop).toBe(0);
   });
 
   it('never fades unclamped short summaries and restores tabindex when content shrinks', async () => {
@@ -212,8 +316,10 @@ describe('OverviewPostCard borders and summary preview clamping', () => {
     clampBox = el.querySelector<HTMLElement>('[data-vb-summary-clamp]')!;
     expect(clampBox.getAttribute('data-vb-summary-clamped')).toBeNull();
     expect(clampBox.className).not.toContain('after:bg-gradient-to-b');
-    expect(clampBox.querySelector('a[href="/clipped-summary-link"]')?.getAttribute('tabindex')).toBeNull();
-    expect(clampBox.querySelector('a[href="/custom-tabindex-link"]')?.getAttribute('tabindex')).toBe('0');
+    expect(clampBox.querySelector('#straddle-link')?.getAttribute('tabindex')).toBeNull();
+    expect(clampBox.querySelector('#clipped-link')?.getAttribute('tabindex')).toBeNull();
+    expect(clampBox.querySelector('#clipped-table')?.getAttribute('tabindex')).toBeNull();
+    expect(clampBox.querySelector('#custom-tabindex-link')?.getAttribute('tabindex')).toBe('0');
     expect(clampBox.scrollTop).toBe(0);
   });
 

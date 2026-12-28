@@ -428,23 +428,11 @@ html:not(.dark) .hljs-selector-pseudo {
 }
 
 .markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag) {
-  display: table;
+  box-sizing: border-box;
   width: max-content;
   min-width: 100%;
-  margin-right: auto;
-  margin-left: auto;
-}
-
-.markdown-body .katex-display > .katex > .katex-html > .katex-tag {
-  position: static;
-  right: auto;
-  left: auto;
-  display: table-cell;
-  width: 1px;
-  padding-left: 2em;
-  vertical-align: middle;
-  text-align: right;
-  white-space: nowrap;
+  padding-left: 3em;
+  padding-right: 3em;
 }
 
 .markdown-body .vb-image-fallback {

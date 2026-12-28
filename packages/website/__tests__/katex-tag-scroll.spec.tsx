@@ -5,8 +5,12 @@ import postcss from 'postcss';
 import { afterEach, describe, expect, it } from 'vitest';
 import { renderMarkdownToHtml } from '../utils/renderMarkdown';
 
-const KATEX_LONG_TAGGED = `\\[ ${Array.from({ length: 28 }, (_, i) => `x_{${i + 1}}`).join(' + ')} \\tag{12} \\]`;
-const KATEX_SHORT_TAGGED = '\\[ E = mc^2 \\tag{12} \\]';
+const KATEX_LONG_TAGGED = `\\[ ${Array.from({ length: 28 }, (_, i) => `x_{${i + 1}}`).join(
+  ' + ',
+)} \\tag{12} \\]`;
+const KATEX_SHORT_TAGGED = '\\[ x = 1 \\tag{12} \\]';
+const KATEX_SHORT_ALIGN_TAGGED =
+  '\\[ \\begin{aligned} a &= b \\\\ c &= d \\end{aligned} \\tag{12} \\]';
 const KATEX_SHORT_PLAIN = '\\[ E = mc^2 \\]';
 
 function renderMath(markdown: string): HTMLElement {
@@ -17,32 +21,37 @@ function renderMath(markdown: string): HTMLElement {
   return wrapper;
 }
 
+function loadMathStyles() {
+  const katexCss = fs.readFileSync(
+    path.resolve(__dirname, '../node_modules/katex/dist/katex.min.css'),
+    'utf8',
+  );
+  const tokensCss = fs.readFileSync(
+    path.resolve(__dirname, '../styles/markdown-tokens.css'),
+    'utf8',
+  );
+  const style = document.createElement('style');
+  style.setAttribute('data-katex-style', 'true');
+  style.textContent = `${katexCss}\n${tokensCss}`;
+  document.head.appendChild(style);
+}
+
 describe('KaTeX display formula tag scrolling layout', () => {
   afterEach(() => {
     document.head.querySelectorAll('style[data-katex-style="true"]').forEach((el) => el.remove());
   });
 
-  it('keeps tagged formulas in a shared max-content table with an in-flow tag cell and leaves plain formulas untouched', () => {
-    const katexCss = fs.readFileSync(
-      path.resolve(__dirname, '../node_modules/katex/dist/katex.min.css'),
-      'utf8',
-    );
-    const tokensCss = fs.readFileSync(
-      path.resolve(__dirname, '../styles/markdown-tokens.css'),
-      'utf8',
-    );
-    const style = document.createElement('style');
-    style.setAttribute('data-katex-style', 'true');
-    style.textContent = `${katexCss}\n${tokensCss}`;
-    document.head.appendChild(style);
+  it('reserves symmetric horizontal space for the absolute tag and keeps untagged formulas untouched', () => {
+    loadMathStyles();
 
     const longTagged = renderMath(KATEX_LONG_TAGGED);
     const shortTagged = renderMath(KATEX_SHORT_TAGGED);
+    const shortAlignTagged = renderMath(KATEX_SHORT_ALIGN_TAGGED);
     const shortPlain = renderMath(KATEX_SHORT_PLAIN);
-    document.body.append(longTagged, shortTagged, shortPlain);
+    document.body.append(longTagged, shortTagged, shortAlignTagged, shortPlain);
 
     try {
-      for (const tagged of [longTagged, shortTagged]) {
+      for (const tagged of [longTagged, shortTagged, shortAlignTagged]) {
         const display = tagged.querySelector<HTMLElement>('.katex-display')!;
         const htmlPart = tagged.querySelector<HTMLElement>('.katex-html')!;
         const tag = tagged.querySelector<HTMLElement>('.katex-tag')!;
@@ -53,17 +62,20 @@ describe('KaTeX display formula tag scrolling layout', () => {
         const displayStyle = getComputedStyle(display);
         expect(displayStyle.overflowX).toBe('auto');
         expect(displayStyle.maxWidth).toBe('100%');
+        expect(displayStyle.textAlign).toBe('center');
 
         const htmlStyle = getComputedStyle(htmlPart);
-        expect(htmlStyle.display).toBe('table');
+        expect(htmlStyle.display).toBe('block');
+        expect(htmlStyle.boxSizing).toBe('border-box');
         expect(htmlStyle.width).toBe('max-content');
         expect(htmlStyle.minWidth).toBe('100%');
+        expect(htmlStyle.paddingLeft).toBe(htmlStyle.paddingRight);
+        expect(parseFloat(htmlStyle.paddingLeft)).toBeGreaterThan(0);
 
         const tagStyle = getComputedStyle(tag);
-        expect(tagStyle.position).toBe('static');
-        expect(tagStyle.display).toBe('table-cell');
-        expect(tagStyle.right).toBe('auto');
-        expect(tagStyle.paddingLeft).toBe('2em');
+        expect(tagStyle.position).toBe('absolute');
+        expect(tagStyle.right).toBe('0px');
+        expect(tagStyle.display).not.toBe('table-cell');
 
         const children = Array.from(htmlPart.children);
         const lastBaseIndex = children.reduce(
@@ -80,37 +92,45 @@ describe('KaTeX display formula tag scrolling layout', () => {
       expect(plainDisplay).not.toBeNull();
       expect(shortPlain.querySelector('.katex-tag')).toBeNull();
       expect(getComputedStyle(plainHtml).display).toBe('block');
+      expect(getComputedStyle(plainHtml).width).not.toBe('max-content');
+      expect(plainHtml.style.paddingLeft).toBe('');
       expect(getComputedStyle(plainDisplay).display).toBe('block');
       expect(getComputedStyle(plainDisplay).textAlign).toBe('center');
       expect(getComputedStyle(plainDisplay).overflowX).toBe('auto');
     } finally {
       longTagged.remove();
       shortTagged.remove();
+      shortAlignTagged.remove();
       shortPlain.remove();
     }
   });
 
-  it('declares the tag rules with higher specificity than katex base absolute positioning', () => {
-    const css = fs.readFileSync(
-      path.resolve(__dirname, '../styles/markdown-tokens.css'),
-      'utf8',
-    );
+  it('keeps KaTeX native absolute tag positioning and balances side padding for centering', () => {
+    const css = fs.readFileSync(path.resolve(__dirname, '../styles/markdown-tokens.css'), 'utf8');
     const root = postcss.parse(css);
-    const tagRules: postcss.Rule[] = [];
     const htmlRules: postcss.Rule[] = [];
+    const tagOverrides: postcss.Rule[] = [];
     root.walkRules((rule) => {
-      if (rule.selector === '.markdown-body .katex-display > .katex > .katex-html > .katex-tag') {
-        tagRules.push(rule);
-      }
-      if (rule.selector === '.markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag)') {
+      if (
+        rule.selector === '.markdown-body .katex-display > .katex > .katex-html:has(> .katex-tag)'
+      ) {
         htmlRules.push(rule);
+      }
+      if (rule.selector.trim().endsWith('.katex-tag')) {
+        tagOverrides.push(rule);
       }
     });
 
-    expect(tagRules).toHaveLength(1);
     expect(htmlRules).toHaveLength(1);
-    expect(tagRules[0].toString()).toContain('position: static');
-    expect(tagRules[0].toString()).toContain('display: table-cell');
-    expect(htmlRules[0].toString()).toContain('width: max-content');
+    expect(tagOverrides).toHaveLength(0);
+    const declarations = htmlRules[0].nodes
+      .filter((node): node is postcss.Declaration => node.type === 'decl')
+      .map((decl) => `${decl.prop}: ${decl.value}`);
+    expect(declarations).toContain('box-sizing: border-box');
+    expect(declarations).toContain('width: max-content');
+    expect(declarations).toContain('min-width: 100%');
+    expect(declarations).toContain('padding-left: 3em');
+    expect(declarations).toContain('padding-right: 3em');
+    expect(declarations.some((line) => line.startsWith('display:'))).toBe(false);
   });
 });
