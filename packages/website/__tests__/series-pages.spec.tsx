@@ -183,7 +183,7 @@ afterEach(async () => {
 });
 
 describe("Series list and detail pages", () => {
-  it("renders the editorial series feed with stats, covers, statuses and no card grid", async () => {
+  it("renders the editorial series feed with flat header, covers and typographic rows", async () => {
     const SeriesListPage = await loadListPage();
     const html = renderToStaticMarkup(
       <SeriesListPage
@@ -219,18 +219,36 @@ describe("Series list and detail pages", () => {
     expect(container.querySelector('[data-section="series"]')).toBeTruthy();
     expect(container.querySelector('[data-visually-hidden="true"]')).toBeNull();
     expect(container.textContent).toContain("共 2 个专栏 · 累计 5 篇公开章节");
+    expect(container.querySelector('[data-section="series"] h1')?.textContent).toBe("专栏");
+    expect(container.querySelector('[data-section="series"] h1')?.className).toContain("text-[30px]");
+    expect(container.querySelector('[data-section="series"] h1')?.className).toContain("sm:text-[32px]");
+    expect(container.querySelector('[data-section="series"] h1')?.className).toContain("font-semibold");
+    expect(container.querySelector('[data-section="series"]')?.textContent).toContain("SERIES");
     expect(container.querySelectorAll(".tabular-nums").length).toBeGreaterThanOrEqual(3);
+    expect(html).not.toContain("vb-surface-card");
+    expect(html).not.toContain("card-shadow");
     expect(html).not.toContain("md:grid-cols-2");
     expect(html).not.toContain("series-list-grid");
     expect(container.querySelector('[data-testid="series-list"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="series-toolbar"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="搜索专栏"]')).toBeNull();
+    expect(container.querySelectorAll('[data-testid^="series-sort-"]')).toHaveLength(0);
 
     expect(html).toContain("hover:bg-vb-surface-muted/50");
-    expect(html).toContain("w-[72px] h-[94px]");
-    expect(html).toContain("sm:w-[80px] sm:h-[104px]");
-    expect(html).toContain("text-base sm:text-lg font-semibold");
-    expect(html).toContain("line-clamp-2 text-sm text-vb-ink-secondary leading-relaxed");
-    expect(html).toContain("group-hover:translate-x-0.5");
-    expect(container.textContent).toContain("阅读目录");
+    expect(html).toContain("w-[2px]");
+    expect(html).toContain("focus-visible:ring-2");
+    expect(html).toContain("aspect-[3/4]");
+    expect(html).toContain("w-[64px]");
+    expect(html).toContain("sm:w-[76px]");
+    expect(html).toContain("rounded-vb-sm");
+    expect(html).toContain("text-[18px]");
+    expect(html).toContain("line-clamp-2 text-sm leading-relaxed text-vb-ink-secondary");
+    expect(html).not.toContain("group-hover:scale");
+    expect(html).not.toContain("group-hover:translate-x");
+    expect(html).not.toContain("shadow-sm");
+    expect(container.textContent).not.toContain("连载中");
+    expect(container.textContent).not.toContain("筹备更新中");
+    expect(container.textContent).not.toContain("阅读目录");
 
     const firstCard = container.querySelector('[data-testid="series-card-frontend-visual-craft"]');
     expect(firstCard?.getAttribute("href")).toBe("/series/frontend-visual-craft");
@@ -238,47 +256,78 @@ describe("Series list and detail pages", () => {
     expect(cover?.getAttribute("src")).toBe("/static/img/series-cover.png");
     expect(cover?.getAttribute("loading")).toBe("lazy");
     expect(cover?.getAttribute("decoding")).toBe("async");
-    expect(cover?.getAttribute("class")).toContain("object-cover");
+    expect(cover?.getAttribute("class")).toContain("object-contain");
+    expect(cover?.getAttribute("class")).toContain("border-vb-border");
+    expect(cover?.parentElement?.className).toContain("aspect-[3/4]");
+    expect(cover?.parentElement?.className).toContain("w-[64px]");
+    expect(cover?.parentElement?.className).toContain("sm:w-[76px]");
+    expect(firstCard?.innerHTML).toContain("w-[2px]");
+    expect(firstCard?.innerHTML).toContain("bg-vb-accent");
+    expect(firstCard?.innerHTML).toContain("group-hover:opacity-100");
     expect(firstCard?.textContent).toContain("Visual Craft");
-    expect(firstCard?.textContent).toContain("共 5 篇章节");
-    expect(firstCard?.textContent).toContain("更新于 2026-12-10");
-    expect(firstCard?.textContent).toContain("连载中");
+    expect(firstCard?.textContent).toContain("5 篇");
+    expect(firstCard?.textContent).toContain("2026.12.10");
+    expect(firstCard?.textContent).toContain("→");
+    expect(firstCard?.textContent).not.toContain("更新于");
 
     const secondCard = container.querySelector('[data-testid="series-card-systems-notes"]');
     const fallback = secondCard?.querySelector('[data-testid="series-cover-fallback-systems-notes"]');
     const fallbackText = fallback?.textContent ?? "";
     expect(fallback).toBeTruthy();
-    expect(["indigo", "emerald", "amber", "rose", "teal", "plum"]).toContain(
-      fallback?.getAttribute("data-palette"),
-    );
-    expect(["arcs", "grid", "waves", "facets"]).toContain(fallback?.getAttribute("data-motif"));
+    expect(fallback?.getAttribute("data-palette")).toBeNull();
+    expect(fallback?.getAttribute("data-motif")).toBeNull();
     expect(fallback?.getAttribute("data-variant")).toBe("list");
+    expect(fallback?.getAttribute("class")).toContain("bg-vb-surface");
+    expect(fallback?.getAttribute("class")).toContain("border-vb-border");
     expect(fallback?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+    expect(fallback?.querySelector('svg[aria-hidden="true"]')?.getAttribute("viewBox")).toBe("0 0 120 160");
+    expect(fallback?.querySelector('svg[aria-hidden="true"]')?.getAttribute("class")).toContain("text-vb-accent");
+    expect(fallback?.querySelector('svg[aria-hidden="true"]')?.getAttribute("class")).toContain("opacity-[0.07]");
+    expect(fallback?.innerHTML).toContain("bg-vb-accent");
+    expect(fallbackText).toContain("SERIES");
     expect(fallbackText).toContain("SN");
-    expect(fallbackText).toContain("SYSTEMS NOTES");
-    expect(fallbackText).not.toContain("SERIES");
-    expect(fallbackText).not.toMatch(/\b0?2\b/);
+    expect(fallbackText).toContain("0 篇");
+    expect(fallbackText).not.toContain("SYSTEMS NOTES");
     expect(secondCard?.querySelector("img")).toBeNull();
-    expect(secondCard?.textContent).toContain("共 0 篇章节");
+    expect(secondCard?.textContent).toContain("0 篇");
     expect(secondCard?.textContent).not.toContain("更新于");
-    expect(secondCard?.textContent).toContain("筹备更新中");
+    expect(container.querySelectorAll('svg[aria-hidden="true"]').length).toBeGreaterThan(0);
+  });
 
-    const searchInput = container.querySelector('input[aria-label="搜索专栏"]');
-    expect(searchInput).toBeTruthy();
-    const sortButtons = Array.from(container.querySelectorAll('[data-testid^="series-sort-"]'));
+  it("shows compact search and sort controls only when there are more than four series", async () => {
+    const SeriesListPage = await loadListPage();
+    const fourItems = ["alpha", "beta", "gamma", "delta"].map((slug, index) =>
+      makeSeries({ id: index + 1, slug, title: `Series ${slug}` }),
+    );
+    const fourHtml = renderToStaticMarkup(
+      <SeriesListPage layoutProps={layoutProps} authorCardProps={{} as any} items={fourItems} />,
+    );
+    const fourContainer = parseHtml(fourHtml);
+    expect(fourContainer.querySelector('[data-testid="series-toolbar"]')).toBeNull();
+    expect(fourContainer.querySelector('input[aria-label="搜索专栏"]')).toBeNull();
+    expect(fourContainer.querySelectorAll('[data-testid^="series-sort-"]')).toHaveLength(0);
+
+    const fiveItems = [...fourItems, makeSeries({ id: 5, slug: "epsilon", title: "Series epsilon" })];
+    const fiveContainer = parseHtml(
+      renderToStaticMarkup(
+        <SeriesListPage layoutProps={layoutProps} authorCardProps={{} as any} items={fiveItems} />,
+      ),
+    );
+    expect(fiveContainer.querySelector('[data-testid="series-toolbar"]')).toBeTruthy();
+    expect(fiveContainer.querySelector('input[aria-label="搜索专栏"]')).toBeTruthy();
+    const sortButtons = Array.from(fiveContainer.querySelectorAll('[data-testid^="series-sort-"]'));
     expect(sortButtons).toHaveLength(3);
     expect(sortButtons.map((button) => button.textContent?.trim())).toEqual([
       "默认排序",
       "最近更新",
       "章节最多",
     ]);
-    expect(container.querySelector('[data-testid="series-sort-default"]')?.getAttribute("aria-pressed")).toBe("true");
-    expect(container.querySelector('[data-testid="series-sort-recent"]')?.getAttribute("aria-pressed")).toBe("false");
-    expect(container.querySelector('[data-testid="series-sort-chapters"]')?.getAttribute("aria-pressed")).toBe("false");
-    expect(container.querySelectorAll('svg[aria-hidden="true"]').length).toBeGreaterThan(0);
+    expect(fiveContainer.querySelector('[data-testid="series-sort-default"]')?.getAttribute("aria-pressed")).toBe("true");
+    expect(fiveContainer.querySelector('[data-testid="series-sort-recent"]')?.getAttribute("aria-pressed")).toBe("false");
+    expect(fiveContainer.querySelector('[data-testid="series-sort-chapters"]')?.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("keeps fallback cover palettes, motifs and monograms deterministic across renders", async () => {
+  it("keeps monochrome fallback covers deterministic across renders", async () => {
     const SeriesListPage = await loadListPage();
     const items = [
       makeSeries({ id: 1, slug: "one", title: "One", coverImage: null }),
@@ -292,54 +341,75 @@ describe("Series list and detail pages", () => {
     );
 
     expect(first).toBe(second);
-    expect(first).not.toContain("SERIES");
+    expect(first).toContain("SERIES");
     expect(first).not.toContain(">01<");
     expect(first).not.toContain(">02<");
+    expect(first).not.toContain("data-palette");
+    expect(first).not.toContain("data-motif");
+    expect(first).not.toContain("seriesSpine");
+    expect(first).not.toContain("seriesBinding");
 
     const container = parseHtml(first);
     const covers = Array.from(
       container.querySelectorAll('[data-testid^="series-cover-fallback-"]'),
     );
     expect(covers).toHaveLength(2);
-    expect(covers.map((cover) => cover.getAttribute("data-palette"))).toEqual([
-      "indigo",
-      "teal",
-    ]);
-    expect(covers.map((cover) => cover.getAttribute("data-motif"))).toEqual(["arcs", "facets"]);
+    expect(covers.map((cover) => cover.getAttribute("data-palette"))).toEqual([null, null]);
+    expect(covers.map((cover) => cover.getAttribute("data-motif"))).toEqual([null, null]);
     expect(covers[0]?.textContent).toContain("ON");
     expect(covers[1]?.textContent).toContain("TW");
+    expect(covers[0]?.textContent).toContain("SERIES");
+    expect(covers[0]?.textContent).toContain("3 篇");
+    expect(covers[1]?.textContent).toContain("3 篇");
   });
 
-  it("renders deterministic book-cover themes, motifs and monograms across title shapes", async () => {
+  it("renders deterministic monochrome covers, monograms and counts across title shapes", async () => {
     const SeriesFallbackCover = (await import("../components/SeriesFallbackCover")).default;
-    const palettes = ["indigo", "emerald", "amber", "rose", "teal", "plum"];
-    const motifs = ["arcs", "grid", "waves", "facets"];
-    const seenPalettes = new Set<string | null>();
-    const seenMotifs = new Set<string | null>();
+    const seenMonograms = new Set<string>();
 
     for (let index = 0; index < 48; index += 1) {
       const suffix = `${String.fromCharCode(97 + (index % 26))}${String.fromCharCode(
         97 + Math.floor(index / 26),
       )}`;
       const html = renderToStaticMarkup(
-        <SeriesFallbackCover title={`Topic ${suffix}`} slug={`catalog-${suffix}`} variant="list" />,
+        <SeriesFallbackCover
+          title={`Topic ${suffix}`}
+          slug={`catalog-${suffix}`}
+          articleCount={index}
+          variant="list"
+        />,
       );
       const cover = parseHtml(html).firstElementChild;
-      const palette = cover?.getAttribute("data-palette") ?? null;
-      const motif = cover?.getAttribute("data-motif") ?? null;
-      expect(palettes).toContain(palette);
-      expect(motifs).toContain(motif);
-      expect(cover?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
-      expect(cover?.textContent ?? "").not.toContain("SERIES");
-      expect(cover?.textContent ?? "").not.toMatch(/\p{Nd}/u);
-      seenPalettes.add(palette);
-      seenMotifs.add(motif);
+      expect(cover?.getAttribute("data-palette")).toBeNull();
+      expect(cover?.getAttribute("data-motif")).toBeNull();
+      expect(cover?.getAttribute("class")).toContain("bg-vb-surface");
+      expect(cover?.getAttribute("class")).toContain("border-vb-border");
+      const svg = cover?.querySelector('svg[aria-hidden="true"]');
+      expect(svg).toBeTruthy();
+      expect(cover?.querySelectorAll("svg")).toHaveLength(1);
+      expect(svg?.getAttribute("viewBox")).toBe("0 0 120 160");
+      expect(svg?.getAttribute("class")).toContain("text-vb-accent");
+      expect(svg?.getAttribute("class")).toContain("opacity-[0.07]");
+      const text = cover?.textContent ?? "";
+      expect(text).toContain("SERIES");
+      expect(text).toContain(`${index} 篇`);
+      const monogram = cover?.querySelector("[data-monogram]")?.textContent ?? "";
+      expect(monogram.length).toBeGreaterThan(0);
+      expect(monogram).not.toMatch(/\p{N}/u);
+      seenMonograms.add(monogram);
     }
 
-    expect(seenPalettes.size).toBe(palettes.length);
-    expect(seenMotifs.size).toBe(motifs.length);
+    expect(seenMonograms.size).toBeGreaterThan(1);
 
-    const stableHtml = renderToStaticMarkup(
+    const listHtml = renderToStaticMarkup(
+      <SeriesFallbackCover
+        title="Alpha Notes"
+        slug="stable-series"
+        variant="list"
+        articleCount={4}
+      />,
+    );
+    const detailHtml = renderToStaticMarkup(
       <SeriesFallbackCover
         title="Alpha Notes"
         slug="stable-series"
@@ -355,19 +425,35 @@ describe("Series list and detail pages", () => {
         articleCount={4}
       />,
     );
-    const renamedHtml = renderToStaticMarkup(
-      <SeriesFallbackCover
-        title="Beta Notes"
-        slug="stable-series"
-        variant="detail"
-        articleCount={4}
-      />,
-    );
-    expect(stableHtml).toBe(repeatedHtml);
-    const stableCover = parseHtml(stableHtml).firstElementChild;
-    const renamedCover = parseHtml(renamedHtml).firstElementChild;
-    expect(stableCover?.getAttribute("data-palette")).toBe(renamedCover?.getAttribute("data-palette"));
-    expect(stableCover?.getAttribute("data-motif")).toBe(renamedCover?.getAttribute("data-motif"));
+    expect(detailHtml).toBe(repeatedHtml);
+    const listCover = parseHtml(listHtml).firstElementChild;
+    const detailCover = parseHtml(detailHtml).firstElementChild;
+    expect(detailCover?.getAttribute("data-variant")).toBe("detail");
+    expect(detailCover?.getAttribute("data-palette")).toBeNull();
+    expect(listCover?.getAttribute("data-palette")).toBeNull();
+    expect(listCover?.querySelector("[data-monogram]")?.textContent).toBe("AN");
+    expect(detailCover?.querySelector("[data-monogram]")?.textContent).toBe("AN");
+    for (const cover of [listCover, detailCover]) {
+      expect(cover?.textContent).toContain("SERIES");
+      expect(cover?.textContent).toContain("AN");
+      expect(cover?.textContent).toContain("4 篇");
+    }
+    expect(detailCover?.textContent).not.toContain("Alpha Notes");
+
+    const countCases: Array<[number | undefined, string]> = [
+      [0, "0 篇"],
+      [-3, "0 篇"],
+      [12, "12 篇"],
+      [undefined, "专栏合集"],
+    ];
+    for (const [articleCount, expected] of countCases) {
+      const cover = parseHtml(
+        renderToStaticMarkup(
+          <SeriesFallbackCover title="Count Test" slug="count-test" articleCount={articleCount} />,
+        ),
+      ).firstElementChild;
+      expect(cover?.textContent).toContain(expected);
+    }
 
     const monogramCases = [
       { title: "前端视觉工艺", slug: "frontend-visual", expected: "前端" },
@@ -397,8 +483,9 @@ describe("Series list and detail pages", () => {
       expect(monogramNode?.textContent).toBe(entry.expected);
       expect(monogramNode?.textContent ?? "").not.toMatch(/\p{N}/u);
       expect(text).toContain(entry.expected);
-      expect(text).not.toContain("SERIES");
-      expect(text).not.toMatch(/\p{Nd}/u);
+      expect(text).toContain("SERIES");
+      expect(text).toContain("专栏合集");
+      expect(cover?.getAttribute("data-palette")).toBeNull();
       expect(cover?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     }
   });
@@ -429,12 +516,15 @@ describe("Series list and detail pages", () => {
       makeSeries({ id: 1, slug: "alpha", title: "Design Systems", description: "Tokens and typography" }),
       makeSeries({ id: 2, slug: "beta", title: "Runtime Notes", description: "Caching and queues" }),
       makeSeries({ id: 3, slug: "gamma", title: "Motion Craft", description: "Editorial interactions" }),
+      makeSeries({ id: 4, slug: "delta", title: "Data Pipelines", description: "Streams and windows" }),
+      makeSeries({ id: 5, slug: "epsilon", title: "Edge Delivery", description: "Caching at the edge" }),
     ];
     const { container } = await mount(
       <SeriesListPage layoutProps={layoutProps} authorCardProps={{} as any} items={items} />,
     );
+    expect(container.querySelector('[data-testid="series-toolbar"]')).toBeTruthy();
     const input = container.querySelector('input[aria-label="搜索专栏"]') as HTMLInputElement;
-    expect(cardSlugs(container)).toEqual(["alpha", "beta", "gamma"]);
+    expect(cardSlugs(container)).toEqual(["alpha", "beta", "gamma", "delta", "epsilon"]);
 
     await setInputValue(input, "  RUNTIME  ");
     expect(cardSlugs(container)).toEqual(["beta"]);
@@ -452,7 +542,7 @@ describe("Series list and detail pages", () => {
     await clickElement(clearButton ?? null);
 
     expect(input.value).toBe("");
-    expect(cardSlugs(container)).toEqual(["alpha", "beta", "gamma"]);
+    expect(cardSlugs(container)).toEqual(["alpha", "beta", "gamma", "delta", "epsilon"]);
   });
 
   it("sorts stably by default order, recent update and chapter count without mutating props", async () => {
@@ -500,7 +590,7 @@ describe("Series list and detail pages", () => {
     expect(original.map((item) => item.slug)).toEqual(snapshot);
   });
 
-  it("renders the book-style detail hero, reading entry, chapter badges and pagination", async () => {
+  it("renders the responsive detail hero, dynamic page CTA, two-line chapter titles and pagination", async () => {
     const SeriesDetailPage = await loadDetailPage();
     const html = renderToStaticMarkup(
       <SeriesDetailPage
@@ -524,7 +614,7 @@ describe("Series list and detail pages", () => {
             id: 101,
             title: "Chapter Alpha",
             pathname: "chapter-alpha",
-            position: 1,
+            position: 11,
             contentFormat: "markdown",
             tags: ["TypeScript", "Design"],
             createdAt: "2026-12-08T00:00:00.000Z",
@@ -533,7 +623,7 @@ describe("Series list and detail pages", () => {
             id: 102,
             title: "Chapter Beta",
             pathname: "chapter-beta",
-            position: 2,
+            position: 12,
             contentFormat: "html",
             tags: [],
             createdAt: "2026-12-09T00:00:00.000Z",
@@ -553,11 +643,22 @@ describe("Series list and detail pages", () => {
     );
     expect(back?.getAttribute("href")).toBe("/series");
 
-    expect(container.querySelector('[data-testid="series-detail-hero"]')).toBeTruthy();
+    const hero = container.querySelector('[data-testid="series-detail-hero"]');
+    expect(hero).toBeTruthy();
+    expect(hero?.className).toContain("flex-row");
+    expect(hero?.className).not.toContain("flex-col");
+    expect(hero?.className).toContain("rounded-vb-md");
+    expect(hero?.className).toContain("border-vb-border");
+    expect(hero?.className).not.toContain("shadow");
     const cover = container.querySelector('[data-testid="series-detail-hero"] img');
     expect(cover?.getAttribute("src")).toBe("/static/img/series-cover.png");
-    expect(cover?.getAttribute("loading")).toBe("lazy");
+    expect(cover?.getAttribute("loading")).toBe("eager");
     expect(cover?.getAttribute("decoding")).toBe("async");
+    expect(cover?.getAttribute("class")).toContain("object-contain");
+    expect(cover?.getAttribute("class")).toContain("border-vb-border");
+    expect(cover?.parentElement?.className).toContain("aspect-[3/4]");
+    expect(cover?.parentElement?.className).toContain("w-[84px]");
+    expect(cover?.parentElement?.className).toContain("sm:w-[108px]");
     expect(container.querySelector('[data-testid="series-detail-desc"]')?.textContent).toBe(
       "Design tokens and motion notes",
     );
@@ -565,7 +666,7 @@ describe("Series list and detail pages", () => {
     expect(container.textContent).toContain("更新于 2026-12-10");
 
     const start = container.querySelector('[data-testid="series-start-reading"]');
-    expect(start?.textContent?.trim()).toBe("从第 1 篇开始阅读 →");
+    expect(start?.textContent?.trim()).toBe("从第 11 篇开始阅读 →");
     expect(start?.getAttribute("href")).toBe("/post/chapter-alpha");
     expect(start?.getAttribute("target")).toBe("_blank");
 
@@ -577,22 +678,35 @@ describe("Series list and detail pages", () => {
     expect(list?.className).toContain("list-none");
     expect(list?.getAttribute("style")).toContain("list-style:none");
 
-    const first = container.querySelector('[data-testid="series-chapter-link-1"]');
+    const first = container.querySelector('[data-testid="series-chapter-link-11"]');
     expect(first?.getAttribute("href")).toBe("/post/chapter-alpha");
     expect(first?.getAttribute("target")).toBe("_blank");
-    expect(first?.textContent).toContain("01");
+    expect(first?.textContent).toContain("11");
     expect(first?.textContent).toContain("Chapter Alpha");
     expect(first?.textContent).toContain("TypeScript");
     expect(first?.textContent).toContain("Design");
     expect(first?.textContent).toContain("2026-12-08");
+    const firstTitle = Array.from(first?.querySelectorAll("span") ?? []).find(
+      (node) => node.textContent === "Chapter Alpha",
+    );
+    expect(firstTitle?.className).toContain("line-clamp-2");
+    expect(firstTitle?.className).not.toContain("truncate");
+    expect(first?.querySelector("time")).toBeTruthy();
+    expect(first?.querySelector("time")?.className).toContain("col-start-2");
+    expect(first?.querySelector("time")?.className).toContain("sm:col-start-3");
+    const firstItem = first?.closest("li");
+    const secondItem = container.querySelector('[data-testid="series-chapter-link-12"]')?.closest("li");
+    expect(firstItem?.querySelector(".bg-vb-accent")).toBeTruthy();
+    expect(firstItem?.querySelector(".w-\\[2px\\]")).toBeTruthy();
+    expect(secondItem?.querySelector(".bg-vb-accent")).toBeNull();
 
-    const second = container.querySelector('[data-testid="series-chapter-link-2"]');
-    expect(second?.textContent).toContain("02");
+    const second = container.querySelector('[data-testid="series-chapter-link-12"]');
+    expect(second?.textContent).toContain("12");
     expect(second?.textContent).toContain("Chapter Beta");
     expect(second?.textContent).toContain("HTML 作品");
     expect(second?.textContent).toContain("2026-12-09");
-    expect(html).toContain(">01<");
-    expect(html).toContain(">02<");
+    expect(html).toContain(">11<");
+    expect(html).toContain(">12<");
 
     const prev = Array.from(container.querySelectorAll("a")).find(
       (link) => link.textContent?.trim() === "上一页",
@@ -632,15 +746,17 @@ describe("Series list and detail pages", () => {
     const fallbackText = fallback?.textContent ?? "";
     expect(fallback).toBeTruthy();
     expect(fallback?.getAttribute("data-variant")).toBe("detail");
-    expect(["indigo", "emerald", "amber", "rose", "teal", "plum"]).toContain(
-      fallback?.getAttribute("data-palette"),
-    );
-    expect(["arcs", "grid", "waves", "facets"]).toContain(fallback?.getAttribute("data-motif"));
+    expect(fallback?.getAttribute("data-palette")).toBeNull();
+    expect(fallback?.getAttribute("data-motif")).toBeNull();
+    expect(fallback?.getAttribute("class")).toContain("bg-vb-surface");
+    expect(fallback?.getAttribute("class")).toContain("border-vb-border");
     expect(fallback?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     expect(fallbackText).toContain("FS");
-    expect(fallbackText).toContain("Fallback Series");
-    expect(fallbackText).toContain("专栏合集");
-    expect(fallbackText).not.toContain("SERIES");
+    expect(fallbackText).toContain("0 篇");
+    expect(fallbackText).not.toContain("Fallback Series");
+    expect(fallbackText).not.toContain("FALLBACK SERIES");
+    expect(fallbackText).not.toContain("专栏合集");
+    expect(fallbackText).toContain("SERIES");
     expect(fallbackText).not.toContain("01");
     expect(container.querySelector('[data-testid="series-start-reading"]')).toBeNull();
     expect(container.querySelector('input[aria-label="筛选本专栏章节"]')).toBeNull();
@@ -665,15 +781,21 @@ describe("Series list and detail pages", () => {
     const singleContainer = parseHtml(singleHtml);
     const singleFallback = singleContainer.querySelector('[data-testid="series-detail-cover-fallback"]');
     const singleFallbackText = singleFallback?.textContent ?? "";
-    expect(singleFallbackText).toContain("Visual Craft");
+    expect(singleFallbackText).toContain("SERIES");
+    expect(singleFallbackText).toContain("VC");
+    expect(singleFallbackText).not.toContain("Visual Craft");
     expect(singleFallbackText).toContain("1 篇");
     expect(singleFallbackText).not.toContain("专栏合集");
+    expect(singleContainer.querySelector('[data-testid="series-start-reading"]')?.textContent?.trim()).toBe(
+      "从第 1 篇开始阅读 →",
+    );
     expect(singleContainer.querySelector('input[aria-label="筛选本专栏章节"]')).toBeNull();
     expect(singleContainer.querySelector('[data-testid="series-chapter-link-1"]')?.textContent).toContain("01");
   });
 
-  it("wraps long unbroken fallback cover titles while keeping the three-line clamp", async () => {
+  it("uses a stable monogram without repeating the full H1 title in fallback covers", async () => {
     const SeriesDetailPage = await loadDetailPage();
+    const SeriesFallbackCover = (await import("../components/SeriesFallbackCover")).default;
     const longTitle = "KubernetesObservability";
     const html = renderToStaticMarkup(
       <SeriesDetailPage
@@ -693,13 +815,29 @@ describe("Series list and detail pages", () => {
     );
     const container = parseHtml(html);
     const fallback = container.querySelector('[data-testid="series-detail-cover-fallback"]');
-    const titleNode = Array.from(fallback?.querySelectorAll("span") ?? []).find(
-      (node) => node.textContent === longTitle,
+    expect(fallback).toBeTruthy();
+    expect(fallback?.textContent).not.toContain(longTitle);
+    expect(fallback?.textContent).not.toContain("KUBERNETES OBSERVABILITY");
+    expect(fallback?.textContent).toContain("SERIES");
+    expect(fallback?.textContent).toContain("KO");
+    expect(fallback?.textContent).toContain("2 篇");
+
+    const listCover = parseHtml(
+      renderToStaticMarkup(
+        <SeriesFallbackCover
+          title={longTitle}
+          slug="kubernetes-observability"
+          articleCount={2}
+          variant="list"
+        />,
+      ),
+    ).firstElementChild;
+    expect(listCover?.querySelector("[data-monogram]")?.getAttribute("data-monogram")).toBe(
+      fallback?.querySelector("[data-monogram]")?.getAttribute("data-monogram"),
     );
-    expect(titleNode).toBeTruthy();
-    expect(titleNode?.className).toContain("line-clamp-3");
-    expect(titleNode?.className).toContain("[overflow-wrap:anywhere]");
-    expect(fallback?.textContent).toContain(longTitle);
+    expect(listCover?.textContent).toContain("SERIES");
+    expect(listCover?.textContent).toContain("KO");
+    expect(listCover?.textContent).toContain("2 篇");
   });
 
   it("filters the current chapter page by title and tags and supports clearing", async () => {
@@ -781,18 +919,23 @@ describe("Series list and detail pages", () => {
       const ssrDetailCover = ssrDetailContainer.querySelector(
         '[data-testid="series-detail-cover-fallback"]',
       );
-      expect(ssrListCover?.getAttribute("data-palette")).toBeTruthy();
-      expect(ssrListCover?.getAttribute("data-motif")).toBeTruthy();
+      expect(ssrListCover?.getAttribute("data-palette")).toBeNull();
+      expect(ssrListCover?.getAttribute("data-motif")).toBeNull();
+      expect(ssrListCover?.getAttribute("class")).toContain("bg-vb-surface");
       expect(ssrListCover?.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
-      expect(ssrDetailCover?.getAttribute("data-palette")).toBe(
-        ssrListCover?.getAttribute("data-palette"),
+      expect(ssrListCover?.querySelector('svg[aria-hidden="true"]')?.getAttribute("viewBox")).toBe(
+        "0 0 120 160",
       );
-      expect(ssrDetailCover?.getAttribute("data-motif")).toBe(
-        ssrListCover?.getAttribute("data-motif"),
+      expect(ssrDetailCover?.getAttribute("data-palette")).toBeNull();
+      expect(ssrDetailCover?.querySelector("[data-monogram]")?.getAttribute("data-monogram")).toBe(
+        ssrListCover?.querySelector("[data-monogram]")?.getAttribute("data-monogram"),
       );
-      expect(ssrDetailCover?.textContent).toContain("Cross Timezone");
+      expect(ssrDetailCover?.textContent).toContain("SERIES");
+      expect(ssrDetailCover?.textContent).toContain("CT");
+      expect(ssrDetailCover?.textContent).not.toContain("Cross Timezone");
       expect(ssrDetailCover?.textContent).toContain("1 篇");
-      expect(ssrListText).toContain("更新于 2026-12-10");
+      expect(ssrListText).toContain("2026.12.10");
+      expect(ssrListText).not.toContain("更新于");
       expect(ssrListText).not.toContain("2026-12-09");
       expect(ssrDetailText).toContain("更新于 2026-12-10");
       expect(ssrDetailText).toContain("2026-12-08");
@@ -810,7 +953,8 @@ describe("Series list and detail pages", () => {
       expect(hydration.list.text).toContain("Cross Timezone");
       expect(hydration.detail.text).toContain("Cross Timezone");
       expect(hydration.detail.text).toContain("1 篇");
-      expect(hydration.list.text).toContain("更新于 2026-12-10");
+      expect(hydration.list.text).toContain("2026.12.10");
+      expect(hydration.list.text).not.toContain("更新于");
       expect(hydration.list.text).not.toContain("2026-12-09");
       expect(hydration.detail.text).toContain("更新于 2026-12-10");
       expect(hydration.detail.text).toContain("2026-12-08");
@@ -823,16 +967,14 @@ describe("Series list and detail pages", () => {
     "reports hydration warnings when SSR and client cover attributes diverge",
     () => {
       const ssr = runTimezoneChild<SsrTimezoneResult>("ssr", "Asia/Shanghai");
+      expect(ssr.listHtml).not.toContain("data-palette");
+      expect(ssr.detailHtml).not.toContain("data-palette");
+      expect(ssr.detailHtml).not.toContain("data-motif");
       const mutations: Array<{ warning: string; mutate: (html: string) => string }> = [
         {
-          warning: "data-palette",
+          warning: "data-variant",
           mutate: (html) =>
-            html.replace(/data-palette="[^"]*"/, 'data-palette="hydration-mismatch"'),
-        },
-        {
-          warning: "data-motif",
-          mutate: (html) =>
-            html.replace(/data-motif="[^"]*"/, 'data-motif="hydration-mismatch"'),
+            html.replace(/data-variant="[^"]*"/, 'data-variant="hydration-mismatch"'),
         },
         {
           warning: "className",
@@ -858,6 +1000,8 @@ describe("Series list and detail pages", () => {
         expect(output.data.detail.errors).toEqual([]);
         expect(output.data.list.text).toContain("Cross Timezone");
         expect(output.data.detail.text).toContain("Cross Timezone");
+        expect(output.data.list.text).toContain("2026.12.10");
+        expect(output.data.list.text).not.toContain("2026-12-09");
       }
     },
     30000,
@@ -890,6 +1034,9 @@ describe("Series list and detail pages", () => {
     await setInputValue(filterInput, "alpha");
     expect(container.querySelector('[data-testid="series-chapter-link-1"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="series-chapter-link-2"]')).toBeNull();
+    expect(container.querySelector('[data-testid="series-start-reading"]')?.textContent?.trim()).toBe(
+      "从第 1 篇开始阅读 →",
+    );
 
     await act(async () => {
       root.render(
@@ -918,6 +1065,9 @@ describe("Series list and detail pages", () => {
     expect(container.querySelector('[data-testid="series-chapter-empty"]')).toBeNull();
     expect(container.textContent).toContain("Chapter Omega");
     expect(container.textContent).toContain("第 2 / 2 页");
+    expect(container.querySelector('[data-testid="series-start-reading"]')?.textContent?.trim()).toBe(
+      "从第 31 篇开始阅读 →",
+    );
   });
 
   it("isolates chapter filtering across page and series changes", async () => {

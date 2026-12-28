@@ -50,6 +50,12 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
     ? Number(series.publishedCount)
     : 0;
 
+  const rawStartPosition = items[0]?.position;
+  const firstChapterPosition =
+    typeof rawStartPosition === "number" && Number.isFinite(rawStartPosition) && rawStartPosition > 0
+      ? rawStartPosition
+      : (page - 1) * pageSize + 1;
+
   const chapterEntries = useMemo(
     () => items.map((item, index) => ({ item, position: item.position || index + 1 })),
     [items],
@@ -80,17 +86,17 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
         </Link>
 
         <div
-          className={`${styles.seriesHero} mb-6 flex flex-col gap-5 rounded-2xl border border-vb-border bg-vb-surface-muted/30 p-4 sm:flex-row sm:items-start sm:gap-6 sm:p-5`}
+          className={`${styles.seriesHero} mb-6 flex flex-row items-start gap-4 rounded-vb-md border border-vb-border bg-vb-surface-muted/40 p-4 sm:gap-6 sm:p-5`}
           data-testid="series-detail-hero"
         >
-          <div className="relative h-40 w-32 shrink-0 overflow-hidden rounded-xl border border-vb-border bg-vb-surface-muted shadow-sm sm:h-44 sm:w-36">
+          <div className="relative aspect-[3/4] w-[84px] shrink-0 overflow-hidden rounded-vb-md bg-vb-surface-muted sm:w-[108px]">
             {series.coverImage ? (
               <img
                 src={series.coverImage}
                 alt={series.title}
-                loading="lazy"
+                loading="eager"
                 decoding="async"
-                className="h-full w-full object-cover"
+                className="h-full w-full rounded-[inherit] border border-vb-border bg-vb-surface-muted object-contain"
               />
             ) : (
               <SeriesFallbackCover
@@ -137,9 +143,9 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 href={`/post/${getArticlePath(items[0])}`}
                 target={linkTarget}
                 data-testid="series-start-reading"
-                className="inline-flex items-center gap-2 rounded-full border border-vb-accent/40 bg-vb-accent/10 px-4 py-2 text-sm font-medium text-vb-accent transition-colors duration-200 hover:border-vb-accent hover:bg-vb-accent hover:text-vb-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-vb-surface"
+                className="inline-flex items-center gap-1.5 rounded-vb-sm border border-vb-accent/40 bg-vb-accent/10 px-3.5 py-2 text-sm font-medium text-vb-accent transition-colors duration-150 hover:border-vb-accent hover:bg-vb-accent hover:text-vb-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-vb-surface"
               >
-                从第 1 篇开始阅读 →
+                {`从第 ${firstChapterPosition} 篇开始阅读 →`}
               </Link>
             )}
           </div>
@@ -149,19 +155,19 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
           <div>
             <h2 className="text-base font-semibold text-vb-ink">章节目录</h2>
             {normalizedChapterKeyword && (
-              <p className="mt-0.5 text-xs text-vb-ink-muted tabular-nums" aria-live="polite">
+              <p className="mt-0.5 text-xs text-vb-ink-secondary tabular-nums" aria-live="polite">
                 {`匹配 ${filteredEntries.length} 篇章节`}
               </p>
             )}
           </div>
 
           {items.length >= 2 && (
-            <div className={`${styles.seriesSearch} w-full sm:w-56`} role="search">
+            <div className={`${styles.seriesSearch} w-full sm:w-52`} role="search">
               <svg
                 aria-hidden="true"
                 viewBox="0 0 24 24"
-                width="16"
-                height="16"
+                width="15"
+                height="15"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="2"
@@ -179,11 +185,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 data-testid="series-chapter-filter-input"
               />
               {chapterKeyword && (
-                <button
-                  type="button"
-                  aria-label="清空章节筛选"
-                  onClick={() => updateChapterKeyword("")}
-                >
+                <button type="button" aria-label="清空章节筛选" onClick={() => updateChapterKeyword("")}>
                   <svg
                     aria-hidden="true"
                     viewBox="0 0 24 24"
@@ -203,7 +205,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
         </div>
 
         <ol
-          className="m-0 list-none overflow-hidden rounded-xl border border-vb-border p-0"
+          className="m-0 list-none border-y border-vb-border p-0"
           style={{ listStyle: "none" }}
           data-testid="series-chapters-list"
         >
@@ -223,62 +225,66 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 <button
                   type="button"
                   onClick={() => updateChapterKeyword("")}
-                  className="rounded-full border border-vb-border bg-vb-surface px-4 py-1.5 text-xs font-medium text-vb-ink transition-colors hover:border-vb-accent hover:text-vb-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60"
+                  className="rounded-vb-sm border border-vb-border bg-vb-surface px-3.5 py-1.5 text-xs font-medium text-vb-ink transition-colors hover:border-vb-accent hover:text-vb-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60"
                 >
                   清空筛选
                 </button>
               )}
             </li>
           ) : (
-            filteredEntries.map(({ item, position }) => {
+            filteredEntries.map(({ item, position }, index) => {
               const tags = item.tags || [];
               const positionLabel = String(position).padStart(2, "0");
               const dateLabel = formatSeriesDate(item.createdAt);
+              const isReadingStart = index === 0;
 
               return (
-                <li key={item.id} className="border-b border-vb-border/60 last:border-b-0">
+                <li key={item.id} className="relative border-b border-vb-border last:border-b-0">
+                  {isReadingStart && (
+                    <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] bg-vb-accent" />
+                  )}
                   <Link
                     href={`/post/${getArticlePath(item)}`}
                     target={linkTarget}
                     title={item.title}
                     data-testid={`series-chapter-link-${position}`}
-                    className="group flex flex-nowrap items-center justify-between gap-3 px-3 py-3.5 transition-colors duration-200 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent/60 sm:gap-4 sm:px-4"
+                    className="group grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-3 py-3.5 transition-colors duration-150 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4 sm:px-4"
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-3 sm:gap-4">
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-vb-border bg-vb-surface-muted font-vb-mono text-xs font-semibold leading-none text-vb-ink-muted tabular-nums transition-colors group-hover:border-vb-accent/40 group-hover:bg-vb-accent/10 group-hover:text-vb-accent"
-                      >
-                        {positionLabel}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="truncate text-sm font-medium text-vb-ink transition-colors group-hover:text-vb-accent sm:text-[15px]">
-                            {item.title}
+                    <span
+                      aria-hidden="true"
+                      className="col-start-1 row-start-1 min-w-[1.75rem] font-vb-mono text-xs font-semibold leading-snug text-vb-ink-secondary tabular-nums sm:self-center sm:leading-none"
+                    >
+                      {positionLabel}
+                    </span>
+                    <div className="col-start-2 row-start-1 min-w-0">
+                      <div className="flex min-w-0 items-start gap-2">
+                        <span className="line-clamp-2 min-w-0 text-sm font-medium leading-snug text-vb-ink transition-colors group-hover:text-vb-accent sm:text-[15px]">
+                          {item.title}
+                        </span>
+                        {item.contentFormat === "html" && (
+                          <span className="mt-0.5 shrink-0 whitespace-nowrap rounded-vb-sm border border-vb-border bg-vb-surface-muted/70 px-1.5 py-0.5 text-[11px] leading-none text-vb-ink-secondary">
+                            HTML 作品
                           </span>
-                          {item.contentFormat === "html" && (
-                            <span className="shrink-0 whitespace-nowrap rounded border border-vb-border bg-vb-surface-muted/70 px-1.5 py-0.5 text-[11px] leading-none text-vb-ink-muted">
-                              HTML 作品
-                            </span>
-                          )}
-                        </div>
-                        {tags.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            {tags.map((tag) => (
-                              <span className={`${styles.postTag} text-[11px] leading-none`} key={`tag-${tag}`}>
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
                         )}
                       </div>
+                      {tags.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {tags.map((tag) => (
+                            <span className={`${styles.postTag} text-[11px] leading-none`} key={`tag-${tag}`}>
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                    <time
-                      className="shrink-0 whitespace-nowrap text-xs leading-none text-vb-ink-muted tabular-nums"
-                      dateTime={item.createdAt}
-                    >
-                      {dateLabel}
-                    </time>
+                    {dateLabel && (
+                      <time
+                        className="col-start-2 row-start-2 justify-self-start whitespace-nowrap font-vb-mono text-xs leading-none text-vb-ink-secondary tabular-nums sm:col-start-3 sm:row-start-1 sm:justify-self-end"
+                        dateTime={item.createdAt}
+                      >
+                        {dateLabel}
+                      </time>
+                    )}
                   </Link>
                 </li>
               );
@@ -294,12 +300,12 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
             {page > 1 ? (
               <Link
                 href={`/series/${encodeURIComponent(series.slug)}?page=${page - 1}`}
-                className="rounded-full border border-vb-border px-3 py-1.5 text-xs transition-colors hover:border-vb-accent hover:text-vb-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60"
+                className="rounded-vb-sm border border-vb-border px-3 py-1.5 text-xs transition-colors hover:border-vb-accent hover:text-vb-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60"
               >
                 上一页
               </Link>
             ) : (
-              <span className="rounded-full border border-vb-border/60 px-3 py-1.5 text-xs opacity-40">
+              <span className="rounded-vb-sm border border-vb-border/60 px-3 py-1.5 text-xs opacity-40">
                 上一页
               </span>
             )}
@@ -309,12 +315,12 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
             {page < totalPages ? (
               <Link
                 href={`/series/${encodeURIComponent(series.slug)}?page=${page + 1}`}
-                className="rounded-full border border-vb-border px-3 py-1.5 text-xs transition-colors hover:border-vb-accent hover:text-vb-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60"
+                className="rounded-vb-sm border border-vb-border px-3 py-1.5 text-xs transition-colors hover:border-vb-accent hover:text-vb-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60"
               >
                 下一页
               </Link>
             ) : (
-              <span className="rounded-full border border-vb-border/60 px-3 py-1.5 text-xs opacity-40">
+              <span className="rounded-vb-sm border border-vb-border/60 px-3 py-1.5 text-xs opacity-40">
                 下一页
               </span>
             )}
