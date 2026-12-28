@@ -8,6 +8,9 @@ import RenderedMarkdown from '../RenderedMarkdown';
 
 export type OverviewPostCardVariant = 'default' | 'compact' | 'featured';
 
+const SUMMARY_PREVIEW_CLASS =
+  "relative max-h-[10.5rem] overflow-hidden after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-10 after:bg-gradient-to-b after:from-transparent after:to-vb-surface after:content-['']";
+
 export default function OverviewPostCard(props: {
   id: number | string;
   title: string;
@@ -41,7 +44,7 @@ export default function OverviewPostCard(props: {
         <div
           id="post-card"
           style={{ position: 'relative' }}
-          className="vb-stretched-card overflow-hidden post-card vb-surface-card card-shadow transition-colors"
+          className="vb-stretched-card overflow-hidden post-card vb-surface-card rounded-vb-md border border-vb-border bg-vb-surface shadow-vb-sm transition-colors"
         >
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
             <h2 className="post-card-title min-w-0 flex-1 text-left flex items-baseline gap-2">
@@ -74,7 +77,10 @@ export default function OverviewPostCard(props: {
             </div>
           </div>
 
-          <div className="mt-2.5 text-sm text-vb-ink-secondary">
+          <div
+            data-vb-summary-clamp="true"
+            className={`mt-2.5 text-sm leading-relaxed text-vb-ink-secondary ${SUMMARY_PREVIEW_CLASS}`}
+          >
             {props.private ? (
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
                 该文章已加密，点击标题并输入密码后方可查看。
@@ -102,7 +108,7 @@ export default function OverviewPostCard(props: {
         id="post-card"
         data-vb-pinned={!isFeatured && props.top !== 0 ? 'true' : undefined}
         data-vb-featured={isFeatured ? 'true' : undefined}
-        className="vb-stretched-card overflow-hidden post-card vb-surface-card card-shadow h-full flex flex-col justify-between"
+        className="vb-stretched-card overflow-hidden post-card vb-surface-card rounded-vb-md border border-vb-border bg-vb-surface shadow-vb-sm h-full flex flex-col justify-between"
       >
         {!isFeatured && props.top !== 0 ? <TopPinIcon /> : null}
         <div>
@@ -151,7 +157,10 @@ export default function OverviewPostCard(props: {
             ) : null}
           </div>
 
-          <div className="mt-3 text-sm leading-relaxed text-vb-ink-secondary">
+          <div
+            data-vb-summary-clamp="true"
+            className={`mt-3 text-sm leading-relaxed text-vb-ink-secondary ${SUMMARY_PREVIEW_CLASS}`}
+          >
             {props.private ? (
               <p className="leading-7 whitespace-pre-line break-words text-vb-ink-muted">
                 该文章已加密，点击标题并输入密码后方可查看。

@@ -31,6 +31,18 @@ export default function TagPage(props: TagPageProps) {
   const [failed, setFailed] = useState<TagQuery | null>(props.unavailable ? defaultTagQuery : null);
   const [loading, setLoading] = useState(false);
   const complete = source !== null && source.total === source.tags.length;
+  const tagCounts = page.tags
+    .map((tag) => tag.articleCount)
+    .filter((count): count is number => typeof count === 'number' && Number.isFinite(count));
+  const minTagCount = tagCounts.length ? Math.min(...tagCounts) : 0;
+  const maxTagCount = tagCounts.length ? Math.max(...tagCounts) : 0;
+
+  function getTagFontSize(articleCount?: number): string | undefined {
+    if (typeof articleCount !== 'number' || !Number.isFinite(articleCount)) return undefined;
+    if (maxTagCount <= minTagCount) return articleCount > 0 ? '13.5px' : '12px';
+    const ratio = Math.min(1, Math.max(0, (articleCount - minTagCount) / (maxTagCount - minTagCount)));
+    return `${Math.round((12 + ratio * 3) * 100) / 100}px`;
+  }
 
   async function apply(next: TagQuery) {
     if (loading) return;
@@ -77,7 +89,6 @@ export default function TagPage(props: TagPageProps) {
           kind="tag"
           title="标签"
           meta={`共 ${source?.total ?? props.initialPage.total} 个标签`}
-          visuallyHidden
         />
         <div className={styles.tools}>
           <form
@@ -147,6 +158,7 @@ export default function TagPage(props: TagPageProps) {
                 href={`/tag/${encodeURIComponent(tag.name)}`}
                 target={getTarget(props.layoutProps.openArticleLinksInNewWindow === 'true')}
                 className={styles.tag}
+                style={{ fontSize: getTagFontSize(tag.articleCount) }}
               >
                 <span className={styles.name}>{tag.name}</span>
                 {tag.articleCount != null && (

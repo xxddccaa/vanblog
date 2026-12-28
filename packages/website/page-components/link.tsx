@@ -86,7 +86,7 @@ export default function LinkPage(props: LinkPageProps) {
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
       <div className={styles.page}>
-        <SectionHeading kind="link" title="友链" meta={`${props.links.length} 个站点`} visuallyHidden />
+        <SectionHeading kind="link" title="友链" meta={`${props.links.length} 个站点`} />
         {props.links.length ? (
           <div className={styles.sites}>
             {props.links.map((link) => (

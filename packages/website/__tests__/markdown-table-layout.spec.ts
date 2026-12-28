@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 import { renderMarkdownToHtml } from '../utils/renderMarkdown';
 
@@ -29,8 +30,41 @@ describe('Markdown table layout', () => {
     ].forEach(expectCenteredScrollableTable);
   });
 
-  it('enforces centered scrollable tables in unified markdown-tokens.css', () => {
-    expectCenteredScrollableTable('packages/website/styles/markdown-tokens.css');
+  it('enforces max-content scrollable tables with non-crushing headers and cells in markdown-tokens.css', () => {
+    const root = postcss.parse(readRepoFile('packages/website/styles/markdown-tokens.css'));
+    const readRuleDecls = (selector: string) => {
+      const decls: Record<string, string> = {};
+      root.walkRules((rule) => {
+        if (rule.selectors.length === 1 && rule.selectors[0] === selector) {
+          rule.walkDecls((decl) => {
+            decls[decl.prop] = decl.value;
+          });
+        }
+      });
+      return decls;
+    };
+
+    expect(readRuleDecls('.markdown-body table')).toMatchObject({
+      display: 'block',
+      width: 'max-content',
+      'min-width': '100%',
+      'max-width': '100%',
+      'margin-right': 'auto',
+      'margin-left': 'auto',
+      'overflow-x': 'auto',
+    });
+    expect(readRuleDecls('.markdown-body table th')['white-space']).toBe('nowrap');
+    expect(readRuleDecls('.markdown-body table td')['min-width']).toBe('5.5rem');
+  });
+
+  it('allows block KaTeX formulas to scroll horizontally without clipping', () => {
+    const css = readRepoFile('packages/website/styles/markdown-tokens.css');
+    const katexRule = css.match(/\.markdown-body \.katex-display\s*\{[\s\S]*?\}/)?.[0];
+
+    expect(katexRule).toBeDefined();
+    expect(katexRule).toMatch(/max-width:\s*100%;/);
+    expect(katexRule).toMatch(/overflow-x:\s*auto;/);
+    expect(katexRule).toMatch(/overflow-y:\s*hidden;/);
   });
 
   it('renders both compact and rich Markdown tables without losing structure', () => {

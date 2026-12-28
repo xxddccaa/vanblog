@@ -19,7 +19,7 @@ const toPx = (value: string) => {
 };
 
 describe('markdown theme typography', () => {
-  it('gives the markdown body its own 15px size instead of the 14px mobile wrapper and preserves subpixel CJK smoothing', () => {
+  it('gives the markdown body its own 16px size instead of the 14px mobile wrapper and preserves subpixel CJK smoothing', () => {
     const sizes: string[] = [];
     const smoothings: string[] = [];
     postcss.parse(read('../styles/markdown-tokens.css')).walkRules(/\.markdown-body/, (rule) => {
@@ -31,12 +31,12 @@ describe('markdown theme typography', () => {
         smoothings.push(declaration.value);
       });
     });
-    expect(sizes).toEqual(['15px']);
+    expect(sizes).toEqual(['16px']);
     expect(smoothings).toEqual(['subpixel-antialiased']);
     expect(read('../styles/globals.css')).not.toContain('-webkit-font-smoothing: antialiased');
   });
 
-  it('keeps headings on the calibrated 20/18/16.5/15.5/15/14px scale and body >= 15px', () => {
+  it('keeps headings on the calibrated em scale and body >= 16px with a comfortable 46rem measure', () => {
     const tokensCss = postcss.parse(read('../styles/markdown-tokens.css'));
     const headingSizes: Record<string, string> = {};
     const bodySizes: number[] = [];
@@ -62,9 +62,36 @@ describe('markdown theme typography', () => {
       h6: '0.933em',
     });
     for (const size of bodySizes) {
-      expect(size).toBeGreaterThanOrEqual(15);
+      expect(size).toBeGreaterThanOrEqual(16);
     }
     expect(toPx(headingSizes.h1)).toBeLessThanOrEqual(28.8);
+  });
+
+  it('balances h1-h4 line wraps and keeps embedded excerpt sizes compact', () => {
+    const tokensCss = postcss.parse(read('../styles/markdown-tokens.css'));
+    for (const level of [1, 2, 3, 4]) {
+      let balance = false;
+      tokensCss.walkRules((rule) => {
+        if (rule.selector === `.markdown-body h${level}`) {
+          rule.walkDecls('text-wrap', (decl) => {
+            if (decl.value === 'balance') balance = true;
+          });
+        }
+      });
+      expect(balance).toBe(true);
+    }
+
+    const bodyRule = tokensCss.nodes.find(
+      (node): node is postcss.Rule =>
+        node.type === 'rule' && node.selector.includes('.markdown-body p') && node.selector.includes('.markdown-body blockquote'),
+    );
+    expect(bodyRule?.toString()).toContain('max-width: 46rem');
+
+    const globalsCss = postcss.parse(read('../styles/globals.css'));
+    const titleRule = globalsCss.nodes.find(
+      (node): node is postcss.Rule => node.type === 'rule' && node.selector === '.vb-article-title',
+    );
+    expect(titleRule?.toString()).toContain('text-wrap: balance');
   });
 
   it('keeps embedded preview headings compact so they stay smaller than card titles', () => {

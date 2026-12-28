@@ -107,7 +107,8 @@ describe('tag page cache shell', () => {
     );
 
     expect(html).toContain('data-section="tag"');
-    expect(html).toContain('data-visually-hidden="true"');
+    expect(html).not.toContain('data-visually-hidden="true"');
+    expect(html).toMatch(/<header[^>]*data-section="tag"[^>]*>[\s\S]*?<h1[^>]*>标签<\/h1>/);
     expect(html).toContain('Cloudflare');
     expect(html).toContain('Cache');
     expect(html).toContain('/tag/Cache%20%26%20CDN');
@@ -115,5 +116,37 @@ describe('tag page cache shell', () => {
     expect(html).not.toContain('data-featured');
     expect(html).toContain('>12<');
     expect(html).toContain('>7<');
+  });
+
+  it('scales tag name font sizes between 12px and 15px by article count', async () => {
+    const { default: TagPageComponent } = await import('../page-components/tag');
+    const tags = [
+      { name: 'Low', articleCount: 1 },
+      { name: 'Mid', articleCount: 25 },
+      { name: 'High', articleCount: 100 },
+    ];
+    const html = renderToStaticMarkup(
+      React.createElement(TagPageComponent, {
+        layoutProps: { openArticleLinksInNewWindow: 'false' },
+        authorCardProps: {},
+        initialPage: { tags, total: tags.length, page: 1, totalPages: 1 },
+      } as any),
+    );
+
+    const sizes = tags.map((tag) => {
+      const match = html.match(new RegExp(`<a[^>]*href="/tag/${tag.name}"[^>]*>`));
+      expect(match).not.toBeNull();
+      const fontSize = match?.[0].match(/font-size:\s*([\d.]+)px/);
+      expect(fontSize).not.toBeNull();
+      const px = Number(fontSize?.[1]);
+      expect(px).toBeGreaterThanOrEqual(12);
+      expect(px).toBeLessThanOrEqual(15);
+      return px;
+    });
+
+    expect(sizes[0]).toBe(12);
+    expect(sizes[2]).toBe(15);
+    expect(sizes[0]).toBeLessThan(sizes[1]);
+    expect(sizes[1]).toBeLessThan(sizes[2]);
   });
 });

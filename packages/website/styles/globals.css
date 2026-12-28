@@ -25,6 +25,7 @@
   font-size: var(--vb-type-article);
   line-height: 1.32;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
 /* Embedded previews and moments are content fragments, not standalone document canvases. */

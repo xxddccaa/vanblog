@@ -268,6 +268,10 @@
   min-height: 50px;
 }
 
+.row[data-empty='true'] {
+  opacity: 0.55;
+}
+
 .index {
   color: var(--vb-color-accent);
   font-size: 0.75rem;
@@ -475,6 +479,31 @@
   }
   .articles {
     padding-left: 0;
+  }
+  .post,
+  .articles a {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .postMain {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    overflow: visible;
+    white-space: normal;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .post h2,
+  .articleTitle {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .postMeta {
+    flex-wrap: wrap;
+    flex-shrink: 1;
+    white-space: normal;
   }
   .seriesSearch input {
     font-size: 16px;

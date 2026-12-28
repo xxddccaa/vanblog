@@ -21,13 +21,8 @@ export interface WorksPageProps {
   unavailable?: boolean;
 }
 
-const FALLBACK_GRADIENTS = [
-  "linear-gradient(135deg, rgba(37, 99, 235, 0.22), rgba(14, 165, 233, 0.16))",
-  "linear-gradient(135deg, rgba(16, 185, 129, 0.22), rgba(6, 182, 212, 0.16))",
-  "linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(236, 72, 153, 0.16))",
-  "linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(249, 115, 22, 0.16))",
-  "linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(45, 212, 191, 0.16))",
-];
+const WORKS_FALLBACK_GRADIENT =
+  "linear-gradient(135deg, rgb(var(--vb-color-surface-muted-rgb) / 0.55) 0%, rgb(var(--vb-color-accent-rgb) / 0.1) 100%)";
 
 function buildWorksFilterHref(params: { page?: number; tag?: string; category?: string }): string {
   const search = new URLSearchParams();
@@ -67,7 +62,6 @@ export default function WorksPage(props: WorksPageProps) {
           kind="works"
           title="作品"
           meta={`共 ${props.total} 件作品`}
-          visuallyHidden
         />
 
         {(props.activeTag || props.activeCategory) && (
@@ -106,7 +100,6 @@ export default function WorksPage(props: WorksPageProps) {
             {props.items.map((work) => {
               const targetSegment = work.path || work.pathname || String(work.id);
               const detailHref = `/post/${encodeURIComponent(targetSegment)}`;
-              const gradient = FALLBACK_GRADIENTS[Math.abs(Number(work.id || 0)) % FALLBACK_GRADIENTS.length];
               const dateLabel = formatDateLabel(work.createdAt);
 
               return (
@@ -114,7 +107,7 @@ export default function WorksPage(props: WorksPageProps) {
                   key={work.id}
                   href={detailHref}
                   data-testid={`work-card-${work.id}`}
-                  className="group flex flex-col overflow-hidden rounded-xl border border-vb-border bg-vb-surface transition-all hover:border-vb-accent hover:shadow-md"
+                  className="group flex flex-col overflow-hidden rounded-vb-md border border-vb-border bg-vb-surface transition-all hover:border-vb-accent hover:shadow-md"
                 >
                   <div className="aspect-[16/9] w-full overflow-hidden bg-vb-surface-muted">
                     {work.coverImage ? (
@@ -127,12 +120,18 @@ export default function WorksPage(props: WorksPageProps) {
                       />
                     ) : (
                       <div
-                        className="flex h-full w-full items-end p-4"
-                        style={{ backgroundImage: gradient }}
+                        className="flex h-full w-full flex-col justify-between overflow-hidden bg-vb-surface p-5"
+                        style={{ backgroundImage: WORKS_FALLBACK_GRADIENT }}
+                        data-testid={`work-cover-fallback-${work.id}`}
+                        aria-hidden="true"
                       >
-                        <div className="font-mono text-xs text-vb-ink-muted/90 line-clamp-1">
-                          /post/{targetSegment}
-                        </div>
+                        <span className="font-vb-mono text-[11px] font-semibold uppercase leading-none tracking-[0.2em] text-vb-accent">
+                          WORKS
+                        </span>
+                        <span className="line-clamp-2 font-vb-heading text-xl font-semibold leading-snug tracking-tight text-vb-ink">
+                          {work.title}
+                        </span>
+                        <span aria-hidden="true" className="h-[2px] w-8 bg-vb-accent" />
                       </div>
                     )}
                   </div>

@@ -127,12 +127,25 @@ describe("/works API and gallery page", () => {
     expect(unfilteredHtml).toContain('decoding="async"');
     expect(unfilteredHtml).toContain("Custom work description");
     expect(unfilteredHtml).toContain('data-section="works"');
-    expect(unfilteredHtml).toContain('data-visually-hidden="true"');
+    expect(unfilteredHtml).not.toContain('data-visually-hidden="true"');
+    expect(unfilteredHtml).not.toContain("rounded-xl");
+    expect(unfilteredHtml).toContain("rounded-vb-md");
     expect(unfilteredHtml).toContain(">作品<");
     expect(unfilteredHtml).not.toContain("作品实验室");
     expect(unfilteredHtml).not.toContain("单页交互 HTML 作品，点击查看体验");
     expect(unfilteredHtml).toContain('href="/post/covered-work"');
     expect(unfilteredHtml).toContain('href="/post/2"');
+    expect(unfilteredHtml).toContain('data-testid="work-cover-fallback-2"');
+    expect(unfilteredHtml).toContain("WORKS");
+    expect(unfilteredHtml).toContain("Gradient Fallback Work");
+
+    const fallbackCover = unfilteredHtml.match(
+      /<div[^>]*data-testid="work-cover-fallback-2"[^>]*>[\s\S]*?<\/div>/,
+    )?.[0];
+    expect(fallbackCover).toBeDefined();
+    expect(fallbackCover).toContain("WORKS");
+    expect(fallbackCover).toContain("Gradient Fallback Work");
+    expect(fallbackCover).not.toContain("/post/");
 
     const filteredHtml = renderToStaticMarkup(
       <WorksPage

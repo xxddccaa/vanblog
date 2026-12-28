@@ -49,7 +49,10 @@ function CategoryEntry({
 
   return (
     <section className={styles.entry}>
-      <div className={styles.row}>
+      <div
+        className={styles.row}
+        data-empty={summary.articleCount === 0 ? 'true' : undefined}
+      >
         <span className={styles.index} aria-hidden="true">
           {String(index + 1).padStart(2, '0')}
         </span>
@@ -121,7 +124,7 @@ export default function CategoryPage(props: CategoryPageProps) {
   const maxCount = props.summaries.reduce((max, item) => Math.max(max, item.articleCount), 1);
   return (
     <div className={`vb-surface-card card-shadow ${styles.directory}`}>
-      <SectionHeading kind="category" title="分类" meta={`共 ${props.summaries.length} 个分类`} visuallyHidden />
+      <SectionHeading kind="category" title="分类" meta={`共 ${props.summaries.length} 个分类`} />
       {props.summaries.map((summary, index) => (
         <CategoryEntry
           key={summary.name}
