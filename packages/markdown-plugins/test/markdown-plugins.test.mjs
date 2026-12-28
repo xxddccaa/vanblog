@@ -363,6 +363,243 @@ test('htmlPreview enforces VB-02 security boundary, parses metadata, and handles
   );
 });
 
+test('htmlPreview persistentOverlay reuses cards through deferred cleanup and isolates identical blocks', async () => {
+  const parseMarkdown = (md) => getProcessor({}).parse(md);
+  const plugin = esmPlugins.createHtmlPreviewPlugin({
+    parseMarkdown,
+    themeMode: 'light',
+    persistentOverlay: true,
+    lazy: false,
+    debounceMs: 0,
+    enableSourceAndCopy: true,
+    preserveSourceLineAttributes: true,
+  });
+  const render = (markdown) =>
+    String(
+      getProcessor({
+        plugins: [gfm(), plugin],
+        remarkRehype: { allowDangerousHtml: true },
+        sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+      }).processSync(markdown),
+    );
+  const baseMarkdown = [
+    'Intro paragraph',
+    '',
+    '```html-preview title="Alpha"',
+    '<div>Alpha</div>',
+    '```',
+    '',
+    '```html-preview title="Dup"',
+    '<div>Same</div>',
+    '```',
+    '',
+    '```html-preview title="Dup"',
+    '<div>Same</div>',
+    '```',
+  ].join('\n');
+
+  await withDom(
+    '<div class="bytemd-preview"><div class="markdown-body"></div></div>',
+    async (dom) => {
+      const previewEl = dom.window.document.querySelector('.bytemd-preview');
+      const markdownBody = dom.window.document.querySelector('.markdown-body');
+      const applySourceRanges = () => {
+        Array.from(markdownBody.querySelectorAll('pre.vb-html-preview-pre')).forEach(
+          (pre, index) => {
+            pre.setAttribute('data-vb-source-start', String(index * 4 + 2));
+            pre.setAttribute('data-vb-source-end', String(index * 4 + 4));
+          },
+        );
+      };
+      markdownBody.innerHTML = render(baseMarkdown);
+      applySourceRanges();
+      let cleanup = plugin.viewerEffect({ markdownBody });
+      try {
+        const hosts = Array.from(previewEl.children).filter((child) =>
+          child.classList.contains('vb-html-preview-overlay-host'),
+        );
+        assert.equal(hosts.length, 1);
+        assert.equal(hosts[0].parentElement, previewEl);
+        assert.equal(markdownBody.querySelectorAll('pre.vb-html-preview-pre').length, 0);
+
+        const slots = Array.from(markdownBody.querySelectorAll('.vb-html-preview-slot'));
+        assert.equal(slots.length, 3);
+        const slotKeys = slots.map((slot) => slot.getAttribute('data-vb-html-slot-key'));
+        assert.equal(new Set(slotKeys).size, 3);
+        assert.equal(slotKeys[1].split('#')[0], slotKeys[2].split('#')[0]);
+        assert.ok(slotKeys[1].endsWith('#0'));
+        assert.ok(slotKeys[2].endsWith('#1'));
+        slots.forEach((slot) => {
+          assert.ok(slot.getAttribute('data-vb-source-start'));
+          assert.ok(slot.getAttribute('data-vb-source-end'));
+        });
+
+        const cards = Array.from(hosts[0].querySelectorAll('.vb-html-preview-card'));
+        assert.equal(cards.length, 3);
+        const iframes = cards.map((card) => card.querySelector('iframe.vb-html-preview-iframe'));
+        assert.equal(new Set(iframes).size, 3);
+        assert.ok(iframes.every((iframe) => iframe && document.contains(iframe)));
+        cards.forEach((card) => {
+          assert.ok(card.getAttribute('data-vb-source-start'));
+          assert.ok(card.getAttribute('data-vb-source-end'));
+        });
+
+        esmPlugins.syncHtmlPreviewTheme(markdownBody, 'dark');
+        cards.forEach((card) => {
+          assert.equal(card.querySelector('button[data-vb-action="dark-adapt"]').hidden, false);
+        });
+
+        cleanup();
+        markdownBody.innerHTML = render(baseMarkdown.replace('Intro paragraph', 'Intro updated'));
+        applySourceRanges();
+        cleanup = plugin.viewerEffect({ markdownBody });
+        const cardsAfterReuse = Array.from(hosts[0].querySelectorAll('.vb-html-preview-card'));
+        assert.deepEqual(cardsAfterReuse, cards);
+        cardsAfterReuse.forEach((card, index) => {
+          assert.equal(card.querySelector('iframe.vb-html-preview-iframe'), iframes[index]);
+          assert.equal(document.contains(iframes[index]), true);
+        });
+
+        const oldThirdCard = cards[2];
+        const oldThirdIframe = iframes[2];
+        const editedMarkdown = [
+          'Intro updated',
+          '',
+          '```html-preview title="Alpha"',
+          '<div>Alpha</div>',
+          '```',
+          '',
+          '```html-preview title="Dup"',
+          '<div>Same</div>',
+          '```',
+          '',
+          '```html-preview title="Dup"',
+          '<div>Edited</div>',
+          '```',
+        ].join('\n');
+        cleanup();
+        markdownBody.innerHTML = render(editedMarkdown);
+        applySourceRanges();
+        cleanup = plugin.viewerEffect({ markdownBody });
+        assert.equal(document.contains(oldThirdCard), true);
+
+        const slotsAfterEdit = Array.from(markdownBody.querySelectorAll('.vb-html-preview-slot'));
+        assert.equal(slotsAfterEdit[0].getAttribute('data-vb-html-slot-key'), slotKeys[0]);
+        assert.equal(slotsAfterEdit[1].getAttribute('data-vb-html-slot-key'), slotKeys[1]);
+        assert.notEqual(slotsAfterEdit[2].getAttribute('data-vb-html-slot-key'), slotKeys[2]);
+        const newThirdCard = hosts[0].lastElementChild;
+        assert.notEqual(newThirdCard, oldThirdCard);
+        const newThirdIframe = newThirdCard.querySelector('iframe.vb-html-preview-iframe');
+        assert.notEqual(newThirdIframe, oldThirdIframe);
+        assert.equal(document.contains(newThirdIframe), true);
+        assert.equal(document.contains(iframes[0]), true);
+        assert.equal(document.contains(iframes[1]), true);
+
+        await new Promise((resolve) => setTimeout(resolve, 140));
+        assert.equal(document.contains(oldThirdCard), false);
+        assert.equal(document.contains(oldThirdIframe), false);
+        assert.equal(document.contains(iframes[0]), true);
+        assert.equal(document.contains(iframes[1]), true);
+        assert.equal(hosts[0].querySelectorAll('.vb-html-preview-card').length, 3);
+      } finally {
+        previewEl.remove();
+        cleanup();
+      }
+    },
+  );
+});
+
+test('htmlPreview persistentOverlay configures lazy root and keeps inline fallbacks intact', async () => {
+  const previousIntersectionObserver = globalThis.IntersectionObserver;
+  try {
+    await withDom(
+      '<div class="bytemd-preview"><div class="markdown-body"><pre class="vb-html-preview-pre"><code data-vb-html-preview="true" data-vb-html-title="Lazy"><div>Lazy</div></code></pre></div></div>',
+      (dom) => {
+        const observed = [];
+        class MockIntersectionObserver {
+          constructor(callback, options) {
+            this.callback = callback;
+            this.options = options;
+            observed.push(this);
+          }
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        }
+        dom.window.IntersectionObserver = MockIntersectionObserver;
+        globalThis.IntersectionObserver = MockIntersectionObserver;
+        const previewEl = dom.window.document.querySelector('.bytemd-preview');
+        const markdownBody = dom.window.document.querySelector('.markdown-body');
+        const cleanup = esmPlugins.enhanceHtmlPreviewBlocks(markdownBody, 'light', {
+          persistentOverlay: true,
+          lazy: true,
+          debounceMs: 0,
+        });
+        try {
+          assert.equal(observed.length, 1);
+          assert.equal(observed[0].options.root, previewEl);
+          assert.equal(observed[0].options.rootMargin, '300px 0px');
+          const host = Array.from(previewEl.children).find((child) =>
+            child.classList.contains('vb-html-preview-overlay-host'),
+          );
+          assert.ok(host);
+          assert.equal(host.querySelectorAll('.vb-html-preview-card').length, 1);
+          assert.equal(host.querySelector('iframe.vb-html-preview-iframe'), null);
+        } finally {
+          previewEl.remove();
+          cleanup();
+        }
+      },
+    );
+  } finally {
+    if (previousIntersectionObserver === undefined) {
+      delete globalThis.IntersectionObserver;
+    } else {
+      globalThis.IntersectionObserver = previousIntersectionObserver;
+    }
+  }
+
+  await withDom(
+    '<div class="bytemd-preview"><div class="markdown-body"><pre class="vb-html-preview-pre" data-vb-source-start="2" data-vb-source-end="4"><code data-vb-html-preview="true" data-vb-html-title="Default"><div>Inline</div></code></pre></div></div>',
+    (dom) => {
+      const previewEl = dom.window.document.querySelector('.bytemd-preview');
+      const markdownBody = dom.window.document.querySelector('.markdown-body');
+      const cleanup = esmPlugins.enhanceHtmlPreviewBlocks(markdownBody, 'light', {
+        lazy: false,
+        debounceMs: 0,
+      });
+      try {
+        assert.ok(markdownBody.querySelector('.vb-html-preview-card'));
+        assert.equal(previewEl.querySelector('.vb-html-preview-overlay-host'), null);
+      } finally {
+        cleanup();
+      }
+    },
+  );
+
+  await withDom(
+    '<div id="root"><pre class="vb-html-preview-pre" data-vb-source-start="3" data-vb-source-end="5"><code data-vb-html-preview="true" data-vb-html-title="Fallback"><div>Fallback</div></code></pre></div>',
+    (dom) => {
+      const root = dom.window.document.getElementById('root');
+      const cleanup = esmPlugins.enhanceHtmlPreviewBlocks(root, 'light', {
+        persistentOverlay: true,
+        lazy: false,
+        debounceMs: 0,
+        preserveSourceLineAttributes: true,
+      });
+      try {
+        const card = root.querySelector('.vb-html-preview-card');
+        assert.ok(card);
+        assert.equal(card.getAttribute('data-vb-source-start'), '3');
+        assert.equal(card.getAttribute('data-vb-source-end'), '5');
+        assert.equal(dom.window.document.querySelector('.vb-html-preview-overlay-host'), null);
+      } finally {
+        cleanup();
+      }
+    },
+  );
+});
+
 test('extendedSyntax and diagrams handle formatting, XSS sanitization, and request ownership', async () => {
   const html = String(
     getProcessor({

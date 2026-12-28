@@ -20,6 +20,14 @@ export * from './htmlPreviewMeta.js';
 
 const DEFAULT_INITIAL_HEIGHT = 320;
 const VB_HTML_PREVIEW_SENTINEL_PREFIX = '__VB_HTML_PREVIEW__:';
+const OVERLAY_HOST_CLASS = 'vb-html-preview-overlay-host';
+const OVERLAY_SLOT_CLASS = 'vb-html-preview-slot';
+const OVERLAY_SLOT_KEY_ATTRIBUTE = 'data-vb-html-slot-key';
+const OVERLAY_RELEASE_DELAY_MS = 80;
+const CARD_FULLSCREEN_CLASS = 'vb-html-preview-card--fullscreen';
+const SOURCE_START_ATTRIBUTE = 'data-vb-source-start';
+const SOURCE_END_ATTRIBUTE = 'data-vb-source-end';
+const SOURCE_HOVER_ACTIVE_CLASS = 'vb-source-hover-active';
 
 export interface HtmlPreviewCardHandle {
   setTheme: (theme: SandboxThemeMode) => void;
@@ -32,6 +40,8 @@ export interface EnhanceHtmlPreviewOptions {
   enableSourceAndCopy?: boolean;
   prefScopeSelector?: string;
   preserveSourceLineAttributes?: boolean;
+  persistentOverlay?: boolean;
+  lazyRoot?: Element | null;
   acquireScrollLock?: () => () => void;
   readThemeTokens?: () => SandboxThemeTokens;
   observeThemeTokens?: (onChange: (tokens: SandboxThemeTokens) => void) => () => void;
@@ -66,6 +76,21 @@ function buildCardPrefKey(index: number, title: string, source: string): string 
     hash = (hash * 31 + source.charCodeAt(i)) | 0;
   }
   return `${index}:${title}:${source.length}:${hash >>> 0}`;
+}
+
+function buildHtmlPreviewContentSignature(
+  source: string,
+  title: string,
+  height: string,
+  dark: string,
+): string {
+  const payload = `${title}\u0000${height}\u0000${dark}\u0000${source}`;
+  let hash = 2166136261;
+  for (let i = 0; i < payload.length; i += 1) {
+    hash ^= payload.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${payload.length.toString(36)}-${(hash >>> 0).toString(36)}`;
 }
 
 function getPrefStore(
@@ -142,6 +167,8 @@ function createHtmlPreviewCard(
     enableSourceAndCopy: boolean;
     prefStore?: Map<string, PersistedDarkAdaptEntry>;
     prefKey?: string;
+    lazyRoot?: Element | null;
+    onLayoutChange?: () => void;
   },
 ): { cardEl: HTMLElement; handle: HtmlPreviewCardHandle } {
   const source = codeEl.textContent || '';
@@ -315,6 +342,7 @@ function createHtmlPreviewCard(
     sourceBtn.title = nextLabel;
     sourceBtn.setAttribute('aria-label', nextLabel);
     sourceBtn.setAttribute('aria-pressed', nextVisible ? 'true' : 'false');
+    options.onLayoutChange?.();
   };
 
   const onEscapeKey = (event: KeyboardEvent) => {
@@ -328,7 +356,7 @@ function createHtmlPreviewCard(
   const setFullscreen = (nextFullscreen: boolean) => {
     if (isFullscreen === nextFullscreen) return;
     isFullscreen = nextFullscreen;
-    cardEl.classList.toggle('vb-html-preview-card--fullscreen', nextFullscreen);
+    cardEl.classList.toggle(CARD_FULLSCREEN_CLASS, nextFullscreen);
     if (nextFullscreen) {
       if (showingSource) {
         setSourceVisible(false);
@@ -368,6 +396,7 @@ function createHtmlPreviewCard(
       fullscreenBtn.setAttribute('aria-label', '全屏预览');
       fullscreenBtn.setAttribute('aria-pressed', 'false');
     }
+    options.onLayoutChange?.();
   };
 
   const buildThemePayload = (theme: SandboxThemeMode, tokensOverride?: SandboxThemeTokens) => {
@@ -427,6 +456,7 @@ function createHtmlPreviewCard(
           if (fixedHeight === null && !isFullscreen) {
             currentHeight = clampSandboxHeight(msg.height);
             stageEl.style.height = `${currentHeight}px`;
+            options.onLayoutChange?.();
           }
           return;
         }
@@ -519,7 +549,9 @@ function createHtmlPreviewCard(
             mountSandbox();
           }
         },
-        { rootMargin: '200px 0px' },
+        options.lazyRoot
+          ? { root: options.lazyRoot, rootMargin: '300px 0px' }
+          : { rootMargin: '200px 0px' },
       );
       observer.observe(cardEl);
       return;
@@ -577,14 +609,413 @@ function createHtmlPreviewCard(
   return { cardEl, handle };
 }
 
-export function syncHtmlPreviewTheme(container: HTMLElement, theme: SandboxThemeMode): void {
-  const normalized = normalizeSandboxTheme(theme);
-  container.querySelectorAll<HTMLElement>('.vb-html-preview-card').forEach((cardEl) => {
-    cardHandles.get(cardEl)?.setTheme(normalized);
+interface OverlayEntry {
+  slotKey: string;
+  cardEl: HTMLElement;
+  handle: HtmlPreviewCardHandle;
+  slotEl: HTMLElement;
+  height: number;
+  lastClaimedGeneration: number;
+}
+
+interface OverlayHostState {
+  previewEl: HTMLElement;
+  hostEl: HTMLElement;
+  markdownBody: HTMLElement;
+  entries: Map<string, OverlayEntry>;
+  generation: number;
+  pendingReleasedGeneration: number;
+  releaseTimer: number | null;
+  layoutCancel: (() => void) | null;
+  resizeObserver: ResizeObserver | null;
+  hoverObserver: MutationObserver | null;
+  disposed: boolean;
+  syncLayout: (immediate?: boolean) => void;
+  dispose: () => void;
+}
+
+const overlayHostStates = new WeakMap<HTMLElement, OverlayHostState>();
+
+function scheduleLayoutFrame(callback: () => void): () => void {
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    const frameId = window.requestAnimationFrame(() => callback());
+    return () => window.cancelAnimationFrame(frameId);
+  }
+  const timerId = window.setTimeout(callback, 16);
+  return () => window.clearTimeout(timerId);
+}
+
+function applySourceRangeAttributes(
+  target: HTMLElement,
+  start: string | null,
+  end: string | null,
+  enabled: boolean,
+): void {
+  if (enabled && start && end) {
+    target.setAttribute(SOURCE_START_ATTRIBUTE, start);
+    target.setAttribute(SOURCE_END_ATTRIBUTE, end);
+    return;
+  }
+  target.removeAttribute(SOURCE_START_ATTRIBUTE);
+  target.removeAttribute(SOURCE_END_ATTRIBUTE);
+}
+
+function layoutOverlayEntry(
+  state: OverlayHostState,
+  entry: OverlayEntry,
+  previewRect: DOMRect,
+  scrollTop: number,
+  scrollLeft: number,
+): void {
+  const { cardEl, slotEl } = entry;
+  if (!cardEl.isConnected || !slotEl.isConnected) return;
+  if (cardEl.classList.contains(CARD_FULLSCREEN_CLASS)) return;
+
+  const slotRect = slotEl.getBoundingClientRect();
+  cardEl.style.top = `${slotRect.top - previewRect.top + scrollTop}px`;
+  cardEl.style.left = `${slotRect.left - previewRect.left + scrollLeft}px`;
+  cardEl.style.width = `${slotRect.width}px`;
+
+  const measuredHeight = cardEl.offsetHeight;
+  if (measuredHeight > 0) {
+    entry.height = measuredHeight;
+    const nextHeight = `${measuredHeight}px`;
+    if (slotEl.style.height !== nextHeight) {
+      slotEl.style.height = nextHeight;
+    }
+  }
+}
+
+function layoutOverlayEntries(state: OverlayHostState): void {
+  if (state.disposed) return;
+  if (!state.previewEl.isConnected) {
+    state.dispose();
+    return;
+  }
+  const previewRect = state.previewEl.getBoundingClientRect();
+  const scrollTop = state.previewEl.scrollTop;
+  const scrollLeft = state.previewEl.scrollLeft;
+  state.markdownBody.querySelectorAll<HTMLElement>(`.${OVERLAY_SLOT_CLASS}`).forEach((slotEl) => {
+    const slotKey = slotEl.getAttribute(OVERLAY_SLOT_KEY_ATTRIBUTE);
+    if (!slotKey) return;
+    const entry = state.entries.get(slotKey);
+    if (!entry || entry.slotEl !== slotEl) return;
+    layoutOverlayEntry(state, entry, previewRect, scrollTop, scrollLeft);
   });
 }
 
-export function enhanceHtmlPreviewBlocks(
+function disposeOverlayState(state: OverlayHostState): void {
+  if (state.disposed) return;
+  state.disposed = true;
+  if (state.releaseTimer !== null) {
+    window.clearTimeout(state.releaseTimer);
+    state.releaseTimer = null;
+  }
+  if (state.layoutCancel) {
+    state.layoutCancel();
+    state.layoutCancel = null;
+  }
+  state.resizeObserver?.disconnect();
+  state.resizeObserver = null;
+  state.hoverObserver?.disconnect();
+  state.hoverObserver = null;
+  Array.from(state.entries.values()).forEach((entry) => {
+    entry.handle.destroy();
+    entry.cardEl.remove();
+  });
+  state.entries.clear();
+  state.hostEl.remove();
+  if (overlayHostStates.get(state.previewEl) === state) {
+    overlayHostStates.delete(state.previewEl);
+  }
+}
+
+function createOverlayHostState(
+  previewEl: HTMLElement,
+  markdownBody: HTMLElement,
+): OverlayHostState {
+  const view =
+    previewEl.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const computedPosition = view?.getComputedStyle(previewEl).position;
+  if (!computedPosition || computedPosition === 'static') {
+    previewEl.style.position = 'relative';
+  }
+
+  let hostEl: HTMLElement | null = null;
+  Array.from(previewEl.children).forEach((child) => {
+    if (!child.classList.contains(OVERLAY_HOST_CLASS)) return;
+    if (hostEl) {
+      child.remove();
+      return;
+    }
+    hostEl = child as HTMLElement;
+  });
+  if (!hostEl) {
+    hostEl = document.createElement('div');
+    hostEl.className = OVERLAY_HOST_CLASS;
+    previewEl.appendChild(hostEl);
+  }
+
+  const state: OverlayHostState = {
+    previewEl,
+    hostEl,
+    markdownBody,
+    entries: new Map(),
+    generation: 0,
+    pendingReleasedGeneration: 0,
+    releaseTimer: null,
+    layoutCancel: null,
+    resizeObserver: null,
+    hoverObserver: null,
+    disposed: false,
+    syncLayout(immediate = false) {
+      if (state.disposed) return;
+      if (immediate) {
+        if (state.layoutCancel) {
+          state.layoutCancel();
+          state.layoutCancel = null;
+        }
+        layoutOverlayEntries(state);
+        return;
+      }
+      if (state.layoutCancel) return;
+      state.layoutCancel = scheduleLayoutFrame(() => {
+        state.layoutCancel = null;
+        layoutOverlayEntries(state);
+      });
+    },
+    dispose() {
+      disposeOverlayState(state);
+    },
+  };
+
+  if (typeof ResizeObserver === 'function') {
+    state.resizeObserver = new ResizeObserver(() => {
+      if (state.disposed) return;
+      if (!state.previewEl.isConnected) {
+        state.dispose();
+        return;
+      }
+      state.syncLayout();
+    });
+    state.resizeObserver.observe(previewEl);
+    state.resizeObserver.observe(markdownBody);
+  }
+
+  if (typeof MutationObserver === 'function') {
+    state.hoverObserver = new MutationObserver((records) => {
+      records.forEach((record) => {
+        if (record.type !== 'attributes') return;
+        const target = record.target as HTMLElement | null;
+        if (!target?.classList?.contains(OVERLAY_SLOT_CLASS)) return;
+        const slotKey = target.getAttribute(OVERLAY_SLOT_KEY_ATTRIBUTE);
+        if (!slotKey) return;
+        const entry = state.entries.get(slotKey);
+        if (!entry || entry.slotEl !== target) return;
+        entry.cardEl.classList.toggle(
+          SOURCE_HOVER_ACTIVE_CLASS,
+          target.classList.contains(SOURCE_HOVER_ACTIVE_CLASS),
+        );
+      });
+    });
+    state.hoverObserver.observe(markdownBody, {
+      attributes: true,
+      attributeFilter: ['class'],
+      subtree: true,
+    });
+  }
+
+  overlayHostStates.set(previewEl, state);
+  return state;
+}
+
+function getOverlayHostState(previewEl: HTMLElement, markdownBody: HTMLElement): OverlayHostState {
+  const existing = overlayHostStates.get(previewEl);
+  if (!existing) {
+    return createOverlayHostState(previewEl, markdownBody);
+  }
+  if (existing.disposed) {
+    overlayHostStates.delete(previewEl);
+    return createOverlayHostState(previewEl, markdownBody);
+  }
+  if (existing.markdownBody !== markdownBody) {
+    existing.resizeObserver?.unobserve(existing.markdownBody);
+    existing.markdownBody = markdownBody;
+    existing.resizeObserver?.observe(markdownBody);
+    existing.hoverObserver?.disconnect();
+    existing.hoverObserver?.observe(markdownBody, {
+      attributes: true,
+      attributeFilter: ['class'],
+      subtree: true,
+    });
+  }
+  if (existing.hostEl.parentElement !== previewEl) {
+    previewEl.appendChild(existing.hostEl);
+  }
+  existing.resizeObserver?.observe(markdownBody);
+  return existing;
+}
+
+function releaseOverlayGeneration(state: OverlayHostState, releasedGeneration: number): void {
+  if (state.disposed) return;
+  if (!state.previewEl.isConnected) {
+    state.dispose();
+    return;
+  }
+  if (releasedGeneration > state.pendingReleasedGeneration) {
+    state.pendingReleasedGeneration = releasedGeneration;
+  }
+  if (state.releaseTimer !== null) return;
+  state.releaseTimer = window.setTimeout(() => {
+    state.releaseTimer = null;
+    if (state.disposed) return;
+    if (!state.previewEl.isConnected) {
+      state.dispose();
+      return;
+    }
+    const releasedBefore = state.pendingReleasedGeneration;
+    Array.from(state.entries.entries()).forEach(([slotKey, entry]) => {
+      if (entry.lastClaimedGeneration > releasedBefore) return;
+      state.resizeObserver?.unobserve(entry.cardEl);
+      entry.handle.destroy();
+      entry.cardEl.remove();
+      state.entries.delete(slotKey);
+    });
+    if (state.entries.size === 0) {
+      state.dispose();
+      return;
+    }
+    state.syncLayout();
+  }, OVERLAY_RELEASE_DELAY_MS);
+}
+
+export function syncHtmlPreviewTheme(container: HTMLElement, theme: SandboxThemeMode): void {
+  const normalized = normalizeSandboxTheme(theme);
+  const handledCards = new Set<HTMLElement>();
+  const applyTheme = (cardEl: HTMLElement) => {
+    if (handledCards.has(cardEl)) return;
+    handledCards.add(cardEl);
+    cardHandles.get(cardEl)?.setTheme(normalized);
+  };
+  const previewEl = container.closest<HTMLElement>('.bytemd-preview');
+  const overlayState = previewEl ? overlayHostStates.get(previewEl) : undefined;
+  overlayState?.hostEl.querySelectorAll<HTMLElement>('.vb-html-preview-card').forEach(applyTheme);
+  container.querySelectorAll<HTMLElement>('.vb-html-preview-card').forEach(applyTheme);
+}
+
+function enhanceOverlayHtmlPreviewBlocks(
+  container: HTMLElement,
+  previewEl: HTMLElement,
+  initialTheme: SandboxThemeMode,
+  options?: EnhanceHtmlPreviewOptions,
+): () => void {
+  const state = getOverlayHostState(previewEl, container);
+  const generation = state.generation + 1;
+  state.generation = generation;
+  const prefStore = getPrefStore(
+    container,
+    options?.prefScopeSelector ?? '#write, .document-viewer, .editor-wrapper',
+  );
+  const codeNodes = container.querySelectorAll<HTMLElement>(
+    'pre > code[data-vb-html-preview="true"]',
+  );
+  const occurrenceBySignature = new Map<string, number>();
+
+  codeNodes.forEach((codeEl, index) => {
+    const preEl = codeEl.parentElement;
+    if (!preEl || !preEl.parentNode || preEl.closest('.vb-html-preview-card')) {
+      return;
+    }
+
+    const source = codeEl.textContent || '';
+    const title = (codeEl.getAttribute('data-vb-html-title') || '').trim();
+    const height = codeEl.getAttribute('data-vb-html-height') || '';
+    const dark = codeEl.getAttribute('data-vb-html-dark') || '';
+    const contentSignature = buildHtmlPreviewContentSignature(source, title, height, dark);
+    const occurrence = occurrenceBySignature.get(contentSignature) ?? 0;
+    occurrenceBySignature.set(contentSignature, occurrence + 1);
+    const slotKey = `${contentSignature}#${occurrence}`;
+    const sourceStart = preEl.getAttribute(SOURCE_START_ATTRIBUTE);
+    const sourceEnd = preEl.getAttribute(SOURCE_END_ATTRIBUTE);
+
+    const slotEl = document.createElement('div');
+    slotEl.className = OVERLAY_SLOT_CLASS;
+    slotEl.setAttribute(OVERLAY_SLOT_KEY_ATTRIBUTE, slotKey);
+    if (sourceStart && sourceEnd) {
+      slotEl.setAttribute(SOURCE_START_ATTRIBUTE, sourceStart);
+      slotEl.setAttribute(SOURCE_END_ATTRIBUTE, sourceEnd);
+    }
+    preEl.replaceWith(slotEl);
+
+    const existing = state.entries.get(slotKey);
+    if (existing && existing.cardEl.isConnected) {
+      existing.slotEl = slotEl;
+      existing.lastClaimedGeneration = generation;
+      applySourceRangeAttributes(
+        existing.cardEl,
+        sourceStart,
+        sourceEnd,
+        Boolean(options?.preserveSourceLineAttributes),
+      );
+      existing.cardEl.classList.remove(SOURCE_HOVER_ACTIVE_CLASS);
+      existing.handle.setTheme(initialTheme);
+      if (existing.height > 0) {
+        slotEl.style.height = `${existing.height}px`;
+      }
+      return;
+    }
+    if (existing) {
+      state.resizeObserver?.unobserve(existing.cardEl);
+      existing.handle.destroy();
+      existing.cardEl.remove();
+      state.entries.delete(slotKey);
+    }
+
+    const prefKey = buildCardPrefKey(index, title, source);
+    const { cardEl, handle } = createHtmlPreviewCard(codeEl, initialTheme, {
+      ...options,
+      lazy: options?.lazy !== false,
+      debounceMs: options?.debounceMs ?? 0,
+      enableSourceAndCopy: Boolean(options?.enableSourceAndCopy),
+      prefStore,
+      prefKey,
+      lazyRoot: options?.lazyRoot ?? previewEl,
+      onLayoutChange: () => state.syncLayout(),
+    });
+    applySourceRangeAttributes(
+      cardEl,
+      sourceStart,
+      sourceEnd,
+      Boolean(options?.preserveSourceLineAttributes),
+    );
+    cardHandles.set(cardEl, handle);
+    state.hostEl.appendChild(cardEl);
+
+    const entry: OverlayEntry = {
+      slotKey,
+      cardEl,
+      handle,
+      slotEl,
+      height: 0,
+      lastClaimedGeneration: generation,
+    };
+    state.entries.set(slotKey, entry);
+    state.resizeObserver?.observe(cardEl);
+  });
+
+  state.resizeObserver?.observe(container);
+  state.syncLayout(true);
+
+  return () => {
+    if (!previewEl.isConnected || !container.isConnected) {
+      state.dispose();
+      return;
+    }
+    releaseOverlayGeneration(state, generation);
+  };
+}
+
+function enhanceInlineHtmlPreviewBlocks(
   container: HTMLElement,
   initialTheme: SandboxThemeMode,
   options?: EnhanceHtmlPreviewOptions,
@@ -616,6 +1047,7 @@ export function enhanceHtmlPreviewBlocks(
       enableSourceAndCopy: Boolean(options?.enableSourceAndCopy),
       prefStore,
       prefKey,
+      lazyRoot: options?.lazyRoot ?? null,
     });
 
     if (options?.preserveSourceLineAttributes) {
@@ -635,6 +1067,20 @@ export function enhanceHtmlPreviewBlocks(
   return () => {
     handles.forEach((handle) => handle.destroy());
   };
+}
+
+export function enhanceHtmlPreviewBlocks(
+  container: HTMLElement,
+  initialTheme: SandboxThemeMode,
+  options?: EnhanceHtmlPreviewOptions,
+): () => void {
+  if (options?.persistentOverlay === true) {
+    const previewEl = container.closest<HTMLElement>('.bytemd-preview');
+    if (previewEl) {
+      return enhanceOverlayHtmlPreviewBlocks(container, previewEl, initialTheme, options);
+    }
+  }
+  return enhanceInlineHtmlPreviewBlocks(container, initialTheme, options);
 }
 
 function extractHastText(node: any): string {

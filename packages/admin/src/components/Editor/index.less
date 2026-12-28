@@ -28,7 +28,8 @@
 }
 
 // 悬停联动高亮：颜色写死，避免复用 --admin-editor-* 时被解析成过淡的通用描边色
-.editor-wrapper .bytemd-preview .markdown-body .vb-source-hover-active {
+.editor-wrapper .bytemd-preview .markdown-body .vb-source-hover-active,
+.vb-html-preview-overlay-host .vb-html-preview-card.vb-source-hover-active {
   border-radius: 8px;
   outline: 2px solid rgba(23, 114, 180, 0.5);
   outline-offset: 3px;
@@ -43,7 +44,11 @@
 html.dark .editor-wrapper .bytemd-preview .markdown-body .vb-source-hover-active,
 html[data-theme='dark'] .editor-wrapper .bytemd-preview .markdown-body .vb-source-hover-active,
 body[data-theme='dark'] .editor-wrapper .bytemd-preview .markdown-body .vb-source-hover-active,
-.dark .editor-wrapper .bytemd-preview .markdown-body .vb-source-hover-active {
+.dark .editor-wrapper .bytemd-preview .markdown-body .vb-source-hover-active,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-card.vb-source-hover-active,
+html[data-theme='dark'] .vb-html-preview-overlay-host .vb-html-preview-card.vb-source-hover-active,
+body[data-theme='dark'] .vb-html-preview-overlay-host .vb-html-preview-card.vb-source-hover-active,
+.dark .vb-html-preview-overlay-host .vb-html-preview-card.vb-source-hover-active {
   outline-color: rgba(111, 186, 255, 0.6);
   box-shadow:
     inset 0 0 0 9999px rgba(111, 186, 255, 0.14),

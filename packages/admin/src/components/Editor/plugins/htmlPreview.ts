@@ -18,7 +18,8 @@ export function htmlPreviewPlugin(
 ): BytemdPlugin {
   return createHtmlPreviewPlugin({
     themeMode,
-    lazy: false,
+    persistentOverlay: true,
+    lazy: true,
     debounceMs: options?.debounceMs ?? 350,
     enableSourceAndCopy: true,
     prefScopeSelector: '.document-viewer, .editor-wrapper',

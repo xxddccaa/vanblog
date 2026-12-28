@@ -1,5 +1,31 @@
+.bytemd-preview {
+  position: relative;
+}
+
+.vb-html-preview-overlay-host {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.vb-html-preview-overlay-host:has(.vb-html-preview-card--fullscreen) {
+  z-index: 2147483000;
+}
+
+.vb-html-preview-slot {
+  display: block;
+  width: 100%;
+  margin: 16px 0;
+  min-height: 120px;
+  box-sizing: border-box;
+}
+
 .markdown-body pre.vb-html-preview-pre,
-.document-viewer .markdown-body pre.vb-html-preview-pre {
+.document-viewer .markdown-body pre.vb-html-preview-pre,
+.vb-html-preview-overlay-host pre.vb-html-preview-pre {
   max-height: 260px;
   overflow: auto;
   border-radius: 10px;
@@ -9,7 +35,8 @@
 }
 
 .markdown-body .vb-html-preview-card,
-.document-viewer .markdown-body .vb-html-preview-card {
+.document-viewer .markdown-body .vb-html-preview-card,
+.vb-html-preview-overlay-host .vb-html-preview-card {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -24,8 +51,15 @@
   box-sizing: border-box;
 }
 
+.vb-html-preview-overlay-host .vb-html-preview-card {
+  position: absolute;
+  margin: 0;
+  pointer-events: auto;
+}
+
 .markdown-body .vb-html-preview-toolbar,
-.document-viewer .markdown-body .vb-html-preview-toolbar {
+.document-viewer .markdown-body .vb-html-preview-toolbar,
+.vb-html-preview-overlay-host .vb-html-preview-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -39,7 +73,8 @@
 }
 
 .markdown-body .vb-html-preview-meta,
-.document-viewer .markdown-body .vb-html-preview-meta {
+.document-viewer .markdown-body .vb-html-preview-meta,
+.vb-html-preview-overlay-host .vb-html-preview-meta {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -48,7 +83,8 @@
 }
 
 .markdown-body .vb-html-preview-badge,
-.document-viewer .markdown-body .vb-html-preview-badge {
+.document-viewer .markdown-body .vb-html-preview-badge,
+.vb-html-preview-overlay-host .vb-html-preview-badge {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
@@ -63,7 +99,8 @@
 }
 
 .markdown-body .vb-html-preview-title,
-.document-viewer .markdown-body .vb-html-preview-title {
+.document-viewer .markdown-body .vb-html-preview-title,
+.vb-html-preview-overlay-host .vb-html-preview-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--admin-editor-text, #1e293b);
@@ -73,7 +110,8 @@
 }
 
 .markdown-body .vb-html-preview-actions,
-.document-viewer .markdown-body .vb-html-preview-actions {
+.document-viewer .markdown-body .vb-html-preview-actions,
+.vb-html-preview-overlay-host .vb-html-preview-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -85,7 +123,8 @@
 }
 
 .markdown-body .vb-html-preview-btn,
-.document-viewer .markdown-body .vb-html-preview-btn {
+.document-viewer .markdown-body .vb-html-preview-btn,
+.vb-html-preview-overlay-host .vb-html-preview-btn {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -106,26 +145,30 @@
 }
 
 .markdown-body .vb-html-preview-btn:hover,
-.document-viewer .markdown-body .vb-html-preview-btn:hover {
+.document-viewer .markdown-body .vb-html-preview-btn:hover,
+.vb-html-preview-overlay-host .vb-html-preview-btn:hover {
   border-color: #1772b4;
   color: #1772b4;
 }
 
 .markdown-body .vb-html-preview-btn[aria-pressed='true'],
-.document-viewer .markdown-body .vb-html-preview-btn[aria-pressed='true'] {
+.document-viewer .markdown-body .vb-html-preview-btn[aria-pressed='true'],
+.vb-html-preview-overlay-host .vb-html-preview-btn[aria-pressed='true'] {
   border-color: #1772b4;
   background: rgba(23, 114, 180, 0.12);
   color: #1772b4;
 }
 
 .markdown-body .vb-html-preview-btn:focus-visible,
-.document-viewer .markdown-body .vb-html-preview-btn:focus-visible {
+.document-viewer .markdown-body .vb-html-preview-btn:focus-visible,
+.vb-html-preview-overlay-host .vb-html-preview-btn:focus-visible {
   outline: 2px solid #1772b4;
   outline-offset: 2px;
 }
 
 .markdown-body .vb-html-preview-stage,
-.document-viewer .markdown-body .vb-html-preview-stage {
+.document-viewer .markdown-body .vb-html-preview-stage,
+.vb-html-preview-overlay-host .vb-html-preview-stage {
   position: relative;
   width: 100%;
   min-height: 180px;
@@ -135,17 +178,22 @@
 
 .markdown-body .vb-html-preview-btn[hidden],
 .document-viewer .markdown-body .vb-html-preview-btn[hidden],
+.vb-html-preview-overlay-host .vb-html-preview-btn[hidden],
 .markdown-body .vb-html-preview-stage[hidden],
 .markdown-body .vb-html-preview-source[hidden],
 .markdown-body .vb-html-preview-loading[hidden],
 .document-viewer .markdown-body .vb-html-preview-stage[hidden],
 .document-viewer .markdown-body .vb-html-preview-source[hidden],
-.document-viewer .markdown-body .vb-html-preview-loading[hidden] {
+.document-viewer .markdown-body .vb-html-preview-loading[hidden],
+.vb-html-preview-overlay-host .vb-html-preview-stage[hidden],
+.vb-html-preview-overlay-host .vb-html-preview-source[hidden],
+.vb-html-preview-overlay-host .vb-html-preview-loading[hidden] {
   display: none !important;
 }
 
 .markdown-body .vb-html-preview-iframe,
-.document-viewer .markdown-body .vb-html-preview-iframe {
+.document-viewer .markdown-body .vb-html-preview-iframe,
+.vb-html-preview-overlay-host .vb-html-preview-iframe {
   display: block;
   width: 100%;
   height: 100%;
@@ -156,7 +204,8 @@
 }
 
 .markdown-body .vb-html-preview-loading,
-.document-viewer .markdown-body .vb-html-preview-loading {
+.document-viewer .markdown-body .vb-html-preview-loading,
+.vb-html-preview-overlay-host .vb-html-preview-loading {
   position: absolute;
   inset: 0;
   display: flex;
@@ -170,7 +219,8 @@
 }
 
 .markdown-body .vb-html-preview-source,
-.document-viewer .markdown-body .vb-html-preview-source {
+.document-viewer .markdown-body .vb-html-preview-source,
+.vb-html-preview-overlay-host .vb-html-preview-source {
   width: 100%;
   max-height: 520px;
   overflow: auto;
@@ -178,7 +228,8 @@
 }
 
 .markdown-body .vb-html-preview-source pre.vb-html-preview-source-pre,
-.document-viewer .markdown-body .vb-html-preview-source pre.vb-html-preview-source-pre {
+.document-viewer .markdown-body .vb-html-preview-source pre.vb-html-preview-source-pre,
+.vb-html-preview-overlay-host .vb-html-preview-source pre.vb-html-preview-source-pre {
   margin: 0 !important;
   padding: 14px 16px !important;
   border: 0 !important;
@@ -191,7 +242,8 @@
 }
 
 .markdown-body .vb-html-preview-source code.vb-html-preview-source-code,
-.document-viewer .markdown-body .vb-html-preview-source code.vb-html-preview-source-code {
+.document-viewer .markdown-body .vb-html-preview-source code.vb-html-preview-source-code,
+.vb-html-preview-overlay-host .vb-html-preview-source code.vb-html-preview-source-code {
   display: block;
   padding: 0 !important;
   margin: 0 !important;
@@ -205,7 +257,8 @@
 }
 
 .markdown-body .vb-html-preview-card.vb-html-preview-card--fullscreen,
-.document-viewer .markdown-body .vb-html-preview-card.vb-html-preview-card--fullscreen {
+.document-viewer .markdown-body .vb-html-preview-card.vb-html-preview-card--fullscreen,
+.vb-html-preview-overlay-host .vb-html-preview-card.vb-html-preview-card--fullscreen {
   position: fixed !important;
   inset: 0 !important;
   width: 100vw !important;
@@ -218,7 +271,8 @@
 }
 
 .markdown-body .vb-html-preview-card--fullscreen .vb-html-preview-stage,
-.document-viewer .markdown-body .vb-html-preview-card--fullscreen .vb-html-preview-stage {
+.document-viewer .markdown-body .vb-html-preview-card--fullscreen .vb-html-preview-stage,
+.vb-html-preview-overlay-host .vb-html-preview-card--fullscreen .vb-html-preview-stage {
   flex: 1 1 auto;
   height: calc(100vh - 41px);
   min-height: 240px;
@@ -226,7 +280,9 @@
 
 html.dark .markdown-body .vb-html-preview-card,
 .dark .markdown-body .vb-html-preview-card,
-.document-viewer.dark .markdown-body .vb-html-preview-card {
+.document-viewer.dark .markdown-body .vb-html-preview-card,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-card,
+.dark .vb-html-preview-overlay-host .vb-html-preview-card {
   border-color: rgba(148, 163, 184, 0.24);
   background: #0f172a;
   box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45);
@@ -234,20 +290,26 @@ html.dark .markdown-body .vb-html-preview-card,
 
 html.dark .markdown-body .vb-html-preview-toolbar,
 .dark .markdown-body .vb-html-preview-toolbar,
-.document-viewer.dark .markdown-body .vb-html-preview-toolbar {
+.document-viewer.dark .markdown-body .vb-html-preview-toolbar,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-toolbar,
+.dark .vb-html-preview-overlay-host .vb-html-preview-toolbar {
   border-bottom-color: rgba(148, 163, 184, 0.2);
   background: #111827;
 }
 
 html.dark .markdown-body .vb-html-preview-title,
 .dark .markdown-body .vb-html-preview-title,
-.document-viewer.dark .markdown-body .vb-html-preview-title {
+.document-viewer.dark .markdown-body .vb-html-preview-title,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-title,
+.dark .vb-html-preview-overlay-host .vb-html-preview-title {
   color: #e2e8f0;
 }
 
 html.dark .markdown-body .vb-html-preview-btn,
 .dark .markdown-body .vb-html-preview-btn,
-.document-viewer.dark .markdown-body .vb-html-preview-btn {
+.document-viewer.dark .markdown-body .vb-html-preview-btn,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-btn,
+.dark .vb-html-preview-overlay-host .vb-html-preview-btn {
   border-color: rgba(148, 163, 184, 0.28);
   background: #1e293b;
   color: #cbd5e1;
@@ -255,33 +317,41 @@ html.dark .markdown-body .vb-html-preview-btn,
 
 html.dark .markdown-body .vb-html-preview-btn:hover,
 .dark .markdown-body .vb-html-preview-btn:hover,
-.document-viewer.dark .markdown-body .vb-html-preview-btn:hover {
+.document-viewer.dark .markdown-body .vb-html-preview-btn:hover,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-btn:hover,
+.dark .vb-html-preview-overlay-host .vb-html-preview-btn:hover {
   border-color: #60a5fa;
   color: #93c5fd;
 }
 
 html.dark .markdown-body .vb-html-preview-stage,
 .dark .markdown-body .vb-html-preview-stage,
-.document-viewer.dark .markdown-body .vb-html-preview-stage {
+.document-viewer.dark .markdown-body .vb-html-preview-stage,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-stage,
+.dark .vb-html-preview-overlay-host .vb-html-preview-stage {
   background: #0b1120;
 }
 
 html.dark .markdown-body .vb-html-preview-loading,
 .dark .markdown-body .vb-html-preview-loading,
-.document-viewer.dark .markdown-body .vb-html-preview-loading {
+.document-viewer.dark .markdown-body .vb-html-preview-loading,
+html.dark .vb-html-preview-overlay-host .vb-html-preview-loading,
+.dark .vb-html-preview-overlay-host .vb-html-preview-loading {
   color: #94a3b8;
   background: rgba(15, 23, 42, 0.9);
 }
 
 @media (max-width: 640px) {
   .markdown-body .vb-html-preview-toolbar,
-  .document-viewer .markdown-body .vb-html-preview-toolbar {
+  .document-viewer .markdown-body .vb-html-preview-toolbar,
+  .vb-html-preview-overlay-host .vb-html-preview-toolbar {
     flex-wrap: wrap;
     padding: 8px 10px;
   }
 
   .markdown-body .vb-html-preview-actions,
-  .document-viewer .markdown-body .vb-html-preview-actions {
+  .document-viewer .markdown-body .vb-html-preview-actions,
+  .vb-html-preview-overlay-host .vb-html-preview-actions {
     width: 100%;
     justify-content: flex-end;
   }
