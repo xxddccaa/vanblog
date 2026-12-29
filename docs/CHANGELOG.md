@@ -1,5 +1,20 @@
 # Changelog
 
+### [2.2.0](https://github.com/xxddccaa/vanblog/compare/v2.1.10...v2.2.0) (2026-12-29)
+
+### 架构重构与新功能
+
+* **markdown / sandbox:** 抽离共享 `@vanblog/markdown-plugins` 工作区包，将 HTML 沙箱宿主升级为确定性 SHA-256 hash CSP 并启用版本化不可变缓存，修复热缓存 boot 监听竞态、Overlay 焦点守卫与暗色模式隔离；前后台接入编号公式间距增强器
+* **website:** 重构专栏页（`/series`）为杂志书目/单色编辑风并升级无图硬装书封，重构作品页（`/works`）为克制单列文章流与交互试玩体验；统一全站页头、移动端表格/公式/摘要排版及 Mermaid 暗色对比度，修复 `bfcache`、SEO/a11y 与客户端边界
+* **server / storage:** 停用高频领域 `vanblog_records` 双写，恢复 `vanblog_series_items` 与 `vanblog_article_revisions` 的可延迟文章外键，引入版本化 Schema 迁移、慢查询索引与 SQL 下推，优化 PG/Redis 热路径与 single-flight 缓存；新增全局异常过滤器、请求 ID 中间件与声明式 `RateLimitGuard`
+* **admin / cli / mcp:** 拆分后台 API 与运行时模块、强化编辑器/动态/发布/备份轮询竞态守卫与导出 HTML 净化；MCP 按域拆分工具并收紧上传与作用域边界，CLI 脱敏数据库密码、透传 SQL 错误并补充选项与单测
+
+### 安全、运维与性能
+
+* **ops / caddy:** all-in-one 入口支持按容器内存上限自动分档配置 PostgreSQL/Redis 内存参数（保留显式环境变量覆盖）；新增深层 `/api/health` 检查并在 Caddy 层阻断公网访问 `/api/health` 与 `/api/admin/caddy/ask`，统一剥离内部控制请求头，并将 `/feed.xml`、`/feed.json`、`/atom.xml`、`/rss/*` 代理至服务端受控开关
+* **security:** 收紧流水线沙箱、私密站点门禁、管理端 RBAC、Webhook/SMTP/IPv6 SSRF 校验、自定义字体 CSS/XSS、Mermaid SVG 净化、加密文章搜索防泄漏与图片上传像素限制；备份恢复支持预恢复回滚快照与短租约锁
+* **deps / ci:** 升级依赖（含 `next@16.5.3`）并修复 `@types/multer` v2 对齐；前台新增 `typecheck:strict`，扩展 `test:full` 与并行 CI 回归门禁
+
 ### [2.1.10](https://github.com/xxddccaa/vanblog/compare/v2.1.9...v2.1.10) (2026-12-23)
 
 ### 新功能与改进
