@@ -734,11 +734,8 @@ describe("Series list and detail pages", () => {
     expect(container.textContent).not.toContain("共 2 篇公开章节");
     expect(container.textContent).not.toContain("更新于 2026-12-10");
 
-    const start = container.querySelector('[data-testid="series-start-reading"]');
-    expect(start?.textContent?.trim()).toBe("从第 11 篇开始阅读 →");
-    expect(start?.className).toContain("whitespace-nowrap");
-    expect(start?.getAttribute("href")).toBe("/post/chapter-alpha");
-    expect(start?.getAttribute("target")).toBe("_blank");
+    expect(container.querySelector('[data-testid="series-start-reading"]')).toBeNull();
+    expect(container.textContent).not.toContain("开始阅读");
 
     // Short series (< 8 chapters) omit the chapter filter bar.
     expect(container.querySelector('input[aria-label="筛选本专栏章节"]')).toBeNull();
@@ -835,9 +832,7 @@ describe("Series list and detail pages", () => {
     );
     const singleContainer = parseHtml(singleHtml);
     expect(singleContainer.querySelector('[data-testid="series-detail-cover-fallback"]')).toBeNull();
-    expect(singleContainer.querySelector('[data-testid="series-start-reading"]')?.textContent?.trim()).toBe(
-      "从第 1 篇开始阅读 →",
-    );
+    expect(singleContainer.querySelector('[data-testid="series-start-reading"]')).toBeNull();
     expect(singleContainer.querySelector('input[aria-label="筛选本专栏章节"]')).toBeNull();
     expect(singleContainer.querySelector('[data-testid="series-chapter-link-1"]')?.textContent).not.toContain(">01<");
   });
@@ -961,7 +956,7 @@ describe("Series list and detail pages", () => {
     );
     expect(container.querySelectorAll('[data-testid^="series-chapter-link-"]')).toHaveLength(8);
     expect(container.querySelector('[data-testid="series-chapter-link-1"]')?.getAttribute("target")).toBe("_self");
-    expect(container.querySelector('[data-testid="series-start-reading"]')?.getAttribute("target")).toBe("_self");
+    expect(container.querySelector('[data-testid="series-start-reading"]')).toBeNull();
 
     const filterInput = container.querySelector('input[aria-label="筛选本专栏章节"]') as HTMLInputElement;
     await setInputValue(filterInput, "  design  ");
@@ -1094,9 +1089,7 @@ describe("Series list and detail pages", () => {
     await setInputValue(filterInput, "alpha");
     expect(container.querySelector('[data-testid="series-chapter-link-1"]')).toBeTruthy();
     expect(container.querySelector('[data-testid="series-chapter-link-2"]')).toBeNull();
-    expect(container.querySelector('[data-testid="series-start-reading"]')?.textContent?.trim()).toBe(
-      "从第 1 篇开始阅读 →",
-    );
+    expect(container.querySelector('[data-testid="series-start-reading"]')).toBeNull();
 
     await act(async () => {
       root.render(
@@ -1125,9 +1118,7 @@ describe("Series list and detail pages", () => {
     expect(container.querySelector('[data-testid="series-chapter-empty"]')).toBeNull();
     expect(container.textContent).toContain("Chapter Omega");
     expect(container.textContent).toContain("第 2 / 2 页");
-    expect(container.querySelector('[data-testid="series-start-reading"]')?.textContent?.trim()).toBe(
-      "从第 31 篇开始阅读 →",
-    );
+    expect(container.querySelector('[data-testid="series-start-reading"]')).toBeNull();
   });
 
   it("isolates chapter filtering across page and series changes", async () => {

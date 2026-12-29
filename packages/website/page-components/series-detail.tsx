@@ -48,12 +48,6 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
 
   const hasCover = Boolean(series.coverImage?.trim());
 
-  const rawStartPosition = items[0]?.position;
-  const firstChapterPosition =
-    typeof rawStartPosition === "number" && Number.isFinite(rawStartPosition) && rawStartPosition > 0
-      ? rawStartPosition
-      : (page - 1) * pageSize + 1;
-
   const chapterEntries = useMemo(
     () => items.map((item, index) => ({ item, position: item.position || index + 1 })),
     [items],
@@ -107,27 +101,16 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
             <SectionHeading kind="series" title={series.title} />
           </div>
 
-          <div className={hasCover ? "col-span-2 min-w-0 sm:col-span-1 sm:col-start-2" : "min-w-0"}>
-            {series.description && (
+          {series.description && (
+            <div className={hasCover ? "col-span-2 min-w-0 sm:col-span-1 sm:col-start-2" : "min-w-0"}>
               <p
-                className="mb-4 text-sm leading-relaxed text-vb-ink-secondary [overflow-wrap:anywhere] sm:text-[15px]"
+                className="text-sm leading-relaxed text-vb-ink-secondary [overflow-wrap:anywhere] sm:text-[15px]"
                 data-testid="series-detail-desc"
               >
                 {series.description}
               </p>
-            )}
-
-            {items.length > 0 && (
-              <Link
-                href={`/post/${getArticlePath(items[0])}`}
-                target={linkTarget}
-                data-testid="series-start-reading"
-                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-vb-sm border border-vb-accent/40 bg-vb-accent/10 px-3.5 py-2 text-sm font-medium text-vb-accent transition-colors duration-150 hover:border-vb-accent hover:bg-vb-accent hover:text-vb-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-vb-surface"
-              >
-                {`从第 ${firstChapterPosition} 篇开始阅读 →`}
-              </Link>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
