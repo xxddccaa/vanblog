@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { hydrateRoot } from 'react-dom/client';
+import { createRoot, hydrateRoot } from 'react-dom/client';
 import postcss from 'postcss';
 import fs from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -282,6 +282,48 @@ describe('Wave 1 editorial frontend polish', () => {
     expect(articleHtml).toContain('普通文章');
     expect(articleHtml).toContain('2026-12-01');
     expect(articleHtml).toContain('Tech');
+  });
+
+  it('hides the edit button on about pages even when logged in with showEditButton enabled', async () => {
+    const { Title } = await import('../components/PostCard/title');
+    localStorage.setItem('token', 'admin-test-token');
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(
+          <Title
+            type="about"
+            id="about"
+            title="关于我"
+            openArticleLinksInNewWindow={false}
+            showEditButton={true}
+          />,
+        );
+      });
+      await act(async () => {});
+      expect(container.querySelector('a[href="/admin/editor?type=about"]')).toBeNull();
+      expect(container.textContent).not.toContain('编辑');
+
+      await act(async () => {
+        root.render(
+          <Title
+            type="article"
+            id={42}
+            title="普通文章"
+            openArticleLinksInNewWindow={false}
+            showEditButton={true}
+          />,
+        );
+      });
+      await act(async () => {});
+      expect(container.innerHTML).toContain('/admin/editor?type=article&amp;id=42');
+      expect(container.textContent).toContain('编辑');
+    } finally {
+      await act(async () => root.unmount());
+      localStorage.removeItem('token');
+    }
   });
 
   it('marks only zero-count category rows with data-empty and softens them via CSS', async () => {

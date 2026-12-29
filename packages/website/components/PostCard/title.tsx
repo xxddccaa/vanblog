@@ -17,12 +17,13 @@ export function Title(props: {
   showEditButton: boolean;
   actions?: React.ReactNode;
 }) {
+  const canShowEditButton = props.type !== "about" && props.showEditButton;
   // Defer client token check until after hydration so SSR and initial client HTML match.
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   useEffect(() => {
-    setIsLoggedIn(props.showEditButton && checkLogin());
-  }, [props.showEditButton]);
-  const showEditButton = props.showEditButton && isLoggedIn;
+    setIsLoggedIn(canShowEditButton && checkLogin());
+  }, [canShowEditButton]);
+  const showEditButton = canShowEditButton && isLoggedIn;
   const newTab = useMemo(() => {
     if (props.type == "overview" && props.openArticleLinksInNewWindow) {
       return true;
@@ -79,11 +80,7 @@ export function Title(props: {
           {showEditButton && (
             <a
               className="flex shrink-0 items-center"
-              href={
-                props.type === "about"
-                  ? "/admin/editor?type=about"
-                  : `/admin/editor?type=article&id=${props.id}`
-              }
+              href={`/admin/editor?type=article&id=${props.id}`}
               target="_blank"
             >
               <div className="text-sm text-vb-accent hover:text-vb-accent-hover">
