@@ -6,7 +6,6 @@ import utc from "dayjs/plugin/utc";
 import Link from "../components/Link";
 import AuthorCard, { type AuthorCardProps } from "../components/AuthorCard";
 import Layout from "../components/Layout";
-import SeriesFallbackCover from "../components/SeriesFallbackCover";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import type { PublicSeriesSummary } from "../api/series";
 import styles from "../styles/directory.module.css";
@@ -103,7 +102,10 @@ export default function SeriesListPage(props: SeriesListPageProps) {
       title="专栏"
       sideBar={<AuthorCard option={props.authorCardProps} />}
     >
-      <section className="min-w-0" aria-labelledby="series-page-title">
+      <section
+        className={`vb-surface-card card-shadow ${styles.directory}`}
+        aria-labelledby="series-page-title"
+      >
         <header data-section="series" data-visually-hidden="true" className="sr-only">
           <h1 id="series-page-title" className="sr-only">
             专栏
@@ -205,40 +207,37 @@ export default function SeriesListPage(props: SeriesListPageProps) {
               const updatedLabel = formatSeriesDate(series.updatedAt);
               const updatedMetaLabel = updatedLabel.replace(/-/g, ".");
               const publishedCount = toFiniteNumber(series.publishedCount);
+              const hasCover = Boolean(series.coverImage?.trim());
 
               return (
                 <li key={series.id}>
                   <Link
                     href={`/series/${encodeURIComponent(series.slug)}`}
                     data-testid={`series-card-${series.slug}`}
-                    className="group relative grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-4 transition-colors duration-150 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4 sm:gap-y-0 sm:px-4 sm:py-5"
+                    className={`group relative grid items-start gap-x-3 gap-y-2 px-3 py-4 transition-colors duration-150 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent sm:items-center sm:gap-x-4 sm:gap-y-0 sm:px-4 sm:py-5 ${
+                      hasCover
+                        ? "grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+                        : "grid-cols-[minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_auto]"
+                    }`}
                   >
                     <span
                       aria-hidden="true"
                       className="absolute inset-y-0 left-0 w-[2px] bg-vb-accent opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
                     />
 
-                    <div className="relative col-start-1 row-span-2 aspect-[3/4] w-[64px] shrink-0 overflow-hidden rounded-vb-sm bg-vb-surface-muted sm:row-span-1 sm:w-[76px]">
-                      {series.coverImage ? (
+                    {hasCover && (
+                      <div className="relative col-start-1 row-span-2 aspect-[3/4] w-[64px] shrink-0 overflow-hidden rounded-vb-sm bg-vb-surface-muted sm:row-span-1 sm:w-[76px]">
                         <img
-                          src={series.coverImage}
+                          src={series.coverImage!}
                           alt=""
                           loading="lazy"
                           decoding="async"
                           className="h-full w-full rounded-[inherit] border border-vb-border bg-vb-surface-muted object-contain"
                         />
-                      ) : (
-                        <SeriesFallbackCover
-                          title={series.title}
-                          slug={series.slug}
-                          articleCount={series.publishedCount}
-                          variant="list"
-                          testId={`series-cover-fallback-${series.slug}`}
-                        />
-                      )}
-                    </div>
+                      </div>
+                    )}
 
-                    <div className="col-start-2 row-start-1 min-w-0">
+                    <div className={`${hasCover ? "col-start-2" : "col-start-1"} row-start-1 min-w-0`}>
                       <h2 className="line-clamp-2 text-[18px] font-semibold leading-snug tracking-[-0.01em] text-vb-ink">
                         {series.title}
                       </h2>
@@ -249,7 +248,9 @@ export default function SeriesListPage(props: SeriesListPageProps) {
                       )}
                     </div>
 
-                    <div className="col-start-2 row-start-2 flex flex-wrap items-center gap-1.5 justify-self-start whitespace-nowrap font-vb-mono text-[11px] leading-none text-vb-ink-secondary tabular-nums sm:col-start-3 sm:row-start-1 sm:flex-nowrap sm:gap-2 sm:self-center sm:justify-self-end sm:text-xs">
+                    <div
+                      className={`${hasCover ? "col-start-2" : "col-start-1"} row-start-2 flex flex-wrap items-center gap-1.5 justify-self-start whitespace-nowrap font-vb-mono text-[11px] leading-none text-vb-ink-secondary tabular-nums sm:col-start-auto sm:row-start-1 sm:flex-nowrap sm:gap-2 sm:self-center sm:justify-self-end sm:text-xs`}
+                    >
                       <span>{`${publishedCount} 篇`}</span>
                       {updatedMetaLabel && (
                         <>

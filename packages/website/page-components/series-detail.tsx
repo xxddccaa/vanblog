@@ -8,7 +8,6 @@ import { getTarget } from "../components/Link/tools";
 import AuthorCard, { type AuthorCardProps } from "../components/AuthorCard";
 import Layout from "../components/Layout";
 import SectionHeading from "../components/SectionHeading";
-import SeriesFallbackCover from "../components/SeriesFallbackCover";
 import type { LayoutProps } from "../utils/getLayoutProps";
 import { getArticlePath } from "../utils/getArticlePath";
 import type { PublicSeriesChapterItem, PublicSeriesSummary } from "../api/series";
@@ -33,6 +32,8 @@ function formatSeriesDate(raw?: string | null): string {
   return parsed.isValid() ? parsed.format("YYYY-MM-DD") : "";
 }
 
+const CHAPTER_FILTER_THRESHOLD = 8;
+
 export default function SeriesDetailPage(props: SeriesDetailPageProps) {
   const { series, items, total, page, pageSize } = props;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -45,9 +46,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
   };
   const normalizedChapterKeyword = chapterKeyword.trim().toLowerCase();
 
-  const publishedCount = Number.isFinite(Number(series.publishedCount))
-    ? Number(series.publishedCount)
-    : 0;
+  const hasCover = Boolean(series.coverImage?.trim());
 
   const rawStartPosition = items[0]?.position;
   const firstChapterPosition =
@@ -85,32 +84,30 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
         </Link>
 
         <div
-          className={`${styles.seriesHero} mb-6 flex flex-row items-start gap-4 rounded-vb-md border border-vb-border bg-vb-surface-muted/40 p-4 sm:gap-6 sm:p-5`}
+          className={`${styles.seriesHero} mb-6 rounded-vb-md border border-vb-border bg-vb-surface-muted/40 p-4 sm:p-5 ${
+            hasCover
+              ? "grid grid-cols-[72px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 sm:grid-cols-[108px_minmax(0,1fr)] sm:items-start sm:gap-x-6 sm:gap-y-2"
+              : "flex flex-col"
+          }`}
           data-testid="series-detail-hero"
         >
-          <div className="relative aspect-[3/4] w-[84px] shrink-0 overflow-hidden rounded-vb-md bg-vb-surface-muted sm:w-[108px]">
-            {series.coverImage ? (
+          {hasCover && (
+            <div className="relative col-start-1 row-start-1 aspect-[3/4] w-[72px] shrink-0 overflow-hidden rounded-vb-md bg-vb-surface-muted sm:row-span-2 sm:w-[108px]">
               <img
-                src={series.coverImage}
+                src={series.coverImage!}
                 alt={series.title}
                 loading="eager"
                 decoding="async"
                 className="h-full w-full rounded-[inherit] border border-vb-border bg-vb-surface-muted object-contain"
               />
-            ) : (
-              <SeriesFallbackCover
-                title={series.title}
-                slug={series.slug}
-                articleCount={publishedCount}
-                variant="detail"
-                testId="series-detail-cover-fallback"
-              />
-            )}
+            </div>
+          )}
+
+          <div className={hasCover ? "col-start-2 row-start-1 min-w-0" : "min-w-0"}>
+            <SectionHeading kind="series" title={series.title} />
           </div>
 
-          <div className="min-w-0 flex-1">
-            <SectionHeading kind="series" title={series.title} />
-
+          <div className={hasCover ? "col-span-2 min-w-0 sm:col-span-1 sm:col-start-2" : "min-w-0"}>
             {series.description && (
               <p
                 className="mb-4 text-sm leading-relaxed text-vb-ink-secondary [overflow-wrap:anywhere] sm:text-[15px]"
@@ -125,7 +122,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                 href={`/post/${getArticlePath(items[0])}`}
                 target={linkTarget}
                 data-testid="series-start-reading"
-                className="inline-flex items-center gap-1.5 rounded-vb-sm border border-vb-accent/40 bg-vb-accent/10 px-3.5 py-2 text-sm font-medium text-vb-accent transition-colors duration-150 hover:border-vb-accent hover:bg-vb-accent hover:text-vb-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-vb-surface"
+                className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-vb-sm border border-vb-accent/40 bg-vb-accent/10 px-3.5 py-2 text-sm font-medium text-vb-accent transition-colors duration-150 hover:border-vb-accent hover:bg-vb-accent hover:text-vb-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-vb-surface"
               >
                 {`从第 ${firstChapterPosition} 篇开始阅读 →`}
               </Link>
@@ -133,7 +130,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
           </div>
         </div>
 
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-vb-ink">章节目录</h2>
             {normalizedChapterKeyword && (
@@ -143,7 +140,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
             )}
           </div>
 
-          {items.length >= 2 && (
+          {items.length >= CHAPTER_FILTER_THRESHOLD && (
             <div className={`${styles.seriesSearch} w-full sm:w-52`} role="search">
               <svg
                 aria-hidden="true"
@@ -187,7 +184,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
         </div>
 
         <ol
-          className="m-0 list-none border-y border-vb-border p-0"
+          className="m-0 list-none divide-y divide-vb-border p-0"
           style={{ listStyle: "none" }}
           data-testid="series-chapters-list"
         >
@@ -216,12 +213,11 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
           ) : (
             filteredEntries.map(({ item, position }) => {
               const tags = item.tags || [];
-              const positionLabel = String(position).padStart(2, "0");
               const dateLabel = formatSeriesDate(item.createdAt);
               const isReadingStart = item.id === items[0]?.id;
 
               return (
-                <li key={item.id} className="relative border-b border-vb-border last:border-b-0">
+                <li key={item.id} className="relative">
                   {isReadingStart && (
                     <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[2px] bg-vb-accent" />
                   )}
@@ -230,15 +226,9 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                     target={linkTarget}
                     title={item.title}
                     data-testid={`series-chapter-link-${position}`}
-                    className="group grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 px-3 py-3.5 transition-colors duration-150 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-4 sm:px-4"
+                    className="group grid grid-cols-[minmax(0,1fr)] items-start gap-y-1.5 px-3 py-3.5 transition-colors duration-150 hover:bg-vb-surface-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-vb-accent sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-x-4 sm:gap-y-0 sm:px-4"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="col-start-1 row-start-1 min-w-[1.75rem] font-vb-mono text-xs font-semibold leading-snug text-vb-ink-secondary tabular-nums sm:self-center sm:leading-none"
-                    >
-                      {positionLabel}
-                    </span>
-                    <div className="col-start-2 row-start-1 min-w-0">
+                    <div className="min-w-0">
                       <div className="flex min-w-0 items-start gap-2">
                         <span className="line-clamp-2 min-w-0 text-sm font-medium leading-snug text-vb-ink transition-colors group-hover:text-vb-accent sm:text-[15px]">
                           {item.title}
@@ -250,10 +240,10 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                         )}
                       </div>
                       {tags.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5" style={{ columnGap: "0.625rem", rowGap: "0.125rem" }}>
                           {tags.map((tag) => (
-                            <span className={`${styles.postTag} text-[11px] leading-none`} key={`tag-${tag}`}>
-                              {tag}
+                            <span className="text-xs leading-snug text-vb-ink-muted" key={`tag-${tag}`}>
+                              #{tag}
                             </span>
                           ))}
                         </div>
@@ -261,7 +251,7 @@ export default function SeriesDetailPage(props: SeriesDetailPageProps) {
                     </div>
                     {dateLabel && (
                       <time
-                        className="col-start-2 row-start-2 justify-self-start whitespace-nowrap font-vb-mono text-xs leading-none text-vb-ink-secondary tabular-nums sm:col-start-3 sm:row-start-1 sm:justify-self-end"
+                        className="justify-self-start whitespace-nowrap font-vb-mono text-xs leading-none text-vb-ink-secondary tabular-nums sm:justify-self-end"
                         dateTime={item.createdAt}
                       >
                         {dateLabel}
