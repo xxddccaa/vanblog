@@ -1,15 +1,53 @@
 import React from "react";
 
+const PIN_PATH =
+  "M878.3 392.1L631.9 145.7c-6.5-6.5-15-9.7-23.5-9.7s-17 3.2-23.5 9.7L423.8 306.9c-12.2-1.4-24.5-2-36.8-2-73.2 0-146.4 24.1-206.5 72.3-15.4 12.3-16.7 35.4-2.7 49.4l181.7 181.7-215.4 215.2c-2.6 2.6-4.3 6.1-4.6 9.8l-3.4 37.2c-0.9 9.4 6.6 17.4 15.9 17.4 0.5 0 1 0 1.5-0.1l37.2-3.4c3.7-0.3 7.2-2 9.8-4.6l215.4-215.4 181.7 181.7c6.5 6.5 15 9.7 23.5 9.7 9.7 0 19.3-4.2 25.9-12.4 56.3-70.3 79.7-158.3 70.2-243.4l161.1-161.1c12.9-12.8 12.9-33.8 0-46.8zM666.2 549.3l-24.5 24.5 3.8 34.4c3.7 33.7 1 67.2-8.2 99.7-5.4 19-12.8 37.1-22.2 54.2L262 408.8c12.9-7.1 26.3-13.1 40.3-17.9 27.2-9.4 55.7-14.1 84.7-14.1 9.6 0 19.3 0.5 28.9 1.6l34.4 3.8 24.5-24.5L608.5 224 800 415.5 666.2 549.3z";
+
 export default function TopPinIcon({ inline = false }: { inline?: boolean } = {}) {
-  const positionClass = inline
-    ? "mr-2 shrink-0 align-[1px]"
-    : "absolute left-4 top-2.5 z-10";
+  if (inline) {
+    return (
+      <span
+        data-vb-pin-badge="true"
+        title="置顶"
+        className="pointer-events-none mr-1.5 inline-flex shrink-0 select-none items-center align-[-2px] text-vb-accent"
+      >
+        <svg
+          viewBox="0 0 1024 1024"
+          aria-hidden="true"
+          className="h-3.5 w-3.5 fill-current"
+        >
+          <path d={PIN_PATH} />
+        </svg>
+        <span className="sr-only">置顶</span>
+      </span>
+    );
+  }
+
   return (
     <span
       data-vb-pin-badge="true"
-      className={`pointer-events-none ${positionClass} inline-flex select-none items-center rounded-vb-pill border border-vb-accent/[0.35] bg-vb-accent-soft px-2 py-0.5 text-[11px] font-semibold leading-none tracking-[0.08em] text-vb-accent`}
+      title="置顶"
+      className="pointer-events-none absolute left-0 top-0 z-10 h-8 w-8 select-none overflow-hidden"
     >
-      置顶
+      <svg
+        viewBox="0 0 36 36"
+        aria-hidden="true"
+        className="block h-full w-full"
+      >
+        <polygon points="0,0 36,0 0,36" className="fill-vb-accent-soft" />
+        <line
+          x1="36"
+          y1="0"
+          x2="0"
+          y2="36"
+          strokeWidth="1"
+          className="stroke-vb-border"
+        />
+        <g transform="translate(4 4) scale(0.014)">
+          <path d={PIN_PATH} className="fill-vb-accent" />
+        </g>
+      </svg>
+      <span className="sr-only">置顶</span>
     </span>
   );
 }

@@ -44,46 +44,35 @@ async function compileTailwindForComponents(): Promise<string> {
 }
 
 describe("wave 2 visual polish", () => {
-  it("renders the pinned badge as a compact, non-interactive semantic pill", () => {
+  it("renders the pinned badge as a semantic corner pushpin icon with accessible label", () => {
     const html = renderToStaticMarkup(React.createElement(TopPinIcon));
 
     expect(html).toContain('data-vb-pin-badge="true"');
-    expect(html).toContain("\u7f6e\u9876");
+    expect(html).toContain('class="sr-only">置顶</span>');
     expect(html).toContain("pointer-events-none");
-    expect(html).toContain("absolute");
-    expect(html).toContain("rounded-vb-pill");
-    expect(html).toContain(
-      "rounded-vb-pill border border-vb-accent/[0.35] bg-vb-accent-soft",
-    );
-    expect(html).toContain("bg-vb-accent-soft");
-    expect(html).toContain("text-vb-accent");
-    expect(html).not.toContain("border-vb-accent/35");
-    expect(html).toContain("border-vb-accent/[0.35]");
+    expect(html).toContain("absolute left-0 top-0");
+    expect(html).toContain("<svg");
+    expect(html).toContain("fill-vb-accent-soft");
+    expect(html).toContain("fill-vb-accent");
+    expect(html).not.toContain("bg-gray-300");
+    expect(html).not.toContain("rotate-45");
     expect(
       Object.prototype.hasOwnProperty.call(
         getPaletteCssVars(DARK_PALETTES[0].tokens),
         "--vb-color-accent-rgb",
       ),
     ).toBe(true);
-    expect(html).not.toContain("rotate-45");
-    expect(html).not.toContain("<svg");
 
     const inlineHtml = renderToStaticMarkup(React.createElement(TopPinIcon, { inline: true }));
     expect(inlineHtml).toContain('data-vb-pin-badge="true"');
     expect(inlineHtml).not.toContain("absolute");
-    expect(inlineHtml).toContain("rounded-vb-pill border border-vb-accent/[0.35] bg-vb-accent-soft");
-    expect(inlineHtml).toContain("font-semibold");
-    expect(inlineHtml).toContain("tracking-[0.08em]");
+    expect(inlineHtml).toContain("text-vb-accent");
+    expect(inlineHtml).toContain("<svg");
+    expect(inlineHtml).toContain('class="sr-only">置顶</span>');
   });
 
-  it("generates the arbitrary-opacity border and semantic active hover overrides", async () => {
+  it("generates semantic hover overrides for sidebar active items", async () => {
     const css = await compileTailwindForComponents();
-    const pinRuleIndex = css.indexOf(".border-vb-accent\\/\\[0\\.35\\]");
-    expect(pinRuleIndex).toBeGreaterThanOrEqual(0);
-    expect(css.slice(pinRuleIndex, pinRuleIndex + 150)).toMatch(
-      /border-color:\s*rgb\(var\(--vb-color-accent-rgb\)\s*\/\s*0?\.35\)/,
-    );
-
     const sidebarHoverIndex = css.indexOf(".side-bar-item:hover");
     const activeHoverIndex = css.indexOf(
       ".hover\\:bg-vb-surface-muted:hover",
