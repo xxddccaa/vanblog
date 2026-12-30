@@ -1462,3 +1462,279 @@ test('enqueueMermaidRender serializes concurrent tasks and keeps queue alive aft
   assert.equal(await second, 'ok');
   assert.deepEqual(order, ['first:start', 'first:fail', 'second:start']);
 });
+
+test('createHtmlPreviewPlugin exposes editor actions and cheatsheet only when withActions is enabled', () => {
+  const viewerOnly = esmPlugins.createHtmlPreviewPlugin({ themeMode: 'light' });
+  assert.equal(viewerOnly.actions, undefined);
+
+  const editorPlugin = esmPlugins.createHtmlPreviewPlugin({
+    themeMode: 'light',
+    withActions: true,
+  });
+  assert.ok(Array.isArray(editorPlugin.actions));
+  assert.equal(editorPlugin.actions.length, 1);
+
+  const action = editorPlugin.actions[0];
+  assert.equal(action.cheatsheet, '```html-preview');
+  assert.ok(typeof action.icon === 'string' && action.icon.includes('<svg'));
+  assert.equal(action.handler.type, 'dropdown');
+  assert.equal(action.handler.actions.length, 2);
+
+  const inserted = [];
+  let focused = 0;
+  const mockCtx = {
+    appendBlock(text) {
+      inserted.push(text);
+      return { line: 4 };
+    },
+    editor: {
+      setSelection() {},
+      focus() {
+        focused += 1;
+      },
+    },
+    codemirror: {
+      Pos(line, ch) {
+        return { line, ch };
+      },
+    },
+  };
+
+  action.handler.actions[0].handler.click(mockCtx);
+  action.handler.actions[1].handler.click(mockCtx);
+
+  assert.equal(inserted.length, 2);
+  assert.match(inserted[0], /^```html-preview\b/);
+  assert.match(inserted[1], /html\[data-theme="dark"\]/);
+  assert.equal(focused, 2);
+});
+
+test('createDiagramPlugin and extendedSyntaxPlugin expose opt-in editor cheatsheet actions', () => {
+  const defaultDiagram = esmPlugins.createDiagramPlugin('light', () => {});
+  assert.equal(defaultDiagram.actions, undefined);
+
+  const editorDiagram = esmPlugins.createDiagramPlugin('light', () => {}, { withActions: true });
+  assert.equal(editorDiagram.actions?.length, 1);
+  assert.equal(editorDiagram.actions[0].cheatsheet, '```wavedrom');
+  assert.ok(editorDiagram.actions[0].icon.includes('<svg'));
+
+  let insertedWave = '';
+  editorDiagram.actions[0].handler.click({
+    appendBlock(text) {
+      insertedWave = text;
+      return { line: 0 };
+    },
+    editor: { setSelection() {}, focus() {} },
+    codemirror: { Pos: (line, ch) => ({ line, ch }) },
+  });
+  const waveJson = insertedWave.replace(/^```wavedrom\n/, '').replace(/\n```$/, '');
+  assert.ok(Array.isArray(JSON.parse(waveJson).signal));
+
+  const defaultExtended = esmPlugins.extendedSyntaxPlugin();
+  assert.equal(defaultExtended.actions, undefined);
+
+  const editorExtended = esmPlugins.extendedSyntaxPlugin({ withActions: true });
+  assert.equal(editorExtended.actions?.length, 1);
+  const subActions = editorExtended.actions[0].handler.actions;
+  assert.deepEqual(
+    subActions.map((item) => item.cheatsheet),
+    ['==高亮==', '\\~下标\\~', '^上标^', '*[缩写]: 说明'],
+  );
+  subActions.forEach((item) => {
+    assert.ok(typeof item.icon === 'string' && item.icon.includes('<svg'));
+  });
+});
+
+function createStatefulCodeMirrorCtx(initialText, initialSelection) {
+  let lines = initialText.split('\n');
+  let selFrom = initialSelection?.from ?? { line: 0, ch: 0 };
+  let selTo = initialSelection?.to ?? selFrom;
+
+  const Pos = (line, ch) => ({ line, ch });
+  const clampPos = (pos) => {
+    const line = Math.max(0, Math.min(pos.line, lines.length - 1));
+    const ch =
+      typeof pos.ch === 'number'
+        ? Math.max(0, Math.min(pos.ch, lines[line].length))
+        : lines[line].length;
+    return { line, ch };
+  };
+  const comparePos = (a, b) => (a.line !== b.line ? a.line - b.line : a.ch - b.ch);
+
+  const editor = {
+    lineCount: () => lines.length,
+    getLine: (n) => lines[n],
+    getValue: () => lines.join('\n'),
+    getCursor: () => selTo,
+    somethingSelected: () => comparePos(selFrom, selTo) !== 0,
+    listSelections: () => [{ from: () => selFrom, to: () => selTo }],
+    findWordAt: (pos) => ({ from: () => clampPos(pos), to: () => clampPos(pos) }),
+    getRange: (from, to) => {
+      const start = clampPos(from);
+      const end = clampPos(to);
+      if (comparePos(start, end) >= 0) return '';
+      if (start.line === end.line) {
+        return lines[start.line].slice(start.ch, end.ch);
+      }
+      return [
+        lines[start.line].slice(start.ch),
+        ...lines.slice(start.line + 1, end.line),
+        lines[end.line].slice(0, end.ch),
+      ].join('\n');
+    },
+    replaceRange: (text, from, to = from) => {
+      const start = clampPos(from);
+      const end = clampPos(to);
+      const prefix = lines[start.line].slice(0, start.ch);
+      const suffix = lines[end.line].slice(end.ch);
+      const inserted = (prefix + text + suffix).split('\n');
+      lines.splice(start.line, end.line - start.line + 1, ...inserted);
+      const endLine = start.line + inserted.length - 1;
+      const endCh = inserted[inserted.length - 1].length - suffix.length;
+      selFrom = { line: endLine, ch: endCh };
+      selTo = { line: endLine, ch: endCh };
+    },
+    setSelection: (from, to = from) => {
+      selFrom = clampPos(from);
+      selTo = clampPos(to);
+    },
+    focus: () => {},
+  };
+
+  // Mirrors ByteMD 1.22.0 createEditorUtils.appendBlock, including the EOF line-number overshoot.
+  const appendBlock = (content) => {
+    const cursor = editor.getCursor();
+    let emptyLine = -1;
+    for (let i = cursor.line; i < editor.lineCount(); i += 1) {
+      if (!editor.getLine(i).trim()) {
+        emptyLine = i;
+        break;
+      }
+    }
+    if (emptyLine === -1) {
+      editor.replaceRange('\n', Pos(editor.lineCount()));
+      emptyLine = editor.lineCount();
+    }
+    editor.replaceRange('\n' + content, Pos(emptyLine));
+    return Pos(emptyLine + 1, 0);
+  };
+
+  return { editor, codemirror: { Pos }, appendBlock };
+}
+
+test('block editor actions position cursor and selection accurately across empty, EOF, and mid-doc cases', () => {
+  const abbrAction = esmPlugins
+    .extendedSyntaxPlugin({ withActions: true })
+    .actions[0].handler.actions.find((item) => item.cheatsheet === '*[缩写]: 说明');
+  const htmlActions = esmPlugins
+    .createHtmlPreviewPlugin({ themeMode: 'light', withActions: true })
+    .actions[0].handler.actions;
+  const waveAction = esmPlugins.createDiagramPlugin('light', () => {}, { withActions: true })
+    .actions[0];
+
+  for (const scenario of [
+    { name: 'empty', text: '', cursor: { line: 0, ch: 0 }, expectedStartLine: 1 },
+    { name: 'eof-no-newline', text: 'HTML', cursor: { line: 0, ch: 4 }, expectedStartLine: 2 },
+    {
+      name: 'between-paragraphs',
+      text: 'HTML\n\nSecond',
+      cursor: { line: 0, ch: 0 },
+      expectedStartLine: 2,
+    },
+  ]) {
+    const abbrCtx = createStatefulCodeMirrorCtx(scenario.text, {
+      from: scenario.cursor,
+      to: scenario.cursor,
+    });
+    abbrAction.handler.click(abbrCtx);
+    const abbrSel = abbrCtx.editor.listSelections()[0];
+    assert.equal(
+      abbrSel.from().line,
+      scenario.expectedStartLine,
+      `${scenario.name}: abbr selection line`,
+    );
+    assert.equal(
+      abbrCtx.editor.getRange(abbrSel.from(), abbrSel.to()),
+      'HTML',
+      `${scenario.name}: abbr placeholder selected`,
+    );
+    if (scenario.name === 'between-paragraphs') {
+      assert.match(
+        abbrCtx.editor.getValue(),
+        /HTML\n\n\*\[HTML\]: HyperText Markup Language\n\nSecond/,
+      );
+    }
+
+    for (const blockAction of [...htmlActions, waveAction]) {
+      const ctx = createStatefulCodeMirrorCtx(scenario.text, {
+        from: scenario.cursor,
+        to: scenario.cursor,
+      });
+      blockAction.handler.click(ctx);
+      const cursor = ctx.editor.getCursor();
+      assert.equal(cursor.line, scenario.expectedStartLine + 1);
+      assert.equal(cursor.ch, 0);
+      assert.match(ctx.editor.getLine(scenario.expectedStartLine), /^```(html-preview|wavedrom)\b/);
+    }
+  }
+});
+
+test('inline extended syntax actions toggle cleanly on single-line and multi-line selections', () => {
+  const subActions = esmPlugins.extendedSyntaxPlugin({ withActions: true }).actions[0].handler
+    .actions;
+  const markAction = subActions.find((item) => item.cheatsheet === '==高亮==');
+  const subAction = subActions.find((item) => item.cheatsheet === '\\~下标\\~');
+  const supAction = subActions.find((item) => item.cheatsheet === '^上标^');
+
+  const singleCtx = createStatefulCodeMirrorCtx('H2O', {
+    from: { line: 0, ch: 1 },
+    to: { line: 0, ch: 2 },
+  });
+  subAction.handler.click(singleCtx);
+  assert.equal(singleCtx.editor.getValue(), 'H\\~2\\~O');
+  assert.equal(
+    singleCtx.editor.getRange(
+      singleCtx.editor.listSelections()[0].from(),
+      singleCtx.editor.listSelections()[0].to(),
+    ),
+    '2',
+  );
+  subAction.handler.click(singleCtx);
+  assert.equal(singleCtx.editor.getValue(), 'H2O');
+  assert.equal(
+    singleCtx.editor.getRange(
+      singleCtx.editor.listSelections()[0].from(),
+      singleCtx.editor.listSelections()[0].to(),
+    ),
+    '2',
+  );
+
+  for (const [action, marker] of [
+    [markAction, '=='],
+    [subAction, '\\~'],
+    [supAction, '^'],
+  ]) {
+    const multiCtx = createStatefulCodeMirrorCtx('foo\nbar', {
+      from: { line: 0, ch: 0 },
+      to: { line: 1, ch: 3 },
+    });
+    action.handler.click(multiCtx);
+    assert.equal(multiCtx.editor.getValue(), `${marker}foo\nbar${marker}`);
+    assert.equal(
+      multiCtx.editor.getRange(
+        multiCtx.editor.listSelections()[0].from(),
+        multiCtx.editor.listSelections()[0].to(),
+      ),
+      'foo\nbar',
+    );
+    action.handler.click(multiCtx);
+    assert.equal(multiCtx.editor.getValue(), 'foo\nbar');
+    assert.equal(
+      multiCtx.editor.getRange(
+        multiCtx.editor.listSelections()[0].from(),
+        multiCtx.editor.listSelections()[0].to(),
+      ),
+      'foo\nbar',
+    );
+  }
+});

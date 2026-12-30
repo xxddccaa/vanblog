@@ -149,6 +149,7 @@ export function textColor(): BytemdPlugin {
         position: 'left',
         title: '文字颜色',
         icon: TEXT_COLOR_ICON,
+        cheatsheet: '<span style="color:...">文本</span>',
         handler: {
           type: 'action',
           click(ctx) {

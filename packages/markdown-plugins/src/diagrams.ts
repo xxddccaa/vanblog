@@ -1,5 +1,6 @@
 import type { MarkdownBytemdPlugin } from './types.js';
 import { sanitizeDiagramSvg } from './sanitize.js';
+import { appendEditorBlock } from './editorActions.js';
 
 export type DiagramThemeMode = 'light' | 'dark';
 
@@ -397,13 +398,52 @@ async function renderSingleDiagram(
   }
 }
 
+export interface CreateDiagramPluginOptions {
+  withActions?: boolean;
+}
+
+const WAVEDROM_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 16h3V8h4v8h4V8h4v8h3"/></svg>';
+
+const WAVEDROM_TEMPLATE = [
+  '```wavedrom',
+  '{',
+  '  "signal": [',
+  '    { "name": "clk", "wave": "p......" },',
+  '    { "name": "data", "wave": "x.345x.", "data": ["A", "B", "C"] }',
+  '  ]',
+  '}',
+  '```',
+].join('\n');
+
+export function createDiagramEditorActions(): NonNullable<MarkdownBytemdPlugin['actions']> {
+  return [
+    {
+      title: 'WaveDrom 时序图',
+      icon: WAVEDROM_ICON,
+      cheatsheet: '```wavedrom',
+      handler: {
+        type: 'action',
+        click: (ctx: any) => {
+          const { editor, codemirror } = ctx;
+          const line = appendEditorBlock(ctx, WAVEDROM_TEMPLATE);
+          editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + 1, 0));
+          editor.focus();
+        },
+      },
+    },
+  ];
+}
+
 export function createDiagramPlugin(
   themeMode: DiagramThemeMode,
   onRender: (markdownBody: HTMLElement, themeMode: DiagramThemeMode) => void,
+  options?: CreateDiagramPluginOptions,
 ): MarkdownBytemdPlugin {
   return {
     viewerEffect: ({ markdownBody }) => {
       onRender(markdownBody, themeMode);
     },
+    ...(options?.withActions ? { actions: createDiagramEditorActions() } : {}),
   };
 }
