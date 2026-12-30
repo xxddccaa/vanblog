@@ -117,8 +117,93 @@ export function remarkAbbreviation() {
   };
 }
 
-export function extendedSyntaxPlugin(): MarkdownBytemdPlugin {
+export interface ExtendedSyntaxPluginOptions {
+  withActions?: boolean;
+}
+
+const EXTENDED_SYNTAX_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/><path stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M5 20h14"/></svg>';
+
+const MARK_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m15 5 4 4-9 9H6v-4l9-9zM4 20h16"/></svg>';
+
+const SUB_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6l8 10m0-10L4 16m11-1h3.5c.8 0 1.5.7 1.5 1.5 0 .6-.3 1.1-.8 1.3L15 20h5"/></svg>';
+
+const SUP_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8l8 10m0-10L4 18m11-13h3.5c.8 0 1.5.7 1.5 1.5 0 .6-.3 1.1-.8 1.3L15 10h5"/></svg>';
+
+const ABBR_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 24 24"><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 17 9 7l4 10m-6.5-3h5M16 11h3m-3 4h3M5 20h14"/></svg>';
+
+export function createExtendedSyntaxEditorActions(): NonNullable<MarkdownBytemdPlugin['actions']> {
+  return [
+    {
+      title: '扩展行内语法',
+      icon: EXTENDED_SYNTAX_ICON,
+      handler: {
+        type: 'dropdown',
+        actions: [
+          {
+            title: '文字高亮',
+            icon: MARK_ICON,
+            cheatsheet: '==高亮==',
+            handler: {
+              type: 'action',
+              click: ({ wrapText, editor }: any) => {
+                wrapText('==');
+                editor.focus();
+              },
+            },
+          },
+          {
+            title: '下标',
+            icon: SUB_ICON,
+            cheatsheet: '~下标~',
+            handler: {
+              type: 'action',
+              click: ({ wrapText, editor }: any) => {
+                wrapText('~');
+                editor.focus();
+              },
+            },
+          },
+          {
+            title: '上标',
+            icon: SUP_ICON,
+            cheatsheet: '^上标^',
+            handler: {
+              type: 'action',
+              click: ({ wrapText, editor }: any) => {
+                wrapText('^');
+                editor.focus();
+              },
+            },
+          },
+          {
+            title: '术语缩写',
+            icon: ABBR_ICON,
+            cheatsheet: '*[缩写]: 说明',
+            handler: {
+              type: 'action',
+              click: ({ appendBlock, editor, codemirror }: any) => {
+                const { line } = appendBlock('*[HTML]: HyperText Markup Language');
+                editor.setSelection(codemirror.Pos(line, 2), codemirror.Pos(line, 6));
+                editor.focus();
+              },
+            },
+          },
+        ],
+      },
+    },
+  ];
+}
+
+export function extendedSyntaxPlugin(
+  options?: ExtendedSyntaxPluginOptions,
+): MarkdownBytemdPlugin {
   return {
     remark: (processor) => processor.use(remarkMarkSubSup as any).use(remarkAbbreviation as any),
+    ...(options?.withActions ? { actions: createExtendedSyntaxEditorActions() } : {}),
   };
 }

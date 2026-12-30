@@ -56,6 +56,7 @@ export interface HtmlPreviewPluginOptions extends EnhanceHtmlPreviewOptions {
   themeMode?: SandboxThemeMode;
   summary?: boolean;
   parseMarkdown?: MarkdownParser;
+  withActions?: boolean;
 }
 
 interface PersistedDarkAdaptEntry {
@@ -2408,6 +2409,103 @@ export function rehypeHtmlPreviewBlocks(summary: boolean) {
   };
 }
 
+const HTML_PREVIEW_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" fill="none" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="2"/><path stroke="currentColor" stroke-width="2" d="M3 9h18"/><path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m10 13-2 2 2 2m4-4 2 2-2 2"/></svg>';
+
+const HTML_PREVIEW_BASIC_TEMPLATE = [
+  '```html-preview title="交互预览" height=360 dark="auto"',
+  '<!doctype html>',
+  '<html lang="zh-CN">',
+  '<head>',
+  '  <meta charset="utf-8" />',
+  '  <style>',
+  '    body { margin: 0; padding: 20px; font-family: system-ui, sans-serif; }',
+  '    button { padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; cursor: pointer; }',
+  '  </style>',
+  '</head>',
+  '<body>',
+  '  <button id="btn">点击计数：0</button>',
+  '  <script>',
+  '    let count = 0;',
+  '    const btn = document.getElementById("btn");',
+  '    btn.addEventListener("click", () => {',
+  '      count += 1;',
+  '      btn.textContent = "点击计数：" + count;',
+  '    });',
+  '  </script>',
+  '</body>',
+  '</html>',
+  '```',
+].join('\n');
+
+const HTML_PREVIEW_THEMED_TEMPLATE = [
+  '```html-preview title="暗色自适应预览" height=360 dark="auto"',
+  '<!doctype html>',
+  '<html lang="zh-CN">',
+  '<head>',
+  '  <meta charset="utf-8" />',
+  '  <style>',
+  '    :root {',
+  '      color-scheme: light dark;',
+  '      --bg: var(--vb-bg, #f8fafc);',
+  '      --panel: var(--vb-surface, #ffffff);',
+  '      --text: var(--vb-ink, #0f172a);',
+  '      --border: var(--vb-border, #e2e8f0);',
+  '    }',
+  '    html[data-theme="dark"] {',
+  '      --bg: var(--vb-bg, #0b1120);',
+  '      --panel: var(--vb-surface, #111827);',
+  '      --text: var(--vb-ink, #e2e8f0);',
+  '      --border: var(--vb-border, rgba(148, 163, 184, 0.24));',
+  '    }',
+  '    body { margin: 0; padding: 20px; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; }',
+  '    .card { padding: 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--border); }',
+  '  </style>',
+  '</head>',
+  '<body>',
+  '  <div class="card">Hello HTML Preview</div>',
+  '</body>',
+  '</html>',
+  '```',
+].join('\n');
+
+export function createHtmlPreviewEditorActions(): NonNullable<MarkdownBytemdPlugin['actions']> {
+  return [
+    {
+      title: 'HTML 预览',
+      icon: HTML_PREVIEW_ICON,
+      cheatsheet: '```html-preview',
+      handler: {
+        type: 'dropdown',
+        actions: [
+          {
+            title: '交互演示卡片',
+            handler: {
+              type: 'action',
+              click: ({ editor, appendBlock, codemirror }: any) => {
+                const { line } = appendBlock(HTML_PREVIEW_BASIC_TEMPLATE);
+                editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + 1, 0));
+                editor.focus();
+              },
+            },
+          },
+          {
+            title: '暗色自适应卡片',
+            handler: {
+              type: 'action',
+              click: ({ editor, appendBlock, codemirror }: any) => {
+                const { line } = appendBlock(HTML_PREVIEW_THEMED_TEMPLATE);
+                editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + 1, 0));
+                editor.focus();
+              },
+            },
+          },
+        ],
+      },
+    },
+  ];
+}
+
 export function createHtmlPreviewPlugin(options?: HtmlPreviewPluginOptions): MarkdownBytemdPlugin {
   const summary = Boolean(options?.summary);
   const themeMode = normalizeSandboxTheme(options?.themeMode);
@@ -2418,5 +2516,6 @@ export function createHtmlPreviewPlugin(options?: HtmlPreviewPluginOptions): Mar
     viewerEffect: summary
       ? undefined
       : ({ markdownBody }) => enhanceHtmlPreviewBlocks(markdownBody, themeMode, options),
+    ...(options?.withActions ? { actions: createHtmlPreviewEditorActions() } : {}),
   };
 }

@@ -5,6 +5,7 @@ export function insertMore(): BytemdPlugin {
       {
         title: '插入 more 标记',
         icon: icon, // 16x16 SVG icon
+        cheatsheet: '<!-- more -->',
         handler: {
           type: 'action',
           click(ctx) {

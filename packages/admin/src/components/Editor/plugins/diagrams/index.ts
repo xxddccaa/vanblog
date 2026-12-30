@@ -15,18 +15,29 @@ async function loadWaveDrom() {
   return wavedromModule;
 }
 
-export function diagramPlugin(themeMode: DiagramThemeMode): BytemdPlugin {
-  return createDiagramPlugin(themeMode, (markdownBody, mode) => {
-    void renderDiagramBlocks(markdownBody, mode, {
-      renderWaveDrom: (source, opts) =>
-        renderWaveDromDiagram(source, opts, {
-          loadWaveDrom,
-          loadDarkSkin: () => import('wavedrom/skins/dark.js'),
-        }),
-      enableExportToolbar: false,
-      errorPrefix: 'Diagram error',
-    });
-  }) as BytemdPlugin;
+export interface AdminDiagramPluginOptions {
+  withActions?: boolean;
+}
+
+export function diagramPlugin(
+  themeMode: DiagramThemeMode,
+  options?: AdminDiagramPluginOptions,
+): BytemdPlugin {
+  return createDiagramPlugin(
+    themeMode,
+    (markdownBody, mode) => {
+      void renderDiagramBlocks(markdownBody, mode, {
+        renderWaveDrom: (source, opts) =>
+          renderWaveDromDiagram(source, opts, {
+            loadWaveDrom,
+            loadDarkSkin: () => import('wavedrom/skins/dark.js'),
+          }),
+        enableExportToolbar: false,
+        errorPrefix: 'Diagram error',
+      });
+    },
+    { withActions: options?.withActions ?? false },
+  ) as BytemdPlugin;
 }
 
 export { ALL_DIAGRAM_LANGUAGES } from './types';

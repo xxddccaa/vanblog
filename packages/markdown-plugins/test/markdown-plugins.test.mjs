@@ -1462,3 +1462,85 @@ test('enqueueMermaidRender serializes concurrent tasks and keeps queue alive aft
   assert.equal(await second, 'ok');
   assert.deepEqual(order, ['first:start', 'first:fail', 'second:start']);
 });
+
+test('createHtmlPreviewPlugin exposes editor actions and cheatsheet only when withActions is enabled', () => {
+  const viewerOnly = esmPlugins.createHtmlPreviewPlugin({ themeMode: 'light' });
+  assert.equal(viewerOnly.actions, undefined);
+
+  const editorPlugin = esmPlugins.createHtmlPreviewPlugin({
+    themeMode: 'light',
+    withActions: true,
+  });
+  assert.ok(Array.isArray(editorPlugin.actions));
+  assert.equal(editorPlugin.actions.length, 1);
+
+  const action = editorPlugin.actions[0];
+  assert.equal(action.cheatsheet, '```html-preview');
+  assert.ok(typeof action.icon === 'string' && action.icon.includes('<svg'));
+  assert.equal(action.handler.type, 'dropdown');
+  assert.equal(action.handler.actions.length, 2);
+
+  const inserted = [];
+  let focused = 0;
+  const mockCtx = {
+    appendBlock(text) {
+      inserted.push(text);
+      return { line: 4 };
+    },
+    editor: {
+      setSelection() {},
+      focus() {
+        focused += 1;
+      },
+    },
+    codemirror: {
+      Pos(line, ch) {
+        return { line, ch };
+      },
+    },
+  };
+
+  action.handler.actions[0].handler.click(mockCtx);
+  action.handler.actions[1].handler.click(mockCtx);
+
+  assert.equal(inserted.length, 2);
+  assert.match(inserted[0], /^```html-preview\b/);
+  assert.match(inserted[1], /html\[data-theme="dark"\]/);
+  assert.equal(focused, 2);
+});
+
+test('createDiagramPlugin and extendedSyntaxPlugin expose opt-in editor cheatsheet actions', () => {
+  const defaultDiagram = esmPlugins.createDiagramPlugin('light', () => {});
+  assert.equal(defaultDiagram.actions, undefined);
+
+  const editorDiagram = esmPlugins.createDiagramPlugin('light', () => {}, { withActions: true });
+  assert.equal(editorDiagram.actions?.length, 1);
+  assert.equal(editorDiagram.actions[0].cheatsheet, '```wavedrom');
+  assert.ok(editorDiagram.actions[0].icon.includes('<svg'));
+
+  let insertedWave = '';
+  editorDiagram.actions[0].handler.click({
+    appendBlock(text) {
+      insertedWave = text;
+      return { line: 0 };
+    },
+    editor: { setSelection() {}, focus() {} },
+    codemirror: { Pos: (line, ch) => ({ line, ch }) },
+  });
+  const waveJson = insertedWave.replace(/^```wavedrom\n/, '').replace(/\n```$/, '');
+  assert.ok(Array.isArray(JSON.parse(waveJson).signal));
+
+  const defaultExtended = esmPlugins.extendedSyntaxPlugin();
+  assert.equal(defaultExtended.actions, undefined);
+
+  const editorExtended = esmPlugins.extendedSyntaxPlugin({ withActions: true });
+  assert.equal(editorExtended.actions?.length, 1);
+  const subActions = editorExtended.actions[0].handler.actions;
+  assert.deepEqual(
+    subActions.map((item) => item.cheatsheet),
+    ['==高亮==', '~下标~', '^上标^', '*[缩写]: 说明'],
+  );
+  subActions.forEach((item) => {
+    assert.ok(typeof item.icon === 'string' && item.icon.includes('<svg'));
+  });
+});

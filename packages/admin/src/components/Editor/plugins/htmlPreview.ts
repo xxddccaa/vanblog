@@ -16,6 +16,7 @@ export interface AdminHtmlPreviewPluginOptions {
   debounceMs?: number;
   lazy?: boolean;
   persistentOverlay?: boolean;
+  withActions?: boolean;
 }
 
 export function htmlPreviewPlugin(
@@ -27,6 +28,7 @@ export function htmlPreviewPlugin(
     persistentOverlay: options?.persistentOverlay ?? false,
     lazy: options?.lazy ?? false,
     debounceMs: options?.debounceMs ?? 350,
+    withActions: options?.withActions ?? false,
     enableSourceAndCopy: true,
     prefScopeSelector: '.document-viewer, .editor-wrapper',
     preserveSourceLineAttributes: true,
