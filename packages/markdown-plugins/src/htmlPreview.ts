@@ -1,5 +1,6 @@
 import type { MarkdownBytemdPlugin } from './types.js';
 import { visitTree } from './unist.js';
+import { appendEditorBlock } from './editorActions.js';
 import {
   HTML_PREVIEW_LANGUAGE,
   type MarkdownParser,
@@ -2482,8 +2483,9 @@ export function createHtmlPreviewEditorActions(): NonNullable<MarkdownBytemdPlug
             title: '交互演示卡片',
             handler: {
               type: 'action',
-              click: ({ editor, appendBlock, codemirror }: any) => {
-                const { line } = appendBlock(HTML_PREVIEW_BASIC_TEMPLATE);
+              click: (ctx: any) => {
+                const { editor, codemirror } = ctx;
+                const line = appendEditorBlock(ctx, HTML_PREVIEW_BASIC_TEMPLATE);
                 editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + 1, 0));
                 editor.focus();
               },
@@ -2493,8 +2495,9 @@ export function createHtmlPreviewEditorActions(): NonNullable<MarkdownBytemdPlug
             title: '暗色自适应卡片',
             handler: {
               type: 'action',
-              click: ({ editor, appendBlock, codemirror }: any) => {
-                const { line } = appendBlock(HTML_PREVIEW_THEMED_TEMPLATE);
+              click: (ctx: any) => {
+                const { editor, codemirror } = ctx;
+                const line = appendEditorBlock(ctx, HTML_PREVIEW_THEMED_TEMPLATE);
                 editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + 1, 0));
                 editor.focus();
               },

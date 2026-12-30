@@ -1,5 +1,6 @@
 import type { MarkdownBytemdPlugin } from './types.js';
 import { sanitizeDiagramSvg } from './sanitize.js';
+import { appendEditorBlock } from './editorActions.js';
 
 export type DiagramThemeMode = 'light' | 'dark';
 
@@ -423,8 +424,9 @@ export function createDiagramEditorActions(): NonNullable<MarkdownBytemdPlugin['
       cheatsheet: '```wavedrom',
       handler: {
         type: 'action',
-        click: ({ editor, appendBlock, codemirror }: any) => {
-          const { line } = appendBlock(WAVEDROM_TEMPLATE);
+        click: (ctx: any) => {
+          const { editor, codemirror } = ctx;
+          const line = appendEditorBlock(ctx, WAVEDROM_TEMPLATE);
           editor.setSelection(codemirror.Pos(line + 1, 0), codemirror.Pos(line + 1, 0));
           editor.focus();
         },

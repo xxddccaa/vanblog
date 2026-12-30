@@ -463,15 +463,26 @@ body[data-theme='dark'] .tippy-box .bytemd-dropdown-item:hover,
   background-color: var(--vb-editor-dark-active, rgba(141, 155, 176, 0.18)) !important;
 }
 
+html.dark .tippy-box .bytemd-dropdown-title,
 html.dark .tippy-box .bytemd-dropdown-item,
 html.dark .tippy-box .bytemd-dropdown-item-title,
+html[data-theme='dark'] .tippy-box .bytemd-dropdown-title,
 html[data-theme='dark'] .tippy-box .bytemd-dropdown-item,
 html[data-theme='dark'] .tippy-box .bytemd-dropdown-item-title,
+body[data-theme='dark'] .tippy-box .bytemd-dropdown-title,
 body[data-theme='dark'] .tippy-box .bytemd-dropdown-item,
 body[data-theme='dark'] .tippy-box .bytemd-dropdown-item-title,
+.dark .tippy-box .bytemd-dropdown-title,
 .dark .tippy-box .bytemd-dropdown-item,
 .dark .tippy-box .bytemd-dropdown-item-title {
   color: var(--vb-editor-dark-text) !important;
+}
+
+html.dark .tippy-box .bytemd-dropdown-title,
+html[data-theme='dark'] .tippy-box .bytemd-dropdown-title,
+body[data-theme='dark'] .tippy-box .bytemd-dropdown-title,
+.dark .tippy-box .bytemd-dropdown-title {
+  border-bottom-color: var(--vb-editor-dark-border) !important;
 }
 
 html.dark .tippy-box[data-placement^='top'] > .tippy-arrow::before,

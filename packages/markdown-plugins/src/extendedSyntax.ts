@@ -1,5 +1,6 @@
 import type { MarkdownBytemdPlugin } from './types.js';
 import { visitTree } from './unist.js';
+import { appendEditorBlock, wrapInlineSelection } from './editorActions.js';
 
 function escapeHtml(str: string): string {
   return str
@@ -150,21 +151,22 @@ export function createExtendedSyntaxEditorActions(): NonNullable<MarkdownBytemdP
             cheatsheet: '==高亮==',
             handler: {
               type: 'action',
-              click: ({ wrapText, editor }: any) => {
-                wrapText('==');
-                editor.focus();
+              click: (ctx: any) => {
+                wrapInlineSelection(ctx, '==');
+                ctx.editor.focus();
               },
             },
           },
           {
             title: '下标',
             icon: SUB_ICON,
-            cheatsheet: '~下标~',
+            // Escape tildes so GFM single-tilde strikethrough does not claim the syntax before remarkMarkSubSup runs.
+            cheatsheet: '\\~下标\\~',
             handler: {
               type: 'action',
-              click: ({ wrapText, editor }: any) => {
-                wrapText('~');
-                editor.focus();
+              click: (ctx: any) => {
+                wrapInlineSelection(ctx, '\\~');
+                ctx.editor.focus();
               },
             },
           },
@@ -174,9 +176,9 @@ export function createExtendedSyntaxEditorActions(): NonNullable<MarkdownBytemdP
             cheatsheet: '^上标^',
             handler: {
               type: 'action',
-              click: ({ wrapText, editor }: any) => {
-                wrapText('^');
-                editor.focus();
+              click: (ctx: any) => {
+                wrapInlineSelection(ctx, '^');
+                ctx.editor.focus();
               },
             },
           },
@@ -186,8 +188,10 @@ export function createExtendedSyntaxEditorActions(): NonNullable<MarkdownBytemdP
             cheatsheet: '*[缩写]: 说明',
             handler: {
               type: 'action',
-              click: ({ appendBlock, editor, codemirror }: any) => {
-                const { line } = appendBlock('*[HTML]: HyperText Markup Language');
+              click: (ctx: any) => {
+                const { editor, codemirror } = ctx;
+                // Keep a trailing newline so definitions inserted between paragraphs stay in their own block.
+                const line = appendEditorBlock(ctx, '*[HTML]: HyperText Markup Language\n');
                 editor.setSelection(codemirror.Pos(line, 2), codemirror.Pos(line, 6));
                 editor.focus();
               },
