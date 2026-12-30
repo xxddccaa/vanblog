@@ -1,5 +1,12 @@
 # Changelog
 
+### [2.2.1](https://github.com/xxddccaa/vanblog/compare/v2.2.0...v2.2.1) (2026-12-30)
+
+### 优化与修复
+
+* **markdown-plugins / admin:** 为 ByteMD 编辑器扩展语法、图表（Diagrams）与 HTML 预览插件补齐速查帮助（cheatsheet）并优化 ByteMD 侧栏样式
+* **editor:** 修复下标语法转义、块级插入光标对齐、多行选区包裹行为及暗色模式下工具栏下拉标题显示，新增 `editorActions` 工具与对应单测
+
 ### [2.2.0](https://github.com/xxddccaa/vanblog/compare/v2.1.10...v2.2.0) (2026-12-29)
 
 ### 架构重构与新功能
