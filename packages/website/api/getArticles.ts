@@ -413,12 +413,10 @@ export const getArticleEngagementByIdOrPathname = async (
 
 export const getArticleFragmentsByIdOrPathname = async (
   id: string,
-  limit: number = 4,
-  options?: { serverSide?: boolean }
+  limit: number = 4
 ): Promise<ArticleFragments> => {
   try {
-    const prefix = options?.serverSide ? config.baseUrl : "/";
-    const url = `${prefix}api/public/article/${encodeURIComponent(id)}/fragments?limit=${limit}`;
+    const url = `/api/public/article/${encodeURIComponent(id)}/fragments?limit=${limit}`;
     const res = await fetch(url, getServerFetchOptions());
     const { data } = await res.json();
     return {

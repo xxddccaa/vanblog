@@ -53,15 +53,13 @@ const NavCategory = () => {
       return;
     }
     
-    try {
-      await batchDeleteNavCategories(selectedRowKeys);
-      message.success('批量删除成功！');
-      setSelectedRowKeys([]);
-      await fetchCategories();
-      setTimeout(() => reorderCategories(), 500);
-    } catch (error) {
-      message.error('批量删除失败');
+    const deleted = await batchDeleteNavCategories(selectedRowKeys);
+    if (!deleted) {
+      return;
     }
+    setSelectedRowKeys([]);
+    await fetchCategories();
+    setTimeout(() => reorderCategories(), 500);
   };
 
   // 自动重排序所有分类

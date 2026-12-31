@@ -16,15 +16,14 @@ export type ArticleNavigation = { pre?: ArticleNavItem; next?: ArticleNavItem };
 
 export function PostBottom(props: {
   staticNav?: ArticleNavigation;
-  initialNav?: ArticleNavigation;
   type: "overview" | "article" | "about";
   id: number | string;
   lock: boolean;
   tags?: string[];
   openArticleLinksInNewWindow: boolean;
 }) {
-  const [loadedNav, setNav] = useState<ArticleNavigation>(props.initialNav ?? {});
-  const nav = props.staticNav ?? props.initialNav ?? loadedNav;
+  const [loadedNav, setNav] = useState<ArticleNavigation>({});
+  const nav = props.staticNav ?? loadedNav;
 
   const show = useMemo(() => {
     if (props.type == "article" && !props.lock) {
@@ -34,7 +33,7 @@ export function PostBottom(props: {
   }, [props]);
 
   useEffect(() => {
-    if (props.staticNav || props.initialNav !== undefined) return;
+    if (props.staticNav) return;
     let active = true;
 
     if (!show) {
@@ -51,7 +50,7 @@ export function PostBottom(props: {
     return () => {
       active = false;
     };
-  }, [props.id, props.initialNav, props.staticNav, show]);
+  }, [props.id, props.staticNav, show]);
 
   const prevTitle = splitLeadingEmoji(nav.pre?.title);
   const nextTitle = splitLeadingEmoji(nav.next?.title);

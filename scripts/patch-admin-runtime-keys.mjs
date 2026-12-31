@@ -79,8 +79,17 @@ export function patchAdminRuntimeKeys(repoRoot = defaultRepoRoot) {
   return { changed, sourcePluginPath, distBundle };
 }
 
+const resolveRealPath = (targetPath) => {
+  try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return path.resolve(targetPath);
+  }
+};
+
 const isDirectEntry =
-  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  Boolean(process.argv[1]) &&
+  resolveRealPath(process.argv[1]) === resolveRealPath(fileURLToPath(import.meta.url));
 
 if (isDirectEntry) {
   const { changed } = patchAdminRuntimeKeys();

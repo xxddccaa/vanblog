@@ -12,8 +12,6 @@ import UnLockCard from '../UnLockCard';
 import Comments from '../Comments';
 import { PostBottom, type ArticleNavigation } from '../PostCard/bottom';
 import PostFragments from '../PostCard/fragments';
-import type { ArticleFragments } from '../../api/getArticles';
-import type { ArticleSeriesNavEntry } from '../../api/series';
 import { SubTitle, Title } from '../PostCard/title';
 import TocMobile from '../TocMobile';
 import type { NavItem } from '../MarkdownTocBar/dom';
@@ -39,9 +37,6 @@ const SharePosterModal = dynamic(() => import('../SharePosterModal'), {
 
 export default function RichPostCard(props: {
   previewNav?: ArticleNavigation;
-  initialNav?: ArticleNavigation;
-  initialFragments?: ArticleFragments;
-  initialSeriesNav?: ArticleSeriesNavEntry[];
   /** Article pathname or id, used for links and fragments. */
   id: number | string;
   /** Numeric article id; comment threads are always keyed by it. */
@@ -294,7 +289,6 @@ export default function RichPostCard(props: {
 
         <PostBottom
           staticNav={props.previewNav}
-          initialNav={usedClientFallback ? undefined : props.initialNav}
           id={props.id}
           type={props.type}
           lock={lock}
@@ -328,14 +322,12 @@ export default function RichPostCard(props: {
         {props.type === 'article' && !lock && !props.previewNav && Boolean(props.articleId) && (
           <SeriesNavBar
             articleId={props.articleId!}
-            initialEntries={usedClientFallback ? undefined : props.initialSeriesNav}
             openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
           />
         )}
         {props.type === 'article' && !lock && !props.previewNav && (
           <PostFragments
             id={props.id}
-            initialFragments={usedClientFallback ? undefined : props.initialFragments}
             openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
             enableComment={props.private ? 'false' : props.enableComment}
           />

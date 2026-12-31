@@ -292,8 +292,10 @@ export default function MomentManage() {
               <Space>
                 <a
                   onClick={async () => {
-                    await batchDeleteMoments(selectedRowKeys);
-                    message.success('批量删除成功！');
+                    const deleted = await batchDeleteMoments(selectedRowKeys);
+                    if (!deleted) {
+                      return;
+                    }
                     actionRef.current?.reload();
                     onCleanSelected();
                   }}

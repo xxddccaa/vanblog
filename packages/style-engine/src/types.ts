@@ -145,6 +145,7 @@ export interface ContrastCheckItem {
 export interface ContrastAuditResult {
   mode: StyleMode;
   pass: boolean;
+  skipped?: boolean;
   minRatioObserved: number;
   checks: ContrastCheckItem[];
 }

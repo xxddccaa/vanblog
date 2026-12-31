@@ -109,8 +109,10 @@ const ArticleTab = ({ compact = false }) => {
       },
       label: {
         text: 'value',
-        position: 'outside',
+        position: 'top',
         style: {
+          textBaseline: 'bottom',
+          dy: -4,
           fill: palette.chartLabel,
           fontSize: 12,
           fontWeight: 'bold',

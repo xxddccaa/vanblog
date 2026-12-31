@@ -47,10 +47,10 @@ function confirmBatchDelete(
   content: string,
   deleteOne: (id: string) => Promise<any>,
 ): Promise<boolean> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const result = checkDemo();
     if (!result) {
-      reject(new Error('Demo site does not allow deletion'));
+      resolve(false);
       return;
     }
     if (!Array.isArray(ids) || ids.length === 0) {
@@ -66,12 +66,15 @@ function confirmBatchDelete(
           message.error(
             `已删除 ${summary.succeeded} 项，失败 ${summary.failed} 项${summary.lastError ? `：${summary.lastError}` : ''}`,
           );
-          if (summary.succeeded === 0) {
-            reject(new Error(summary.lastError || 'Batch delete failed'));
-            return;
-          }
+          resolve(summary.succeeded > 0);
+          return;
         }
-        resolve(summary.succeeded > 0);
+        if (summary.succeeded > 0) {
+          message.success('批量删除成功！');
+          resolve(true);
+          return;
+        }
+        resolve(false);
       },
       onCancel: () => {
         resolve(false);

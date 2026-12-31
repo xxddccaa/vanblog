@@ -4,12 +4,7 @@ import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import PostPage from '../../../../page-components/post/[id]';
 import { getPublicMeta } from '../../../../api/getAllData';
-import {
-  getArticleFragmentsByIdOrPathname,
-  getArticleNavByIdOrPathname,
-  getArticlesByOption,
-} from '../../../../api/getArticles';
-import { getPublicArticleSeriesNav } from '../../../../api/series';
+import { getArticlesByOption } from '../../../../api/getArticles';
 import { getArticlePath } from '../../../../utils/getArticlePath';
 import { getPostPagesProps } from '../../../../utils/getPageProps';
 import { hasToc } from '../../../../utils/hasToc';
@@ -83,14 +78,8 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
   const initialWordStats = isPublicMarkdownArticle
     ? countWords(markdownSource)
     : undefined;
-  const articlePath = String(getArticlePath(props.article));
-  const [initialNav, initialFragments, initialSeriesNav] = !props.article.private
-    ? await Promise.all([
-        getArticleNavByIdOrPathname(articlePath),
-        getArticleFragmentsByIdOrPathname(articlePath, 4, { serverSide: true }),
-        props.article.id ? getPublicArticleSeriesNav(props.article.id) : Promise.resolve([]),
-      ])
-    : [undefined, undefined, undefined];
+  // Keep /nav, /fragments, and /series client-fetched so dynamic counters and neighbor links
+  // never freeze inside the 7-day edge-cached /post/:path* HTML shell.
   // Compute summary from raw content so `<!-- more -->` still separates adjacent words as in RichPostCard.
   const initialShareSummary = isPublicMarkdownArticle
     ? String(props.article.summary || '')
@@ -121,9 +110,6 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
         initialTocItems={initialTocItems}
         initialWordStats={initialWordStats}
         initialShareSummary={initialShareSummary}
-        initialNav={initialNav}
-        initialFragments={initialFragments}
-        initialSeriesNav={initialSeriesNav}
       />
     </>
   );

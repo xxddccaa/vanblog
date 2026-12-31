@@ -108,6 +108,7 @@ export function StyleConfigProvider({
       }
       const preset = getStylePresetById(savedPresetId);
       if (!preset) {
+        window.localStorage.removeItem(VISITOR_PRESET_BUNDLE_STORAGE_KEY);
         setActiveVisitorPresetId(null);
         return;
       }

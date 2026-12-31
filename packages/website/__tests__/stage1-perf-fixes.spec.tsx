@@ -13,6 +13,8 @@ describe("Stage 1 website perf and SEO fixes", () => {
       "",
       "## Details",
       "",
+      "## Details-2",
+      "",
       "## Details",
       "",
       "Body text with math $x^2 + 1$.",
@@ -24,9 +26,10 @@ describe("Stage 1 website perf and SEO fixes", () => {
 
     expect(singlePass.html).toBe(legacyHtml);
     expect(singlePass.tocItems).toEqual(legacyToc);
-    // Repeated headings get deduplicated HTML id values while preserving data-id for TOC lookup.
+    // Repeated headings get unique HTML ids even when an explicit Details-2 heading already exists.
     expect(singlePass.html).toContain('id="Details"');
     expect(singlePass.html).toContain('id="Details-2"');
+    expect(singlePass.html).toContain('id="Details-3"');
     expect(singlePass.html).not.toMatch(/href="#Overview"[^>]*target="_blank"/);
     expect(singlePass.html).toMatch(/href="https:\/\/example\.com"[^>]*target="_blank"/);
   });

@@ -90,7 +90,7 @@ export const normalizeHeadingTitle = (title: string): string =>
     .trim();
 
 const headingPlugin = ({ summary }: { summary: boolean }) => (tree: Root) => {
-  const seenHeadingIds = new Map<string, number>();
+  const usedIds = new Set<string>();
   visit(tree, (node) => {
     if (node.type === "element" && headings.includes(node.tagName)) {
       if (summary) {
@@ -100,9 +100,13 @@ const headingPlugin = ({ summary }: { summary: boolean }) => (tree: Root) => {
       const title = normalizeHeadingTitle(extractHeadingText(node));
 
       if (title) {
-        const count = (seenHeadingIds.get(title) || 0) + 1;
-        seenHeadingIds.set(title, count);
-        const uniqueId = count === 1 ? title : `${title}-${count}`;
+        let uniqueId = title;
+        let suffix = 2;
+        while (usedIds.has(uniqueId)) {
+          uniqueId = `${title}-${suffix}`;
+          suffix += 1;
+        }
+        usedIds.add(uniqueId);
         node.properties = node.properties ?? {};
         node.properties['data-id'] = title;
         node.properties['id'] = uniqueId;

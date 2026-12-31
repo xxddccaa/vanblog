@@ -486,8 +486,10 @@ export default () => {
                 <Space>
                   <a
                     onClick={async () => {
-                      await batchDelete(selectedRowKeys, true);
-                      message.success('批量删除成功！');
+                      const deleted = await batchDelete(selectedRowKeys, true);
+                      if (!deleted) {
+                        return;
+                      }
                       actionRef.current.reload();
                       onCleanSelected();
                     }}

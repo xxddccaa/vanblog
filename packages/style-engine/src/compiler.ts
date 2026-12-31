@@ -100,20 +100,22 @@ export interface CompileStyleOptions extends LegacyStyleHints {
   skipContrastAudit?: boolean;
 }
 
-const EMPTY_CONTRAST_AUDIT: CompiledStyleBundle['contrastAudit'] = {
-  light: {
+const SKIPPED_CONTRAST_AUDIT: CompiledStyleBundle['contrastAudit'] = Object.freeze({
+  light: Object.freeze({
     mode: 'light',
-    pass: true,
+    pass: false,
+    skipped: true,
     minRatioObserved: 0,
-    checks: [],
-  },
-  dark: {
+    checks: Object.freeze([]) as unknown as CompiledStyleBundle['contrastAudit']['light']['checks'],
+  }),
+  dark: Object.freeze({
     mode: 'dark',
-    pass: true,
+    pass: false,
+    skipped: true,
     minRatioObserved: 0,
-    checks: [],
-  },
-};
+    checks: Object.freeze([]) as unknown as CompiledStyleBundle['contrastAudit']['dark']['checks'],
+  }),
+});
 
 /**
  * Compiles a StyleConfig (or raw/legacy input) into resolved light & dark tokens,
@@ -178,7 +180,7 @@ export function compileStyleConfig(
     rootDataAttributes,
     cssText,
     contrastAudit: options?.skipContrastAudit
-      ? EMPTY_CONTRAST_AUDIT
+      ? SKIPPED_CONTRAST_AUDIT
       : {
           light: auditPaletteContrast(lightTokens, 'light'),
           dark: auditPaletteContrast(darkTokens, 'dark'),

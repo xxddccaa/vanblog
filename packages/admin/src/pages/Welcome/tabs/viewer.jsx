@@ -86,8 +86,10 @@ const Viewer = ({ compact = false }) => {
       },
       label: {
         text: 'viewer',
-        position: 'outside',
+        position: 'top',
         style: {
+          textBaseline: 'bottom',
+          dy: -4,
           fill: palette.chartLabel,
           fontSize: 12,
         },

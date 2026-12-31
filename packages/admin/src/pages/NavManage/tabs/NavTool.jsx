@@ -60,15 +60,13 @@ const NavTool = () => {
       return;
     }
     
-    try {
-      await batchDeleteNavTools(selectedRowKeys);
-      message.success('批量删除成功！');
-      setSelectedRowKeys([]);
-      await fetchTools();
-      setTimeout(() => reorderTools(), 500);
-    } catch (error) {
-      message.error('批量删除失败');
+    const deleted = await batchDeleteNavTools(selectedRowKeys);
+    if (!deleted) {
+      return;
     }
+    setSelectedRowKeys([]);
+    await fetchTools();
+    setTimeout(() => reorderTools(), 500);
   };
 
   // 自动重排序所有工具

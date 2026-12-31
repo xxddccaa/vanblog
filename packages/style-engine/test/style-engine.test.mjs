@@ -1018,4 +1018,9 @@ test('compileStyleConfig supports skipContrastAudit while producing identical CS
   assert.deepEqual(fast.rootDataAttributes, full.rootDataAttributes);
   assert.deepEqual(fast.contrastAudit.light.checks, []);
   assert.deepEqual(fast.contrastAudit.dark.checks, []);
+  assert.equal(fast.contrastAudit.light.skipped, true);
+  assert.equal(fast.contrastAudit.light.pass, false);
+  assert.equal(fast.contrastAudit.dark.skipped, true);
+  assert.equal(fast.contrastAudit.dark.pass, false);
+  assert.equal(Object.isFrozen(fast.contrastAudit), true);
 });

@@ -36,25 +36,30 @@ beforeAll(async () => {
 describe('batch operations', () => {
   let confirmSpy: ReturnType<typeof vi.spyOn>;
   let errorSpy: ReturnType<typeof vi.spyOn>;
+  let successSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     mockState.deleteArticle = vi.fn();
     mockState.request = vi.fn();
     confirmSpy = vi.spyOn(Modal, 'confirm').mockImplementation((() => ({})) as any);
     errorSpy = vi.spyOn(message, 'error').mockImplementation((() => () => {}) as any);
+    successSpy = vi.spyOn(message, 'success').mockImplementation((() => () => {}) as any);
   });
 
   afterEach(() => {
     confirmSpy.mockRestore();
     errorSpy.mockRestore();
+    successSpy.mockRestore();
   });
 
-  it('resolves false when ids list is empty', async () => {
+  it('resolves false without showing toasts when ids list is empty', async () => {
     await expect(batchDelete([])).resolves.toBe(false);
     expect(confirmSpy).not.toHaveBeenCalled();
+    expect(successSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it('resolves false when the confirmation modal is cancelled', async () => {
+  it('resolves false without showing toasts when the confirmation modal is cancelled', async () => {
     confirmSpy.mockImplementationOnce(((config: any) => {
       config?.onCancel?.();
       return {} as any;
@@ -62,20 +67,37 @@ describe('batch operations', () => {
 
     await expect(batchDelete(['1', '2'])).resolves.toBe(false);
     expect(mockState.deleteArticle).not.toHaveBeenCalled();
+    expect(successSpy).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects and shows an error toast when all deletions fail', async () => {
+  it('resolves false and shows only an error toast when all deletions fail', async () => {
     mockState.deleteArticle.mockResolvedValue({ statusCode: 500, message: 'Server error' });
     confirmSpy.mockImplementationOnce(((config: any) => {
       void config?.onOk?.();
       return {} as any;
     }) as any);
 
-    await expect(batchDelete(['1'])).rejects.toThrow('Server error');
+    await expect(batchDelete(['1'])).resolves.toBe(false);
     expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('失败 1 项'));
+    expect(successSpy).not.toHaveBeenCalled();
   });
 
-  it('uses request() instead of raw fetch for deleting nav tools', async () => {
+  it('resolves true on partial failures while showing only the error summary toast', async () => {
+    mockState.deleteArticle
+      .mockResolvedValueOnce({ statusCode: 200 })
+      .mockResolvedValueOnce({ statusCode: 500, message: 'Locked' });
+    confirmSpy.mockImplementationOnce(((config: any) => {
+      void config?.onOk?.();
+      return {} as any;
+    }) as any);
+
+    await expect(batchDelete(['1', '2'])).resolves.toBe(true);
+    expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('已删除 1 项，失败 1 项'));
+    expect(successSpy).not.toHaveBeenCalled();
+  });
+
+  it('uses request() instead of raw fetch and shows success toast when all deletions succeed', async () => {
     mockState.request.mockResolvedValue({ statusCode: 200 });
     confirmSpy.mockImplementationOnce(((config: any) => {
       void config?.onOk?.();
@@ -86,5 +108,7 @@ describe('batch operations', () => {
     expect(mockState.request).toHaveBeenCalledWith('/api/admin/nav-tool/tool%2F1', {
       method: 'DELETE',
     });
+    expect(successSpy).toHaveBeenCalledWith('批量删除成功！');
+    expect(errorSpy).not.toHaveBeenCalled();
   });
 });
