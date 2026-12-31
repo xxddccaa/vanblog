@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import {
   COMMENT_BATCH_ACTIONS,
   COMMENT_LIMITS,
@@ -117,10 +118,14 @@ export function toPublicComment(
       deleted: true,
     };
   }
+  const trimmedMail = typeof comment.mail === 'string' ? comment.mail.trim().toLowerCase() : '';
   const result: PublicComment = {
     ...base,
     replyToNick: comment.replyToNick ?? null,
     nick: comment.nick || '',
+    ...(trimmedMail
+      ? { mailHash: createHash('md5').update(trimmedMail).digest('hex') }
+      : {}),
     link: comment.link || '',
     isAdmin: Boolean(comment.isAdmin),
     pinned:

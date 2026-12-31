@@ -295,3 +295,50 @@ export const wrapBlockSnippet = (value: string, start: number, snippet: string) 
 
 export const isAcceptedImage = (file: Pick<File, 'type'>) =>
   COMMENT_IMAGE_MIME_TYPES.includes(String(file.type || '').toLowerCase());
+
+// ---------------------------------------------------------------------------
+// Draft auto-save & Cravatar helper
+// ---------------------------------------------------------------------------
+
+export const COMMENT_DRAFT_KEY_PREFIX = 'vb-comment-draft:';
+
+export const getCommentDraftKey = (target: string, parentId?: number | null) =>
+  `${COMMENT_DRAFT_KEY_PREFIX}${target}:${parentId ?? 'root'}`;
+
+export const loadCommentDraft = (key: string): string => {
+  try {
+    return window.localStorage.getItem(key) || '';
+  } catch {
+    return '';
+  }
+};
+
+export const saveCommentDraft = (key: string, value: string) => {
+  try {
+    if (!value) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage quota or private-browsing failures.
+  }
+};
+
+export const clearCommentDraft = (key: string) => {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore unavailable storage.
+  }
+};
+
+const MD5_HEX_PATTERN = /^[a-f0-9]{32}$/i;
+
+export const buildCravatarUrl = (mailHash?: string | null): string | null => {
+  const normalized = typeof mailHash === 'string' ? mailHash.trim().toLowerCase() : '';
+  if (!MD5_HEX_PATTERN.test(normalized)) {
+    return null;
+  }
+  return `https://cravatar.cn/avatar/${normalized}?s=72&d=404`;
+};

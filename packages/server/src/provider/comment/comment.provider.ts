@@ -30,7 +30,9 @@ import {
   PublicComment,
   PublicCommentCounts,
   PublicCommentLiked,
+  PublicCommentModerateAction,
   PublicCommentPage,
+  PublicCommentRepliesPage,
   ResolvedCommentTarget,
 } from 'src/types/comment.dto';
 import { hashCommentActor } from 'src/utils/commentActor';
@@ -322,11 +324,17 @@ export class CommentProvider implements CommentTargetResolver {
       list.push(toPublicComment(reply, setting, delta));
       repliesByRoot.set(Number(reply.rootId), list);
     }
+    const replyCounts = (result as { replyCounts?: Record<number, number> }).replyCounts || {};
     return {
-      items: (result.roots as StoredComment[]).map((root) => ({
-        ...toPublicComment(root, setting, likeDeltas.get(Number(root.id)) || 0),
-        replies: repliesByRoot.get(Number(root.id)) || [],
-      })),
+      items: (result.roots as StoredComment[]).map((root) => {
+        const rootReplies = repliesByRoot.get(Number(root.id)) || [];
+        const totalReplies = replyCounts[Number(root.id)];
+        return {
+          ...toPublicComment(root, setting, likeDeltas.get(Number(root.id)) || 0),
+          replies: rootReplies,
+          replyCount: typeof totalReplies === 'number' ? totalReplies : rootReplies.length,
+        };
+      }),
       total: result.total,
       count: result.count,
       page,
@@ -335,6 +343,67 @@ export class CommentProvider implements CommentTargetResolver {
       config: buildPublicCommentConfig(setting),
       repliesTruncated: result.repliesTruncated,
     };
+  }
+
+  async listPublicReplies(
+    rootIdParam: unknown,
+    query: { offset?: unknown; limit?: unknown } = {},
+  ): Promise<PublicCommentRepliesPage> {
+    const rootId = parsePositiveInteger(rootIdParam);
+    if (rootId === null) {
+      throw commentError(404, 'COMMENT_NOT_FOUND', 'Comment not found');
+    }
+    const rawRoot = await this.structuredDataService.getCommentById(rootId);
+    if (!rawRoot) {
+      throw commentError(404, 'COMMENT_NOT_FOUND', 'Comment not found');
+    }
+    const root = toStoredCommentRecord(rawRoot);
+    if (root.rootId !== null || (root.status !== 'approved' && root.status !== 'deleted')) {
+      throw commentError(404, 'COMMENT_NOT_FOUND', 'Comment not found');
+    }
+    const targetKey = formatCommentTargetKey(root.targetType, root.targetId);
+    await this.resolvePublicTarget(targetKey);
+    const setting = await this.settingProvider.getCommentSetting();
+    const rawOffset = Number(query.offset);
+    const offset =
+      Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.min(Math.trunc(rawOffset), 100_000) : 0;
+    const limit = Math.min(parsePositiveInteger(query.limit) ?? 50, 100);
+    const [result, likeDeltas] = await this.runUnderLikeGate(() =>
+      Promise.all([
+        this.structuredDataService.queryPublicCommentReplies({
+          rootId,
+          targetType: root.targetType,
+          targetId: root.targetId,
+          offset,
+          limit,
+        }),
+        this.getBufferedLikeDeltas(),
+      ]),
+    );
+    const items = (result.replies as StoredComment[]).map((reply) =>
+      toPublicComment(reply, setting, likeDeltas.get(Number(reply.id)) || 0),
+    );
+    return {
+      rootId,
+      items,
+      total: result.total,
+      offset,
+      limit,
+      hasMore: offset + items.length < result.total,
+    };
+  }
+
+  async moderateInline(idParam: unknown, action: PublicCommentModerateAction) {
+    if (action === 'pin') {
+      return await this.updateAdmin(idParam, { pinned: true });
+    }
+    if (action === 'unpin') {
+      return await this.updateAdmin(idParam, { pinned: false });
+    }
+    if (action === 'delete') {
+      return await this.softDelete(idParam);
+    }
+    throw invalidCommentInput('Unsupported moderation action');
   }
 
   async countPublic(targetsParam: unknown): Promise<PublicCommentCounts> {

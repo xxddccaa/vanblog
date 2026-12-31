@@ -2,33 +2,55 @@
 
 import '../../styles/markdown-content.css';
 import '../../styles/comments.css';
-import React from 'react';
-import { Viewer } from '@bytemd/react';
-import { COMMENT_REMARK_REHYPE, commentMarkdownPlugins, sanitizeCommentSchema } from './schema';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  renderCommentMarkdownEnhanced,
+  renderCommentMarkdownSync,
+} from './policy';
 import { enhanceKatexTagSpace } from '../Markdown/katexTagSpace';
 
-// Stable references: the bytemd Viewer re-processes whenever one changes.
-const remarkRehype = { ...COMMENT_REMARK_REHYPE };
-
 export default function CommentMarkdown({ content }: { content: string }) {
-  const wrapperRef = React.useRef<HTMLDivElement>(null);
+  const wrapperRef = useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => {
+  const initial = useMemo(() => renderCommentMarkdownSync(content), [content]);
+  const [enhancedState, setEnhancedState] = useState<{
+    source: string;
+    html: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!initial.needsAsyncEnhancement) {
+      return;
+    }
+    let cancelled = false;
+    void renderCommentMarkdownEnhanced(content)
+      .then((nextHtml) => {
+        if (!cancelled) {
+          setEnhancedState({ source: content, html: nextHtml });
+        }
+      })
+      .catch(() => {
+        // Keep the safe base HTML when an optional enhancement chunk fails to load.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, initial.needsAsyncEnhancement]);
+
+  const html =
+    enhancedState && enhancedState.source === content ? enhancedState.html : initial.html;
+
+  useEffect(() => {
     const wrapper = wrapperRef.current;
     if (!wrapper) {
       return;
     }
     return enhanceKatexTagSpace(wrapper);
-  }, []);
+  }, [html]);
 
   return (
     <div className="vb-comment-markdown" ref={wrapperRef}>
-      <Viewer
-        value={content}
-        plugins={commentMarkdownPlugins}
-        remarkRehype={remarkRehype}
-        sanitize={sanitizeCommentSchema}
-      />
+      <div className="markdown-body" dangerouslySetInnerHTML={{ __html: html }} />
     </div>
   );
 }

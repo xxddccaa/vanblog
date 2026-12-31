@@ -459,28 +459,88 @@ export class StructuredDataCommentsRepository {
     const roots = rootsResult.rows.map((row) => this.mapCommentRow(row)).filter(Boolean);
     let replies: any[] = [];
     let repliesTruncated = false;
+    const replyCounts: Record<number, number> = {};
     if (roots.length) {
+      const rootIds = roots.map((root) => root.id);
       const maxReplies = Math.max(0, Math.trunc(option.maxReplies));
-      const repliesResult = await this.store.query(
-        `
-          SELECT c.*
-          FROM vanblog_comments c
-          WHERE c.root_id = ANY($1::bigint[])
-            AND c.target_type = $2
-            AND c.target_id = $3
-            AND c.status = 'approved'
-          ORDER BY c.created_at ASC, c.id ASC
-          LIMIT $4
-        `,
-        [roots.map((root) => root.id), option.targetType, option.targetId, maxReplies + 1],
-      );
+      const [repliesResult, replyCountsResult] = await Promise.all([
+        this.store.query(
+          `
+            SELECT c.*
+            FROM vanblog_comments c
+            WHERE c.root_id = ANY($1::bigint[])
+              AND c.target_type = $2
+              AND c.target_id = $3
+              AND c.status = 'approved'
+            ORDER BY c.created_at ASC, c.id ASC
+            LIMIT $4
+          `,
+          [rootIds, option.targetType, option.targetId, maxReplies + 1],
+        ),
+        this.store.query<{ root_id: string; total: number }>(
+          `
+            SELECT c.root_id, COUNT(*)::int AS total
+            FROM vanblog_comments c
+            WHERE c.root_id = ANY($1::bigint[])
+              AND c.target_type = $2
+              AND c.target_id = $3
+              AND c.status = 'approved'
+            GROUP BY c.root_id
+          `,
+          [rootIds, option.targetType, option.targetId],
+        ),
+      ]);
+      for (const row of replyCountsResult.rows) {
+        replyCounts[Number(row.root_id)] = Number(row.total || 0);
+      }
       replies = repliesResult.rows.map((row) => this.mapCommentRow(row)).filter(Boolean);
       if (replies.length > maxReplies) {
         repliesTruncated = true;
         replies = replies.slice(0, maxReplies);
       }
     }
-    return { ...stats, roots, replies, repliesTruncated };
+    return { ...stats, roots, replies, repliesTruncated, replyCounts };
+  }
+
+  async queryPublicCommentReplies(option: {
+    rootId: number;
+    targetType: string;
+    targetId: string;
+    offset: number;
+    limit: number;
+  }) {
+    const safeOffset = Math.max(0, Math.trunc(option.offset));
+    const safeLimit = Math.min(Math.max(1, Math.trunc(option.limit)), 100);
+    const [countResult, rowsResult] = await Promise.all([
+      this.store.query<{ total: number }>(
+        `
+          SELECT COUNT(*)::int AS total
+          FROM vanblog_comments c
+          WHERE c.root_id = $1
+            AND c.target_type = $2
+            AND c.target_id = $3
+            AND c.status = 'approved'
+        `,
+        [option.rootId, option.targetType, option.targetId],
+      ),
+      this.store.query(
+        `
+          SELECT c.*
+          FROM vanblog_comments c
+          WHERE c.root_id = $1
+            AND c.target_type = $2
+            AND c.target_id = $3
+            AND c.status = 'approved'
+          ORDER BY c.created_at ASC, c.id ASC
+          LIMIT $4 OFFSET $5
+        `,
+        [option.rootId, option.targetType, option.targetId, safeLimit, safeOffset],
+      ),
+    ]);
+    return {
+      total: Number(countResult.rows[0]?.total || 0),
+      replies: rowsResult.rows.map((row) => this.mapCommentRow(row)).filter(Boolean),
+    };
   }
 
   /** `total`: visible roots incl. placeholders; `count`: visible approved comments. */

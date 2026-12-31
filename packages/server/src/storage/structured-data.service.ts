@@ -737,6 +737,12 @@ export class StructuredDataService implements OnModuleInit {
     return await this.commentsRepo.queryPublicComments(option);
   }
 
+  async queryPublicCommentReplies(
+    option: Parameters<StructuredDataCommentsRepository['queryPublicCommentReplies']>[0],
+  ) {
+    return await this.commentsRepo.queryPublicCommentReplies(option);
+  }
+
 
   async countPublicCommentThread(targetType: string, targetId: string) {
     return await this.commentsRepo.countPublicCommentThread(targetType, targetId);

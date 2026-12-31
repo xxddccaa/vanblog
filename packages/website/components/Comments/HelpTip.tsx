@@ -23,14 +23,14 @@ export default function HelpTip(props: { label: string; children: React.ReactNod
         onKeyDown={(event) => {
           if (event.key === 'Escape') setOpen(false);
         }}
-        className="ml-1 inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-gray-300 text-[10px] leading-none text-gray-400 transition-colors hover:border-blue-500 hover:text-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:border-dark-400 dark:text-dark-light dark:hover:border-blue-400 dark:hover:text-blue-400"
+        className="ml-1 inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-vb-border-strong text-[10px] leading-none text-vb-ink-muted transition-colors hover:border-vb-accent hover:text-vb-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent"
       >
         ?
       </button>
       <span
         id={tooltipId}
         role="tooltip"
-        className={`pointer-events-none absolute bottom-full left-0 right-0 z-20 mb-1 rounded-md bg-gray-800 px-2.5 py-1.5 text-xs font-normal leading-relaxed text-white shadow-lg transition-opacity dark:bg-gray-700 ${
+        className={`pointer-events-none absolute bottom-full left-0 right-0 z-20 mb-1 rounded-vb-md border border-vb-border bg-vb-surface-elevated px-2.5 py-1.5 text-xs font-normal leading-relaxed text-vb-ink shadow-vb-card transition-opacity ${
           open
             ? 'visible opacity-100'
             : 'invisible opacity-0 group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100'

@@ -531,6 +531,7 @@ describe('CommentProvider', () => {
         rootId: null,
         replyToNick: null,
         nick: 'Alice',
+        mailHash: expect.stringMatching(/^[a-f0-9]{32}$/),
         link: 'https://alice.example/',
         isAdmin: false,
         pinned: false,
@@ -834,6 +835,7 @@ describe('CommentProvider', () => {
         createdAt: expect.any(String),
         deleted: true,
         replies: [expect.objectContaining({ nick: 'R2' })],
+        replyCount: 1,
       });
       expect(JSON.stringify(page)).not.toMatch(/@example\.com|198\.51\.100|"ua"|"mail"|"ip"/u);
       expect(page.config).toEqual({

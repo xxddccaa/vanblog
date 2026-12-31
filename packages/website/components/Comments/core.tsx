@@ -4,16 +4,19 @@ import {
   DEFAULT_COMMENT_CONFIG,
   describeCommentError,
   fetchCommentIdentity,
+  fetchCommentReplies,
   fetchComments,
   fetchLikedCommentIds,
   isAbortError,
   isCommentUnavailableError,
+  moderateCommentInline,
   toggleCommentLike,
   type CommentSort,
   type CommentTargetKey,
   type CreateCommentResult,
   type PublicComment,
   type PublicCommentIdentity,
+  type PublicCommentModerateAction,
   type PublicCommentPage,
 } from '../../api/comments';
 import CommentForm from './CommentForm';
@@ -38,6 +41,7 @@ const SORT_LABELS: Record<CommentSort, string> = {
 };
 
 const HIGHLIGHT_MS = 3000;
+const REPLIES_PAGE_LIMIT = 50;
 
 type LoadState = 'loading' | 'ready' | 'error' | 'unavailable';
 
@@ -60,6 +64,8 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
   const [remember, setRemember] = useState(true);
   const [liked, setLiked] = useState<Set<number>>(() => new Set());
   const [likeBusy, setLikeBusy] = useState<Set<number>>(() => new Set());
+  const [moderateBusy, setModerateBusy] = useState<Set<number>>(() => new Set());
+  const [loadingReplies, setLoadingReplies] = useState<Set<number>>(() => new Set());
   const [localRoots, setLocalRoots] = useState<LocalComment[]>([]);
   const [localReplies, setLocalReplies] = useState<LocalComment[]>([]);
   const [replyTo, setReplyTo] = useState<number | null>(null);
@@ -304,6 +310,91 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
     }
   };
 
+  const onModerate = async (comment: PublicComment, action: PublicCommentModerateAction) => {
+    const id = comment.id;
+    if (moderateBusy.has(id)) {
+      return;
+    }
+    setActionError('');
+    setNotice('');
+    setModerateBusy((current) => new Set(current).add(id));
+    try {
+      await moderateCommentInline(id, action);
+      setNotice(
+        action === 'pin' ? '已置顶评论' : action === 'unpin' ? '已取消置顶' : '已删除评论',
+      );
+      setReloadKey((key) => key + 1);
+    } catch (error) {
+      setActionError(describeCommentError(error));
+    } finally {
+      setModerateBusy((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const onLoadMoreReplies = async (root: PublicComment) => {
+    const rootId = root.id;
+    if (loadingReplies.has(rootId)) {
+      return;
+    }
+    const serverRoot = data?.items.find((item) => item.id === rootId);
+    const offset = serverRoot?.replies?.length ?? root.replies?.length ?? 0;
+    setActionError('');
+    setLoadingReplies((current) => new Set(current).add(rootId));
+    try {
+      const result = await fetchCommentReplies(rootId, {
+        offset,
+        limit: REPLIES_PAGE_LIMIT,
+      });
+      const fetched = Array.isArray(result?.items) ? result.items : [];
+      setData((current) => {
+        if (!current) return current;
+        const nextItems = current.items.map((item) => {
+          if (item.id !== rootId) return item;
+          const existing = item.replies || [];
+          const existingIds = new Set(existing.map((r) => r.id));
+          const appended = fetched.filter((r) => !existingIds.has(r.id));
+          return {
+            ...item,
+            replies: [...existing, ...appended],
+            replyCount: typeof result.total === 'number' ? result.total : item.replyCount,
+          };
+        });
+        const anyRemaining = nextItems.some(
+          (item) => (item.replyCount ?? item.replies?.length ?? 0) > (item.replies?.length ?? 0),
+        );
+        return {
+          ...current,
+          items: nextItems,
+          repliesTruncated: anyRemaining,
+        };
+      });
+      const newIds = fetched.map((item) => item.id);
+      if (newIds.length) {
+        fetchLikedCommentIds(newIds)
+          .then((likedIds) => {
+            setLiked((current) => {
+              const next = new Set(current);
+              likedIds.forEach((id) => next.add(id));
+              return next;
+            });
+          })
+          .catch(() => undefined);
+      }
+    } catch (error) {
+      setActionError(describeCommentError(error));
+    } finally {
+      setLoadingReplies((current) => {
+        const next = new Set(current);
+        next.delete(rootId);
+        return next;
+      });
+    }
+  };
+
   const onReply = (comment: PublicComment) => {
     setNotice('');
     setReplyTo((current) => (current === comment.id ? null : comment.id));
@@ -360,6 +451,9 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
       now={now}
       onLike={onLike}
       onReply={onReply}
+      isSuperAdmin={Boolean(identity.admin)}
+      moderateBusy={moderateBusy.has(comment.id)}
+      onModerate={onModerate}
       replyForm={renderReplyForm(comment)}
     >
       {children}
@@ -371,15 +465,13 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
       ref={sectionRef}
       id="comments"
       aria-labelledby={headingId}
-      className="vb-comments mt-4 vb-surface-card card-shadow dark:card-shadow-dark text-gray-700 dark:text-dark"
+      className="vb-comments mt-4 vb-surface-card card-shadow dark:card-shadow-dark text-vb-ink"
     >
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 id={headingId} className="text-[15px] font-medium text-gray-800 dark:text-dark">
+        <h2 id={headingId} className="text-[15px] font-medium text-vb-ink">
           评论
           {loadState === 'ready' && (
-            <span className="ml-1.5 text-xs font-normal text-gray-500 dark:text-dark-light">
-              {visibleCount}
-            </span>
+            <span className="ml-1.5 text-xs font-normal text-vb-ink-muted">{visibleCount}</span>
           )}
         </h2>
         <div role="group" aria-label="评论排序" className="flex items-center gap-1 text-xs">
@@ -389,10 +481,10 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
               type="button"
               aria-pressed={sort === value}
               onClick={() => changeSort(value)}
-              className={`rounded px-2 py-0.5 transition-colors ${
+              className={`rounded-vb-sm px-2 py-0.5 transition-colors ${
                 sort === value
-                  ? 'bg-gray-100 text-gray-800 dark:bg-dark-light dark:text-dark-hover'
-                  : 'text-gray-500 hover:text-gray-800 dark:text-dark-light dark:hover:text-dark-hover'
+                  ? 'bg-vb-surface-muted font-medium text-vb-ink'
+                  : 'text-vb-ink-muted hover:text-vb-ink'
               }`}
             >
               {SORT_LABELS[value]}
@@ -418,54 +510,79 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
 
       <div
         aria-busy={fetching}
-        className={`mt-4 border-t border-gray-200 pt-2 transition-opacity dark:border-dark-2 ${
+        className={`mt-4 border-t border-vb-border pt-2 transition-opacity ${
           fetching && loadState === 'ready' ? 'opacity-60' : ''
         }`}
       >
         {loadState === 'loading' && (
-          <p className="py-6 text-center text-sm text-gray-400 dark:text-dark-400">评论加载中…</p>
+          <p className="py-6 text-center text-sm text-vb-ink-muted">评论加载中…</p>
         )}
         {loadState === 'error' && (
-          <div className="py-6 text-center text-sm text-gray-500 dark:text-dark-light">
+          <div className="py-6 text-center text-sm text-vb-ink-secondary">
             <p>评论加载失败：{loadError}</p>
             <button
               type="button"
               onClick={() => setReloadKey((key) => key + 1)}
-              className="mt-2 rounded border border-gray-200 px-3 py-1 hover:text-blue-600 dark:border-dark-2 dark:hover:text-blue-400"
+              className="mt-2 rounded-vb-sm border border-vb-border px-3 py-1 transition-colors hover:border-vb-accent hover:text-vb-accent"
             >
               重试
             </button>
           </div>
         )}
         {loadState === 'ready' && items.length === 0 && (
-          <p className="py-6 text-center text-sm text-gray-400 dark:text-dark-400">
-            还没有评论，来说两句吧
-          </p>
+          <p className="py-6 text-center text-sm text-vb-ink-muted">还没有评论，来说两句吧</p>
         )}
         {loadState === 'ready' && items.length > 0 && (
-          <ol className="list-none divide-y divide-gray-100 p-0 dark:divide-gray-800">
-            {items.map((root) => (
-              <li key={root.id} className="py-3">
-                {renderItem(
-                  root,
-                  false,
-                  root.replies && root.replies.length > 0 ? (
-                    <ol className="mt-2 list-none space-y-2 border-l-2 border-gray-100 p-0 pl-3 dark:border-gray-800">
-                      {root.replies.map((reply) => (
-                        <li key={reply.id}>{renderItem(reply, true)}</li>
-                      ))}
-                    </ol>
-                  ) : null,
-                )}
-              </li>
-            ))}
+          <ol className="list-none divide-y divide-vb-border/60 p-0">
+            {items.map((root) => {
+              const loadedReplies = root.replies || [];
+              const remainingReplies = Math.max(
+                0,
+                (root.replyCount ?? loadedReplies.length) - loadedReplies.length,
+              );
+              const isLoadingMore = loadingReplies.has(root.id);
+              return (
+                <li key={root.id} className="py-3">
+                  {renderItem(
+                    root,
+                    false,
+                    loadedReplies.length > 0 || remainingReplies > 0 ? (
+                      <div className="mt-2 border-l-2 border-vb-border pl-3">
+                        {loadedReplies.length > 0 && (
+                          <ol className="list-none space-y-2 p-0">
+                            {loadedReplies.map((reply) => (
+                              <li key={reply.id}>{renderItem(reply, true)}</li>
+                            ))}
+                          </ol>
+                        )}
+                        {remainingReplies > 0 && (
+                          <button
+                            type="button"
+                            data-testid="load-more-replies-btn"
+                            disabled={isLoadingMore}
+                            onClick={() => void onLoadMoreReplies(root)}
+                            className="mt-2 inline-flex items-center rounded-vb-sm border border-vb-border px-2.5 py-1 text-xs text-vb-ink-secondary transition-colors hover:border-vb-accent hover:text-vb-accent disabled:opacity-50"
+                          >
+                            {isLoadingMore
+                              ? '加载中…'
+                              : `加载更多回复（还有 ${remainingReplies} 条）`}
+                          </button>
+                        )}
+                      </div>
+                    ) : null,
+                  )}
+                </li>
+              );
+            })}
           </ol>
         )}
-        {loadState === 'ready' && data?.repliesTruncated && (
-          <p className="pt-2 text-xs text-gray-400 dark:text-dark-400">
-            本页回复较多，部分回复未显示
-          </p>
-        )}
+        {loadState === 'ready' &&
+          data?.repliesTruncated &&
+          !items.some(
+            (root) => (root.replyCount ?? root.replies?.length ?? 0) > (root.replies?.length ?? 0),
+          ) && (
+            <p className="pt-2 text-xs text-vb-ink-muted">本页回复较多，部分回复未显示</p>
+          )}
       </div>
 
       {loadState === 'ready' && totalPages > 1 && (
@@ -474,18 +591,18 @@ export default function CommentSection({ target }: { target: CommentTargetKey })
             type="button"
             onClick={() => changePage(page - 1)}
             disabled={page <= 1}
-            className="rounded border border-gray-200 px-3 py-1 transition-colors hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-2 dark:hover:text-blue-400"
+            className="rounded-vb-sm border border-vb-border px-3 py-1 transition-colors hover:border-vb-accent hover:text-vb-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
             上一页
           </button>
-          <span className="text-gray-500 dark:text-dark-light" aria-current="page">
+          <span className="text-vb-ink-muted" aria-current="page">
             {page} / {totalPages}
           </span>
           <button
             type="button"
             onClick={() => changePage(page + 1)}
             disabled={page >= totalPages}
-            className="rounded border border-gray-200 px-3 py-1 transition-colors hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-dark-2 dark:hover:text-blue-400"
+            className="rounded-vb-sm border border-vb-border px-3 py-1 transition-colors hover:border-vb-accent hover:text-vb-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
             下一页
           </button>

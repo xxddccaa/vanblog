@@ -190,6 +190,8 @@ export interface PublicComment {
   replyToNick: string | null;
   /** Empty string means anonymous; clients render their own placeholder. */
   nick: string;
+  /** MD5 hash of trimmed lowercase commenter email for avatar lookup; raw mail is never exposed. */
+  mailHash?: string;
   link: string;
   isAdmin: boolean;
   pinned: boolean;
@@ -206,6 +208,23 @@ export interface PublicComment {
   deleted?: boolean;
   /** Only on root comments: visible replies in chronological order. */
   replies?: PublicComment[];
+  /** Total visible replies under this root comment. */
+  replyCount?: number;
+}
+
+export interface PublicCommentRepliesPage {
+  rootId: number;
+  items: PublicComment[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export type PublicCommentModerateAction = 'pin' | 'unpin' | 'delete';
+
+export interface PublicCommentModerateBody {
+  action: PublicCommentModerateAction;
 }
 
 /** Public subset of the comment setting needed to render the form. */
