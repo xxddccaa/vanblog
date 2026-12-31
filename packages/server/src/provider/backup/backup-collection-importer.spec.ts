@@ -55,22 +55,19 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
 
   it('preserves html contentFormat and defaults missing draft formats to markdown', async () => {
     const savedPayloads: any[] = [];
-    function MockDraftModel(this: any, payload: any) {
-      this.payload = payload;
-      this.save = async () => {
-        savedPayloads.push(payload);
-        return payload;
-      };
-    }
-
     const draftProvider: any = {
       getNewId: jest.fn().mockResolvedValue(55),
     };
-    draftProvider['draftModel'] = MockDraftModel;
+    const structuredDataService: any = {
+      upsertDraft: jest.fn(async (payload: any) => {
+        savedPayloads.push(payload);
+      }),
+    };
 
     const importer = new BackupCollectionImporter({
       logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
       draftProvider,
+      structuredDataService,
     } as any);
 
     await importer.importDraftsEnhanced([
@@ -93,22 +90,19 @@ describe('BackupCollectionImporter contentFormat compatibility', () => {
 
   it('does not invent contentFormat on restored moments', async () => {
     const savedMoments: any[] = [];
-    function MockMomentModel(this: any, payload: any) {
-      this.payload = payload;
-      this.save = async () => {
-        savedMoments.push(payload);
-        return payload;
-      };
-    }
-
     const momentProvider: any = {
       getNewId: jest.fn().mockResolvedValue(21),
     };
-    momentProvider['momentModel'] = MockMomentModel;
+    const structuredDataService: any = {
+      upsertMoment: jest.fn(async (payload: any) => {
+        savedMoments.push(payload);
+      }),
+    };
 
     const importer = new BackupCollectionImporter({
       logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() } as any,
       momentProvider,
+      structuredDataService,
     } as any);
 
     await importer.importMomentsEnhanced([{ id: 3, content: 'Moment without format' }]);

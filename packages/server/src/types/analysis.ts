@@ -1,4 +1,4 @@
-import { Article } from 'src/scheme/article.schema';
+import type { Article } from 'src/types/models';
 
 export interface VisitPathSummary {
   pathname: string;

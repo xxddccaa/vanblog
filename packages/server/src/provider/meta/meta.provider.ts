@@ -1,8 +1,6 @@
 import { BadRequestException, forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
 import { normalizeStyleConfig, validateStyleConfigStrict, type StyleConfigV1 } from '@vanblog/style-engine';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
-import { Meta, MetaDocument } from 'src/scheme/meta.schema';
+import type { Meta } from 'src/types/models';
 import { UpdateSiteInfoDto } from 'src/types/site.dto';
 
 const normalizeDefaultTheme = (theme?: string | null) => (theme === 'light' ? 'light' : 'dark');
@@ -34,8 +32,6 @@ export class MetaProvider {
   logger = new Logger(MetaProvider.name);
   timer = null;
   constructor(
-    @InjectModel('Meta')
-    private metaModel: Model<MetaDocument>,
     private readonly userProvider: UserProvider,
     private readonly visitProvider: VisitProvider,
     private readonly viewProvider: ViewerProvider,
@@ -54,12 +50,10 @@ export class MetaProvider {
   }
 
   private async syncMetaPatch(patch: Partial<Meta>) {
-    await this.ensureMetaDocument();
-    const current = await this.getAll();
+    const current = await this.ensureMetaDocument();
     const nextMeta = this.mergeMetaSnapshot(current, patch);
-    const result = await this.metaModel.updateOne({}, patch);
     await this.structuredDataService.upsertMeta(nextMeta);
-    return result;
+    return nextMeta;
   }
 
   private async ensureMetaDocument() {
@@ -68,15 +62,7 @@ export class MetaProvider {
       return structuredMeta as any;
     }
 
-    let meta = await this.metaModel.findOne().lean().exec();
-    if (meta) {
-      if (this.structuredDataService.isInitialized()) {
-        await this.structuredDataService.upsertMeta(meta);
-      }
-      return meta;
-    }
-
-    const created = await this.metaModel.create({
+    const created = {
       links: [],
       socials: [],
       menus: [],
@@ -90,11 +76,10 @@ export class MetaProvider {
       visited: 0,
       categories: [],
       totalWordCount: 0,
-    });
-    const plain = created.toObject ? created.toObject() : created;
-    await this.structuredDataService.upsertMeta(plain);
-    this.logger.warn('检测到站点缺少 meta 数据，已自动补齐默认记录');
-    return plain;
+    };
+    await this.structuredDataService.upsertMeta(created);
+    this.logger.warn('Site meta record was missing; initialized default meta record');
+    return created;
   }
 
   async updateTotalWords(reason: string) {
@@ -128,20 +113,11 @@ export class MetaProvider {
       return await this.getViewer();
     }
     await this.ensureMetaDocument();
-    let updatedMeta: any;
-    if (this.structuredDataService.isInitialized()) {
-      updatedMeta = await this.structuredDataService.incrementMetaViewer(
-        safeVisitedDelta > 0,
-        safeViewerDelta,
-        safeVisitedDelta,
-      );
-    } else {
-      await this.metaModel.updateOne(
-        {},
-        { $inc: { viewer: safeViewerDelta, visited: safeVisitedDelta } },
-      );
-      updatedMeta = await this.getAll();
-    }
+    const updatedMeta = await this.structuredDataService.incrementMetaViewer(
+      safeVisitedDelta > 0,
+      safeViewerDelta,
+      safeVisitedDelta,
+    );
     return {
       visited: Number(updatedMeta?.visited || 0),
       viewer: Number(updatedMeta?.viewer || 0),

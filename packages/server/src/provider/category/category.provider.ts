@@ -1,8 +1,6 @@
 import { Injectable, NotAcceptableException } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
+import { randomUUID } from 'crypto';
 import { ArticleProvider } from '../article/article.provider';
-import { CategoryDocument } from 'src/scheme/category.schema';
 import { UpdateCategoryDto, UpdateCategorySortDto } from 'src/types/category.dto';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import {
@@ -13,22 +11,16 @@ import {
 @Injectable()
 export class CategoryProvider {
   constructor(
-    @InjectModel('Category') private categoryModal: Model<CategoryDocument>,
     private readonly articleProvider: ArticleProvider,
     private readonly structuredDataService: StructuredDataService,
   ) {}
 
   private async getCategoryByName(name: string) {
-    const category = await this.structuredDataService.getCategoryByName(name);
-    if (category || this.structuredDataService.isInitialized()) {
-      return category as any;
-    }
-    return await this.categoryModal.findOne({ name }).lean().exec();
+    return ((await this.structuredDataService.getCategoryByName(name)) as any) || null;
   }
 
   private toCategorySnapshot(category: any) {
     return {
-      ...(category?._doc || category || {}),
       ...(category || {}),
     };
   }
@@ -77,96 +69,50 @@ export class CategoryProvider {
   }
 
   async getCategorySummaries(includeHidden: boolean) {
-    const summaries = await this.structuredDataService.getCategoryArticleSummaries(includeHidden);
-    if (summaries.length || this.structuredDataService.isInitialized()) {
-      return summaries;
-    }
-    const allArticles = await this.articleProvider.getAll('list', includeHidden);
-    const categories = await this.getAllCategories();
-    const countMap = new Map<string, number>();
-    categories.forEach((category) => {
-      countMap.set(category, 0);
-    });
-    allArticles.forEach((article) => {
-      for (const category of this.articleProvider.getArticleCategories(article)) {
-        countMap.set(category, (countMap.get(category) || 0) + 1);
-      }
-    });
-    return categories.map((name) => ({
-      name,
-      articleCount: countMap.get(name) || 0,
-    }));
+    return await this.structuredDataService.getCategoryArticleSummaries(includeHidden);
   }
+
   async getPieData() {
-    const pgResult = await this.structuredDataService.getCategoryDistribution(true);
-    if (pgResult.length || this.structuredDataService.isInitialized()) {
-      return pgResult;
-    }
-    const oldData = await this.getCategoriesWithArticle(true);
-    const categories = Object.keys(oldData);
-    if (!categories || categories.length < 0) {
-      return [];
-    }
-    const res = [];
-    categories.forEach((c) => {
-      res.push({
-        type: c,
-        value: oldData[c].length || 0,
-      });
-    });
-    return res;
+    return await this.structuredDataService.getCategoryDistribution(true);
   }
 
   async getAllCategories(all?: boolean) {
     const pgCategories = await this.structuredDataService.listCategories();
-    if (pgCategories.length || this.structuredDataService.isInitialized()) {
-      if (all) return pgCategories as any;
-      return pgCategories.map((item: any) => item.name);
-    }
-    const d = await this.categoryModal.find({}).sort({ sort: 1, id: 1 }).lean();
-    if (!d || !d.length) {
-      return [];
-    }
-    if (all) return d;
-    else return d.map((item) => item.name);
+    if (all) return pgCategories as any;
+    return pgCategories.map((item: any) => item.name);
   }
 
   async getArticlesByCategory(name: string, includeHidden: boolean) {
-    const articles = await this.structuredDataService.getArticlesByCategory(name, includeHidden);
-    if (articles.length || this.structuredDataService.isInitialized()) {
-      return articles as any;
-    }
-    const allArticles = await this.articleProvider.getAll('list', includeHidden);
-    return allArticles.filter((article) => this.articleProvider.hasCategory(article, name));
+    return (await this.structuredDataService.getArticlesByCategory(name, includeHidden)) as any;
   }
 
   async addOne(name: string) {
-    // 验证分类名称不能为空或只包含空格
     if (!name || typeof name !== 'string' || name.trim().length === 0) {
       throw new NotAcceptableException('分类名称不能为空或只包含空格！');
     }
 
-    // 使用trim后的名称
     const trimmedName = name.trim();
-
     const existData = await this.getCategoryByName(trimmedName);
     if (existData) {
       throw new NotAcceptableException('分类名重复，无法创建！');
-    } else {
-      const categories = await this.getAllCategories(true);
-      const newSort = categories.length
-        ? Math.max(...categories.map((item: any) => Number(item?.sort || 0))) + 1
-        : 0;
-
-      const created = await this.categoryModal.create({
-        id: await this.getNewId(),
-        name: trimmedName,
-        type: 'category',
-        private: false,
-        sort: newSort,
-      });
-      await this.structuredDataService.upsertCategory(created.toObject());
     }
+
+    const categories = await this.getAllCategories(true);
+    const newSort = categories.length
+      ? Math.max(...categories.map((item: any) => Number(item?.sort || 0))) + 1
+      : 0;
+    const now = new Date();
+
+    await this.structuredDataService.upsertCategory({
+      _id: randomUUID(),
+      id: await this.getNewId(),
+      name: trimmedName,
+      type: 'category',
+      private: false,
+      sort: newSort,
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
   async getNewId() {
@@ -174,14 +120,10 @@ export class CategoryProvider {
   }
 
   async deleteOne(name: string) {
-    // 先检查一下有没有这个分类的文章
     const d = await this.getArticlesByCategory(name, true);
     if (d && d.length) {
       throw new NotAcceptableException('分类已有文章，无法删除！');
     }
-    await this.categoryModal.deleteOne({
-      name,
-    });
     await this.structuredDataService.deleteCategoryByName(name);
   }
 
@@ -190,12 +132,10 @@ export class CategoryProvider {
       throw new NotAcceptableException('无有效信息，无法修改！');
     }
 
-    // 如果要修改名称，验证新名称不能为空或只包含空格
     if (dto.name !== undefined) {
       if (!dto.name || typeof dto.name !== 'string' || dto.name.trim().length === 0) {
         throw new NotAcceptableException('分类名称不能为空或只包含空格！');
       }
-      // 使用trim后的名称
       dto.name = dto.name.trim();
     }
     if (dto.password) {
@@ -211,7 +151,6 @@ export class CategoryProvider {
       if (existData) {
         throw new NotAcceptableException('分类名重复，无法修改！');
       }
-      // 先修改文章分类
       const articles = await this.getArticlesByCategory(name, true);
       if (articles && articles.length) {
         for (const article of articles) {
@@ -226,20 +165,12 @@ export class CategoryProvider {
       await this.structuredDataService.renameCategoryInArticles(name, dto.name);
     }
     const currentCategory = await this.getCategoryByName(name);
-    await this.categoryModal.updateOne(
-      {
-        name: name,
-      },
-      {
-        ...dto,
-      },
-    );
     if (currentCategory) {
       await this.structuredDataService.upsertCategory({
-        ...(currentCategory?._doc || currentCategory),
         ...currentCategory,
         ...dto,
         name: dto.name || currentCategory.name,
+        updatedAt: new Date(),
       });
     }
   }
@@ -247,18 +178,15 @@ export class CategoryProvider {
   async updateCategoriesSort(dto: UpdateCategorySortDto) {
     const { categories } = dto;
 
-    // 验证 categories 是否存在且为数组
     if (!categories || !Array.isArray(categories)) {
       throw new NotAcceptableException('categories must be a valid array');
     }
 
-    // 验证数组不为空
     if (categories.length === 0) {
       throw new NotAcceptableException('categories array cannot be empty');
     }
 
     const normalizedUpdates = categories.map((categoryUpdate) => {
-      // 验证每个分类项的格式
       if (
         !categoryUpdate ||
         typeof categoryUpdate.name !== 'string' ||
@@ -269,7 +197,6 @@ export class CategoryProvider {
         );
       }
 
-      // 验证分类名称不能为空或只包含空格
       const trimmedName = categoryUpdate.name.trim();
       if (trimmedName.length === 0) {
         throw new NotAcceptableException('分类名称不能为空或只包含空格！');
@@ -303,16 +230,10 @@ export class CategoryProvider {
     }
 
     await Promise.all(
-      normalizedUpdates.map((categoryUpdate) =>
-        this.categoryModal.updateOne({ name: categoryUpdate.name }, { sort: categoryUpdate.sort }),
-      ),
-    );
-    await Promise.all(
       nextSnapshots.map((snapshot) => this.structuredDataService.upsertCategory(snapshot)),
     );
   }
 
-  // 初始化现有分类的排序字段
   async initializeCategoriesSort() {
     const categories = (await this.getAllCategories(true)).map((item: any) =>
       this.toCategorySnapshot(item),
@@ -327,14 +248,6 @@ export class CategoryProvider {
       }))
       .filter((category) => category.currentSort === undefined || category.currentSort === null);
 
-    await Promise.all(
-      categoriesNeedingSort.map((category) =>
-        this.categoryModal.updateOne(
-          { name: category.nextSnapshot.name },
-          { sort: category.nextSnapshot.sort },
-        ),
-      ),
-    );
     await Promise.all(
       categoriesNeedingSort.map((category) =>
         this.structuredDataService.upsertCategory(category.nextSnapshot),

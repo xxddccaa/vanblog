@@ -20,17 +20,15 @@ import type { ISRProvider } from 'src/provider/isr/isr.provider';
 import type { AITaggingProvider } from 'src/provider/ai-tagging/ai-tagging.provider';
 import type { DocumentProvider } from 'src/provider/document/document.provider';
 import type { MindMapProvider } from 'src/provider/mindmap/mindmap.provider';
-import type { MongoBackupProvider } from 'src/provider/mongo-backup/mongo-backup.provider';
 import type { StructuredDataService } from 'src/storage/structured-data.service';
 import type { CommentProvider } from 'src/provider/comment/comment.provider';
 import type { StatsBufferProvider } from 'src/provider/stats-buffer/stats-buffer.provider';
 import type { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
-import type { StructuredImportCollection } from './backup-payload.helper';
 
 /** Shared dependency bundle passed from BackupProvider to extracted backup helpers. */
 export interface BackupProviderDeps {
   logger: Logger;
-  refreshStructuredData: (reason: string, collections?: StructuredImportCollection[]) => Promise<void>;
+  syncNumericIdSequences: (reason: string) => Promise<void>;
   articleProvider: ArticleProvider;
   categoryProvider: CategoryProvider;
   tagProvider: TagProvider;
@@ -52,7 +50,6 @@ export interface BackupProviderDeps {
   aiTaggingProvider: AITaggingProvider;
   documentProvider: DocumentProvider;
   mindMapProvider: MindMapProvider;
-  mongoBackupProvider: MongoBackupProvider;
   structuredDataService: StructuredDataService;
   commentProvider: CommentProvider;
   statsBufferProvider?: StatsBufferProvider;

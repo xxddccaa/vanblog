@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import type { Article } from 'src/scheme/article.schema';
+import type { Article } from 'src/types/models';
 
 const MAX_PUBLIC_IMAGE_URL_LENGTH = 2048;
 const MAX_ARTICLE_SUMMARY_LENGTH = 500;

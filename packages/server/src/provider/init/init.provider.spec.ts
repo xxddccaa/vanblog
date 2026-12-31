@@ -2,34 +2,7 @@ import fs from 'fs';
 import { InitProvider } from './init.provider';
 
 describe('InitProvider', () => {
-  const createStatefulModel = <T extends Record<string, any>>(initialValue: T | null = null) => {
-    let currentValue = initialValue;
-
-    return {
-      getCurrent: () => currentValue,
-      model: {
-        findOne: jest.fn(() => ({
-          exec: jest.fn().mockResolvedValue(currentValue),
-          lean: jest.fn().mockReturnValue({
-            exec: jest.fn().mockResolvedValue(currentValue),
-          }),
-        })),
-        updateOne: jest.fn(async (_filter: any, payload: T) => {
-          currentValue = { ...(currentValue || {}), ...payload };
-        }),
-        create: jest.fn(async (payload: T) => {
-          currentValue = payload;
-          return {
-            toObject: () => currentValue,
-          };
-        }),
-      },
-    };
-  };
-
   const createProvider = (options: { existingAdmin?: any; existingMeta?: any } = {}) => {
-    const userState = createStatefulModel(options.existingAdmin ?? null);
-    const metaState = createStatefulModel(options.existingMeta ?? null);
     const settingProvider = {
       updateMenuSetting: jest.fn().mockResolvedValue(undefined),
       getStaticSetting: jest.fn().mockResolvedValue(null),
@@ -50,14 +23,11 @@ describe('InitProvider', () => {
       getMeta: jest.fn().mockResolvedValue(options.existingMeta ?? null),
       listCategories: jest.fn().mockResolvedValue([]),
       upsertCategory: jest.fn().mockResolvedValue(undefined),
-      isInitialized: jest.fn().mockReturnValue(true),
+      listCustomPages: jest.fn().mockResolvedValue([]),
+      upsertCustomPage: jest.fn().mockResolvedValue(undefined),
     };
 
     const provider = new InitProvider(
-      metaState.model as any,
-      userState.model as any,
-      {} as any,
-      {} as any,
       settingProvider as any,
       cacheProvider as any,
       websiteProvider as any,
@@ -66,8 +36,6 @@ describe('InitProvider', () => {
 
     return {
       provider,
-      userState,
-      metaState,
       settingProvider,
       cacheProvider,
       websiteProvider,
@@ -75,11 +43,9 @@ describe('InitProvider', () => {
     };
   };
 
-  it('initializes a fresh site and syncs the admin user and meta to structured storage', async () => {
+  it('initializes a fresh site and persists the admin user and meta to structured storage', async () => {
     const {
       provider,
-      userState,
-      metaState,
       settingProvider,
       websiteProvider,
       structuredDataService,
@@ -98,30 +64,17 @@ describe('InitProvider', () => {
     } as any);
 
     expect(result).toBe('初始化成功!');
-    expect(userState.getCurrent()).toEqual(
-      expect.objectContaining({
-        id: 0,
-        name: 'dong',
-        nickname: 'Dong',
-        type: 'admin',
-      }),
+    expect(settingProvider.updateMenuSetting).toHaveBeenCalled();
+    expect(structuredDataService.upsertUser).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 0, name: 'dong', nickname: 'Dong', type: 'admin' }),
     );
-    expect(metaState.getCurrent()).toEqual(
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({
         siteInfo: expect.objectContaining({
           siteName: 'Dong Blog',
           author: 'Dong',
           since: expect.any(Date),
         }),
-      }),
-    );
-    expect(settingProvider.updateMenuSetting).toHaveBeenCalled();
-    expect(structuredDataService.upsertUser).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 0, name: 'dong' }),
-    );
-    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
-      expect.objectContaining({
-        siteInfo: expect.objectContaining({ siteName: 'Dong Blog' }),
       }),
     );
     expect(websiteProvider.restart).toHaveBeenCalledWith('初始化');
@@ -136,7 +89,7 @@ describe('InitProvider', () => {
       nickname: 'Legacy',
       type: 'admin',
     };
-    const { provider, userState, structuredDataService } = createProvider({
+    const { provider, structuredDataService } = createProvider({
       existingAdmin,
       existingMeta: {
         siteInfo: { siteName: 'Legacy Blog' },
@@ -163,68 +116,15 @@ describe('InitProvider', () => {
       },
     } as any);
 
-    expect(userState.getCurrent()).toEqual(
-      expect.objectContaining({
-        id: 0,
-        name: 'current-admin',
-        nickname: 'Current',
-        type: 'admin',
-      }),
-    );
     expect(structuredDataService.upsertUser).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 0, name: 'current-admin' }),
-    );
-    expect(userState.model.findOne).not.toHaveBeenCalled();
-  });
-
-  it('updates the fallback legacy admin snapshot without re-reading the model after update', async () => {
-    const existingAdmin = {
-      id: 0,
-      name: 'legacy-admin',
-      password: 'legacy-password',
-      salt: 'legacy-salt',
-      nickname: 'Legacy',
-      type: 'admin',
-    };
-    const { provider, userState, structuredDataService } = createProvider({
-      existingAdmin,
-      existingMeta: {
-        siteInfo: { siteName: 'Legacy Blog' },
-        links: [],
-        socials: [],
-        menus: [],
-        rewards: [],
-        about: { updatedAt: new Date(), content: '' },
-        categories: [],
-        viewer: 0,
-        visited: 0,
-        totalWordCount: 0,
-      },
-    });
-    structuredDataService.getUserById.mockResolvedValue(null);
-    structuredDataService.isInitialized.mockReturnValue(false);
-
-    await provider.init({
-      user: {
-        username: 'current-admin',
-        password: 'encrypted-password',
-        nickname: 'Current',
-      },
-      siteInfo: {
-        siteName: 'Restored Site',
-      },
-    } as any);
-
-    expect(userState.model.findOne).toHaveBeenCalledTimes(1);
-    expect(userState.model.findOne).toHaveBeenCalledWith({ id: 0 });
-    expect(structuredDataService.upsertUser).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 0, name: 'current-admin', nickname: 'Current' }),
+      expect.objectContaining({ id: 0, name: 'current-admin', nickname: 'Current', type: 'admin' }),
     );
   });
 
-  it('reports initialization state based on whether a user exists', async () => {
+  it('reports initialization state based on whether admin user id 0 exists', async () => {
     const fresh = createProvider();
     expect(await fresh.provider.checkHasInited()).toBe(false);
+    expect(fresh.structuredDataService.getUserById).toHaveBeenCalledWith(0);
 
     const initialized = createProvider({
       existingAdmin: {
@@ -233,32 +133,11 @@ describe('InitProvider', () => {
       },
     });
     expect(await initialized.provider.checkHasInited()).toBe(true);
-  });
-
-  it('checks fallback initialization state with the admin id instead of any arbitrary user', async () => {
-    const fresh = createProvider();
-    fresh.structuredDataService.isInitialized.mockReturnValue(false);
-
-    await fresh.provider.checkHasInited();
-
-    expect(fresh.userState.model.findOne).toHaveBeenCalledWith({ id: 0 });
-  });
-
-  it('uses structured PG state when checking whether the site has been initialized', async () => {
-    const { provider, structuredDataService, userState } = createProvider({
-      existingAdmin: {
-        id: 0,
-        name: 'pg-admin',
-      },
-    });
-
-    expect(await provider.checkHasInited()).toBe(true);
-    expect(structuredDataService.getUserById).toHaveBeenCalledWith(0);
-    expect(userState.model.findOne).not.toHaveBeenCalled();
+    expect(initialized.structuredDataService.getUserById).toHaveBeenCalledWith(0);
   });
 
   it('fills safe defaults when optional site info is omitted during initialization', async () => {
-    const { provider, metaState, structuredDataService } = createProvider();
+    const { provider, structuredDataService } = createProvider();
 
     await provider.init({
       user: {
@@ -269,7 +148,7 @@ describe('InitProvider', () => {
       siteInfo: {},
     } as any);
 
-    expect(metaState.getCurrent()).toEqual(
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({
         siteInfo: expect.objectContaining({
           author: 'Debug Nick',
@@ -283,17 +162,9 @@ describe('InitProvider', () => {
         }),
       }),
     );
-    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
-      expect.objectContaining({
-        siteInfo: expect.objectContaining({
-          author: 'Debug Nick',
-          siteName: 'VanBlog',
-        }),
-      }),
-    );
   });
 
-  it('updates existing meta without re-reading the model after update', async () => {
+  it('merges existing meta fields during re-initialization', async () => {
     const existingMeta = {
       siteInfo: { siteName: 'Legacy Blog', author: 'Legacy' },
       links: [],
@@ -306,7 +177,7 @@ describe('InitProvider', () => {
       visited: 1,
       totalWordCount: 12,
     };
-    const { provider, metaState, structuredDataService } = createProvider({
+    const { provider, structuredDataService } = createProvider({
       existingMeta,
     });
 
@@ -321,50 +192,6 @@ describe('InitProvider', () => {
       },
     } as any);
 
-    expect(metaState.model.findOne).not.toHaveBeenCalled();
-    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
-      expect.objectContaining({
-        siteInfo: expect.objectContaining({
-          siteName: 'Current Blog',
-          author: 'Meta Admin',
-        }),
-        viewer: 2,
-        visited: 1,
-      }),
-    );
-  });
-
-  it('updates the fallback legacy meta snapshot without re-reading the model after update', async () => {
-    const existingMeta = {
-      siteInfo: { siteName: 'Legacy Blog', author: 'Legacy' },
-      links: [],
-      socials: [],
-      menus: [],
-      rewards: [],
-      about: { updatedAt: new Date('2026-04-01T00:00:00.000Z'), content: '' },
-      categories: [],
-      viewer: 2,
-      visited: 1,
-      totalWordCount: 12,
-    };
-    const { provider, metaState, structuredDataService } = createProvider({
-      existingMeta,
-    });
-    structuredDataService.getMeta.mockResolvedValue(null);
-    structuredDataService.isInitialized.mockReturnValue(false);
-
-    await provider.init({
-      user: {
-        username: 'meta-admin',
-        password: 'encrypted-password',
-        nickname: 'Meta Admin',
-      },
-      siteInfo: {
-        siteName: 'Current Blog',
-      },
-    } as any);
-
-    expect(metaState.model.findOne).toHaveBeenCalledTimes(1);
     expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({
         siteInfo: expect.objectContaining({

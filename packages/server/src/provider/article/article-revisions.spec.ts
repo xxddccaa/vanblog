@@ -4,21 +4,11 @@ import { ArticleProvider } from './article.provider';
 
 describe('Article revisions', () => {
   const createProvider = (overrides: Record<string, any> = {}) => {
-    const articleModel = {
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      findOne: jest.fn().mockReturnValue({
-        lean: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue(null),
-        }),
-      }),
-      ...overrides.articleModel,
-    };
     const metaProvider = {
       updateTotalWords: jest.fn(),
       ...overrides.metaProvider,
     };
     const structuredDataService = {
-      isInitialized: jest.fn().mockReturnValue(true),
       getArticleById: jest.fn().mockResolvedValue({
         id: 12,
         title: 'Current Title',
@@ -43,14 +33,12 @@ describe('Article revisions', () => {
     };
 
     const provider = new ArticleProvider(
-      articleModel as any,
-      {} as any,
       metaProvider as any,
       {} as any,
       structuredDataService as any,
     );
 
-    return { provider, articleModel, metaProvider, structuredDataService };
+    return { provider, metaProvider, structuredDataService };
   };
 
   it('snapshots the previous article version before applying substantive updates without storing password', async () => {
@@ -417,8 +405,6 @@ describe('Article revisions', () => {
     };
 
     const provider = new ArticleProvider(
-      articleModel as any,
-      {} as any,
       { updateTotalWords: jest.fn() } as any,
       {} as any,
       structuredDataService as any,
@@ -444,8 +430,6 @@ describe('Article revisions', () => {
       'Article A',
     ]);
     expect(revisions.filter((r) => r.articleId === 2).map((r) => r.title)).toEqual(['Old B']);
-    expect(articleModel.find).not.toHaveBeenCalled();
-    expect(articleModel.updateOne).not.toHaveBeenCalled();
   });
 
   it('serializes listRevisions and getRevision behind reorderArticleIds maintenance lock', async () => {
@@ -527,8 +511,6 @@ describe('Article revisions', () => {
     };
 
     const provider = new ArticleProvider(
-      articleModel as any,
-      {} as any,
       { updateTotalWords: jest.fn() } as any,
       {} as any,
       structuredDataService as any,

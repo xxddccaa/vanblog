@@ -297,4 +297,173 @@ describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain C
     expect(semanticOnlyHits[0].kw_rank).toBeNull();
     expect(Number(semanticOnlyHits[0].sem_rank)).toBe(1);
   });
+
+  it('performs one-shot cold backfill from legacy vanblog_records without clobbering pre-inserted jwt setting', async () => {
+    const legacySchema = `vanblog_cold_upgrade_${randomUUID().replace(/-/g, '')}`;
+    const legacyClient = new Client({ connectionString: databaseUrl });
+    await legacyClient.connect();
+    try {
+      await legacyClient.query(`CREATE SCHEMA ${legacySchema}`);
+      await legacyClient.query(`SET search_path TO ${legacySchema}, public`);
+
+      // Simulate an older installation that only has vanblog_records populated.
+      await legacyClient.query(`
+        CREATE TABLE vanblog_records (
+          collection_name TEXT NOT NULL,
+          record_id TEXT NOT NULL,
+          payload JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (collection_name, record_id)
+        )
+      `);
+
+      const nowIso = new Date().toISOString();
+      const seedRecord = async (collection: string, recordId: string, payload: Record<string, any>) => {
+        await legacyClient.query(
+          `INSERT INTO vanblog_records (collection_name, record_id, payload) VALUES ($1, $2, $3::jsonb)`,
+          [collection, recordId, JSON.stringify({ _id: recordId, ...payload })],
+        );
+      };
+
+      await seedRecord('settings', 'set-jwt', { type: 'jwt', value: { secret: 'legacy-jwt-secret' } });
+      await seedRecord('settings', 'set-ai', {
+        type: 'aiTagging',
+        value: { enabled: true, model: 'legacy-model' },
+      });
+      await seedRecord('users', 'user-0', {
+        id: 0,
+        name: 'legacy-admin',
+        password: 'hash',
+        salt: 'salt',
+        type: 'admin',
+        createdAt: nowIso,
+      });
+      await seedRecord('meta', 'meta-1', {
+        siteInfo: { siteName: 'Legacy Cold Upgrade Blog' },
+        links: [],
+        socials: [],
+        menus: [],
+        rewards: [],
+        categories: [],
+        about: { content: 'about', updatedAt: nowIso },
+        viewer: 12,
+        visited: 5,
+      });
+      await seedRecord('categories', 'cat-1', {
+        id: 1,
+        name: 'Migration',
+        type: 'category',
+        private: false,
+        sort: 0,
+      });
+      await seedRecord('articles', 'art-1', {
+        id: 1,
+        title: 'Legacy Post',
+        content: 'Body',
+        category: 'Migration',
+        categories: ['Migration'],
+        tags: ['upgrade'],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await seedRecord('drafts', 'draft-1', {
+        id: 1,
+        title: 'Legacy Draft',
+        content: 'Draft body',
+        category: 'Migration',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await seedRecord('moments', 'mom-1', {
+        id: 1,
+        content: 'Legacy moment',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+      await seedRecord('comments', 'com-1', {
+        id: 1,
+        targetType: 'post',
+        targetId: '1',
+        nick: 'Reader',
+        content: 'Legacy comment',
+        status: 'approved',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      // Simulate initJwt() creating vanblog_settings and persisting the jwt secret before onModuleInit().
+      await legacyClient.query(`
+        CREATE TABLE vanblog_settings (
+          setting_type TEXT PRIMARY KEY,
+          setting_value JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          source_record_id TEXT
+        )
+      `);
+      await legacyClient.query(
+        `INSERT INTO vanblog_settings (setting_type, setting_value) VALUES ('jwt', $1::jsonb)`,
+        [JSON.stringify({ secret: 'initjwt-preserved-secret' })],
+      );
+
+      const legacyStore = {
+        query: async (sql: string, params: any[] = []) => await legacyClient.query(sql, params),
+        hasLegacyRecordStore: async () => {
+          const res = await legacyClient.query(`SELECT to_regclass('vanblog_records') AS table_name`);
+          return Boolean(res.rows[0]?.table_name);
+        },
+        getAll: async (collectionName: string) => {
+          const res = await legacyClient.query(
+            'SELECT payload FROM vanblog_records WHERE collection_name = $1 ORDER BY updated_at ASC, record_id ASC',
+            [collectionName],
+          );
+          return res.rows.map((row: any) => row.payload);
+        },
+        withAdvisoryLock: async (_k1: number, _k2: number, cb: (q?: any) => Promise<any>) =>
+          await cb(async (sql: string, params: any[] = []) => await legacyClient.query(sql, params)),
+        withTransaction: async (cb: (q: any) => Promise<any>) => {
+          await legacyClient.query('BEGIN');
+          try {
+            const result = await cb(
+              async (sql: string, params: any[] = []) => await legacyClient.query(sql, params),
+            );
+            await legacyClient.query('COMMIT');
+            return result;
+          } catch (error) {
+            await legacyClient.query('ROLLBACK');
+            throw error;
+          }
+        },
+      };
+
+      const upgradeService = new StructuredDataService(legacyStore as any);
+      await upgradeService.onModuleInit();
+
+      // Pre-inserted jwt row is preserved while other legacy settings are backfilled cleanly.
+      const jwtSetting = await upgradeService.getSetting('jwt');
+      expect(jwtSetting?.value).toEqual({ secret: 'initjwt-preserved-secret' });
+      const aiSetting = await upgradeService.getSetting('aiTagging');
+      expect(aiSetting?.value).toEqual({ enabled: true, model: 'legacy-model' });
+
+      expect((await upgradeService.getUserById(0))?.name).toBe('legacy-admin');
+      expect((await upgradeService.getMeta())?.siteInfo?.siteName).toBe('Legacy Cold Upgrade Blog');
+      expect((await upgradeService.getArticleById(1))?.title).toBe('Legacy Post');
+      expect((await upgradeService.getDraftById(1))?.title).toBe('Legacy Draft');
+      expect((await upgradeService.getMomentById(1))?.content).toBe('Legacy moment');
+      expect((await upgradeService.getCommentById(1))?.content).toBe('Legacy comment');
+
+      // Mutate structured table and verify a second boot does not replay stale vanblog_records.
+      await upgradeService.upsertSetting('aiTagging', { enabled: false, model: 'new-model' });
+      const secondBootService = new StructuredDataService(legacyStore as any);
+      await secondBootService.onModuleInit();
+      expect((await secondBootService.getSetting('aiTagging'))?.value).toEqual({
+        enabled: false,
+        model: 'new-model',
+      });
+    } finally {
+      await legacyClient.query(`DROP SCHEMA IF EXISTS ${legacySchema} CASCADE`).catch(() => undefined);
+      await legacyClient.end().catch(() => undefined);
+    }
+  });
 });

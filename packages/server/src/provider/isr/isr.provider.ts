@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import axios from 'axios';
-import { Article } from 'src/scheme/article.schema';
+import type { Article } from 'src/types/models';
 import { sleep } from 'src/utils/sleep';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { ArticleProvider } from '../article/article.provider';

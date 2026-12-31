@@ -4,12 +4,10 @@ import {
   Injectable,
   Logger,
   NotImplementedException,
-  Optional,
 } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
+import { randomUUID } from 'crypto';
 import { SearchStaticOption, StaticType, StorageType } from 'src/types/setting.dto';
-import { Static, StaticDocument } from 'src/scheme/static.schema';
+import type { Static } from 'src/types/models';
 import { encryptFileMD5 } from 'src/utils/crypto';
 import { ArticleProvider } from '../article/article.provider';
 import { SettingProvider } from '../setting/setting.provider';
@@ -53,32 +51,12 @@ export class StaticProvider {
   private readonly imageJobWaiters: Array<() => void> = [];
 
   constructor(
-    @InjectModel('Static')
-    private staticModel: Model<StaticDocument>,
     private readonly settingProvider: SettingProvider,
     private readonly metaProvider: MetaProvider,
     private readonly localProvider: LocalProvider,
     private readonly articleProvder: ArticleProvider,
-    @Optional()
-    private readonly structuredDataService?: StructuredDataService,
+    private readonly structuredDataService: StructuredDataService,
   ) {}
-  publicView = {
-    _id: 0,
-  };
-  adminView = undefined;
-  getView(view: 'admin' | 'public') {
-    if (view == 'admin') {
-      return this.adminView;
-    }
-    return this.publicView;
-  }
-
-  private getStaticUpdateFilter(item: any) {
-    if (item?._id) {
-      return { _id: item._id };
-    }
-    return { sign: item?.sign };
-  }
 
   private async runWithImageProcessingLimit<T>(task: () => Promise<T>): Promise<T> {
     if (this.activeImageJobs >= MAX_IMAGE_PROCESSING_CONCURRENCY) {
@@ -276,9 +254,7 @@ export class StaticProvider {
   }
   async importItems(items: Static[], clearExisting: boolean = false) {
     if (clearExisting) {
-      // 可选：清空现有的静态文件记录（不删除实际文件）
-      await this.staticModel.deleteMany({});
-      await this.structuredDataService?.deleteAllStatics();
+      await this.structuredDataService.deleteAllStatics();
     }
 
     for (const each of items) {
@@ -286,9 +262,8 @@ export class StaticProvider {
       if (!oldItem) {
         await this.createInDB(each);
       } else {
-        await this.staticModel.updateOne(this.getStaticUpdateFilter(oldItem), each);
-        await this.structuredDataService?.upsertStatic({
-          ...(oldItem?._doc || oldItem),
+        await this.structuredDataService.upsertStatic({
+          ...oldItem,
           ...each,
         });
       }
@@ -421,74 +396,46 @@ export class StaticProvider {
     }
   }
   async createInDB(dto: Partial<Static>) {
-    const newModal = new this.staticModel(dto);
-    const saved = await newModal.save();
-    await this.structuredDataService?.upsertStatic(saved.toObject());
-    return saved;
+    const payload = {
+      _id: randomUUID(),
+      ...dto,
+      updatedAt: dto.updatedAt || new Date(),
+    };
+    await this.structuredDataService.upsertStatic(payload);
+    return payload;
   }
   async getOneBySign(sign: string) {
-    const item = await this.structuredDataService?.getStaticBySign(sign);
-    if (item || this.structuredDataService?.isInitialized()) {
-      return item as any;
-    }
-    return await this.staticModel.findOne({ sign }).exec();
+    return ((await this.structuredDataService.getStaticBySign(sign)) as any) || null;
   }
   async getAll(type: StaticType, view: 'admin' | 'public') {
-    const items = await this.structuredDataService?.listStatics(type);
-    if (items?.length || this.structuredDataService?.isInitialized()) {
-      if (view === 'public') {
-        return items.map((item: any) => {
-          const payload = { ...(item?._doc || item) };
-          delete payload._id;
-          return payload;
-        }) as any;
-      }
-      return items as any;
-    }
-    return await this.staticModel.find({ staticType: type }, this.getView(view)).exec();
-  }
-  async exportAll() {
-    const items = await this.structuredDataService?.exportStatics();
-    if (items?.length || this.structuredDataService?.isInitialized()) {
+    const items = await this.structuredDataService.listStatics(type);
+    if (view === 'public') {
       return items.map((item: any) => {
-        const payload = { ...(item?._doc || item) };
+        const payload = { ...item };
         delete payload._id;
         return payload;
       }) as any;
     }
-    return await this.staticModel.find({}, this.getView('public')).exec();
+    return items as any;
+  }
+  async exportAll() {
+    const items = await this.structuredDataService.exportStatics();
+    return items.map((item: any) => {
+      const payload = { ...item };
+      delete payload._id;
+      return payload;
+    }) as any;
   }
   async getByOption(option: SearchStaticOption) {
-    const pgResult = await this.structuredDataService?.queryStatics(option);
-    if (
-      pgResult &&
-      (pgResult.items.length || pgResult.total || this.structuredDataService?.isInitialized())
-    ) {
-      const data = await mapWithConcurrency(
-        pgResult.items,
-        STATIC_LIST_STAT_CONCURRENCY,
-        (item: any) => this.decorateStaticItem(item),
-      );
-      return {
-        total: pgResult.total,
-        data,
-      };
-    }
-    const query: any = {};
-    if (option.staticType) {
-      query.staticType = option.staticType;
-    }
-    const total = await this.staticModel.countDocuments(query);
-    const items = await this.staticModel
-      .find(query, this.getView(option.view))
-      .sort({ updatedAt: -1 })
-      .limit(option.pageSize)
-      .skip(option.page * option.pageSize - option.pageSize);
+    const pgResult = await this.structuredDataService.queryStatics(option);
+    const data = await mapWithConcurrency(
+      pgResult.items,
+      STATIC_LIST_STAT_CONCURRENCY,
+      (item: any) => this.decorateStaticItem(item),
+    );
     return {
-      total,
-      data: await mapWithConcurrency(items, STATIC_LIST_STAT_CONCURRENCY, (item) =>
-        this.decorateStaticItem(item),
-      ),
+      total: pgResult.total,
+      data,
     };
   }
   async deleteCustomPage(path: string) {
@@ -518,12 +465,10 @@ export class StaticProvider {
   }
 
   async deleteOneBySign(sign: string) {
-    // 先删除实际上的。
     const toDeleteData = await this.getOneBySign(sign);
     if (!toDeleteData) {
-      const result = await this.staticModel.deleteOne({ sign });
-      await this.structuredDataService?.deleteStaticBySign(sign);
-      return result;
+      await this.structuredDataService.deleteStaticBySign(sign);
+      return { acknowledged: true, deletedCount: 0 };
     }
     const storageType = toDeleteData.storageType;
     switch (storageType) {
@@ -535,9 +480,8 @@ export class StaticProvider {
           `Deleted database record only for external PicGo asset: ${toDeleteData.name || sign}`,
         );
     }
-    const result = await this.staticModel.deleteOne({ sign });
-    await this.structuredDataService?.deleteStaticBySign(sign);
-    return result;
+    await this.structuredDataService.deleteStaticBySign(sign);
+    return { acknowledged: true, deletedCount: 1 };
   }
   async deleteAllIMG() {
     // 获取站点信息，确定哪些图片需要保留

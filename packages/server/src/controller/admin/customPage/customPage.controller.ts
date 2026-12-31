@@ -19,7 +19,7 @@ import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { CustomPageProvider } from 'src/provider/customPage/customPage.provider';
 import { StaticProvider } from 'src/provider/static/static.provider';
 import { ApiToken } from 'src/provider/swagger/token';
-import { CustomPage } from 'src/scheme/customPage.schema';
+import type { CustomPage } from 'src/types/models';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
 

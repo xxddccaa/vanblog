@@ -3,24 +3,18 @@ import { DEFAULT_STYLE_CONFIG } from '@vanblog/style-engine';
 import { MetaProvider } from './meta.provider';
 
 describe('MetaProvider', () => {
-  it('stamps siteInfo.updatedAt when site info changes without re-reading the model', async () => {
+  it('stamps siteInfo.updatedAt when site info changes and upserts structured meta', async () => {
     const existingMeta = {
       siteInfo: {
         siteName: 'VanBlog',
         baseUrl: 'https://old.example.com',
       },
     };
-    const metaModel = {
-      findOne: jest.fn(),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      create: jest.fn(),
-    };
     const structuredDataService = {
       getMeta: jest.fn().mockResolvedValue(existingMeta),
       upsertMeta: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new MetaProvider(
-      metaModel as any,
       {} as any,
       {} as any,
       {} as any,
@@ -34,17 +28,7 @@ describe('MetaProvider', () => {
       baseUrl: 'https://example.com',
     });
 
-    expect(metaModel.updateOne).toHaveBeenCalledTimes(1);
-    expect(metaModel.updateOne).toHaveBeenCalledWith(
-      {},
-      expect.objectContaining({
-        siteInfo: expect.objectContaining({
-          siteName: 'Edge Cache Blog',
-          baseUrl: 'https://example.com',
-          updatedAt: expect.any(Date),
-        }),
-      }),
-    );
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledTimes(1);
     expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({
         siteInfo: expect.objectContaining({
@@ -54,7 +38,6 @@ describe('MetaProvider', () => {
         }),
       }),
     );
-    expect(metaModel.findOne).not.toHaveBeenCalled();
   });
 
   it('swallows total word refresh failures so the server does not crash on malformed articles', async () => {
@@ -66,11 +49,6 @@ describe('MetaProvider', () => {
       error: jest.fn(),
     };
     const provider = new MetaProvider(
-      {
-        findOne: jest.fn(),
-        updateOne: jest.fn(),
-        create: jest.fn(),
-      } as any,
       {} as any,
       {} as any,
       {} as any,
@@ -105,17 +83,11 @@ describe('MetaProvider', () => {
         defaultTheme: 'light',
       },
     };
-    const metaModel = {
-      findOne: jest.fn(),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      create: jest.fn(),
-    };
     const structuredDataService = {
       getMeta: jest.fn().mockResolvedValue(existingMeta),
       upsertMeta: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new MetaProvider(
-      metaModel as any,
       {} as any,
       {} as any,
       {} as any,
@@ -134,8 +106,7 @@ describe('MetaProvider', () => {
       },
     });
 
-    expect(metaModel.updateOne).toHaveBeenCalledWith(
-      {},
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({
         siteInfo: expect.objectContaining({
           defaultTheme: 'dark',
@@ -151,17 +122,11 @@ describe('MetaProvider', () => {
   });
 
   it('rejects invalid styleConfig payloads before writing to storage', async () => {
-    const metaModel = {
-      findOne: jest.fn(),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      create: jest.fn(),
-    };
     const structuredDataService = {
       getMeta: jest.fn().mockResolvedValue({ siteInfo: { siteName: 'VanBlog' } }),
       upsertMeta: jest.fn(),
     };
     const provider = new MetaProvider(
-      metaModel as any,
       {} as any,
       {} as any,
       {} as any,
@@ -192,7 +157,6 @@ describe('MetaProvider', () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
 
-    expect(metaModel.updateOne).not.toHaveBeenCalled();
     expect(structuredDataService.upsertMeta).not.toHaveBeenCalled();
   });
 
@@ -207,17 +171,11 @@ describe('MetaProvider', () => {
         },
       },
     };
-    const metaModel = {
-      findOne: jest.fn(),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      create: jest.fn(),
-    };
     const structuredDataService = {
       getMeta: jest.fn().mockResolvedValue(existingMeta),
       upsertMeta: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new MetaProvider(
-      metaModel as any,
       {} as any,
       {} as any,
       {} as any,
@@ -230,8 +188,7 @@ describe('MetaProvider', () => {
       defaultTheme: 'dark',
     });
 
-    expect(metaModel.updateOne).toHaveBeenCalledWith(
-      {},
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({
         siteInfo: expect.objectContaining({
           defaultTheme: 'dark',

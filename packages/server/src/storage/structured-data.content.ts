@@ -1230,4 +1230,20 @@ export class StructuredDataContentRepository {
     return result.rows.map((row) => mapMindMapRow(row)).filter(Boolean);
   }
 
+  async deleteAllDrafts() {
+    await this.store.query('TRUNCATE TABLE vanblog_drafts CASCADE');
+  }
+
+  async deleteAllMoments() {
+    await this.store.query('TRUNCATE TABLE vanblog_moments CASCADE');
+  }
+
+  async deleteAllDocuments() {
+    await this.store.query('TRUNCATE TABLE vanblog_documents CASCADE');
+  }
+
+  async deleteAllMindMaps() {
+    await this.store.query('TRUNCATE TABLE vanblog_mindmaps CASCADE');
+  }
+
 }

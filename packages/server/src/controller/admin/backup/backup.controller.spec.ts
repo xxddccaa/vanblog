@@ -43,39 +43,9 @@ describe('BackupController import mode', () => {
   });
 
   const createController = (overrides: Record<string, any> = {}) => {
-    const articleModel = Object.assign(
-      jest.fn(() => ({
-        save: jest.fn().mockResolvedValue(undefined),
-      })),
-      {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-        findOne: jest.fn().mockResolvedValue(null),
-      },
-    );
-    const momentModel = Object.assign(
-      jest.fn(() => ({
-        save: jest.fn().mockResolvedValue(undefined),
-      })),
-      {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-        findOne: jest.fn().mockResolvedValue(null),
-      },
-    );
-    const documentModel = Object.assign(
-      jest.fn(() => ({
-        save: jest.fn().mockResolvedValue(undefined),
-      })),
-      {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-        findOne: jest.fn().mockResolvedValue(null),
-        updateOne: jest.fn().mockResolvedValue(undefined),
-      },
-    );
-
     const articleProvider = {
       getTotalNum: jest.fn().mockResolvedValue(0),
       getAll: jest.fn().mockResolvedValue([]),
-      articleModel,
       getNewId: jest.fn().mockResolvedValue(1),
       findOneByTitle: jest.fn().mockResolvedValue(null),
       updateById: jest.fn().mockResolvedValue(undefined),
@@ -86,35 +56,23 @@ describe('BackupController import mode', () => {
       getAllCategories: jest.fn().mockResolvedValue([]),
       addOne: jest.fn().mockResolvedValue(undefined),
       updateCategoryByName: jest.fn().mockResolvedValue(undefined),
-      categoryModal: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.categoryProvider,
     };
     const tagProvider = {
       getAllTagRecords: jest.fn().mockResolvedValue([]),
       syncTagsFromArticles: jest.fn().mockResolvedValue(undefined),
       invalidateCache: jest.fn().mockResolvedValue(undefined),
-      tagModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.tagProvider,
     };
     const metaProvider = {
       getAll: jest.fn().mockResolvedValue({}),
       update: jest.fn().mockResolvedValue(undefined),
       updateTotalWords: jest.fn().mockResolvedValue(undefined),
-      metaModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-        updateOne: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.metaProvider,
     };
     const draftProvider = {
       getAll: jest.fn().mockResolvedValue([]),
-      draftModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
+      getNewId: jest.fn().mockResolvedValue(1),
       ...overrides.draftProvider,
     };
     const userProvider = {
@@ -127,25 +85,16 @@ describe('BackupController import mode', () => {
       }),
       getAllUsers: jest.fn().mockResolvedValue([{ id: 0, name: 'admin' }]),
       importUsers: jest.fn().mockResolvedValue(undefined),
-      userModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.userProvider,
     };
     const viewerProvider = {
       getAll: jest.fn().mockResolvedValue([]),
       import: jest.fn().mockResolvedValue(undefined),
-      viewerModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.viewerProvider,
     };
     const visitProvider = {
       getAll: jest.fn().mockResolvedValue([]),
       import: jest.fn().mockResolvedValue(undefined),
-      visitModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.visitProvider,
     };
     const settingProvider = {
@@ -155,9 +104,6 @@ describe('BackupController import mode', () => {
       importAllSettings: jest.fn().mockResolvedValue(undefined),
       importSetting: jest.fn().mockResolvedValue(undefined),
       updateLayoutSetting: jest.fn().mockResolvedValue(undefined),
-      settingModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.settingProvider,
     };
     const staticProvider = {
@@ -165,14 +111,10 @@ describe('BackupController import mode', () => {
       importItems: jest.fn().mockResolvedValue(undefined),
       deleteCustomPage: jest.fn().mockResolvedValue(undefined),
       deleteOneBySign: jest.fn().mockResolvedValue(undefined),
-      staticModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.staticProvider,
     };
     const momentProvider = {
       getByOption: jest.fn().mockResolvedValue({ total: 0, moments: [] }),
-      momentModel,
       getNewId: jest.fn().mockResolvedValue(1),
       ...overrides.momentProvider,
     };
@@ -182,9 +124,6 @@ describe('BackupController import mode', () => {
       createCustomPage: jest.fn().mockResolvedValue(undefined),
       updateCustomPage: jest.fn().mockResolvedValue(undefined),
       deleteByPath: jest.fn().mockResolvedValue(undefined),
-      customPageModal: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.customPageProvider,
     };
     const pipelineProvider = {
@@ -192,35 +131,23 @@ describe('BackupController import mode', () => {
       getPipelineById: jest.fn().mockResolvedValue(null),
       createPipeline: jest.fn().mockResolvedValue(undefined),
       updatePipelineById: jest.fn().mockResolvedValue(undefined),
-      pipelineModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.pipelineProvider,
     };
     const tokenProvider = {
       getAllTokens: jest.fn().mockResolvedValue([]),
       importTokens: jest.fn().mockResolvedValue(undefined),
-      tokenModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.tokenProvider,
     };
     const navToolProvider = {
       getAllTools: jest.fn().mockResolvedValue([]),
       createTool: jest.fn().mockResolvedValue(undefined),
       updateTool: jest.fn().mockResolvedValue(undefined),
-      navToolModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.navToolProvider,
     };
     const navCategoryProvider = {
       getAllCategories: jest.fn().mockResolvedValue([]),
       createCategory: jest.fn().mockResolvedValue(undefined),
       updateCategory: jest.fn().mockResolvedValue(undefined),
-      navCategoryModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.navCategoryProvider,
     };
     const iconProvider = {
@@ -228,9 +155,6 @@ describe('BackupController import mode', () => {
       getIconByName: jest.fn().mockResolvedValue(null),
       createIcon: jest.fn().mockResolvedValue(undefined),
       updateIcon: jest.fn().mockResolvedValue(undefined),
-      iconModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.iconProvider,
     };
     const isrProvider = {
@@ -246,27 +170,25 @@ describe('BackupController import mode', () => {
     };
     const documentProvider = {
       getByOption: jest.fn().mockResolvedValue({ total: 0, documents: [] }),
-      documentModel,
+      getNewId: jest.fn().mockResolvedValue(1),
       ...overrides.documentProvider,
     };
     const mindMapProvider = {
       getByOption: jest.fn().mockResolvedValue({ total: 0, mindMaps: [] }),
       getAllForBackup: jest.fn().mockResolvedValue([]),
       importMindMaps: jest.fn().mockResolvedValue(undefined),
-      mindMapModel: {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-      },
       ...overrides.mindMapProvider,
     };
-    const mongoBackupProvider = {
-      exportAllCollections: jest.fn().mockResolvedValue({}),
-      ...overrides.mongoBackupProvider,
-    };
     const structuredDataService = {
-      refreshAllFromRecordStore: jest.fn().mockResolvedValue(undefined),
-      refreshCollectionsFromRecordStore: jest.fn().mockResolvedValue(undefined),
+      syncNumericIdSequences: jest.fn().mockResolvedValue(undefined),
       clearStructuredDataForRestore: jest.fn().mockResolvedValue(undefined),
       deleteAllArticles: jest.fn().mockResolvedValue(undefined),
+      deleteAllDrafts: jest.fn().mockResolvedValue(undefined),
+      deleteAllMoments: jest.fn().mockResolvedValue(undefined),
+      deleteAllDocuments: jest.fn().mockResolvedValue(undefined),
+      deleteAllMindMaps: jest.fn().mockResolvedValue(undefined),
+      deleteAllMeta: jest.fn().mockResolvedValue(undefined),
+      deleteAllTags: jest.fn().mockResolvedValue(undefined),
       deleteAllViewers: jest.fn().mockResolvedValue(undefined),
       deleteAllVisits: jest.fn().mockResolvedValue(undefined),
       deleteAllSettings: jest.fn().mockResolvedValue(undefined),
@@ -332,7 +254,6 @@ describe('BackupController import mode', () => {
       aiTaggingProvider as any,
       documentProvider as any,
       mindMapProvider as any,
-      mongoBackupProvider as any,
       structuredDataService as any,
       backupImportJobProvider as any,
       commentProvider as any,
@@ -360,14 +281,13 @@ describe('BackupController import mode', () => {
       aiTaggingProvider,
       documentProvider,
       mindMapProvider,
-      mongoBackupProvider,
       structuredDataService,
       backupImportJobProvider,
       commentProvider,
     };
   };
 
-  it('exports full-site backup data from structured tables and excludes retired collections from rawCollections', async () => {
+  it('exports full-site backup data from structured tables without legacy rawCollections duplication', async () => {
     let downloadCallback: (() => void) | undefined;
     const download = jest.fn((name, cb) => {
       downloadCallback = cb;
@@ -377,7 +297,6 @@ describe('BackupController import mode', () => {
       categoryProvider,
       tagProvider,
       tokenProvider,
-      mongoBackupProvider,
       structuredDataService,
     } = createController({
       articleProvider: {
@@ -417,17 +336,6 @@ describe('BackupController import mode', () => {
           { token: 'login-token', userId: 0 },
         ]),
       },
-      mongoBackupProvider: {
-        exportAllCollections: jest.fn().mockResolvedValue({
-          articles: [{ id: 999, title: 'stale-raw-post' }],
-          comments: [{ id: 999, content: 'stale-raw-comment' }],
-          comment_likes: [{ commentId: 999 }],
-          visits: [{ pathname: '/stale' }],
-          viewers: [{ date: '1999-01-01' }],
-          settings: [{ type: 'site', value: {} }],
-          tokens: [{ token: 'login-token', userId: 0 }],
-        }),
-      },
     });
 
     await controller.getAll({ download } as any);
@@ -440,7 +348,6 @@ describe('BackupController import mode', () => {
     expect(categoryProvider.getAllCategories).toHaveBeenCalledWith(true);
     expect(tagProvider.getAllTagRecords).toHaveBeenCalled();
     expect(tokenProvider.getAllTokens).toHaveBeenCalled();
-    expect(mongoBackupProvider.exportAllCollections).toHaveBeenCalled();
     expect(structuredDataService.exportAllCommentsForBackup).toHaveBeenCalledTimes(1);
     expect(exportedJson.articles).toEqual([{ id: 1, title: 'structured-post' }]);
     expect(exportedJson.viewer).toEqual([{ date: '2026-12-25', viewer: 10, visited: 5 }]);
@@ -452,21 +359,12 @@ describe('BackupController import mode', () => {
     ]);
     expect(exportedJson.commentLikes).toEqual([{ commentId: 7, actorHash: 'a'.repeat(64) }]);
     expect(exportedJson.tokens).toEqual([]);
-    expect(exportedJson.rawCollections).toEqual({
-      settings: [{ type: 'site', value: {} }],
-      tokens: [],
-    });
-    expect(exportedJson.mongoCollections).toEqual(exportedJson.rawCollections);
+    expect(exportedJson.rawCollections).toBeUndefined();
+    expect(exportedJson.mongoCollections).toBeUndefined();
+    expect(exportedJson.backupInfo.version).toBe('4.2.0');
     expect(exportedJson.backupInfo.counts.articles).toBe(1);
     expect(exportedJson.backupInfo.counts.comments).toBe(1);
     expect(exportedJson.backupInfo.counts.commentLikes).toBe(1);
-    expect(exportedJson.backupInfo.rawCollectionCounts).toEqual({
-      settings: 1,
-      tokens: 0,
-    });
-    expect(exportedJson.backupInfo.mongoCollectionCounts).toEqual(
-      exportedJson.backupInfo.rawCollectionCounts,
-    );
     expect(exportedJson.backupInfo.credentialWarnings).toEqual({
       tokensExcluded: true,
       encrypted: true,
@@ -549,29 +447,23 @@ describe('BackupController import mode', () => {
         salt: 'current-salt',
       }),
     ]);
-    expect(metaProvider.metaModel.updateOne).toHaveBeenCalledWith(
-      {},
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({ siteInfo: { siteName: 'Migrated Blog' } }),
-      { upsert: true },
     );
     expect(settingProvider.importAllSettings).toHaveBeenCalledWith(
       [{ type: 'menu', value: { data: [] } }],
       true,
     );
-    expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('backup-import');
-    expect(structuredDataService.refreshCollectionsFromRecordStore).not.toHaveBeenCalled();
+    expect(structuredDataService.syncNumericIdSequences).toHaveBeenCalledTimes(1);
   });
 
   it('keeps only the current login credentials when importing into a non-empty instance', async () => {
     const {
       controller,
       userProvider,
-      metaProvider,
       settingProvider,
-      articleProvider,
       structuredDataService,
       tokenProvider,
-      customPageProvider,
       staticProvider,
     } = createController({
       articleProvider: {
@@ -601,10 +493,8 @@ describe('BackupController import mode', () => {
     } as any);
 
     expect(result.statusCode).toBe(200);
-    expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
     expect(staticProvider.deleteCustomPage).not.toHaveBeenCalled();
     expect(staticProvider.deleteOneBySign).not.toHaveBeenCalled();
-    expect(userProvider.userModel.deleteMany).toHaveBeenCalledWith({ id: { $ne: 0 } });
     expect(structuredDataService.clearStructuredDataForRestore).toHaveBeenCalledWith([0]);
     expect(userProvider.importUsers).toHaveBeenCalledWith([
       expect.objectContaining({
@@ -614,21 +504,18 @@ describe('BackupController import mode', () => {
         salt: 'current-salt',
       }),
     ]);
-    expect(metaProvider.metaModel.updateOne).toHaveBeenCalledWith(
-      {},
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({
         siteInfo: { siteName: 'Should Keep Current Site' },
         links: [{ name: 'demo', url: 'https://example.com' }],
       }),
-      { upsert: true },
     );
     expect(settingProvider.importAllSettings).toHaveBeenCalledWith(
       [{ type: 'menu', value: { data: [] } }],
       true,
     );
     expect(tokenProvider.importTokens).not.toHaveBeenCalled();
-    expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('backup-import');
-    expect(structuredDataService.refreshCollectionsFromRecordStore).not.toHaveBeenCalled();
+    expect(structuredDataService.syncNumericIdSequences).toHaveBeenCalledTimes(1);
   });
 
   it('preserves imported admin profile fields while keeping the current login credentials', async () => {
@@ -686,7 +573,7 @@ describe('BackupController import mode', () => {
   });
 
   it('can hydrate import data from raw mongo collections when logical fields are absent', async () => {
-    const { controller, userProvider, metaProvider, settingProvider, tokenProvider } =
+    const { controller, userProvider, settingProvider, tokenProvider, structuredDataService } =
       createController();
 
     const result = await controller.importAllSync({
@@ -710,10 +597,8 @@ describe('BackupController import mode', () => {
     expect(userProvider.importUsers).toHaveBeenCalledWith([
       expect.objectContaining({ id: 0, name: 'admin' }),
     ]);
-    expect(metaProvider.metaModel.updateOne).toHaveBeenCalledWith(
-      {},
+    expect(structuredDataService.upsertMeta).toHaveBeenCalledWith(
       expect.objectContaining({ siteInfo: { siteName: 'Migrated From Raw Snapshot' } }),
-      { upsert: true },
     );
     expect(settingProvider.importAllSettings).toHaveBeenCalledWith(
       expect.arrayContaining([{ type: 'menu', value: { data: [] } }]),
@@ -723,31 +608,15 @@ describe('BackupController import mode', () => {
   });
 
   it('clears existing content and restores moments, documents and mind maps for a full-site import', async () => {
-    const saveMock = jest.fn().mockResolvedValue(undefined);
-    const documentModel = Object.assign(
-      jest.fn(() => ({
-        save: saveMock,
-      })),
-      {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-        findOne: jest.fn().mockResolvedValue(null),
-        updateOne: jest.fn().mockResolvedValue(undefined),
-      },
-    );
-
-    const { controller, momentProvider, documentProvider, mindMapProvider, userProvider } =
+    const { controller, mindMapProvider, userProvider, structuredDataService } =
       createController({
         articleProvider: {
           getTotalNum: jest.fn().mockResolvedValue(2),
         },
         documentProvider: {
           getNewId: jest.fn().mockResolvedValue(999),
-          documentModel,
         },
         mindMapProvider: {
-          mindMapModel: {
-            deleteMany: jest.fn().mockResolvedValue(undefined),
-          },
           importMindMaps: jest.fn().mockResolvedValue(undefined),
         },
       });
@@ -775,10 +644,9 @@ describe('BackupController import mode', () => {
     } as any);
 
     expect(result.statusCode).toBe(200);
-    expect(momentProvider.momentModel.deleteMany).toHaveBeenCalled();
-    expect(documentProvider.documentModel.deleteMany).toHaveBeenCalled();
-    expect(mindMapProvider.mindMapModel.deleteMany).toHaveBeenCalled();
-    expect(saveMock).toHaveBeenCalledTimes(2);
+    expect(structuredDataService.clearStructuredDataForRestore).toHaveBeenCalledWith([0]);
+    expect(structuredDataService.upsertMoment).toHaveBeenCalledTimes(1);
+    expect(structuredDataService.upsertDocument).toHaveBeenCalledTimes(2);
     expect(mindMapProvider.importMindMaps).toHaveBeenCalledWith([
       expect.objectContaining({ _id: 'mind-1', title: 'Mind' }),
     ]);
@@ -831,8 +699,7 @@ describe('BackupController import mode', () => {
     expect(result.statusCode).toBe(200);
     expect(commentProvider.deleteAllRecords).toHaveBeenCalled();
     expect(commentProvider.importRecords).toHaveBeenCalledWith(comments, commentLikes);
-    expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('backup-import');
-    expect(structuredDataService.refreshCollectionsFromRecordStore).not.toHaveBeenCalled();
+    expect(structuredDataService.syncNumericIdSequences).toHaveBeenCalledTimes(1);
   });
 
   it('hydrates comments, articles, visits, and viewers from legacy rawCollections and writes them into structured storage', async () => {
@@ -881,21 +748,9 @@ describe('BackupController import mode', () => {
     expect(viewerProvider.import).toHaveBeenCalledWith(viewers);
   });
 
-  it('restores articles directly to structured tables instead of articleModel or per-title lookups', async () => {
-    const articleSaveMock = jest.fn().mockResolvedValue(undefined);
-    const articleModel = Object.assign(
-      jest.fn(() => ({
-        save: articleSaveMock,
-      })),
-      {
-        deleteMany: jest.fn().mockResolvedValue(undefined),
-        findOne: jest.fn().mockResolvedValue(null),
-      },
-    );
-
+  it('restores articles directly to structured tables without per-title lookups', async () => {
     const { controller, articleProvider, structuredDataService } = createController({
       articleProvider: {
-        articleModel,
         findOneByTitle: jest.fn(() => {
           throw new Error('fast restore should not call title merge lookup');
         }),
@@ -915,11 +770,10 @@ describe('BackupController import mode', () => {
     } as any);
 
     expect(result.statusCode).toBe(200);
-    expect(articleSaveMock).not.toHaveBeenCalled();
     expect(structuredDataService.upsertArticle).toHaveBeenCalledTimes(2);
     expect(structuredDataService.rebuildArticleTagAggregates).toHaveBeenCalledTimes(1);
     expect(articleProvider.findOneByTitle).not.toHaveBeenCalled();
-    expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('backup-import');
+    expect(structuredDataService.syncNumericIdSequences).toHaveBeenCalledTimes(1);
   });
 
   it('fails synchronously when required article categories cannot be recreated during restore', async () => {
@@ -941,8 +795,7 @@ describe('BackupController import mode', () => {
 
     expect(result.statusCode).toBe(500);
     expect((result as any).message).toContain('articles 分类 恢复不完整');
-    expect(structuredDataService.refreshAllFromRecordStore).not.toHaveBeenCalled();
-    expect(structuredDataService.refreshCollectionsFromRecordStore).not.toHaveBeenCalled();
+    expect(structuredDataService.syncNumericIdSequences).not.toHaveBeenCalled();
   });
 
   it('fails the restore instead of reporting success when a custom page import is only partially applied', async () => {
@@ -984,16 +837,12 @@ describe('BackupController import mode', () => {
     expect(failedJobCall[1]).toContain('/broken');
 
     expect(backupImportJobProvider.completeJob).not.toHaveBeenCalled();
-    expect(structuredDataService.refreshAllFromRecordStore).not.toHaveBeenCalled();
-    expect(structuredDataService.refreshCollectionsFromRecordStore).not.toHaveBeenCalled();
+    expect(structuredDataService.syncNumericIdSequences).not.toHaveBeenCalled();
   });
 
   it('clears site initialization state, persisted files, and structured data when clear-all is requested', async () => {
     const {
       controller,
-      userProvider,
-      metaProvider,
-      settingProvider,
       structuredDataService,
       tokenProvider,
       customPageProvider,
@@ -1031,33 +880,18 @@ describe('BackupController import mode', () => {
       },
       mindMapProvider: {
         getByOption: jest.fn().mockResolvedValue({ total: 1, mindMaps: [{ _id: 'mind-1' }] }),
-        mindMapModel: {
-          deleteMany: jest.fn().mockResolvedValue(undefined),
-        },
       },
       viewerProvider: {
         getAll: jest.fn().mockResolvedValue([{ id: 7 }]),
-        viewerModel: {
-          deleteMany: jest.fn().mockResolvedValue(undefined),
-        },
       },
       visitProvider: {
         getAll: jest.fn().mockResolvedValue([{ id: 8 }]),
-        visitModel: {
-          deleteMany: jest.fn().mockResolvedValue(undefined),
-        },
       },
       staticProvider: {
         exportAll: jest.fn().mockResolvedValue([{ id: 9, sign: 'static-1' }]),
-        staticModel: {
-          deleteMany: jest.fn().mockResolvedValue(undefined),
-        },
       },
       tokenProvider: {
         disableAll: jest.fn().mockResolvedValue(undefined),
-        tokenModel: {
-          deleteMany: jest.fn().mockResolvedValue(undefined),
-        },
       },
       categoryProvider: {
         getAllCategories: jest.fn().mockResolvedValue([]),
@@ -1065,29 +899,28 @@ describe('BackupController import mode', () => {
       tagProvider: {
         syncTagsFromArticles: jest.fn().mockResolvedValue(undefined),
         getAllTags: jest.fn().mockResolvedValue([]),
-        tagModel: {
-          deleteMany: jest.fn().mockResolvedValue(undefined),
-        },
       },
     });
 
     const result = await controller.clearAllData();
 
     expect(result.statusCode).toBe(200);
-    expect(metaProvider.metaModel.deleteMany).toHaveBeenCalledWith({});
-    expect(userProvider.userModel.deleteMany).toHaveBeenCalledWith({});
-    expect(settingProvider.settingModel.deleteMany).toHaveBeenCalledWith({});
     expect(staticProvider.deleteCustomPage).toHaveBeenCalledWith('/landing');
     expect(customPageProvider.deleteByPath).toHaveBeenCalledWith('/landing');
     expect(staticProvider.deleteOneBySign).toHaveBeenCalledWith('static-1');
     expect(tokenProvider.disableAll).toHaveBeenCalled();
     expect(structuredDataService.deleteAllArticles).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllDrafts).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllMoments).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllDocuments).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllMindMaps).toHaveBeenCalled();
+    expect(structuredDataService.deleteAllMeta).toHaveBeenCalled();
     expect(structuredDataService.deleteAllViewers).toHaveBeenCalled();
     expect(structuredDataService.deleteAllVisits).toHaveBeenCalled();
     expect(structuredDataService.deleteUsersExcept).toHaveBeenCalledWith([]);
     expect(structuredDataService.deleteAllSettings).toHaveBeenCalled();
     expect(structuredDataService.clearAllSeries).toHaveBeenCalled();
-    expect(structuredDataService.refreshAllFromRecordStore).toHaveBeenCalledWith('clear-all');
+    expect(structuredDataService.syncNumericIdSequences).toHaveBeenCalledTimes(1);
   });
 
   it('treats targets with existing series only as non-empty and runs full replace series cleanup', async () => {
@@ -1191,12 +1024,8 @@ describe('BackupController import mode', () => {
     expect(backupImportJobProvider.discardJob).toHaveBeenCalledTimes(malformedCases.length * 2);
     expect(backupImportJobProvider.updateJobPlan).not.toHaveBeenCalled();
     expect(backupImportJobProvider.markRunning).not.toHaveBeenCalled();
-    expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
-    expect(userProvider.userModel.deleteMany).not.toHaveBeenCalled();
-    expect(customPageProvider.customPageModal.deleteMany).not.toHaveBeenCalled();
     expect(staticProvider.deleteCustomPage).not.toHaveBeenCalled();
     expect(staticProvider.deleteOneBySign).not.toHaveBeenCalled();
-    expect(staticProvider.staticModel.deleteMany).not.toHaveBeenCalled();
     expect(commentProvider.deleteAllRecords).not.toHaveBeenCalled();
     expect(structuredDataService.clearStructuredDataForRestore).not.toHaveBeenCalled();
   });
@@ -1204,7 +1033,6 @@ describe('BackupController import mode', () => {
   it('guards prepareForFullRestore directly against malformed prepared payloads', async () => {
     const {
       controller,
-      articleProvider,
       staticProvider,
       structuredDataService,
     } = createController({
@@ -1223,11 +1051,10 @@ describe('BackupController import mode', () => {
 
     expect(staticProvider.deleteCustomPage).not.toHaveBeenCalled();
     expect(staticProvider.deleteOneBySign).not.toHaveBeenCalled();
-    expect(articleProvider.articleModel.deleteMany).not.toHaveBeenCalled();
     expect(structuredDataService.clearStructuredDataForRestore).not.toHaveBeenCalled();
   });
 
-  it('streams typed collections before loading rawCollections during backup export', async () => {
+  it('streams typed collections sequentially during backup export without rawCollections', async () => {
     const fetchOrder: string[] = [];
     let downloadCallback: (() => void) | undefined;
     const download = jest.fn((_name, cb) => {
@@ -1247,37 +1074,25 @@ describe('BackupController import mode', () => {
           return [{ id: 2, title: 'Streamed Draft', content: 'wip' }];
         }),
       },
-      mongoBackupProvider: {
-        exportAllCollections: jest.fn(async () => {
-          fetchOrder.push('rawCollections');
-          return {
-            articles: [{ id: 1, title: 'Streamed Post', content: 'hello' }],
-            tokens: [{ token: 'should-strip' }],
-          };
-        }),
-      },
     });
 
     await controller.getAll({ download } as any);
 
     expect(fetchOrder.indexOf('articles')).toBeGreaterThanOrEqual(0);
     expect(fetchOrder.indexOf('drafts')).toBeGreaterThan(fetchOrder.indexOf('articles'));
-    expect(fetchOrder.indexOf('rawCollections')).toBeGreaterThan(fetchOrder.indexOf('drafts'));
 
     const exportedPath = download.mock.calls[0][0] as string;
     const exportedJson = await parseBackupBuffer(fs.readFileSync(exportedPath));
     expect(exportedJson.articles).toEqual([{ id: 1, title: 'Streamed Post', content: 'hello' }]);
-    expect(exportedJson.rawCollections).toEqual({
-      tokens: [],
-    });
-    expect(exportedJson.mongoCollections).toEqual(exportedJson.rawCollections);
+    expect(exportedJson.rawCollections).toBeUndefined();
+    expect(exportedJson.mongoCollections).toBeUndefined();
     expect(exportedJson.backupInfo.counts.articles).toBe(1);
     expect(exportedJson.backupInfo.counts.drafts).toBe(1);
 
     downloadCallback?.();
   });
 
-  it('round-trips structured export into backup restore without writing high-frequency domains to vanblog_records', async () => {
+  it('round-trips structured export into backup restore cleanly', async () => {
     let exportedBuffer: Buffer | null = null;
     const download = jest.fn((filePath: string, cb: () => void) => {
       exportedBuffer = fs.readFileSync(filePath);
@@ -1312,12 +1127,6 @@ describe('BackupController import mode', () => {
           commentLikes: sourceCommentLikes,
         }),
       },
-      mongoBackupProvider: {
-        exportAllCollections: jest.fn().mockResolvedValue({
-          articles: [{ id: 999, title: 'Stale Record' }],
-          comments: [{ id: 999, content: 'Stale Comment' }],
-        }),
-      },
     });
 
     await exporterEnv.controller.getAll({ download } as any);
@@ -1344,7 +1153,6 @@ describe('BackupController import mode', () => {
     );
     expect(restoreEnv.visitProvider.import).toHaveBeenCalledWith(sourceVisits);
     expect(restoreEnv.viewerProvider.import).toHaveBeenCalledWith(sourceViewers);
-    expect(restoreEnv.articleProvider.articleModel).not.toHaveBeenCalled();
   });
 
   it('rejects concurrent importAll and importAllSync before decrypting or parsing payload and handles null active job safely', async () => {

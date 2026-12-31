@@ -11,7 +11,7 @@ describe('TagProvider', () => {
       getHotTags: jest.fn().mockResolvedValue([]),
       listTagNames: jest.fn().mockResolvedValue([]),
     };
-    const provider = new TagProvider({} as any, {} as any, cache, store as any);
+    const provider = new TagProvider({} as any, cache, store as any);
     for (const includeHidden of [false, true]) {
       await provider.getTagsPaginated(1, 10, 'name', 'asc', undefined, includeHidden);
       await provider.getHotTags(10, includeHidden);
@@ -30,7 +30,7 @@ describe('TagProvider', () => {
       getTagPage: jest.fn().mockResolvedValue({ tags: [{ name: 'alpha', articleCount: 7 }], total: 2 }),
       rebuildArticleTagAggregates: jest.fn(),
     };
-    const provider = new TagProvider({} as any, {} as any, cache, store as any);
+    const provider = new TagProvider({} as any, cache, store as any);
     const first = await provider.getTagsPaginated(1, 1);
     expect(await provider.getTagsPaginated(1, 1)).toEqual(first);
     expect(store.getTagPage).toHaveBeenCalledTimes(1);
@@ -56,7 +56,6 @@ describe('TagProvider', () => {
     };
     const provider = new TagProvider(
       {} as any,
-      {} as any,
       cacheProvider as any,
       structuredDataService as any,
     );
@@ -68,30 +67,23 @@ describe('TagProvider', () => {
     expect(cacheProvider.delPattern).toHaveBeenCalledWith('tag:*');
   });
 
-  it('renames tags directly in structured PG tables without touching articleModel', async () => {
-    const articleModel = {
-      updateMany: jest.fn().mockResolvedValue({ acknowledged: true }),
+  it('renames tags directly in structured PG tables', async () => {
+    const structuredDataService = {
+      getTagByName: jest.fn().mockResolvedValue({ name: 'old-tag', articleCount: 3 }),
+      renameTagInArticles: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new TagProvider(
-      { articleModel } as any,
       {} as any,
       {
         delPattern: jest.fn().mockResolvedValue(undefined),
       } as any,
-      {
-        getTagByName: jest.fn().mockResolvedValue({ name: 'old-tag', articleCount: 3 }),
-        renameTagInArticles: jest.fn().mockResolvedValue(undefined),
-      } as any,
+      structuredDataService as any,
     );
 
     const result = await provider.updateTagByName('old-tag', 'new-tag');
 
     expect(result).toEqual({ message: '更新成功！', total: 3 });
-    expect(articleModel.updateMany).not.toHaveBeenCalled();
-    expect((provider as any).structuredDataService.renameTagInArticles).toHaveBeenCalledWith(
-      'old-tag',
-      'new-tag',
-    );
+    expect(structuredDataService.renameTagInArticles).toHaveBeenCalledWith('old-tag', 'new-tag');
   });
 
   it('groups all tag articles from one public article query', async () => {
@@ -135,7 +127,6 @@ describe('TagProvider', () => {
     };
     const provider = new TagProvider(
       articleProvider as any,
-      {} as any,
       { get: jest.fn(), set: jest.fn(), delPattern: jest.fn() } as any,
       structuredDataService as any,
     );
@@ -173,7 +164,7 @@ describe('TagProvider', () => {
           }),
       ),
     };
-    const provider = new TagProvider({} as any, {} as any, cache, store as any);
+    const provider = new TagProvider({} as any, cache, store as any);
 
     const p1 = provider.getAllTags(false);
     const p2 = provider.getAllTags(false);

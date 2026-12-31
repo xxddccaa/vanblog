@@ -127,10 +127,6 @@ describe('AutoBackupTask', () => {
         ...overrides.documentProvider,
       } as any,
       { getAllForBackup: jest.fn().mockResolvedValue([]), ...overrides.mindMapProvider } as any,
-      {
-        exportAllCollections: jest.fn().mockResolvedValue({}),
-        ...overrides.mongoBackupProvider,
-      } as any,
       overrides.structuredDataService as any,
       overrides.postgresStoreService as any,
       overrides.statsBufferProvider as any,
@@ -240,12 +236,6 @@ describe('AutoBackupTask', () => {
           { token: 'login-token', userId: 0 },
         ]),
       },
-      mongoBackupProvider: {
-        exportAllCollections: jest.fn().mockResolvedValue({
-          articles: [{ id: 1, title: 'post' }],
-          tokens: [{ token: 'login-token', userId: 0 }],
-        }),
-      },
     });
 
     await task.executeBackup();
@@ -258,12 +248,9 @@ describe('AutoBackupTask', () => {
     const payload = capturedBackupPayloads[0];
 
     expect(payload.tokens).toEqual([]);
-    expect(payload.rawCollections).toEqual({
-      tokens: [],
-    });
-    expect(payload.mongoCollections).toEqual(payload.rawCollections);
+    expect(payload.rawCollections).toBeUndefined();
+    expect(payload.mongoCollections).toBeUndefined();
     expect(payload.backupInfo.counts.tokens).toBe(0);
-    expect(payload.backupInfo.rawCollectionCounts.tokens).toBe(0);
     expect(payload.backupInfo.credentialWarnings).toEqual({
       tokensExcluded: true,
       encrypted: true,

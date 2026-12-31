@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import {
-  FORCE_STRUCTURED_REPLAY_ENV,
+  FULL_SSOT_RETIRED_MIGRATION,
   HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION,
   RETIRED_RECORD_STORE_COLLECTIONS,
   STRUCTURED_DATA_COLD_INIT_MIGRATION,
@@ -1223,23 +1223,11 @@ describe('StructuredDataService', () => {
     ]);
   });
 
-  describe('onModuleInit cold-start replay guard', () => {
-    let savedForceReplayEnv: string | undefined;
-
-    beforeEach(() => {
-      savedForceReplayEnv = process.env[FORCE_STRUCTURED_REPLAY_ENV];
-      delete process.env[FORCE_STRUCTURED_REPLAY_ENV];
-    });
-
-    afterEach(() => {
-      if (savedForceReplayEnv === undefined) {
-        delete process.env[FORCE_STRUCTURED_REPLAY_ENV];
-      } else {
-        process.env[FORCE_STRUCTURED_REPLAY_ENV] = savedForceReplayEnv;
-      }
-    });
-
-    const createMigrationStore = (initialMigrations: string[] = []) => {
+  describe('onModuleInit cold-start legacy backfill guard', () => {
+    const createMigrationStore = (
+      initialMigrations: string[] = [],
+      hasLegacyRecordStore = true,
+    ) => {
       const appliedMigrations = new Set<string>(initialMigrations);
       const executeQuery = async (sql: string, params: any[] = []): Promise<{ rows: any[] }> => {
         const normalizedSql = String(sql);
@@ -1261,12 +1249,13 @@ describe('StructuredDataService', () => {
           query: jest.fn(executeQuery),
           withTransaction: jest.fn(async (callback: any) => await callback(executeQuery)),
           getAll: jest.fn().mockResolvedValue([]),
+          hasLegacyRecordStore: jest.fn().mockResolvedValue(hasLegacyRecordStore),
         },
       };
     };
 
-    it('replays once on cold start, adds FKs after replay, records cold-init migration, and skips replay on subsequent restarts', async () => {
-      const { store, appliedMigrations } = createMigrationStore();
+    it('backfills once on cold start when legacy vanblog_records exists, records full-SSoT migrations, and skips on subsequent restarts', async () => {
+      const { store, appliedMigrations } = createMigrationStore([], true);
       const firstBoot = new StructuredDataService(store as any);
       const callOrder: string[] = [];
       const firstReplaySpy = jest
@@ -1287,6 +1276,8 @@ describe('StructuredDataService', () => {
       expect(firstFkSpy).toHaveBeenCalledTimes(1);
       expect(callOrder).toEqual(['replay', 'fk']);
       expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(true);
+      expect(appliedMigrations.has(HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION)).toBe(true);
+      expect(appliedMigrations.has(FULL_SSOT_RETIRED_MIGRATION)).toBe(true);
       expect(firstBoot.isInitialized()).toBe(true);
 
       const secondBoot = new StructuredDataService(store as any);
@@ -1300,12 +1291,8 @@ describe('StructuredDataService', () => {
       expect(secondBoot.isInitialized()).toBe(true);
     });
 
-    it('forces replay on startup when VANBLOG_FORCE_STRUCTURED_REPLAY=true even after cold init completed', async () => {
-      const { store, appliedMigrations } = createMigrationStore([
-        STRUCTURED_DATA_COLD_INIT_MIGRATION,
-      ]);
-      process.env[FORCE_STRUCTURED_REPLAY_ENV] = 'true';
-
+    it('skips reading vanblog_records on a brand-new database where the legacy table does not exist', async () => {
+      const { store, appliedMigrations } = createMigrationStore([], false);
       const service = new StructuredDataService(store as any);
       const replaySpy = jest
         .spyOn(service, 'refreshAllFromRecordStore')
@@ -1313,14 +1300,14 @@ describe('StructuredDataService', () => {
 
       await service.onModuleInit();
 
-      expect(replaySpy).toHaveBeenCalledTimes(1);
-      expect(replaySpy).toHaveBeenCalledWith('startup');
-      expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(true);
+      expect(store.hasLegacyRecordStore).toHaveBeenCalledTimes(1);
+      expect(replaySpy).not.toHaveBeenCalled();
+      expect(appliedMigrations.has(FULL_SSOT_RETIRED_MIGRATION)).toBe(true);
       expect(service.isInitialized()).toBe(true);
     });
 
-    it('does not record the cold-init marker if startup replay fails', async () => {
-      const { store, appliedMigrations } = createMigrationStore();
+    it('does not record the cold-init marker if startup backfill fails', async () => {
+      const { store, appliedMigrations } = createMigrationStore([], true);
       const service = new StructuredDataService(store as any);
       jest
         .spyOn(service, 'refreshAllFromRecordStore')
@@ -1329,12 +1316,13 @@ describe('StructuredDataService', () => {
       await expect(service.onModuleInit()).rejects.toThrow('replay failed');
 
       expect(appliedMigrations.has(STRUCTURED_DATA_COLD_INIT_MIGRATION)).toBe(false);
+      expect(appliedMigrations.has(FULL_SSOT_RETIRED_MIGRATION)).toBe(false);
       expect(service.isInitialized()).toBe(false);
     });
 
-    it('serializes cold-init check, replay, FK creation, and migration mark inside one advisory lock', async () => {
+    it('serializes cold-init check, backfill, FK creation, and migration marks inside one advisory lock', async () => {
       const events: string[] = [];
-      const { store } = createMigrationStore();
+      const { store } = createMigrationStore([], true);
       (store as any).withAdvisoryLock = jest.fn(async (_k1: number, _k2: number, fn: any) => {
         events.push('lock:acquire');
         try {
@@ -1357,7 +1345,7 @@ describe('StructuredDataService', () => {
       const origQuery = store.query.getMockImplementation()!;
       store.query.mockImplementation(async (sql: string, params?: any[]) => {
         if (String(sql).includes('SELECT name FROM vanblog_schema_migrations WHERE name = $1')) {
-          events.push('checkMigration');
+          events.push(`check:${params?.[0]}`);
         }
         if (String(sql).includes('INSERT INTO vanblog_schema_migrations')) {
           events.push(`mark:${params?.[0]}`);
@@ -1372,58 +1360,45 @@ describe('StructuredDataService', () => {
       expect(events).toEqual([
         'lock:acquire',
         'ensureSchema',
-        'checkMigration',
+        `check:${STRUCTURED_DATA_COLD_INIT_MIGRATION}`,
+        `check:${FULL_SSOT_RETIRED_MIGRATION}`,
         'replay',
         'ensureForeignKeys',
         `mark:${STRUCTURED_DATA_COLD_INIT_MIGRATION}`,
         `mark:${HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION}`,
+        `mark:${FULL_SSOT_RETIRED_MIGRATION}`,
         'lock:release',
       ]);
     });
 
-    it('never overwrites retired high-frequency structured tables on VANBLOG_FORCE_STRUCTURED_REPLAY=true', async () => {
-      const { store, appliedMigrations } = createMigrationStore([
+    it('never overwrites any structured table once full SSoT migration is recorded', async () => {
+      const { store } = createMigrationStore([
         STRUCTURED_DATA_COLD_INIT_MIGRATION,
-        HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION,
+        FULL_SSOT_RETIRED_MIGRATION,
       ]);
-      process.env[FORCE_STRUCTURED_REPLAY_ENV] = 'true';
-
       const service = new StructuredDataService(store as any);
       jest.spyOn(service, 'ensureSchema').mockResolvedValue(undefined);
+      const settingsSpy = jest.spyOn(service, 'refreshSettingsFromRecordStore');
+      const draftsSpy = jest.spyOn(service, 'refreshDraftsFromRecordStore');
       const articlesSpy = jest.spyOn(service, 'refreshArticlesFromRecordStore');
-      const visitsSpy = jest.spyOn(service, 'refreshVisitsFromRecordStore');
-      const viewersSpy = jest.spyOn(service, 'refreshViewersFromRecordStore');
-      const commentsSpy = jest.spyOn(service, 'refreshCommentsFromRecordStore');
-      const commentLikesSpy = jest.spyOn(service, 'refreshCommentLikesFromRecordStore');
-      const settingsSpy = jest
-        .spyOn(service, 'refreshSettingsFromRecordStore')
-        .mockResolvedValue(undefined);
 
-      await service.onModuleInit();
+      await service.refreshAllFromRecordStore('startup');
+      await service.refreshCollectionsFromRecordStore([...RETIRED_RECORD_STORE_COLLECTIONS], 'backup-import');
 
-      expect(settingsSpy).toHaveBeenCalledTimes(1);
+      expect(settingsSpy).not.toHaveBeenCalled();
+      expect(draftsSpy).not.toHaveBeenCalled();
       expect(articlesSpy).not.toHaveBeenCalled();
-      expect(visitsSpy).not.toHaveBeenCalled();
-      expect(viewersSpy).not.toHaveBeenCalled();
-      expect(commentsSpy).not.toHaveBeenCalled();
-      expect(commentLikesSpy).not.toHaveBeenCalled();
-      const fetchedCollections = store.getAll.mock.calls.map(([name]) => name);
-      expect(fetchedCollections).not.toContain('articles');
-      expect(fetchedCollections).not.toContain('visits');
-      expect(fetchedCollections).not.toContain('viewers');
-      expect(fetchedCollections).not.toContain('comments');
-      expect(fetchedCollections).not.toContain('comment_likes');
-      expect(appliedMigrations.has(HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION)).toBe(true);
+      expect(store.getAll).not.toHaveBeenCalled();
     });
 
-    it('skips retired high-frequency collections in refreshCollectionsFromRecordStore and protects non-empty tables on cold start', async () => {
-      const { store } = createMigrationStore();
-      store.query.mockImplementation(async (sql: string, params: any[] = []) => {
+    it('protects non-empty tables on cold start while backfilling empty tables and non-jwt settings safely', async () => {
+      const { store } = createMigrationStore([], true);
+      store.query.mockImplementation(async (sql: string) => {
         const normalizedSql = String(sql);
         if (normalizedSql.includes('SELECT 1 FROM vanblog_articles LIMIT 1')) {
           return { rows: [{ '?column?': 1 }] };
         }
-        if (normalizedSql.includes('SELECT name FROM vanblog_schema_migrations')) {
+        if (normalizedSql.includes(`SELECT 1 FROM vanblog_settings WHERE setting_type <> 'jwt' LIMIT 1`)) {
           return { rows: [] };
         }
         return { rows: [] };
@@ -1436,26 +1411,14 @@ describe('StructuredDataService', () => {
       const visitsSpy = jest
         .spyOn(service, 'refreshVisitsFromRecordStore')
         .mockResolvedValue(undefined);
-      const draftsSpy = jest
-        .spyOn(service, 'refreshDraftsFromRecordStore')
+      const settingsSpy = jest
+        .spyOn(service, 'refreshSettingsFromRecordStore')
         .mockResolvedValue(undefined);
 
       await service.refreshAllFromRecordStore('startup');
-      // Non-empty vanblog_articles is protected while empty vanblog_visits can backfill once.
       expect(articlesSpy).not.toHaveBeenCalled();
       expect(visitsSpy).toHaveBeenCalledTimes(1);
-
-      articlesSpy.mockClear();
-      visitsSpy.mockClear();
-      draftsSpy.mockClear();
-
-      await service.refreshCollectionsFromRecordStore(
-        [...RETIRED_RECORD_STORE_COLLECTIONS, 'drafts'],
-        'backup-import',
-      );
-      expect(articlesSpy).not.toHaveBeenCalled();
-      expect(visitsSpy).not.toHaveBeenCalled();
-      expect(draftsSpy).toHaveBeenCalledTimes(1);
+      expect(settingsSpy).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -518,3 +518,6 @@ export interface CommentClientInfoResolver {
 }
 
 export const COMMENT_CLIENT_INFO = 'COMMENT_CLIENT_INFO';
+
+export const commentLikeRecordId = (commentId: number, actorHash: string) =>
+  `${commentId}:${actorHash}`;

@@ -25,7 +25,6 @@ import { AITaggingProvider } from 'src/provider/ai-tagging/ai-tagging.provider';
 import { AliyunpanProvider } from 'src/provider/aliyunpan/aliyunpan.provider';
 import { DocumentProvider } from 'src/provider/document/document.provider';
 import { MindMapProvider } from 'src/provider/mindmap/mindmap.provider';
-import { MongoBackupProvider } from 'src/provider/mongo-backup/mongo-backup.provider';
 import { PostgresStoreService } from 'src/storage/postgres-store.service';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { config } from 'src/config';
@@ -99,7 +98,6 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
     private readonly aliyunpanProvider: AliyunpanProvider,
     private readonly documentProvider: DocumentProvider,
     private readonly mindMapProvider: MindMapProvider,
-    private readonly mongoBackupProvider: MongoBackupProvider,
     @Optional() private readonly structuredDataService?: StructuredDataService,
     @Optional() private readonly postgresStoreService?: PostgresStoreService,
     @Optional() private readonly statsBufferProvider?: StatsBufferProvider,
@@ -677,7 +675,6 @@ export class AutoBackupTask implements OnModuleInit, OnModuleDestroy {
           aiTaggingProvider: this.aiTaggingProvider,
           documentProvider: this.documentProvider,
           mindMapProvider: this.mindMapProvider,
-          mongoBackupProvider: this.mongoBackupProvider,
           structuredDataService: this.structuredDataService,
           statsBufferProvider: this.statsBufferProvider,
         },

@@ -1,7 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
-import { Setting, SettingDocument } from 'src/scheme/setting.schema';
+import { StructuredDataService } from 'src/storage/structured-data.service';
 import { ArticleProvider } from '../article/article.provider';
 import axios from 'axios';
 import {
@@ -35,12 +33,12 @@ function normalizeComparableBaseUrl(rawUrl: unknown): string {
 @Injectable()
 export class AITaggingProvider {
   constructor(
-    @InjectModel(Setting.name) private settingModel: Model<SettingDocument>,
+    private readonly structuredDataService: StructuredDataService,
     private readonly articleProvider: ArticleProvider,
   ) {}
 
   async getConfig() {
-    const setting = await this.settingModel.findOne({ type: 'aiTagging' }).exec();
+    const setting = await this.structuredDataService.getSetting('aiTagging');
     return setting?.value || null;
   }
 
@@ -59,11 +57,7 @@ export class AITaggingProvider {
   }
 
   async updateConfig(config: any) {
-    await this.settingModel.updateOne(
-      { type: 'aiTagging' },
-      { value: config },
-      { upsert: true },
-    );
+    await this.structuredDataService.upsertSetting('aiTagging', config);
     return { message: '配置更新成功' };
   }
 

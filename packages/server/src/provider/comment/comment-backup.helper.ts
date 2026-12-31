@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { commentLikeRecordId } from 'src/scheme/commentLike.schema';
+import { commentLikeRecordId } from 'src/types/comment.dto';
 import {
   COMMENT_LIMITS,
   COMMENT_STATUSES,

@@ -7,7 +7,7 @@ import { getNetIp, getPlatform } from './utils';
 import { config } from 'src/config';
 import path from 'path';
 import { checkOrCreate } from 'src/utils/checkFolder';
-import { Pipeline } from 'src/scheme/pipeline.schema';
+import type { Pipeline } from 'src/types/models';
 import { CodeResult } from '../pipeline/pipeline.provider';
 import readline from 'node:readline';
 import { createHash } from 'node:crypto';

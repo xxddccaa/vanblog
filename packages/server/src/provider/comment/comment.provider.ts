@@ -4,9 +4,7 @@ import { CacheProvider } from 'src/provider/cache/cache.provider';
 import { CloudflareCacheProvider } from 'src/provider/cloudflare-cache/cloudflare-cache.provider';
 import { MetaProvider } from 'src/provider/meta/meta.provider';
 import { SettingProvider } from 'src/provider/setting/setting.provider';
-import { CommentDocument } from 'src/scheme/comment.schema';
-import { CommentLikeDocument, commentLikeRecordId } from 'src/scheme/commentLike.schema';
-import { InjectModel, Model } from 'src/storage/mongoose-compat';
+import { commentLikeRecordId } from 'src/types/comment.dto';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import {
   AdminComment,
@@ -116,17 +114,10 @@ export class CommentProvider implements CommentTargetResolver {
   private likeFlushGate: Promise<void> | null = null;
   private activeLikeToggles = 0;
   private idleLikeWaiters: Array<() => void> = [];
-  /**
-   * Comment writes run one at a time in this process so that the record write
-   * and its structured mirror are applied in the same order.
-   */
+  /** Serialize comment mutations in-process so threaded state transitions stay ordered. */
   private writeQueue: Promise<unknown> = Promise.resolve();
 
   constructor(
-    @InjectModel('Comment')
-    private readonly commentModel: Model<CommentDocument>,
-    @InjectModel('CommentLike')
-    private readonly commentLikeModel: Model<CommentLikeDocument>,
     private readonly structuredDataService: StructuredDataService,
     private readonly metaProvider: MetaProvider,
     private readonly settingProvider: SettingProvider,

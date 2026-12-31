@@ -1,5 +1,5 @@
 import { NotAcceptableException } from '@nestjs/common';
-import type { Article } from 'src/scheme/article.schema';
+import type { Article } from 'src/types/models';
 import type { SearchArticleOption } from 'src/types/article.dto';
 import { HTML_ARTICLE_PREVIEW_TEXT, normalizeContentFormat } from 'src/types/content-format';
 import { buildArticleMarkdownPreview } from 'src/utils/articlePreview';

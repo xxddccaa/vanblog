@@ -7,10 +7,7 @@ import {
   getBackupEncryptionSecret,
   writeEncryptedBackupEntries,
 } from 'src/utils/backupCrypto';
-import {
-  sanitizeRawCollectionsForBackup,
-  sanitizeTokensForBackup,
-} from './backup-payload.helper';
+import { sanitizeTokensForBackup } from './backup-payload.helper';
 import type { BackupProviderDeps } from './backup-deps.types';
 
 export type FullSiteBackupSourceDeps = Pick<
@@ -36,7 +33,6 @@ export type FullSiteBackupSourceDeps = Pick<
   | 'aiTaggingProvider'
   | 'documentProvider'
   | 'mindMapProvider'
-  | 'mongoBackupProvider'
   | 'statsBufferProvider'
 > & {
   structuredDataService?: BackupProviderDeps['structuredDataService'];
@@ -79,7 +75,6 @@ export function createFullSiteBackupEntryStream(
   };
   let localStaticArtifactCount = 0;
   let customPageFolderArtifactCount = 0;
-  let rawCollectionCounts: Record<string, number> = {};
 
   // Flush buffered stats and yield collections sequentially so full datasets never coexist in heap.
   const entries = async function* (): AsyncGenerator<readonly [string, any]> {
@@ -224,28 +219,17 @@ export function createFullSiteBackupEntryStream(
     yield ['comments', comments];
     yield ['commentLikes', commentLikes];
 
-    const rawCollections = await deps.mongoBackupProvider.exportAllCollections();
-    const safeRawCollections = sanitizeRawCollectionsForBackup(rawCollections);
-    rawCollectionCounts = Object.fromEntries(
-      Object.entries(safeRawCollections).map(([collectionName, docs]) => [
-        collectionName,
-        Array.isArray(docs) ? docs.length : 0,
-      ]),
-    );
-    yield ['rawCollections', safeRawCollections];
-    yield ['mongoCollections', safeRawCollections];
-
     const hasUnembeddedArtifacts =
       localStaticArtifactCount > 0 || customPageFolderArtifactCount > 0;
     if (hasUnembeddedArtifacts) {
       deps.logger.warn(
-        `检测到未内嵌到 JSON 备份中的本地文件资产：static=${localStaticArtifactCount}, customPageFolders=${customPageFolderArtifactCount}`,
+        `Unembedded local artifacts detected during JSON backup: static=${localStaticArtifactCount}, customPageFolders=${customPageFolderArtifactCount}`,
       );
     }
 
     const backupInfo: Record<string, any> = {
-      version: '4.1.0',
-      formatVersion: '4.1.0',
+      version: '4.2.0',
+      formatVersion: '4.2.0',
       timestamp: new Date().toISOString(),
       ...(options.instanceId ? { instanceId: options.instanceId } : {}),
       ...(options.snapshotKind ? { snapshotKind: options.snapshotKind } : {}),
@@ -281,13 +265,8 @@ export function createFullSiteBackupEntryStream(
         'articleReactions',
         'comments',
         'commentLikes',
-        'rawCollections',
-        'mongoCollections',
       ],
       counts,
-      rawCollectionCounts,
-      mongoCollectionCounts: rawCollectionCounts,
-      legacyFields: ['mongoCollections'],
       credentialWarnings: {
         tokensExcluded: true,
         encrypted: true,

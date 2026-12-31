@@ -23,26 +23,19 @@ jest.mock('src/config', () => ({
   },
 }));
 
-jest.mock('src/storage/mongoose-compat', () => ({
-  InjectModel: () => () => undefined,
-  Model: class {},
-}));
-
 const { PipelineProvider } = require('./pipeline.provider');
 
 describe('PipelineProvider', () => {
   const createProvider = () =>
     new PipelineProvider(
       {
-        find: jest.fn().mockResolvedValue([]),
-      } as any,
-      {
         runPipeline: jest.fn(),
       } as any,
       {
-        isInitialized: jest.fn().mockReturnValue(true),
         listPipelines: jest.fn().mockResolvedValue([]),
         getPipelineById: jest.fn(),
+        upsertPipeline: jest.fn().mockResolvedValue(undefined),
+        nextPipelineId: jest.fn().mockResolvedValue(1),
       } as any,
     );
 

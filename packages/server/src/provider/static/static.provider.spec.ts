@@ -19,13 +19,9 @@ describe('StaticProvider', () => {
     mockedAxios.mockReset();
   });
 
-  it('updates imported static items with targeted PG upserts instead of refreshing the whole table', async () => {
-    const staticModel = {
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-    };
+  it('updates imported static items with targeted PG upserts', async () => {
     const structuredDataService = {
       upsertStatic: jest.fn().mockResolvedValue(undefined),
-      isInitialized: jest.fn().mockReturnValue(true),
       getStaticBySign: jest.fn().mockResolvedValue({
         _id: 'legacy-id',
         sign: 'abc',
@@ -36,7 +32,6 @@ describe('StaticProvider', () => {
       }),
     };
     const provider = new StaticProvider(
-      staticModel as any,
       {} as any,
       {} as any,
       {} as any,
@@ -48,24 +43,21 @@ describe('StaticProvider', () => {
       { sign: 'abc', name: 'new.png', realPath: '/new.png', staticType: 'img', storageType: 'local' } as any,
     ]);
 
-    expect(staticModel.updateOne).toHaveBeenCalledWith(
-      { _id: 'legacy-id' },
-      expect.objectContaining({ sign: 'abc', name: 'new.png' }),
-    );
     expect(structuredDataService.upsertStatic).toHaveBeenCalledWith(
-      expect.objectContaining({ sign: 'abc', name: 'new.png', realPath: '/new.png' }),
+      expect.objectContaining({
+        _id: 'legacy-id',
+        sign: 'abc',
+        name: 'new.png',
+        realPath: '/new.png',
+      }),
     );
   });
 
-  it('deletes using the PG static snapshot before removing the record from the model', async () => {
-    const staticModel = {
-      deleteOne: jest.fn().mockResolvedValue({ acknowledged: true, deletedCount: 1 }),
-    };
+  it('deletes the local file and structured row using the PG static snapshot', async () => {
     const localProvider = {
       deleteFile: jest.fn().mockResolvedValue(undefined),
     };
     const structuredDataService = {
-      isInitialized: jest.fn().mockReturnValue(true),
       getStaticBySign: jest.fn().mockResolvedValue({
         sign: 'abc',
         name: 'cover.png',
@@ -76,7 +68,6 @@ describe('StaticProvider', () => {
       deleteStaticBySign: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new StaticProvider(
-      staticModel as any,
       {} as any,
       {} as any,
       localProvider as any,
@@ -87,19 +78,11 @@ describe('StaticProvider', () => {
     await provider.deleteOneBySign('abc');
 
     expect(localProvider.deleteFile).toHaveBeenCalledWith('cover.png', 'img');
-    expect(staticModel.deleteOne).toHaveBeenCalledWith({ sign: 'abc' });
     expect(structuredDataService.deleteStaticBySign).toHaveBeenCalledWith('abc');
   });
 
   it('rejects private image urls before scanning them from article content', async () => {
-    const provider = new StaticProvider(
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-    );
+    const provider = new StaticProvider({} as any, {} as any, {} as any, {} as any, {} as any);
 
     await expect(provider.fetchImg('http://127.0.0.1:3000/private.png')).resolves.toBeNull();
     expect(mockedAxios).not.toHaveBeenCalled();
@@ -107,7 +90,6 @@ describe('StaticProvider', () => {
 
   it('rejects svg uploads before they can be stored in the local static directory', async () => {
     const provider = new StaticProvider(
-      {} as any,
       { getStaticSetting: jest.fn().mockResolvedValue({ enableWebp: false }) } as any,
       {} as any,
       {} as any,
@@ -131,7 +113,6 @@ describe('StaticProvider', () => {
 
   it('strips traversal segments from uploaded image names before generating the storage path', async () => {
     const provider = new StaticProvider(
-      {} as any,
       { getStaticSetting: jest.fn().mockResolvedValue({ enableWebp: false }) } as any,
       {} as any,
       {} as any,
@@ -180,7 +161,6 @@ describe('StaticProvider', () => {
       // Clear import-time existsSync calls from loadConfig so only getByOption is asserted.
       existsSyncMock.mockClear();
       const structuredDataService = {
-        isInitialized: jest.fn().mockReturnValue(true),
         queryStatics: jest.fn().mockResolvedValue({
           total: 2,
           items: [
@@ -190,7 +170,6 @@ describe('StaticProvider', () => {
         }),
       };
       const provider = new IsolatedStaticProvider(
-        {} as any,
         {} as any,
         {} as any,
         {} as any,
@@ -214,7 +193,6 @@ describe('StaticProvider', () => {
     bombPng.writeUInt32BE(8000, 16);
     bombPng.writeUInt32BE(6000, 20);
     const provider = new StaticProvider(
-      {} as any,
       { getStaticSetting: jest.fn().mockResolvedValue({ enableWebp: true }) } as any,
       {} as any,
       {} as any,
@@ -231,14 +209,7 @@ describe('StaticProvider', () => {
 
   it('passes normalized outbound IPv6 image URLs directly to axios without encodeURI corrupting brackets', async () => {
     mockedAxios.mockResolvedValueOnce({ data: PNG_BUFFER } as any);
-    const provider = new StaticProvider(
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-      {} as any,
-    );
+    const provider = new StaticProvider({} as any, {} as any, {} as any, {} as any, {} as any);
 
     const url = 'http://[2606:4700:4700::1111]/img.png';
     await expect(provider.fetchImg(url)).resolves.toEqual(PNG_BUFFER);
@@ -258,7 +229,6 @@ describe('StaticProvider', () => {
       deleteFile: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new StaticProvider(
-      {} as any,
       { getStaticSetting: jest.fn().mockResolvedValue({ storageType: 'local' }) } as any,
       {} as any,
       localProvider as any,
@@ -289,7 +259,6 @@ describe('StaticProvider', () => {
         }),
     );
     const provider = new StaticProvider(
-      {} as any,
       { getStaticSetting: jest.fn().mockResolvedValue({ enableWebp: true }) } as any,
       {} as any,
       {} as any,

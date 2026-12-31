@@ -1,28 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
 import dayjs from 'dayjs';
-import { Model } from 'src/storage/mongoose-compat';
 import { createVisitDto } from 'src/types/visit.dto';
-import { Visit } from 'src/scheme/visit.schema';
-import { VisitDocument } from 'src/scheme/visit.schema';
+import type { Visit } from 'src/types/models';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 
 @Injectable()
 export class VisitProvider {
-  constructor(
-    @InjectModel('Visit') private visitModel: Model<VisitDocument>,
-    private readonly structuredDataService: StructuredDataService,
-  ) {}
-
-  private getVisitUpdateFilter(visit: any) {
-    if (visit?._id) {
-      return { _id: visit._id };
-    }
-    return {
-      pathname: visit?.pathname,
-      date: visit?.date,
-    };
-  }
+  constructor(private readonly structuredDataService: StructuredDataService) {}
 
   async add(createViewerDto: createVisitDto): Promise<any> {
     const { isNew, pathname } = createViewerDto;
@@ -53,7 +37,7 @@ export class VisitProvider {
     const todayData = await this.findByDateAndPath(today, pathname);
     if (todayData) {
       const payload = {
-        ...(todayData?._doc || todayData),
+        ...todayData,
         date: today,
         pathname,
         viewer: Number(todayData.viewer || 0) + viewerDelta,
@@ -82,7 +66,7 @@ export class VisitProvider {
     const today = dayjs().format('YYYY-MM-DD');
     const todayData = await this.findByDateAndPath(today, pathname);
     const payload = {
-      ...(todayData?._doc || todayData || {}),
+      ...(todayData || {}),
       date: today,
       pathname,
       viewer,
@@ -122,7 +106,7 @@ export class VisitProvider {
     for (const each of data) {
       const oldData = await this.findByDateAndPath(each.date, each.pathname);
       await this.structuredDataService.upsertVisit({
-        ...(oldData?.toObject?.() || oldData || each),
+        ...(oldData || each),
         ...each,
       });
     }

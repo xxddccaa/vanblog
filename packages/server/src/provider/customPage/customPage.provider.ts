@@ -1,23 +1,18 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
-import { CustomPage, CustomPageDocument } from 'src/scheme/customPage.schema';
+import { randomUUID } from 'crypto';
+import type { CustomPage } from 'src/types/models';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { normalizeCustomPageRoutePath } from 'src/utils/customPagePath';
 
 @Injectable()
 export class CustomPageProvider {
-  constructor(
-    @InjectModel('CustomPage')
-    private customPageModal: Model<CustomPageDocument>,
-    private readonly structuredDataService: StructuredDataService,
-  ) {}
+  constructor(private readonly structuredDataService: StructuredDataService) {}
 
   private projectPage(page: any, includeHtml: boolean) {
     if (!page) {
       return page;
     }
-    const payload = { ...(page?._doc || page) };
+    const payload = { ...page };
     if (!includeHtml) {
       delete payload.html;
     }
@@ -26,59 +21,63 @@ export class CustomPageProvider {
 
   async createCustomPage(dto: CustomPage) {
     const normalizedPath = normalizeCustomPageRoutePath(dto.path);
-    const payload = {
-      ...dto,
-      path: normalizedPath,
-    };
-    const old = await this.customPageModal.findOne({ path: normalizedPath });
+    const old = await this.structuredDataService.getCustomPageByPath(normalizedPath);
     if (old) {
       throw new ForbiddenException('已有此路由的自定义页面！无法重复创建！');
     }
-    const created = await this.customPageModal.create(payload);
-    await this.structuredDataService.upsertCustomPage(
-      created.toObject ? created.toObject() : created,
-    );
+    const now = new Date();
+    const created = {
+      _id: randomUUID(),
+      ...dto,
+      path: normalizedPath,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.structuredDataService.upsertCustomPage(created);
     return created;
   }
 
   async updateCustomPage(dto: CustomPage) {
     const normalizedPath = normalizeCustomPageRoutePath(dto.path);
     const current = await this.getCustomPageByPath(normalizedPath);
+    if (!current) {
+      return {
+        acknowledged: true,
+        matchedCount: 0,
+        modifiedCount: 0,
+      };
+    }
     const payload = {
-      ...(current?._doc || current || {}),
+      ...current,
       ...dto,
       path: normalizedPath,
       updatedAt: new Date(),
-      _id: current?._id,
+      _id: current._id,
     };
-    const result = await this.customPageModal.updateOne({ path: normalizedPath }, payload);
-    if (current) {
-      await this.structuredDataService.upsertCustomPage(payload);
-    }
-    return result;
+    await this.structuredDataService.upsertCustomPage(payload);
+    return {
+      acknowledged: true,
+      matchedCount: 1,
+      modifiedCount: 1,
+    };
   }
 
   async getCustomPageByPath(path: string) {
     const normalizedPath = normalizeCustomPageRoutePath(path);
-    const page = await this.structuredDataService.getCustomPageByPath(normalizedPath);
-    if (page || this.structuredDataService.isInitialized()) {
-      return page as any;
-    }
-    return await this.customPageModal.findOne({ path: normalizedPath });
+    return ((await this.structuredDataService.getCustomPageByPath(normalizedPath)) as any) || null;
   }
 
   async getAll(includeHtml = false) {
     const pages = await this.structuredDataService.listCustomPages(includeHtml);
-    if (pages.length || this.structuredDataService.isInitialized()) {
-      return pages.map((page: any) => this.projectPage(page, includeHtml)) as any;
-    }
-    return await this.customPageModal.find({}, includeHtml ? undefined : { html: 0 });
+    return pages.map((page: any) => this.projectPage(page, includeHtml)) as any;
   }
 
   async deleteByPath(path: string) {
     const normalizedPath = normalizeCustomPageRoutePath(path);
-    const result = await this.customPageModal.deleteOne({ path: normalizedPath });
     await this.structuredDataService.deleteCustomPageByPath(normalizedPath);
-    return result;
+    return {
+      acknowledged: true,
+      deletedCount: 1,
+    };
   }
 }

@@ -1,6 +1,4 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
-import { SettingDocument } from 'src/scheme/setting.schema';
-import { InjectModel, Model } from 'src/storage/mongoose-compat';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { AdminCommentSetting, CommentSetting } from 'src/types/comment.dto';
 import { defaultMenu } from 'src/types/menu.dto';
@@ -60,8 +58,6 @@ export class SettingProvider {
   logger = new Logger(SettingProvider.name);
 
   constructor(
-    @InjectModel('Setting')
-    private settingModel: Model<SettingDocument>,
     @Optional()
     private readonly metaProvider: MetaProvider,
     private readonly structuredDataService: StructuredDataService,
@@ -72,34 +68,13 @@ export class SettingProvider {
   }
 
   private async createSettingValue(type: string, value: any) {
-    const result = await this.settingModel.create({
-      type,
-      value,
-    });
-    await this.structuredDataService.upsertSetting(type, value, result?._id);
-    return result;
-  }
-
-  private async writeSettingValue(type: string, value: any) {
-    const result = await this.settingModel.updateOne(
-      { type },
-      {
-        type,
-        value,
-        updatedAt: new Date(),
-      },
-      { upsert: true },
-    );
     await this.structuredDataService.upsertSetting(type, value);
-    return result;
+    return { type, value };
   }
 
   private async upsertSettingValue(type: string, value: any) {
-    const existing = await this.findSettingRecord(type);
-    if (!existing) {
-      return await this.createSettingValue(type, value);
-    }
-    return await this.writeSettingValue(type, value);
+    await this.structuredDataService.upsertSetting(type, value);
+    return { type, value };
   }
 
   async getStaticSetting(): Promise<Partial<StaticSetting>> {
@@ -155,11 +130,7 @@ export class SettingProvider {
   }
 
   async exportAllSettings() {
-    const settings = await this.structuredDataService.listSettings();
-    if (settings.length) {
-      return settings;
-    }
-    return await this.settingModel.find({}).lean().exec();
+    return await this.structuredDataService.listSettings();
   }
 
   async importAllSettings(settings: Array<{ type: string; value: any }>, overwrite = false) {
@@ -185,28 +156,16 @@ export class SettingProvider {
         continue;
       }
 
-      const payload = {
-        type: setting.type,
-        value: setting.value,
-        updatedAt: new Date(),
-      };
-
       if (overwrite) {
-        await this.settingModel.updateOne({ type: setting.type }, payload, { upsert: true });
         await this.structuredDataService.upsertSetting(setting.type, setting.value);
         continue;
       }
 
       const existing = await this.findSettingRecord(setting.type);
       if (!existing) {
-        await this.settingModel.create(payload);
         await this.structuredDataService.upsertSetting(setting.type, setting.value);
       } else {
         const mergedValue = { ...(existing.value || {}), ...(setting.value || {}) };
-        await this.settingModel.updateOne(
-          { type: setting.type },
-          { value: mergedValue, updatedAt: new Date() },
-        );
         await this.structuredDataService.upsertSetting(setting.type, mergedValue, existing._id);
       }
     }

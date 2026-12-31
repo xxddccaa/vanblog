@@ -2,22 +2,13 @@ import { TokenProvider } from './token.provider';
 
 describe('TokenProvider', () => {
   it('stores only a SHA-256 digest for newly issued API tokens and limits them to 90 days', async () => {
-    const createdRecord = {
-      toObject: jest.fn(function () {
-        return this;
-      }),
-    } as any;
-    const tokenModel = {
-      create: jest.fn(async (payload) => Object.assign(createdRecord, payload)),
-    };
     const jwtService = {
       sign: jest.fn().mockReturnValue('header.payload.signature'),
     };
     const structuredDataService = {
-      upsertToken: jest.fn(),
+      upsertToken: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new TokenProvider(
-      tokenModel as any,
       jwtService as any,
       {} as any,
       structuredDataService as any,
@@ -36,27 +27,19 @@ describe('TokenProvider', () => {
       }),
       { expiresIn: 60 * 60 * 24 * 90 },
     );
-    expect(tokenModel.create).toHaveBeenCalledWith(
+    expect(structuredDataService.upsertToken).toHaveBeenCalledWith(
       expect.objectContaining({
         expiresIn: 60 * 60 * 24 * 90,
         token: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
         scopes: ['content:read', 'content:write', 'media:upload', 'comment:moderate'],
       }),
     );
-    expect(tokenModel.create.mock.calls[0][0].token).not.toContain(
+    expect(structuredDataService.upsertToken.mock.calls[0][0].token).not.toContain(
       'header.payload.signature',
     );
   });
 
   it('persists explicit scopes and treats unset legacy API token scopes as admin:full', async () => {
-    const createdRecord = {
-      toObject: jest.fn(function () {
-        return this;
-      }),
-    } as any;
-    const tokenModel = {
-      create: jest.fn(async (payload) => Object.assign(createdRecord, payload)),
-    };
     const jwtService = {
       sign: jest.fn().mockReturnValue('scoped.jwt.token'),
       verifyAsync: jest
@@ -65,7 +48,7 @@ describe('TokenProvider', () => {
         .mockResolvedValueOnce({ sub: 0, username: 'legacy', role: 'admin' }),
     };
     const structuredDataService = {
-      upsertToken: jest.fn(),
+      upsertToken: jest.fn().mockResolvedValue(undefined),
       getTokenByToken: jest
         .fn()
         .mockResolvedValueOnce({
@@ -81,17 +64,15 @@ describe('TokenProvider', () => {
           name: 'legacy',
           disabled: false,
         }),
-      isInitialized: jest.fn().mockReturnValue(true),
     };
     const provider = new TokenProvider(
-      tokenModel as any,
       jwtService as any,
       {} as any,
       structuredDataService as any,
     );
 
     await provider.createAPIToken('mcp', ['content:read']);
-    expect(tokenModel.create).toHaveBeenCalledWith(
+    expect(structuredDataService.upsertToken).toHaveBeenCalledWith(
       expect.objectContaining({ scopes: ['content:read'] }),
     );
 
@@ -104,15 +85,11 @@ describe('TokenProvider', () => {
     expect(legacyContext?.scopes).toEqual(['admin:full']);
   });
 
-  it('keeps token import synchronized with PG incrementally instead of rebuilding all structured tokens', async () => {
-    const tokenModel = {
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-    };
+  it('imports tokens directly into structured storage without legacy model writes', async () => {
     const structuredDataService = {
       upsertToken: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new TokenProvider(
-      tokenModel as any,
       {} as any,
       {} as any,
       structuredDataService as any,
@@ -120,11 +97,6 @@ describe('TokenProvider', () => {
 
     await provider.importTokens([{ token: 'abc', userId: 1, disabled: false }]);
 
-    expect(tokenModel.updateOne).toHaveBeenCalledWith(
-      { token: 'abc' },
-      { token: 'abc', userId: 1, disabled: false },
-      { upsert: true },
-    );
     expect(structuredDataService.upsertToken).toHaveBeenCalledWith({
       token: 'abc',
       userId: 1,
@@ -135,9 +107,6 @@ describe('TokenProvider', () => {
   it('rejects tokens that exist in storage but fail JWT verification', async () => {
     const provider = new TokenProvider(
       {
-        findOne: jest.fn(),
-      } as any,
-      {
         verifyAsync: jest.fn().mockRejectedValue(new Error('jwt expired')),
       } as any,
       {} as any,
@@ -146,7 +115,6 @@ describe('TokenProvider', () => {
           token: 'abc',
           disabled: false,
         }),
-        isInitialized: jest.fn().mockReturnValue(true),
       } as any,
     );
 
@@ -155,9 +123,6 @@ describe('TokenProvider', () => {
 
   it('accepts only admin-like payloads for admin token checks', async () => {
     const provider = new TokenProvider(
-      {
-        findOne: jest.fn(),
-      } as any,
       {
         verifyAsync: jest
           .fn()
@@ -170,7 +135,6 @@ describe('TokenProvider', () => {
           .fn()
           .mockResolvedValueOnce({ token: 'admin-token', disabled: false })
           .mockResolvedValueOnce({ token: 'collab-token', disabled: false }),
-        isInitialized: jest.fn().mockReturnValue(true),
       } as any,
     );
 
@@ -180,9 +144,6 @@ describe('TokenProvider', () => {
 
   it('rejects API tokens for super-admin session checks used by public preview flows', async () => {
     const provider = new TokenProvider(
-      {
-        findOne: jest.fn(),
-      } as any,
       {
         verifyAsync: jest
           .fn()
@@ -196,7 +157,6 @@ describe('TokenProvider', () => {
           .mockResolvedValueOnce({ token: 'api-token', userId: 666666, disabled: false })
           .mockResolvedValueOnce({ token: 'session-token', userId: 0, disabled: false })
           .mockResolvedValueOnce({ token: 'session-token', userId: 0, disabled: false }),
-        isInitialized: jest.fn().mockReturnValue(true),
       } as any,
     );
 
@@ -205,14 +165,10 @@ describe('TokenProvider', () => {
   });
 
   it('throttles lastUsedAt updates per stored token and swallows persistence errors', async () => {
-    const tokenModel = {
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-    };
     const structuredDataService = {
       updateTokenLastUsedAt: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new TokenProvider(
-      tokenModel as any,
       {} as any,
       {} as any,
       structuredDataService as any,
@@ -222,7 +178,6 @@ describe('TokenProvider', () => {
     try {
       await provider.touchTokenLastUsed('sha256:token-1');
       await provider.touchTokenLastUsed('sha256:token-1');
-      expect(tokenModel.updateOne).toHaveBeenCalledTimes(1);
       expect(structuredDataService.updateTokenLastUsedAt).toHaveBeenCalledTimes(1);
       expect(structuredDataService.updateTokenLastUsedAt).toHaveBeenCalledWith(
         'sha256:token-1',
@@ -231,7 +186,6 @@ describe('TokenProvider', () => {
 
       nowSpy.mockReturnValue(1_700_000_065_000);
       await provider.touchTokenLastUsed('sha256:token-1');
-      expect(tokenModel.updateOne).toHaveBeenCalledTimes(2);
       expect(structuredDataService.updateTokenLastUsedAt).toHaveBeenCalledTimes(2);
 
       structuredDataService.updateTokenLastUsedAt.mockRejectedValueOnce(new Error('db busy'));

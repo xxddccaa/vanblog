@@ -89,21 +89,13 @@ describe('ScheduledPublishTask', () => {
         ],
       ]);
       const draftProvider = new DraftProvider(
-        {
-          updateOne: jest.fn(async ({ id }: any, update: any) => {
-            store.set(id, { ...store.get(id), ...update });
-            return { acknowledged: true };
-          }),
-          findOne: jest.fn(({ id }: any) => ({
-            lean: () => ({ exec: async () => store.get(id) }),
-          })),
-        } as any,
         { create: jest.fn(), getByPathName: jest.fn() } as any,
         {
-          isInitialized: () => true,
           listDueScheduledDrafts: jest.fn(async () => [store.get(32)]),
           getDraftById: jest.fn(async (id: number) => store.get(id)),
-          upsertDraft: jest.fn().mockResolvedValue(undefined),
+          upsertDraft: jest.fn(async (draft: any) => {
+            store.set(draft.id, { ...store.get(draft.id), ...draft });
+          }),
         } as any,
       );
       const articleProvider = {
@@ -179,17 +171,7 @@ describe('ScheduledPublishTask', () => {
         return created;
       }),
     };
-    const draftModel = {
-      updateOne: jest.fn(async ({ id }: any, update: any) => {
-        store.set(id, { ...store.get(id), ...update });
-        return { acknowledged: true };
-      }),
-      findOne: jest.fn(({ id }: any) => ({
-        lean: () => ({ exec: async () => store.get(id) }),
-      })),
-    };
-    draftProvider = new DraftProvider(draftModel as any, articleProvider as any, {
-      isInitialized: () => true,
+    draftProvider = new DraftProvider(articleProvider as any, {
       listDueScheduledDrafts: jest.fn(async () => [
         { ...store.get(1) },
         { ...store.get(2) },
@@ -199,7 +181,9 @@ describe('ScheduledPublishTask', () => {
         const item = store.get(id);
         return item && !item.deleted ? { ...item } : null;
       }),
-      upsertDraft: jest.fn().mockResolvedValue(undefined),
+      upsertDraft: jest.fn(async (draft: any) => {
+        store.set(draft.id, { ...store.get(draft.id), ...draft });
+      }),
     } as any);
 
     const task = new ScheduledPublishTask(
