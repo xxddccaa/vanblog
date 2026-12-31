@@ -15,6 +15,8 @@ import {
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import { publicCommentModerateSchema } from 'src/types/validation.schemas';
 import { CommentRequestService } from 'src/provider/comment/comment-request.service';
 import { CommentProvider } from 'src/provider/comment/comment.provider';
 import { PrivateSiteProvider } from 'src/provider/private-site/private-site.provider';
@@ -125,7 +127,7 @@ export class PublicCommentController {
   @HttpCode(200)
   async moderate(
     @Param('id') id: string,
-    @Body() body: { action?: unknown },
+    @Body(new ZodValidationPipe(publicCommentModerateSchema)) body: { action?: unknown },
     @Req() req: Request,
     @Res({ passthrough: true }) res?: Response,
   ) {

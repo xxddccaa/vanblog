@@ -21,6 +21,11 @@ import { SearchStaticOption } from 'src/types/setting.dto';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { StaticProvider } from 'src/provider/static/static.provider';
 import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import {
+  deleteOrphanImagesSchema,
+  type DeleteOrphanImagesInput,
+} from 'src/types/validation.schemas';
 import { isTrue } from 'src/utils/isTrue';
 import { ApiToken } from 'src/provider/swagger/token';
 import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
@@ -131,7 +136,9 @@ export class ImgController {
   }
 
   @Post('orphans/delete')
-  async deleteOrphans(@Body() body: { signs?: string[] }) {
+  async deleteOrphans(
+    @Body(new ZodValidationPipe(deleteOrphanImagesSchema)) body: DeleteOrphanImagesInput,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,

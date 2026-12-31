@@ -10,17 +10,22 @@
   "include": [
     "next-env.d.ts",
     "proxy.ts",
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "page-components/**/*.ts",
+    "page-components/**/*.tsx",
+    "page-modules/**/*.ts",
+    "page-modules/**/*.tsx",
+    "components/**/*.ts",
+    "components/**/*.tsx",
     "types/**/*.ts",
     "utils/**/*.ts",
     "utils/**/*.tsx",
     "api/**/*.ts",
-    "api/**/*.tsx",
-    "components/FontStyle/**/*.ts",
-    "components/FontStyle/**/*.tsx",
-    "components/Markdown/**/*.ts",
-    "components/Markdown/**/*.tsx"
+    "api/**/*.tsx"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "__tests__"
   ]
 }

@@ -17,6 +17,17 @@ import { AITaggingProvider } from 'src/provider/ai-tagging/ai-tagging.provider';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { SearchIndexProvider } from 'src/provider/search-index/search-index.provider';
 import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import {
+  aiAssistWritingSchema,
+  aiGenerateTagsSchema,
+  aiTaggingConfigSchema,
+  aiUpdateArticleTagsSchema,
+  type AIAssistWritingInput,
+  type AIGenerateTagsInput,
+  type AITaggingConfigInput,
+  type AIUpdateArticleTagsInput,
+} from 'src/types/validation.schemas';
 
 @ApiTags('ai-tagging')
 @UseGuards(...AdminGuard)
@@ -41,7 +52,9 @@ export class AITaggingController {
   }
 
   @Put('/config')
-  async updateConfig(@Body() body: any) {
+  async updateConfig(
+    @Body(new ZodValidationPipe(aiTaggingConfigSchema)) body: AITaggingConfigInput,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,
@@ -65,7 +78,9 @@ export class AITaggingController {
   }
 
   @Post('/generate')
-  async generateTags(@Body() body: any) {
+  async generateTags(
+    @Body(new ZodValidationPipe(aiGenerateTagsSchema)) body: AIGenerateTagsInput,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,
@@ -80,7 +95,9 @@ export class AITaggingController {
   }
 
   @Post('/assist')
-  async assistWriting(@Body() body: any) {
+  async assistWriting(
+    @Body(new ZodValidationPipe(aiAssistWritingSchema)) body: AIAssistWritingInput,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,
@@ -95,7 +112,10 @@ export class AITaggingController {
   }
 
   @Put('/article/:id/tags')
-  async updateArticleTags(@Param('id') id: string, @Body() body: any) {
+  async updateArticleTags(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(aiUpdateArticleTagsSchema)) body: AIUpdateArticleTagsInput,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,

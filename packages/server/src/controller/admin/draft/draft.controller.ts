@@ -14,6 +14,8 @@ import { DraftProvider } from 'src/provider/draft/draft.provider';
 import { ArticleProvider } from 'src/provider/article/article.provider';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import { batchUpdateDraftSchema } from 'src/types/validation.schemas';
 import { PipelineProvider } from 'src/provider/pipeline/pipeline.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { DocumentProvider } from 'src/provider/document/document.provider';
@@ -110,7 +112,9 @@ export class DraftController {
   }
 
   @Post('/batch-update')
-  async batchUpdate(@Body() body: BatchUpdateDraftsDto) {
+  async batchUpdate(
+    @Body(new ZodValidationPipe(batchUpdateDraftSchema)) body: BatchUpdateDraftsDto,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,

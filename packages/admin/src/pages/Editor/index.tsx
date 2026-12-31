@@ -848,9 +848,7 @@ export default function EditorPage() {
     [contentFormat, persistDraftCacheNow, supportsHtmlFormat],
   );
 
-  const actionMenu = (
-    <Menu
-      items={[
+  const actionMenuItems = [
         type !== 'moment'
           ? {
               key: 'resetBtn',
@@ -1126,9 +1124,7 @@ export default function EditorPage() {
                 window.open('https://vanblog.mereith.com/feature/basic/editor.html', '_blank');
               },
             },
-      ]}
-    />
-  );
+      ].filter(Boolean);
 
   return (
     <PageContainer
@@ -1285,7 +1281,7 @@ export default function EditorPage() {
           >
             返回
           </Button>,
-          <Dropdown key="moreAction" overlay={actionMenu} trigger={['click']}>
+          <Dropdown key="moreAction" menu={{ items: actionMenuItems as any }} trigger={['click']}>
             <Button size="middle">
               操作
               <DownOutlined />

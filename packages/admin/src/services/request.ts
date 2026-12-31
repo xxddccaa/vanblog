@@ -2,7 +2,7 @@ import {
   handleAdminAuthExpired,
   hasStoredAdminToken,
   isAuthExpiredResponse,
-} from '../utils/adminSession.js';
+} from '../utils/adminSession.ts';
 
 export type RequestOptions = {
   method?: string;

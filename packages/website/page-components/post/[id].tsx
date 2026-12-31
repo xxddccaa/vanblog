@@ -94,7 +94,7 @@ export default function PostPages(props: PostPagesProps) {
         categories={props.article.categories}
         initialContent={content}
         contentFormat={props.article.contentFormat}
-        summary={props.article.summary}
+        summary={props.article.summary ?? undefined}
         initialRenderedHtml={props.initialRenderedHtml}
         initialHasToc={props.initialHasToc}
         initialTocItems={props.initialTocItems}

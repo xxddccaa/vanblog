@@ -10,7 +10,7 @@ const generateOptions = (nums: number[], d: string) => {
   });
   return res;
 };
-export default function (props: { value: number; setValue: (n: number) => {}; d: string }) {
+export default function (props: { value: number; setValue: (n: number) => void; d: string }) {
   return (
     <Select
       size={'small'}

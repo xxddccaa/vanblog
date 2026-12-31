@@ -221,9 +221,7 @@ export default function () {
     }
   };
 
-  const actionMenu = (
-    <Menu
-      items={[
+  const actionMenuItems = [
         {
           key: 'saveBtn',
           label: '保存',
@@ -304,9 +302,7 @@ export default function () {
               },
             ]
           : []),
-      ]}
-    ></Menu>
-  );
+      ];
   useEffect(() => {
     fetchData();
   }, [fetchData]);
@@ -380,7 +376,7 @@ export default function () {
                 </Button>,
               ]
             : []),
-          <Dropdown key="moreAction" overlay={actionMenu} trigger={['click']}>
+          <Dropdown key="moreAction" menu={{ items: actionMenuItems }} trigger={['click']}>
             <Button size="middle" type="primary">
               操作
               <DownOutlined />

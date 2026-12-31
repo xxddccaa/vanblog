@@ -73,7 +73,8 @@
     "sitemap": "^7.1.1",
     "swagger-ui-express": "^4.6.3",
     "ua-parser-js": "1.0.41",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.19",

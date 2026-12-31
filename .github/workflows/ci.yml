@@ -124,5 +124,13 @@ jobs:
           docker pull node:22.22.2
           docker pull node:22.22.2-alpine
 
-      - name: Run Compose blog-flow E2E suite
+      - name: Install Playwright Chromium for browser E2E
+        run: pnpm --filter @vanblog/admin exec playwright install --with-deps chromium
+
+      - name: Run Playwright browser E2E self-test
+        run: pnpm test:e2e:browser:self
+
+      - name: Run Compose blog-flow + browser E2E suite
+        env:
+          VANBLOG_RUN_BROWSER_E2E: '1'
         run: pnpm test:blog-flow

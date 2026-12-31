@@ -13,7 +13,7 @@ const normalizeBaseUrl = (baseUrl?: string): string => {
 const toAbsoluteOrRelative = (origin: string, path: string): string =>
   origin ? `${origin}${path}` : path;
 
-const cleanInline = (value?: string): string =>
+const cleanInline = (value?: string | null): string =>
   String(value || "")
     .replace(/[\r\n]+/g, " ")
     .replace(/\s+/g, " ")

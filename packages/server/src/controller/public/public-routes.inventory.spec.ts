@@ -84,7 +84,16 @@ describe('public route inventory', () => {
       )
       .sort();
     // RequestMethod: GET = 0, POST = 1.
-    expect(routes).toEqual(['0 /', '0 /count', '0 /identity', '0 /liked', '1 /', '1 /:id/like']);
+    expect(routes).toEqual([
+      '0 /',
+      '0 /:rootId/replies',
+      '0 /count',
+      '0 /identity',
+      '0 /liked',
+      '1 /',
+      '1 /:id/like',
+      '1 /:id/moderate',
+    ]);
   });
 
   it('does not skip masking for any public endpoint', () => {

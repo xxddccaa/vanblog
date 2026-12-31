@@ -2,6 +2,8 @@ import { Body, ConflictException, Controller, Delete, Get, Logger, Optional, Par
 import { ApiHeader, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import { batchUpdateArticleSchema } from 'src/types/validation.schemas';
 import { BatchUpdateArticlesDto, CreateArticleDto, UpdateArticleDto } from 'src/types/article.dto';
 import { SortOrder } from 'src/types/sort';
 import { ArticleProvider } from 'src/provider/article/article.provider';
@@ -132,7 +134,9 @@ export class ArticleController {
   }
 
   @Post('/batch-update')
-  async batchUpdate(@Body() body: BatchUpdateArticlesDto) {
+  async batchUpdate(
+    @Body(new ZodValidationPipe(batchUpdateArticleSchema)) body: BatchUpdateArticlesDto,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return {
         statusCode: 401,
