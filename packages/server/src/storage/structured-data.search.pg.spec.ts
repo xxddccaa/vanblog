@@ -15,6 +15,14 @@ describeWithPostgres('StructuredDataService PostgreSQL article search', () => {
   beforeAll(async () => {
     client = new Client({ connectionString: databaseUrl });
     await client.connect();
+    // Keep database-wide extensions in public so dropping the throwaway schema never removes them.
+    await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public');
+    const extCheck = await client.query(
+      `SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`,
+    );
+    if (extCheck.rows.length > 0) {
+      await client.query('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public');
+    }
     schema = `vanblog_search_${randomUUID().replace(/-/g, '')}`;
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}, public`);

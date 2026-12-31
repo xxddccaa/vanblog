@@ -12,6 +12,12 @@ describeIfDatabase('StructuredDataService PostgreSQL integration', () => {
     client = new Client({ connectionString: process.env.VANBLOG_TEST_DATABASE_URL });
     await client.connect();
     await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public');
+    const extCheck = await client.query(
+      `SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`,
+    );
+    if (extCheck.rows.length > 0) {
+      await client.query('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public');
+    }
     await client.query(`CREATE SCHEMA "${schemaName}"`);
     await client.query(`SET search_path TO "${schemaName}", public`);
     service = new StructuredDataService({ query: client.query.bind(client) } as any);

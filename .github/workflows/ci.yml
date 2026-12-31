@@ -40,7 +40,6 @@ jobs:
       - name: Run lint, script, deployment, CLI, package, server, website, and admin checks
         run: |
           pnpm lint:check
-          pnpm test:scripts
           pnpm test:deploy
           pnpm --filter vanblog-cli test
           pnpm build:style-engine
@@ -49,6 +48,7 @@ jobs:
           pnpm build:markdown-plugins
           pnpm --filter @vanblog/markdown-plugins tsc
           pnpm test:markdown-plugins
+          pnpm test:scripts
           pnpm test:mcp
           pnpm --filter @vanblog/server build
           pnpm --filter @vanblog/server test
@@ -93,6 +93,7 @@ jobs:
       - name: Run PostgreSQL 16 + pgvector integration tests
         env:
           VANBLOG_TEST_DATABASE_URL: postgres://vanblog:vanblog_ci_password@127.0.0.1:5432/vanblog_test
+          VANBLOG_REQUIRE_PGVECTOR: '1'
         run: |
           pnpm build:style-engine
           pnpm test:pg

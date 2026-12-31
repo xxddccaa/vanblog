@@ -15,11 +15,14 @@ const TARGET_PATHS = [
   'packages/website/api',
   'packages/website/components',
   'packages/website/page-components',
+  'packages/website/page-modules',
+  'packages/website/proxy.ts',
   'packages/website/utils',
   'packages/style-engine/src',
   'packages/markdown-plugins/src',
   'packages/mcp/src',
-  'packages/cli/src',
+  'packages/mcp/bin',
+  'packages/cli',
   'scripts',
 ];
 
@@ -43,7 +46,12 @@ const HIGH_SIGNAL_RULES = {
   'valid-typeof': 'error',
 };
 
-const existingTargets = TARGET_PATHS.filter((rel) => fs.existsSync(path.join(repoRoot, rel)));
+const missingTargets = TARGET_PATHS.filter((rel) => !fs.existsSync(path.join(repoRoot, rel)));
+if (missingTargets.length > 0) {
+  console.error(`[lint-check] missing lint target(s): ${missingTargets.join(', ')}`);
+  process.exit(1);
+}
+const existingTargets = TARGET_PATHS;
 
 const eslintBin = path.join(repoRoot, 'node_modules/.bin/eslint');
 const parserPath = path.join(repoRoot, 'node_modules/@typescript-eslint/parser/dist/index.js');

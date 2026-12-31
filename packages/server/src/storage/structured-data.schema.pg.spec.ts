@@ -39,13 +39,22 @@ const EXPECTED_CORE_TABLES = [
 describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain CRUD safety net', () => {
   let client: Client;
   let service: StructuredDataService;
-  let schema: string;
+  let schema: string | null = null;
+  let hasVectorExtension = false;
 
   beforeAll(async () => {
     client = new Client({ connectionString: databaseUrl });
     await client.connect();
-    schema = `vanblog_schema_${randomUUID().replace(/-/g, '')}`;
+    // Keep database-wide extensions in public so dropping the throwaway schema never removes them.
     await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public');
+    const extCheck = await client.query(
+      `SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`,
+    );
+    hasVectorExtension = extCheck.rows.length > 0;
+    if (hasVectorExtension) {
+      await client.query('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public');
+    }
+    schema = `vanblog_schema_${randomUUID().replace(/-/g, '')}`;
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}, public`);
     const store = {
@@ -67,14 +76,20 @@ describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain C
       },
     };
     service = new StructuredDataService(store as any);
+    await service.ensureSchema();
   }, 120000);
 
   afterAll(async () => {
     if (!client) {
       return;
     }
-    await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
-    await client.end();
+    try {
+      if (schema) {
+        await client.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      }
+    } finally {
+      await client.end().catch(() => {});
+    }
   });
 
   it('runs ensureSchema idempotently and provisions all 28 structured tables', async () => {
@@ -192,14 +207,13 @@ describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain C
   });
 
   it('supports pgvector halfvec storage and hybrid search chunks when vector extension is installed', async () => {
-    const extCheck = await client.query(
-      `SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`,
-    );
-    if (extCheck.rows.length === 0) {
+    if (!hasVectorExtension) {
+      if (process.env.CI || process.env.VANBLOG_REQUIRE_PGVECTOR === '1') {
+        throw new Error('pgvector extension is required in CI / VANBLOG_REQUIRE_PGVECTOR mode');
+      }
       return;
     }
 
-    await client.query('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public');
     const syncResult = await service.syncSearchVectorDimensions(64);
     expect(syncResult.pgvectorAvailable).toBe(true);
 
@@ -266,5 +280,21 @@ describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain C
     });
     expect(hits.length).toBeGreaterThan(0);
     expect(hits[0].source_id).toBe('1');
+    expect(Number(hits[0].sem_rank)).toBe(1);
+
+    // Also verify pure vector retrieval succeeds when keyword terms do not match at all.
+    const semanticOnlyHits = await service.searchHybridChunks({
+      visibility: 'public',
+      tsQueryInput: 'nonexistentkeywordxyz',
+      rawQuery: 'nonexistentkeywordxyz',
+      queryVector: vector,
+      dimensions: 64,
+      embeddingProfile: 'test-model:64',
+      limit: 5,
+    });
+    expect(semanticOnlyHits.length).toBeGreaterThan(0);
+    expect(semanticOnlyHits[0].source_id).toBe('1');
+    expect(semanticOnlyHits[0].kw_rank).toBeNull();
+    expect(Number(semanticOnlyHits[0].sem_rank)).toBe(1);
   });
 });
