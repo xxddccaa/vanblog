@@ -2,7 +2,9 @@ import { Body, ConflictException, Controller, Delete, Get, Logger, Optional, Par
 import { ApiHeader, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
 import { config } from 'src/config';
-import { CreateArticleDto, UpdateArticleDto } from 'src/types/article.dto';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import { batchUpdateArticleSchema } from 'src/types/validation.schemas';
+import { BatchUpdateArticlesDto, CreateArticleDto, UpdateArticleDto } from 'src/types/article.dto';
 import { SortOrder } from 'src/types/sort';
 import { ArticleProvider } from 'src/provider/article/article.provider';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
@@ -93,7 +95,18 @@ export class ArticleController {
     @Query('sortViewer') sortViewer?: SortOrder,
     @Query('startTime') startTime?: string,
     @Query('endTime') endTime?: string,
+    @Query('hidden') hidden?: string,
+    @Query('private') isPrivate?: string,
+    @Query('contentFormat') contentFormat?: string,
+    @Query('hasTop') hasTop?: string,
+    @Query('seriesId') seriesId?: string,
   ) {
+    const parsedHidden = hidden === 'true' ? true : hidden === 'false' ? false : undefined;
+    const parsedPrivate = isPrivate === 'true' ? true : isPrivate === 'false' ? false : undefined;
+    const parsedFormat: 'markdown' | 'html' | undefined =
+      contentFormat === 'markdown' || contentFormat === 'html' ? contentFormat : undefined;
+    const parsedHasTop = hasTop === 'true' ? true : hasTop === 'false' ? false : undefined;
+    const parsedSeriesId = seriesId ? this.normalizePositiveInt(seriesId, 0, Number.MAX_SAFE_INTEGER) : 0;
     const option = {
       page: this.normalizePositiveInt(page, 1, 100000),
       pageSize: this.normalizePositiveInt(pageSize, 5, 100),
@@ -107,11 +120,43 @@ export class ArticleController {
       toListView,
       regMatch,
       sortViewer,
+      hidden: parsedHidden,
+      private: parsedPrivate,
+      contentFormat: parsedFormat,
+      hasTop: parsedHasTop,
+      seriesId: parsedSeriesId > 0 ? parsedSeriesId : undefined,
     };
     const data = await this.articleProvider.getByOption(option, false);
     return {
       statusCode: 200,
       data: this.sanitizeArticlePayloadForRequester(req, data),
+    };
+  }
+
+  @Post('/batch-update')
+  async batchUpdate(
+    @Body(new ZodValidationPipe(batchUpdateArticleSchema)) body: BatchUpdateArticlesDto,
+  ) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止批量修改文章！',
+      };
+    }
+    const data = await this.articleProvider.batchUpdate(body);
+    if (data.updatedIds?.length) {
+      this.isrProvider.activeAll('Batch article update triggered incremental rendering');
+      for (const id of data.updatedIds) {
+        this.triggerSearchSyncAsync(
+          this.searchIndexProvider?.syncSource('article', id, 'article batch update'),
+          'Article batch update',
+        );
+      }
+      this.refreshTagPagesAsync('Article batch update');
+    }
+    return {
+      statusCode: 200,
+      data,
     };
   }
 

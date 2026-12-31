@@ -23,7 +23,6 @@ import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { AITaggingProvider } from 'src/provider/ai-tagging/ai-tagging.provider';
 import { DocumentProvider } from 'src/provider/document/document.provider';
 import { MindMapProvider } from 'src/provider/mindmap/mindmap.provider';
-import { MongoBackupProvider } from 'src/provider/mongo-backup/mongo-backup.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { BackupImportJobProvider } from 'src/provider/backup-import-job/backup-import-job.provider';
 import { CommentProvider } from 'src/provider/comment/comment.provider';
@@ -32,11 +31,9 @@ import { parseBackupBuffer } from 'src/utils/backupCrypto';
 import {
   BackupPayloadValidationError,
   PreparedImportPayload,
-  StructuredImportCollection,
   buildImportStages,
   buildImportSummary,
   cloneAdminSnapshot,
-  getStructuredCollectionsForImport,
   normalizeBackupPayload,
   parseIncludeAnalyticsFlag,
   sanitizeArray,
@@ -78,7 +75,6 @@ export class BackupProvider {
     private readonly aiTaggingProvider: AITaggingProvider,
     private readonly documentProvider: DocumentProvider,
     private readonly mindMapProvider: MindMapProvider,
-    private readonly mongoBackupProvider: MongoBackupProvider,
     private readonly structuredDataService: StructuredDataService,
     private readonly backupImportJobProvider: BackupImportJobProvider,
     private readonly commentProvider: CommentProvider,
@@ -87,8 +83,7 @@ export class BackupProvider {
   ) {
     const deps: BackupProviderDeps = {
       logger: this.logger,
-      refreshStructuredData: (reason, collections) =>
-        this.refreshStructuredData(reason, collections),
+      syncNumericIdSequences: (reason) => this.syncNumericIdSequences(reason),
       articleProvider: this.articleProvider,
       categoryProvider: this.categoryProvider,
       tagProvider: this.tagProvider,
@@ -110,7 +105,6 @@ export class BackupProvider {
       aiTaggingProvider: this.aiTaggingProvider,
       documentProvider: this.documentProvider,
       mindMapProvider: this.mindMapProvider,
-      mongoBackupProvider: this.mongoBackupProvider,
       structuredDataService: this.structuredDataService,
       commentProvider: this.commentProvider,
       statsBufferProvider: this.statsBufferProvider,
@@ -122,15 +116,11 @@ export class BackupProvider {
     this.collectionImporter = new BackupCollectionImporter(deps);
   }
 
-  private async refreshStructuredData(reason: string, collections?: StructuredImportCollection[]) {
+  private async syncNumericIdSequences(reason: string) {
     try {
-      if (collections?.length) {
-        await this.structuredDataService.refreshCollectionsFromRecordStore(collections, reason);
-        return;
-      }
-      await this.structuredDataService.refreshAllFromRecordStore(reason);
+      await this.structuredDataService.syncNumericIdSequences?.();
     } catch (error) {
-      this.logger.error(`Structured data sync failed (${reason}): ${error.message}`);
+      this.logger.error(`Numeric ID sequence sync failed (${reason}): ${error.message}`);
     }
   }
 
@@ -760,10 +750,7 @@ export class BackupProvider {
       }
 
       await startStage('structuredData', '正在同步结构化数据');
-      await this.refreshStructuredData(
-        'backup-import',
-        getStructuredCollectionsForImport(prepared),
-      );
+      await this.syncNumericIdSequences('backup-import');
       await completeStage('structuredData', '结构化数据同步完成');
 
       if (prepared.series.length > 0 || !prepared.canRestoreProtectedData) {

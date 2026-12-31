@@ -61,7 +61,7 @@ export default function EmojiPanel(props: {
       role="group"
       aria-label="表情"
       onKeyDown={onKeyDown}
-      className="mt-2 grid grid-cols-8 gap-1 rounded-md border border-gray-200 p-2 dark:border-dark-2 vb-surface-card-subtle"
+      className="mt-2 grid grid-cols-8 gap-1 rounded-vb-md border border-vb-border p-2 vb-surface-card-subtle"
     >
       {COMMENT_EMOJIS.map(([emoji, label], index) => (
         <button
@@ -75,7 +75,7 @@ export default function EmojiPanel(props: {
           title={label}
           onFocus={() => setActive(index)}
           onClick={() => props.onSelect(emoji)}
-          className="flex h-9 items-center justify-center rounded text-xl leading-none transition-colors hover:bg-gray-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:hover:bg-dark-hover"
+          className="flex h-9 items-center justify-center rounded-vb-sm text-xl leading-none transition-colors hover:bg-vb-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-vb-accent"
         >
           <span aria-hidden="true">{emoji}</span>
         </button>

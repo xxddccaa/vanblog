@@ -3,6 +3,7 @@ import type { PublicMetaProp } from "../api/getAllData";
 import type { Article } from "../types/article";
 import { getStyleThemeDigest } from "./shareTheme";
 import { getArticlePath } from "./getArticlePath";
+import { getArticlesKeyWord } from "./keywords";
 import { stripFencedCodeBlocks } from "./htmlPreviewMeta";
 
 export interface SeoSiteLayoutContext {
@@ -89,6 +90,7 @@ export interface SeoMetadataOverrides {
   modifiedTime?: string;
   authors?: string[];
   tags?: string[];
+  keywords?: string[];
 }
 
 export const resolveSiteOrigin = (baseUrl?: string): string | undefined => {
@@ -375,6 +377,9 @@ export const buildSiteMetadata = (
     metadataBase: origin ? new URL(origin) : undefined,
     title,
     description,
+    ...(overrides.keywords && overrides.keywords.length
+      ? { keywords: overrides.keywords }
+      : {}),
     icons: {
       icon: faviconHref,
       shortcut: faviconHref,
@@ -496,6 +501,7 @@ export const buildPostMetadata = (
       Array.isArray(article.tags) && article.tags.length
         ? article.tags
         : undefined,
+    keywords: getArticlesKeyWord([article]),
   });
 };
 

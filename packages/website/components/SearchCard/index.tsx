@@ -46,9 +46,11 @@ export default function SearchCard(props: {
   const [semanticExpanding, setSemanticExpanding] = useState(false);
   const [typing, setTyping] = useState(false);
   const [searchError, setSearchError] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
 
   const innerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const resultLinkRefs = useRef<Array<HTMLAnchorElement | null>>([]);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const generationRef = useRef(0);
@@ -72,8 +74,24 @@ export default function SearchCard(props: {
     setLoading(false);
     setSemanticExpanding(false);
     setTyping(false);
+    setActiveIndex(-1);
     props.setVisible(false);
   }, [cancelActiveSearch, props.setVisible]);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+    resultLinkRefs.current = [];
+  }, [results, props.visible]);
+
+  useEffect(() => {
+    if (activeIndex < 0) {
+      return;
+    }
+    const targetEl = resultLinkRefs.current[activeIndex];
+    if (targetEl && typeof targetEl.scrollIntoView === "function") {
+      targetEl.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeIndex]);
 
   useIsomorphicLayoutEffect(() => {
     if (!props.visible) {
@@ -99,6 +117,20 @@ export default function SearchCard(props: {
       if (ev.key === "Escape") {
         ev.preventDefault();
         closeModal();
+        return;
+      }
+      if (ev.isComposing || isComposingRef.current || results.length === 0) {
+        return;
+      }
+      if (ev.key === "ArrowDown") {
+        ev.preventDefault();
+        setActiveIndex((prev) => (prev + 1) % results.length);
+      } else if (ev.key === "ArrowUp") {
+        ev.preventDefault();
+        setActiveIndex((prev) => (prev <= 0 ? results.length - 1 : prev - 1));
+      } else if (ev.key === "Enter" && activeIndex >= 0 && activeIndex < results.length) {
+        ev.preventDefault();
+        resultLinkRefs.current[activeIndex]?.click();
       }
     };
 
@@ -106,7 +138,7 @@ export default function SearchCard(props: {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [cancelActiveSearch, closeModal, props.visible]);
+  }, [activeIndex, cancelActiveSearch, closeModal, props.visible, results.length]);
 
   useEffect(() => {
     return () => {
@@ -330,13 +362,14 @@ export default function SearchCard(props: {
             <span>语义扩展中…</span>
           </div>
         )}
-        <div className="space-y-2">
-          {results.map((item) => {
+        <div className="space-y-2" role="listbox" aria-label="搜索结果">
+          {results.map((item, index) => {
             const categories = getArticleCategories(item);
             const dateText = dayjs(item.createdAt).isValid()
               ? dayjs(item.createdAt).format("YYYY-MM-DD")
               : "";
             const isMoment = item.type === "moment";
+            const isActive = index === activeIndex;
             const matchBadgeLabel = isMoment
               ? "动态"
               : item.matchType
@@ -351,10 +384,21 @@ export default function SearchCard(props: {
             return (
               <Link
                 key={`${item.type || "article"}-${item.id}-${item.headingAnchor || ""}`}
+                ref={(el: HTMLAnchorElement | null) => {
+                  resultLinkRefs.current[index] = el;
+                }}
                 href={getSearchResultHref(item)}
                 target={getTarget(props.openArticleLinksInNewWindow)}
                 onClick={closeModal}
-                className="block rounded-vb-md border-b border-dashed border-vb-border px-2 py-2.5 transition-colors hover:border-vb-border-strong hover:bg-vb-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent"
+                onMouseEnter={() => setActiveIndex(index)}
+                role="option"
+                aria-selected={isActive}
+                data-active={isActive ? "true" : undefined}
+                className={`block rounded-vb-md border-b border-dashed px-2 py-2.5 transition-colors hover:border-vb-border-strong hover:bg-vb-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-vb-accent ${
+                  isActive
+                    ? "border-vb-accent/50 bg-vb-surface-muted ring-1 ring-vb-accent/40"
+                    : "border-vb-border"
+                }`}
               >
                 <div className="flex flex-wrap items-center gap-2">
                   {dateText && (
@@ -410,6 +454,9 @@ export default function SearchCard(props: {
     >
       <div
         ref={innerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="站内搜索"
         className="vb-surface-card w-full max-w-3xl xl:max-w-4xl p-4 rounded-vb-md border border-vb-border shadow-vb-card transition-all"
         style={{
           minHeight: "280px",
@@ -492,6 +539,11 @@ export default function SearchCard(props: {
           style={{ maxHeight: 400, overflowY: "auto" }}
         >
           {renderResult()}
+        </div>
+        <div className="mt-2 hidden items-center justify-end gap-3 border-t border-vb-border pt-2 text-[11px] text-vb-ink-muted select-none sm:flex">
+          <span>↑↓ 选择</span>
+          <span>Enter 打开</span>
+          <span>Esc 关闭</span>
         </div>
       </div>
     </div>

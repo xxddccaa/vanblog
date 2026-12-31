@@ -19,6 +19,7 @@
     "start:prod": "node dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest --maxWorkers=4",
+    "test:pg": "node -e \"if(!process.env.VANBLOG_TEST_DATABASE_URL){console.error('VANBLOG_TEST_DATABASE_URL is required for test:pg');process.exit(1);}\" && jest --maxWorkers=1 --runTestsByPath src/storage/structured-data.service.pg.spec.ts src/storage/structured-data.comments.pg.spec.ts src/storage/structured-data.search.pg.spec.ts src/storage/structured-data.schema.pg.spec.ts",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
@@ -72,7 +73,8 @@
     "sitemap": "^7.1.1",
     "swagger-ui-express": "^4.6.3",
     "ua-parser-js": "1.0.41",
-    "yaml": "^2.9.0"
+    "yaml": "^2.9.0",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@nestjs/cli": "^11.0.19",

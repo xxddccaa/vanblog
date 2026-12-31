@@ -1,4 +1,4 @@
-import type { Article } from 'src/scheme/article.schema';
+import type { Article } from 'src/types/models';
 import {
   buildArchiveMonthResult,
   buildArchiveSummary,

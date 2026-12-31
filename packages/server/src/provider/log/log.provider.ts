@@ -7,7 +7,7 @@ import { getNetIp, getPlatform } from './utils';
 import { config } from 'src/config';
 import path from 'path';
 import { checkOrCreate } from 'src/utils/checkFolder';
-import { Pipeline } from 'src/scheme/pipeline.schema';
+import type { Pipeline } from 'src/types/models';
 import { CodeResult } from '../pipeline/pipeline.provider';
 import readline from 'node:readline';
 import { createHash } from 'node:crypto';
@@ -510,7 +510,6 @@ export class LogProvider {
     const all = page * pageSize;
     const filePath = this.getReadableLogPath(eventType);
     let { data, total } = await this.readLogFile(filePath, eventType, all, filters);
-    total = total;
     data = data.reverse();
     // 看一下 res 的数量够不够
     if (data.length <= skip) {

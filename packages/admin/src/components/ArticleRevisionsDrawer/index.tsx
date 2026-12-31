@@ -2,7 +2,15 @@ import {
   getArticleById,
   getArticleRevisionById,
   getArticleRevisions,
+  getDocumentById,
+  getDocumentRevisionById,
+  getDocumentRevisions,
+  getDraftById,
+  getDraftRevisionById,
+  getDraftRevisions,
   restoreArticleRevision,
+  restoreDocumentRevision,
+  restoreDraftRevision,
 } from '@/services/van-blog/api';
 import { HistoryOutlined, RollbackOutlined } from '@ant-design/icons';
 import {
@@ -22,9 +30,13 @@ import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { computeLineDiff } from './diff';
 
+export type RevisionEntityType = 'article' | 'draft' | 'document';
+
 interface RevisionSummary {
   id: number;
-  articleId: number;
+  articleId?: number;
+  entityId?: number;
+  entityType?: RevisionEntityType;
   title: string;
   category?: string;
   categories?: string[];
@@ -43,14 +55,28 @@ interface RevisionSummary {
 }
 
 export interface ArticleRevisionsDrawerProps {
+  entityType?: RevisionEntityType;
+  entityId?: number;
+  entityTitle?: string;
   articleId?: number;
   articleTitle?: string;
   currentContent?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   trigger?: React.ReactNode;
-  onRestored?: (result: { article?: any; restoredFromRevisionId?: number }) => void | Promise<void>;
+  onRestored?: (result: {
+    article?: any;
+    draft?: any;
+    document?: any;
+    restoredFromRevisionId?: number;
+  }) => void | Promise<void>;
 }
+
+const ENTITY_LABEL_MAP: Record<RevisionEntityType, string> = {
+  article: '文章',
+  draft: '草稿',
+  document: '文档',
+};
 
 const SOURCE_LABEL_MAP: Record<string, { color: string; text: string }> = {
   update: { color: 'blue', text: '保存快照' },
@@ -58,8 +84,21 @@ const SOURCE_LABEL_MAP: Record<string, { color: string; text: string }> = {
 };
 
 export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProps) {
-  const { articleId, articleTitle, currentContent, open, onOpenChange, trigger, onRestored } =
-    props;
+  const {
+    entityType = 'article',
+    entityId,
+    entityTitle,
+    articleId,
+    articleTitle,
+    currentContent,
+    open,
+    onOpenChange,
+    trigger,
+    onRestored,
+  } = props;
+  const targetId = entityId ?? articleId;
+  const targetTitle = entityTitle ?? articleTitle;
+  const entityLabel = ENTITY_LABEL_MAP[entityType] || '文章';
   const [internalOpen, setInternalOpen] = useState(false);
   const [listLoading, setListLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -91,7 +130,7 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
 
   const loadRevisionDetail = useCallback(
     async (targetRevisionId: number) => {
-      if (!articleId || !targetRevisionId) {
+      if (!targetId || !targetRevisionId) {
         return;
       }
       const requestId = ++detailRequestSeqRef.current;
@@ -99,7 +138,12 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
       setSelectedDetail(null);
       setDetailLoading(true);
       try {
-        const res = await getArticleRevisionById(articleId, targetRevisionId);
+        const res =
+          entityType === 'draft'
+            ? await getDraftRevisionById(targetId, targetRevisionId)
+            : entityType === 'document'
+              ? await getDocumentRevisionById(targetId, targetRevisionId)
+              : await getArticleRevisionById(targetId, targetRevisionId);
         if (
           detailRequestSeqRef.current !== requestId ||
           selectedRevisionIdRef.current !== targetRevisionId
@@ -124,11 +168,11 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
         }
       }
     },
-    [articleId],
+    [entityType, targetId],
   );
 
   const loadRevisions = useCallback(async () => {
-    if (!articleId) {
+    if (!targetId) {
       return;
     }
     const listRequestId = ++listRequestSeqRef.current;
@@ -139,19 +183,31 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
     setDetailLoading(false);
     setListLoading(true);
     try {
-      const requests: Array<Promise<any>> = [getArticleRevisions(articleId, 30)];
+      const fetchList =
+        entityType === 'draft'
+          ? getDraftRevisions(targetId, 30)
+          : entityType === 'document'
+            ? getDocumentRevisions(targetId, 30)
+            : getArticleRevisions(targetId, 30);
+      const requests: Array<Promise<any>> = [fetchList];
       if (currentContent === undefined) {
-        requests.push(getArticleById(articleId));
+        requests.push(
+          entityType === 'draft'
+            ? getDraftById(targetId)
+            : entityType === 'document'
+              ? getDocumentById(targetId)
+              : getArticleById(targetId),
+        );
       }
-      const [revRes, articleRes] = await Promise.all(requests);
+      const [revRes, recordRes] = await Promise.all(requests);
       if (listRequestSeqRef.current !== listRequestId) {
         return;
       }
       if (revRes?.statusCode !== 200) {
         throw new Error(revRes?.message || '获取历史版本列表失败');
       }
-      if (articleRes?.statusCode === 200) {
-        setFetchedCurrentContent(String(articleRes?.data?.content || ''));
+      if (recordRes?.statusCode === 200) {
+        setFetchedCurrentContent(String(recordRes?.data?.content || ''));
       }
       const rows: RevisionSummary[] = Array.isArray(revRes?.data) ? revRes.data : [];
       setRevisions(rows);
@@ -174,7 +230,7 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
         setListLoading(false);
       }
     }
-  }, [articleId, currentContent, loadRevisionDetail]);
+  }, [currentContent, entityType, loadRevisionDetail, targetId]);
 
   useEffect(() => {
     if (!drawerOpen) {
@@ -187,10 +243,10 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
       setListLoading(false);
       return;
     }
-    if (articleId) {
+    if (targetId) {
       void loadRevisions();
     }
-  }, [drawerOpen, articleId, loadRevisions]);
+  }, [drawerOpen, targetId, loadRevisions]);
 
   const diffLines = useMemo(() => {
     if (!selectedDetail || viewMode !== 'diff') {
@@ -206,19 +262,24 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
     selectedDetail?.id === selectedRevisionId;
 
   const handleRestore = () => {
-    if (!articleId || !canRestore || !selectedDetail) {
+    if (!targetId || !canRestore || !selectedDetail) {
       return;
     }
     const targetRevId = selectedDetail.id;
     Modal.confirm({
       title: `确认恢复到历史版本 #${targetRevId}？`,
-      content: '系统会在恢复前自动为当前文章保留一份快照，恢复后文章标题、正文、分类、标签与公开属性将回退到此版本。',
+      content: `系统会在恢复前自动为当前${entityLabel}保留一份快照，恢复后内容与属性将回退到此版本。`,
       okText: '确认恢复',
       cancelText: '取消',
       onOk: async () => {
         setRestoring(true);
         try {
-          const res = await restoreArticleRevision(articleId, targetRevId);
+          const res =
+            entityType === 'draft'
+              ? await restoreDraftRevision(targetId, targetRevId)
+              : entityType === 'document'
+                ? await restoreDocumentRevision(targetId, targetRevId)
+                : await restoreArticleRevision(targetId, targetRevId);
           if (res?.statusCode !== 200) {
             throw new Error(res?.message || '恢复历史版本失败');
           }
@@ -250,7 +311,7 @@ export default function ArticleRevisionsDrawer(props: ArticleRevisionsDrawerProp
         title={
           <Space>
             <HistoryOutlined />
-            <span>{articleTitle ? `历史版本 - ${articleTitle}` : '文章历史版本'}</span>
+            <span>{targetTitle ? `历史版本 - ${targetTitle}` : `${entityLabel}历史版本`}</span>
           </Space>
         }
         open={drawerOpen}

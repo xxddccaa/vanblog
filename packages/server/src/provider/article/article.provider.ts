@@ -8,18 +8,20 @@ import {
   forwardRef,
 } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Article, ArticleDocument } from 'src/scheme/article.schema';
-import { CategoryDocument } from 'src/scheme/category.schema';
-import { InjectModel, Model } from 'src/storage/mongoose-compat';
+import type { Article } from 'src/types/models';
 import { StructuredDataService } from 'src/storage/structured-data.service';
-import { CreateArticleDto, SearchArticleOption, UpdateArticleDto } from 'src/types/article.dto';
+import {
+  BatchUpdateArticlesDto,
+  CreateArticleDto,
+  SearchArticleOption,
+  UpdateArticleDto,
+} from 'src/types/article.dto';
 import { assertValidContentFormat, normalizeContentFormat } from 'src/types/content-format';
 import {
   hashPasswordCredential,
   isArgonPasswordHash,
   verifyProtectedContentPassword,
 } from 'src/utils/crypto';
-import { escapeRegExp } from 'src/utils/escapeRegExp';
 import {
   normalizeOptionalArticleSummary,
   normalizeOptionalCoverImage,
@@ -34,11 +36,6 @@ import {
   ArchiveSummaryMonth,
   ArchiveSummaryPayload,
   ArchiveSummaryYear,
-  buildArchiveMonthResult,
-  buildArchiveSummary,
-  buildTimelineSummaryPayload,
-  filterAndPaginatePublicWorks,
-  groupArticlesByTimelineYear,
 } from './article-archive.helper';
 import {
   cleanupDuplicatePathnames as cleanupDuplicatePathnamesHelper,
@@ -47,16 +44,9 @@ import {
   reorderArticleIds as reorderArticleIdsHelper,
 } from './article-maintenance.helper';
 import {
-  NOT_DELETED_FILTER,
-  NOT_HIDDEN_FILTER,
-  buildAdjacentArticleFilter,
-  buildArticleOptionQuery,
-  buildArticleSearchFilter,
   mergeSemanticAndFallbackArticles,
   normalizeViewerDeltas,
   parseSemanticSearchProfile,
-  rankLegacySearchArticles,
-  scoreAndRankRelatedArticles,
   shouldAcceptArticleIdFallback,
 } from './article-query.helper';
 import {
@@ -105,9 +95,6 @@ export class ArticleProvider {
   overviewView = ARTICLE_OVERVIEW_VIEW;
 
   constructor(
-    @InjectModel('Article')
-    private articleModel: Model<ArticleDocument>,
-    @InjectModel('Category') private categoryModal: Model<CategoryDocument>,
     @Inject(forwardRef(() => MetaProvider))
     private readonly metaProvider: MetaProvider,
     private readonly visitProvider: VisitProvider,
@@ -139,20 +126,10 @@ export class ArticleProvider {
       return { ok: true, privateMap: new Map() };
     }
     try {
-      let categoryDocs: any[] = [];
-      if (typeof this.structuredDataService?.getCategoriesByNames === 'function') {
-        categoryDocs = (await this.structuredDataService.getCategoriesByNames(cleanNames)) || [];
+      if (typeof this.structuredDataService?.getCategoriesByNames !== 'function') {
+        return { ok: false, privateMap: new Map() };
       }
-      if (!categoryDocs.length && !this.structuredDataService?.isInitialized?.()) {
-        if (typeof this.categoryModal?.find !== 'function') {
-          return { ok: false, privateMap: new Map() };
-        }
-        categoryDocs =
-          (await this.categoryModal
-            .find({ name: { $in: cleanNames } })
-            .lean()
-            .exec()) || [];
-      }
+      const categoryDocs = (await this.structuredDataService.getCategoriesByNames(cleanNames)) || [];
       return {
         ok: true,
         privateMap: new Map(
@@ -161,30 +138,6 @@ export class ArticleProvider {
       };
     } catch {
       return { ok: false, privateMap: new Map() };
-    }
-  }
-
-  private async resolvePrivateCategoryNames(): Promise<{ ok: boolean; names: string[] }> {
-    if (typeof this.categoryModal?.find !== 'function') {
-      return { ok: false, names: [] };
-    }
-    try {
-      const categoryDocs: any[] =
-        (await this.categoryModal
-          .find({ private: true })
-          .lean()
-          .exec()) || [];
-      const names: string[] = Array.from<string>(
-        new Set(
-          categoryDocs
-            .filter((category: any) => Boolean(category?.private))
-            .map((category: any) => String(category?.name || '').trim())
-            .filter(Boolean),
-        ),
-      );
-      return { ok: true, names };
-    } catch {
-      return { ok: false, names: [] };
     }
   }
 
@@ -252,31 +205,17 @@ export class ArticleProvider {
       includeHidden: true,
       includeDelete: false,
     });
-    if (pgArticles.length || this.structuredDataService.isInitialized()) {
-      return pgArticles
-        .filter((article) => (article.content || '').toLowerCase().includes(normalizedLink))
-        .map((article) => projectArticleForView(article, 'list')) as any;
-    }
-    const safePattern = escapeRegExp(normalizedLink);
-    return await this.articleModel.find(
-      {
-        content: { $regex: safePattern, $options: 'i' },
-        ...NOT_DELETED_FILTER,
-      },
-      this.listView,
-    );
+    return pgArticles
+      .filter((article) => (article.content || '').toLowerCase().includes(normalizedLink))
+      .map((article) => projectArticleForView(article, 'list')) as any;
   }
 
   async getAllImageLinks() {
     const res = [];
-    const pgArticles = await this.structuredDataService.listArticles({
+    const articles = await this.structuredDataService.listArticles({
       includeHidden: true,
       includeDelete: false,
     });
-    const articles =
-      pgArticles.length || this.structuredDataService.isInitialized()
-        ? (pgArticles as any)
-        : await this.articleModel.find(NOT_DELETED_FILTER);
     for (const article of articles) {
       const eachLinks = parseImgLinksOfMarkdown(article.content || '');
       res.push({
@@ -304,44 +243,23 @@ export class ArticleProvider {
     if (safeViewerDelta === 0 && safeVisitedDelta === 0) {
       return;
     }
-    if (this.structuredDataService.isInitialized()) {
-      if (
-        viewerDelta !== 1 ||
-        visitedDelta !== undefined ||
-        lastVisitedTime !== undefined ||
-        alreadyDecoded
-      ) {
-        await this.structuredDataService.incrementArticleViewerByPathname(
-          pathname,
-          isNew === true,
-          safeViewerDelta,
-          safeVisitedDelta,
-          lastVisitedTime,
-          alreadyDecoded,
-        );
-      } else {
-        await this.structuredDataService.incrementArticleViewerByPathname(pathname, isNew === true);
-      }
-      return;
+    if (
+      viewerDelta !== 1 ||
+      visitedDelta !== undefined ||
+      lastVisitedTime !== undefined ||
+      alreadyDecoded
+    ) {
+      await this.structuredDataService.incrementArticleViewerByPathname(
+        pathname,
+        isNew === true,
+        safeViewerDelta,
+        safeVisitedDelta,
+        lastVisitedTime,
+        alreadyDecoded,
+      );
+    } else {
+      await this.structuredDataService.incrementArticleViewerByPathname(pathname, isNew === true);
     }
-
-    let article = await this.getByPathName(pathname, 'admin');
-    if (!article) {
-      const numericId = /^\d+$/.test(pathname) ? Number(pathname) : Number.NaN;
-      if (Number.isSafeInteger(numericId)) {
-        article = await this.getById(numericId, 'admin');
-      }
-      if (!article) {
-        return;
-      }
-    }
-    await this.incrementArticleViewer(
-      article,
-      isNew,
-      safeViewerDelta,
-      safeVisitedDelta,
-      lastVisitedTime,
-    );
   }
 
   private async incrementArticleViewer(
@@ -349,40 +267,22 @@ export class ArticleProvider {
     isNew: boolean,
     viewerDelta = 1,
     visitedDelta?: number,
-    lastVisitedTime?: Date | string,
   ) {
-    const nowTime = lastVisitedTime ? new Date(lastVisitedTime) : new Date();
     const { safeViewerDelta, safeVisitedDelta } = normalizeViewerDeltas(
       viewerDelta,
       visitedDelta,
       isNew,
     );
-    if (this.structuredDataService.isInitialized()) {
-      if (safeViewerDelta !== 1 || safeVisitedDelta !== (isNew === true ? 1 : 0)) {
-        await this.structuredDataService.incrementArticleViewer(
-          article.id,
-          isNew === true,
-          safeViewerDelta,
-          safeVisitedDelta,
-        );
-      } else {
-        await this.structuredDataService.incrementArticleViewer(article.id, isNew === true);
-      }
-      return;
+    if (safeViewerDelta !== 1 || safeVisitedDelta !== (isNew === true ? 1 : 0)) {
+      await this.structuredDataService.incrementArticleViewer(
+        article.id,
+        isNew === true,
+        safeViewerDelta,
+        safeVisitedDelta,
+      );
+    } else {
+      await this.structuredDataService.incrementArticleViewer(article.id, isNew === true);
     }
-
-    await this.articleModel.updateOne(
-      { id: article.id },
-      {
-        $inc: { viewer: safeViewerDelta, visited: safeVisitedDelta },
-        $set: { lastVisitedTime: nowTime },
-      },
-    );
-    const refreshed = await this.getById(article.id, 'admin');
-    await this.structuredDataService.upsertArticle({
-      ...(refreshed?._doc || refreshed || article?._doc || article),
-      lastVisitedTime: nowTime,
-    });
   }
 
   async updateViewer(id: number, isNew: boolean) {
@@ -395,53 +295,17 @@ export class ArticleProvider {
 
   async getRecentVisitedArticles(num: number, view: ArticleView) {
     const articles = await this.structuredDataService.getRecentVisitedArticles(num);
-    if (articles.length || this.structuredDataService.isInitialized()) {
-      return articles.map((article) => projectArticleForView(article, view));
-    }
-    return await this.articleModel
-      .find(
-        {
-          lastVisitedTime: { $exists: true },
-          ...NOT_DELETED_FILTER,
-        },
-        this.getView(view),
-      )
-      .sort({ lastVisitedTime: -1 })
-      .limit(num);
+    return articles.map((article) => projectArticleForView(article, view));
   }
 
   async getTopViewer(view: ArticleView, num: number) {
     const articles = await this.structuredDataService.getTopViewerArticles(num);
-    if (articles.length || this.structuredDataService.isInitialized()) {
-      return articles.map((article) => projectArticleForView(article, view));
-    }
-    return await this.articleModel
-      .find(
-        {
-          viewer: { $ne: 0, $exists: true },
-          ...NOT_DELETED_FILTER,
-        },
-        this.getView(view),
-      )
-      .sort({ viewer: -1 })
-      .limit(num);
+    return articles.map((article) => projectArticleForView(article, view));
   }
 
   async getTopVisited(view: ArticleView, num: number) {
     const articles = await this.structuredDataService.getTopVisitedArticles(num);
-    if (articles.length || this.structuredDataService.isInitialized()) {
-      return articles.map((article) => projectArticleForView(article, view));
-    }
-    return await this.articleModel
-      .find(
-        {
-          viewer: { $ne: 0, $exists: true },
-          ...NOT_DELETED_FILTER,
-        },
-        this.getView(view),
-      )
-      .sort({ visited: -1 })
-      .limit(num);
+    return articles.map((article) => projectArticleForView(article, view));
   }
 
   async washViewerInfoByVisitProvider() {
@@ -508,15 +372,7 @@ export class ArticleProvider {
   }
 
   async getTotalNum(includeHidden: boolean) {
-    const total = await this.structuredDataService.getTotalArticles(includeHidden);
-    if (total || this.structuredDataService.isInitialized()) {
-      return total;
-    }
-    const $and: Record<string, unknown>[] = [NOT_DELETED_FILTER];
-    if (!includeHidden) {
-      $and.push(NOT_HIDDEN_FILTER);
-    }
-    return await this.articleModel.countDocuments({ $and });
+    return await this.structuredDataService.getTotalArticles(includeHidden);
   }
 
   getView(view: ArticleView) {
@@ -533,32 +389,7 @@ export class ArticleProvider {
       includeDelete,
       includeContent: view !== 'list',
     });
-    if (pgArticles.length || this.structuredDataService.isInitialized()) {
-      return pgArticles.map((article) => projectArticleForView(article, view)) as any;
-    }
-    const thisView: any =
-      view === 'public' || view === 'list'
-        ? { ...this.getView(view), password: 1 }
-        : this.getView(view);
-    const $and: Record<string, unknown>[] = [];
-    if (!includeDelete) {
-      $and.push(NOT_DELETED_FILTER);
-    }
-    if (!includeHidden) {
-      $and.push(NOT_HIDDEN_FILTER);
-    }
-
-    const articles = await this.articleModel
-      .find($and.length > 0 ? { $and } : undefined, thisView)
-      .sort({ createdAt: -1 })
-      .lean()
-      .exec();
-    const normalized = articles.map((article) => withNormalizedCategoryFields(article));
-    if (view === 'public' || view === 'list') {
-      const privacyChecked = await this.applyPublicPrivacyToArticles(normalized);
-      return privacyChecked.map((article) => projectArticleForView(article, view)) as any;
-    }
-    return normalized as any;
+    return pgArticles.map((article) => projectArticleForView(article, view)) as any;
   }
 
   async getLatestPublicArticles(limit: number = 5, excludeId?: number) {
@@ -701,19 +532,6 @@ export class ArticleProvider {
   ) {
     const page = Math.max(1, Math.floor(Number(options.page || 1) || 1));
     const pageSize = Math.max(1, Math.min(60, Math.floor(Number(options.pageSize || 18) || 18)));
-    if (!this.structuredDataService?.isInitialized?.()) {
-      const { articles } = await this.getByOption(
-        {
-          page: 1,
-          pageSize: -1,
-          toListView: true,
-          regMatch: false,
-        },
-        true,
-      );
-      return filterAndPaginatePublicWorks(articles || [], { ...options, page, pageSize });
-    }
-
     const result = await this.structuredDataService.listPublicWorks({
       ...options,
       page,
@@ -733,42 +551,24 @@ export class ArticleProvider {
       return [];
     }
     const current = await this.getPublicArticleByIdOrPathname(id, 'list');
-    if (this.structuredDataService.isInitialized()) {
-      const semanticArticles = await this.getSemanticRelatedPublicArticles(current, safeLimit);
-      if (semanticArticles && semanticArticles.length > 0) {
-        return semanticArticles.map((article) => projectArticleForView(article, 'list')) as any;
-      }
-      const articles = (await this.structuredDataService.getRelatedPublicArticles(current.id, safeLimit))
-        .filter((article: any) => !article?.private && !article?.hidden)
-        .slice(0, safeLimit);
-      return articles.map((article) => projectArticleForView(article, 'list')) as any;
+    const semanticArticles = await this.getSemanticRelatedPublicArticles(current, safeLimit);
+    if (semanticArticles && semanticArticles.length > 0) {
+      return semanticArticles.map((article) => projectArticleForView(article, 'list')) as any;
     }
-
-    const { articles } = await this.getByOption(
-      {
-        page: 1,
-        pageSize: -1,
-        regMatch: false,
-        toListView: true,
-      },
-      true,
-    );
-    return scoreAndRankRelatedArticles(current, articles || [], safeLimit);
+    const articles = (await this.structuredDataService.getRelatedPublicArticles(current.id, safeLimit))
+      .filter((article: any) => !article?.private && !article?.hidden)
+      .slice(0, safeLimit);
+    return articles.map((article) => projectArticleForView(article, 'list')) as any;
   }
 
   async getTimeLineInfo() {
     const grouped = await this.structuredDataService.getTimelineArticlesGrouped(false);
-    if (Object.keys(grouped).length || this.structuredDataService.isInitialized()) {
-      return Object.fromEntries(
-        Object.entries(grouped).map(([year, articles]) => [
-          year,
-          ((articles as Article[]) || []).map((article) => projectArticleForView(article, 'list')),
-        ]),
-      );
-    }
-
-    const articles = await this.getAll('list', false);
-    return groupArticlesByTimelineYear(articles);
+    return Object.fromEntries(
+      Object.entries(grouped).map(([year, articles]) => [
+        year,
+        ((articles as Article[]) || []).map((article) => projectArticleForView(article, 'list')),
+      ]),
+    );
   }
 
   async getTimeLineSummary() {
@@ -776,13 +576,7 @@ export class ArticleProvider {
   }
 
   async getTimeLineSummaryPayload() {
-    const payload = await this.structuredDataService.getTimelineSummaryPayload(false);
-    if (payload.summary.length || this.structuredDataService.isInitialized()) {
-      return payload;
-    }
-
-    const articles = await this.getAll('list', false);
-    return buildTimelineSummaryPayload(articles);
+    return await this.structuredDataService.getTimelineSummaryPayload(false);
   }
 
   async getTimeLineArticlesByYear(year: string) {
@@ -805,35 +599,13 @@ export class ArticleProvider {
       },
       true,
     );
-    if (result.articles.length || this.structuredDataService.isInitialized()) {
-      return result.articles.map((article) => projectArticleForView(article, 'list')) as any;
-    }
-    const fallbackArticles = await this.articleModel
-      .find(
-        {
-          $and: [NOT_DELETED_FILTER, NOT_HIDDEN_FILTER, { createdAt: { $gte: start, $lt: end } }],
-        },
-        { ...this.listView, password: 1 },
-      )
-      .sort({ createdAt: -1 })
-      .lean()
-      .exec();
-    const normalizedFallback = fallbackArticles.map((article) =>
-      withNormalizedCategoryFields(article),
-    );
-    const privacyCheckedFallback = await this.applyPublicPrivacyToArticles(normalizedFallback);
-    return privacyCheckedFallback.map((article) => projectArticleForView(article, 'list')) as any;
+    return result.articles.map((article) => projectArticleForView(article, 'list')) as any;
   }
 
   async getArchiveSummary(
     filter?: { category?: string; tag?: string },
   ): Promise<ArchiveSummaryPayload> {
-    const summary = await this.structuredDataService.getArchiveSummary(false, filter);
-    if (summary.years.length || this.structuredDataService.isInitialized()) {
-      return summary;
-    }
-    const allArticles = await this.getAll('list', false);
-    return buildArchiveSummary(allArticles, filter);
+    return await this.structuredDataService.getArchiveSummary(false, filter);
   }
 
   async getArchiveMonthArticles(
@@ -842,29 +614,10 @@ export class ArticleProvider {
     filter?: { category?: string; tag?: string },
   ) {
     const result = await this.structuredDataService.getArchiveMonthArticles(year, month, false, filter);
-    if (result.articles.length || this.structuredDataService.isInitialized()) {
-      return {
-        latestTimestamp: result.latestTimestamp,
-        articles: result.articles.map((article: any) => projectArticleForView(article, 'list')) as Article[],
-      };
-    }
-
-    const numericYear = parseInt(year, 10);
-    const numericMonth = parseInt(month, 10);
-    if (
-      Number.isNaN(numericYear) ||
-      Number.isNaN(numericMonth) ||
-      numericMonth < 1 ||
-      numericMonth > 12
-    ) {
-      return {
-        latestTimestamp: null,
-        articles: [],
-      };
-    }
-
-    const allArticles = await this.getAll('list', false);
-    return buildArchiveMonthResult(allArticles, year, month, filter);
+    return {
+      latestTimestamp: result.latestTimestamp,
+      articles: result.articles.map((article: any) => projectArticleForView(article, 'list')) as Article[],
+    };
   }
 
   async getPublicSearchIndexArticles(): Promise<Article[]> {
@@ -901,73 +654,9 @@ export class ArticleProvider {
     let articles: any[] = pgResult.articles;
     const total = pgResult.total;
 
-    if (!articles.length && !total && !this.structuredDataService.isInitialized()) {
-      return await this.getByOptionFallback(option, isPublic, outputOptions);
-    }
     if (isPublic) {
       articles = await this.applyPublicPrivacyToArticles(articles);
     }
-    return formatArticleOptionResult(articles, total, option, isPublic, outputOptions);
-  }
-
-  private async getByOptionFallback(
-    option: SearchArticleOption,
-    isPublic: boolean,
-    outputOptions: PublicArticleOutputOptions = {},
-  ): Promise<{ articles: Article[]; total: number; totalWordCount?: number }> {
-    const privateCategories = option.excludePrivate
-      ? await this.resolvePrivateCategoryNames()
-      : undefined;
-    const { query, $and, sort, queryView } = buildArticleOptionQuery(
-      option,
-      isPublic,
-      privateCategories,
-    );
-
-    let articles: any[];
-    if (option.pageSize !== -1 && isPublic) {
-      const pageSize = option.pageSize;
-      const page = option.page;
-      const globalSkip = pageSize * (page - 1);
-      const pinnedArticles = await this.articleModel
-        .find({ $and: [...$and, { top: { $gt: 0 } }] }, queryView)
-        .sort({ top: -1 })
-        .lean()
-        .exec();
-      const numPinned = pinnedArticles.length;
-      let result: any[] = [];
-      if (globalSkip < numPinned) {
-        result = pinnedArticles.slice(globalSkip, Math.min(numPinned, globalSkip + pageSize));
-      }
-      const nonPinnedNeeded = pageSize - result.length;
-      if (nonPinnedNeeded > 0) {
-        const nonPinnedSkip = Math.max(0, globalSkip - numPinned);
-        const nonPinnedArticles = await this.articleModel
-          .find({ $and: [...$and, { top: { $lte: 0 } }] }, queryView)
-          .sort(sort)
-          .skip(nonPinnedSkip)
-          .limit(nonPinnedNeeded)
-          .lean()
-          .exec();
-        result = [...result, ...nonPinnedArticles];
-      }
-      articles = result;
-    } else if (option.pageSize !== -1 && !isPublic) {
-      articles = await this.articleModel
-        .find(query, queryView)
-        .sort(sort)
-        .skip(option.pageSize * option.page - option.pageSize)
-        .limit(option.pageSize)
-        .lean()
-        .exec();
-    } else {
-      articles = await this.articleModel.find(query, queryView).sort(sort).lean().exec();
-    }
-    articles = articles.map((article) => withNormalizedCategoryFields(article));
-    if (isPublic) {
-      articles = await this.applyPublicPrivacyToArticles(articles);
-    }
-    const total = await this.articleModel.countDocuments(query).exec();
     return formatArticleOptionResult(articles, total, option, isPublic, outputOptions);
   }
 
@@ -992,31 +681,7 @@ export class ArticleProvider {
       view === 'list'
         ? await this.structuredDataService.getArticleByPathname(pathname, { includeContent: false })
         : await this.structuredDataService.getArticleByPathname(pathname);
-    if (structuredArticle || this.structuredDataService.isInitialized()) {
-      return structuredArticle ? (projectArticleForView(structuredArticle, view) as any) : (null as any);
-    }
-    const queryView =
-      view === 'public' || view === 'list'
-        ? { ...this.getView(view), password: 1 }
-        : this.getView(view);
-    const modelArticle = await this.articleModel
-      .findOne(
-        {
-          pathname: decodeURIComponent(pathname),
-          $and: [NOT_DELETED_FILTER],
-        },
-        queryView,
-      )
-      .lean()
-      .exec();
-    if (!modelArticle) {
-      return null as any;
-    }
-    if (view === 'public' || view === 'list') {
-      const [privacyChecked] = await this.applyPublicPrivacyToArticles([modelArticle]);
-      return projectArticleForView(privacyChecked, view) as any;
-    }
-    return withNormalizedCategoryFields(modelArticle as any) as any;
+    return structuredArticle ? (projectArticleForView(structuredArticle, view) as any) : (null as any);
   }
 
   async getById(id: number, view: ArticleView): Promise<Article> {
@@ -1024,31 +689,7 @@ export class ArticleProvider {
       view === 'list'
         ? await this.structuredDataService.getArticleById(id, { includeContent: false })
         : await this.structuredDataService.getArticleById(id);
-    if (structuredArticle || this.structuredDataService.isInitialized()) {
-      return structuredArticle ? (projectArticleForView(structuredArticle, view) as any) : (null as any);
-    }
-    const queryView =
-      view === 'public' || view === 'list'
-        ? { ...this.getView(view), password: 1 }
-        : this.getView(view);
-    const modelArticle = await this.articleModel
-      .findOne(
-        {
-          id,
-          $and: [NOT_DELETED_FILTER],
-        },
-        queryView,
-      )
-      .lean()
-      .exec();
-    if (!modelArticle) {
-      return null as any;
-    }
-    if (view === 'public' || view === 'list') {
-      const [privacyChecked] = await this.applyPublicPrivacyToArticles([modelArticle]);
-      return projectArticleForView(privacyChecked, view) as any;
-    }
-    return withNormalizedCategoryFields(modelArticle as any) as any;
+    return structuredArticle ? (projectArticleForView(structuredArticle, view) as any) : (null as any);
   }
 
   async getByIdWithPassword(id: number | string, password: string): Promise<any> {
@@ -1062,25 +703,18 @@ export class ArticleProvider {
         return null;
       }
     }
-    const categories = await this.structuredDataService.getCategoriesByNames(
+    const categoryDocs = await this.structuredDataService.getCategoriesByNames(
       this.getArticleCategories(article),
     );
-    let categoryDocs = categories;
-    if (!categoryDocs.length && !this.structuredDataService.isInitialized()) {
-      categoryDocs = await this.categoryModal
-        .find({ name: { $in: this.getArticleCategories(article) } })
-        .lean()
-        .exec();
-    }
 
     const privateCategory = (categoryDocs || []).find((category: any) => category?.private);
     const categoryPassword = privateCategory?.password;
     const targetPassword = categoryPassword ? categoryPassword : article.password;
     if (!targetPassword || targetPassword == '') {
-      return { ...(article?._doc || article), password: undefined };
+      return { ...article, password: undefined };
     }
     if (await verifyProtectedContentPassword(targetPassword, password)) {
-      return { ...(article?._doc || article), password: undefined };
+      return { ...article, password: undefined };
     }
     return null;
   }
@@ -1171,24 +805,7 @@ export class ArticleProvider {
       'prev',
       Boolean(includeHidden),
     );
-    if (pgArticle || this.structuredDataService.isInitialized()) {
-      return pgArticle ? (projectArticleForView(pgArticle, view) as any) : null;
-    }
-    const { filter, sort, queryView } = buildAdjacentArticleFilter(
-      article.createdAt,
-      'prev',
-      includeHidden,
-      view,
-    );
-    const result = await this.articleModel.find(filter, queryView).sort(sort).lean().limit(1);
-    if (result.length) {
-      if (view === 'public' || view === 'list') {
-        const [privacyChecked] = await this.applyPublicPrivacyToArticles([result[0]]);
-        return projectArticleForView(privacyChecked, view);
-      }
-      return result[0];
-    }
-    return null;
+    return pgArticle ? (projectArticleForView(pgArticle, view) as any) : null;
   }
 
   async getNextArticleByArticle(article: Article, view: ArticleView, includeHidden?: boolean) {
@@ -1197,32 +814,12 @@ export class ArticleProvider {
       'next',
       Boolean(includeHidden),
     );
-    if (pgArticle || this.structuredDataService.isInitialized()) {
-      return pgArticle ? (projectArticleForView(pgArticle, view) as any) : null;
-    }
-    const { filter, sort, queryView } = buildAdjacentArticleFilter(
-      article.createdAt,
-      'next',
-      includeHidden,
-      view,
-    );
-    const result = await this.articleModel.find(filter, queryView).sort(sort).lean().limit(1);
-    if (result.length) {
-      if (view === 'public' || view === 'list') {
-        const [privacyChecked] = await this.applyPublicPrivacyToArticles([result[0]]);
-        return projectArticleForView(privacyChecked, view);
-      }
-      return result[0];
-    }
-    return null;
+    return pgArticle ? (projectArticleForView(pgArticle, view) as any) : null;
   }
 
   async findOneByTitle(title: string): Promise<Article> {
     const article = await this.structuredDataService.getArticleByTitle(title);
-    if (article || this.structuredDataService.isInitialized()) {
-      return (article as any) || null;
-    }
-    return this.articleModel.findOne({ title }).exec();
+    return (article as any) || null;
   }
 
   toSearchResult(articles: Article[]) {
@@ -1238,20 +835,12 @@ export class ArticleProvider {
     if (!normalizedSearch) {
       return [];
     }
-    const pgResults = await this.structuredDataService.searchArticles(str, includeHidden, 200, {
-      excludePrivate: !includeHidden,
-    });
-    let sortedData: any[];
-
-    if (pgResults.length || this.structuredDataService.isInitialized()) {
-      sortedData = pgResults as any;
-    } else {
-      const safePattern = escapeRegExp(normalizedSearch);
-      const rawData = await this.articleModel
-        .find(buildArticleSearchFilter(safePattern, includeHidden))
-        .exec();
-      sortedData = rankLegacySearchArticles(rawData, normalizedSearch);
-    }
+    let sortedData: any[] = (await this.structuredDataService.searchArticles(
+      str,
+      includeHidden,
+      200,
+      { excludePrivate: !includeHidden },
+    )) as any;
 
     if (!includeHidden) {
       sortedData = await this.applyPublicPrivacyToArticles(sortedData);
@@ -1275,21 +864,17 @@ export class ArticleProvider {
   }
 
   async findAll(): Promise<Article[]> {
-    const articles = await this.structuredDataService.listArticles({
+    return (await this.structuredDataService.listArticles({
       includeHidden: true,
       includeDelete: true,
-    });
-    if (articles.length || this.structuredDataService.isInitialized()) {
-      return articles as any;
-    }
-    return this.articleModel.find({}).exec();
+    })) as any;
   }
 
   async deleteById(id: number) {
     const originalArticle = await this.getById(id, 'admin');
     if (originalArticle) {
       await this.structuredDataService.upsertArticle({
-        ...(originalArticle?._doc || originalArticle),
+        ...originalArticle,
         deleted: true,
         updatedAt: new Date(),
       });
@@ -1322,7 +907,7 @@ export class ArticleProvider {
       options?.expectedUpdatedAt !== undefined && options?.expectedUpdatedAt !== null;
     return await this.withIdLock(async () => {
       const originalArticle = await this.getById(id, 'admin');
-      const originalSnapshot = originalArticle ? { ...(originalArticle?._doc || originalArticle) } : null;
+      const originalSnapshot = originalArticle ? { ...originalArticle } : null;
 
       if (hasExpectedUpdatedAt && !originalSnapshot) {
         throw new ConflictException({
@@ -1605,5 +1190,119 @@ export class ArticleProvider {
         restoredFromRevisionId: revisionId,
       };
     });
+  }
+
+  async batchUpdate(dto: BatchUpdateArticlesDto) {
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(dto?.ids) ? dto.ids : [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isSafeInteger(id) && id > 0),
+      ),
+    );
+    if (!ids.length) {
+      throw new BadRequestException('At least one valid article id is required');
+    }
+
+    const updatedIds: number[] = [];
+    const failed: Array<{ id: number; message: string }> = [];
+    const hasCategoriesInput = dto?.categories !== undefined || dto?.category !== undefined;
+    const normalizedCategories = hasCategoriesInput
+      ? Array.from(
+          new Set(
+            (Array.isArray(dto?.categories) && dto.categories.length
+              ? dto.categories
+              : dto?.category
+                ? [dto.category]
+                : []
+            )
+              .map((c) => String(c || '').trim())
+              .filter(Boolean),
+          ),
+        )
+      : undefined;
+    const hasTagsInput = Array.isArray(dto?.tags);
+    const inputTags = hasTagsInput
+      ? Array.from(new Set(dto.tags.map((t) => String(t || '').trim()).filter(Boolean)))
+      : [];
+    const tagsMode = dto?.tagsMode || 'replace';
+    const explicitPassword = typeof dto?.password === 'string' ? dto.password.trim() : '';
+
+    for (const id of ids) {
+      try {
+        const current = await this.getById(id, 'admin');
+        if (!current) {
+          failed.push({ id, message: 'Article not found' });
+          continue;
+        }
+        const payload: UpdateArticleDto = {};
+        if (normalizedCategories && normalizedCategories.length > 0) {
+          payload.categories = normalizedCategories;
+          payload.category = normalizedCategories[0];
+        }
+        if (hasTagsInput) {
+          const currentTags = Array.isArray(current.tags) ? current.tags.filter(Boolean) : [];
+          if (tagsMode === 'add') {
+            payload.tags = Array.from(new Set([...currentTags, ...inputTags]));
+          } else if (tagsMode === 'remove') {
+            const removeSet = new Set(inputTags);
+            payload.tags = currentTags.filter((tag) => !removeSet.has(tag));
+          } else {
+            payload.tags = inputTags;
+          }
+        }
+        if (typeof dto?.hidden === 'boolean') {
+          payload.hidden = dto.hidden;
+        }
+        if (typeof dto?.top === 'number' && Number.isFinite(dto.top) && dto.top >= 0) {
+          payload.top = Math.trunc(dto.top);
+        }
+        if (typeof dto?.private === 'boolean') {
+          payload.private = dto.private;
+          if (dto.private) {
+            if (explicitPassword) {
+              payload.password = explicitPassword;
+            } else if (!String(current.password || '').trim()) {
+              const targetCategories =
+                payload.categories && payload.categories.length
+                  ? payload.categories
+                  : this.getArticleCategories(current);
+              const categoryDocs =
+                (await this.structuredDataService?.getCategoriesByNames?.(targetCategories)) || [];
+              const hasCategoryPassword = categoryDocs.some(
+                (cat: any) => Boolean(cat?.private) && Boolean(String(cat?.password || '').trim()),
+              );
+              if (!hasCategoryPassword) {
+                failed.push({
+                  id,
+                  message:
+                    'Private articles require a password or a password-protected category',
+                });
+                continue;
+              }
+            }
+          }
+        }
+
+        if (Object.keys(payload).length === 0) {
+          continue;
+        }
+
+        await this.updateById(id, payload, true);
+        updatedIds.push(id);
+      } catch (error: any) {
+        failed.push({ id, message: error?.message || 'Batch update failed' });
+      }
+    }
+
+    if (updatedIds.length > 0) {
+      this.metaProvider.updateTotalWords('Batch update articles');
+    }
+
+    return {
+      updatedCount: updatedIds.length,
+      updatedIds,
+      failed,
+    };
   }
 }

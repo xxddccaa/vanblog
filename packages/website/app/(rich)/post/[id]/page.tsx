@@ -5,11 +5,10 @@ import { notFound } from 'next/navigation';
 import PostPage from '../../../../page-components/post/[id]';
 import { getPublicMeta } from '../../../../api/getAllData';
 import { getArticlesByOption } from '../../../../api/getArticles';
-import { parseNavStructure } from '../../../../components/MarkdownTocBar/tools';
 import { getArticlePath } from '../../../../utils/getArticlePath';
 import { getPostPagesProps } from '../../../../utils/getPageProps';
 import { hasToc } from '../../../../utils/hasToc';
-import { renderMarkdownToHtml } from '../../../../utils/renderMarkdown';
+import { renderMarkdownWithToc } from '../../../../utils/renderMarkdown';
 import {
   buildArticleJsonLd,
   buildPostMetadata,
@@ -65,19 +64,22 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
   const markdownSource = isPublicMarkdownArticle
     ? rawContent.replace('<!-- more -->', '')
     : '';
-  const initialRenderedHtml = isPublicMarkdownArticle
-    ? renderMarkdownToHtml(markdownSource, props.layoutProps.codeMaxLines)
-    : '';
-  // Match baseline TOC visibility (hasToc) while still parsing ByteMD headings for TOC entries.
+  const rendered = isPublicMarkdownArticle
+    ? renderMarkdownWithToc(markdownSource, props.layoutProps.codeMaxLines)
+    : null;
+  const initialRenderedHtml = rendered?.html ?? '';
+  // Match baseline TOC visibility (hasToc) while deriving TOC entries from the single SSR AST pass.
   const initialHasToc = isPublicMarkdownArticle ? hasToc(rawContent) : undefined;
   const initialTocItems = isPublicMarkdownArticle
     ? initialHasToc
-      ? parseNavStructure(markdownSource)
+      ? rendered?.tocItems ?? []
       : []
     : undefined;
   const initialWordStats = isPublicMarkdownArticle
     ? countWords(markdownSource)
     : undefined;
+  // Keep /nav, /fragments, and /series client-fetched so dynamic counters and neighbor links
+  // never freeze inside the 7-day edge-cached /post/:path* HTML shell.
   // Compute summary from raw content so `<!-- more -->` still separates adjacent words as in RichPostCard.
   const initialShareSummary = isPublicMarkdownArticle
     ? String(props.article.summary || '')

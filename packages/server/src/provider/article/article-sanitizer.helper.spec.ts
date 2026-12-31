@@ -1,5 +1,5 @@
 import { NotAcceptableException } from '@nestjs/common';
-import type { Article } from 'src/scheme/article.schema';
+import type { Article } from 'src/types/models';
 import { HTML_ARTICLE_PREVIEW_TEXT } from 'src/types/content-format';
 import {
   applyPublicPrivacyWithCategoryMap,

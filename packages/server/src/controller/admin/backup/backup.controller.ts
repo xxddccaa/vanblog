@@ -16,6 +16,11 @@ import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { BackupProvider } from 'src/provider/backup/backup.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import {
+  backupImportBodySchema,
+  type BackupImportBodyInput,
+} from 'src/types/validation.schemas';
 
 @ApiTags('backup')
 @UseGuards(...AdminGuard)
@@ -31,7 +36,10 @@ export class BackupController {
 
   @Post('/import')
   @UseInterceptors(FileInterceptor('file', createAdminUploadMulterOptions('backup')))
-  async importAll(@UploadedFile() file: Express.Multer.File, @Body() body: any) {
+  async importAll(
+    @UploadedFile() file: Express.Multer.File,
+    @Body(new ZodValidationPipe(backupImportBodySchema)) body: BackupImportBodyInput,
+  ) {
     return await this.backupProvider.importAll(file, body);
   }
 

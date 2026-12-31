@@ -96,6 +96,27 @@ function formatCssDeclarationBlock(
   return `${selector} {\n${lines.join('\n')}\n}`;
 }
 
+export interface CompileStyleOptions extends LegacyStyleHints {
+  skipContrastAudit?: boolean;
+}
+
+const SKIPPED_CONTRAST_AUDIT: CompiledStyleBundle['contrastAudit'] = Object.freeze({
+  light: Object.freeze({
+    mode: 'light',
+    pass: false,
+    skipped: true,
+    minRatioObserved: 0,
+    checks: Object.freeze([]) as unknown as CompiledStyleBundle['contrastAudit']['light']['checks'],
+  }),
+  dark: Object.freeze({
+    mode: 'dark',
+    pass: false,
+    skipped: true,
+    minRatioObserved: 0,
+    checks: Object.freeze([]) as unknown as CompiledStyleBundle['contrastAudit']['dark']['checks'],
+  }),
+});
+
 /**
  * Compiles a StyleConfig (or raw/legacy input) into resolved light & dark tokens,
  * scoped CSS variable maps, SSR `<style>` CSS text, root data attributes,
@@ -103,9 +124,9 @@ function formatCssDeclarationBlock(
  */
 export function compileStyleConfig(
   input?: unknown,
-  legacyHints?: LegacyStyleHints,
+  options?: CompileStyleOptions,
 ): CompiledStyleBundle {
-  const config = normalizeStyleConfig(input, legacyHints);
+  const config = normalizeStyleConfig(input, options);
   const lightPalette = getPaletteById(config.lightPaletteId, 'light')!;
   const darkPalette = getPaletteById(config.darkPaletteId, 'dark')!;
 
@@ -158,10 +179,12 @@ export function compileStyleConfig(
     surfaceVars,
     rootDataAttributes,
     cssText,
-    contrastAudit: {
-      light: auditPaletteContrast(lightTokens, 'light'),
-      dark: auditPaletteContrast(darkTokens, 'dark'),
-    },
+    contrastAudit: options?.skipContrastAudit
+      ? SKIPPED_CONTRAST_AUDIT
+      : {
+          light: auditPaletteContrast(lightTokens, 'light'),
+          dark: auditPaletteContrast(darkTokens, 'dark'),
+        },
   };
 }
 

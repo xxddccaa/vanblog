@@ -9,7 +9,7 @@ import {
   consumeAdminAuthExpiredReason,
   isAuthExpiredResponse,
   storeAdminAuthExpiredReason,
-} from '../packages/admin/src/utils/adminSession.js';
+} from '../packages/admin/src/utils/adminSession.ts';
 
 const createStorage = () => {
   const state = new Map();

@@ -258,6 +258,47 @@ export class StructuredDataSystemRepository {
   }
 
 
+  async backfillSettingsFromLegacy(settings: any[]) {
+    const prepared = this.dedupeRecords(settings, 'setting type', (setting) => setting?.type)
+      .filter((setting) => Boolean(setting?.type))
+      .map((setting) => ({
+        settingType: setting.type,
+        settingValueJson: JSON.stringify(setting.value ?? null),
+        createdAt: asDate(setting.createdAt),
+        updatedAt: asDate(setting.updatedAt),
+        sourceRecordId: setting._id || null,
+      }));
+    if (!prepared.length) {
+      return;
+    }
+
+    await runInStoreTransaction(this.store, async (query) => {
+      for (const batch of chunkArray(prepared, STRUCTURED_DATA_BATCH_SIZE)) {
+        await query(
+          `
+            INSERT INTO vanblog_settings (
+              setting_type, setting_value, created_at, updated_at, source_record_id
+            )
+            SELECT
+              u.setting_type, u.setting_value_json::jsonb, u.created_at, u.updated_at, u.source_record_id
+            FROM unnest(
+              $1::text[], $2::text[], $3::timestamptz[], $4::timestamptz[], $5::text[]
+            ) AS u(setting_type, setting_value_json, created_at, updated_at, source_record_id)
+            ON CONFLICT DO NOTHING
+          `,
+          [
+            batch.map((row) => row.settingType),
+            batch.map((row) => row.settingValueJson),
+            batch.map((row) => row.createdAt),
+            batch.map((row) => row.updatedAt),
+            batch.map((row) => row.sourceRecordId),
+          ],
+        );
+      }
+    });
+  }
+
+
   async deleteAllSettings() {
     await this.store.query('TRUNCATE TABLE vanblog_settings CASCADE');
   }
@@ -369,6 +410,11 @@ export class StructuredDataSystemRepository {
         meta._id || null,
       ],
     );
+  }
+
+
+  async deleteAllMeta() {
+    await this.store.query('TRUNCATE TABLE vanblog_meta CASCADE');
   }
 
 

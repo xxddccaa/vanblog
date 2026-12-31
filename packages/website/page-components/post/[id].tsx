@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import Head from 'next/head';
 import Layout from '../../components/Layout';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
 import RichPostCard from '../../components/RichPostCard';
@@ -12,7 +11,6 @@ import { Article } from '../../types/article';
 import { getArticlePath } from '../../utils/getArticlePath';
 import { LayoutProps } from '../../utils/getLayoutProps';
 import { hasToc } from '../../utils/hasToc';
-import { getArticlesKeyWord } from '../../utils/keywords';
 import { useEffectiveStyleConfig } from '../../utils/styleContext';
 import type { WordCountResult } from '../../utils/wordCount';
 import Custom404 from '../../page-modules/404';
@@ -77,9 +75,6 @@ export default function PostPages(props: PostPagesProps) {
       }
       contentWidthMode={effectiveWidthMode}
     >
-      <Head>
-        <meta name="keywords" content={getArticlesKeyWord([props.article]).join(',')} />
-      </Head>
       <ReadingProgressBar />
       <RichPostCard
         key={articlePath}
@@ -99,7 +94,7 @@ export default function PostPages(props: PostPagesProps) {
         categories={props.article.categories}
         initialContent={content}
         contentFormat={props.article.contentFormat}
-        summary={props.article.summary}
+        summary={props.article.summary ?? undefined}
         initialRenderedHtml={props.initialRenderedHtml}
         initialHasToc={props.initialHasToc}
         initialTocItems={props.initialTocItems}

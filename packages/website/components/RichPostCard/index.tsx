@@ -155,7 +155,7 @@ export default function RichPostCard(props: {
   const shouldUseClientMarkdown =
     usedClientFallback || !props.initialRenderedHtml || content !== props.initialContent;
 
-  const shareTrigger = showSharePoster ? (
+  const titleActions = showSharePoster ? (
     <button
       type="button"
       data-testid="open-share-poster-btn"
@@ -197,7 +197,7 @@ export default function RichPostCard(props: {
           type={props.type}
           id={props.id}
           title={props.title}
-          actions={shareTrigger}
+          actions={titleActions}
           openArticleLinksInNewWindow={props.openArticleLinksInNewWindow}
           showEditButton={props.showEditButton}
         />

@@ -53,8 +53,14 @@ describeWithPostgres('StructuredDataService PostgreSQL comments', () => {
     client = new Client({ connectionString: databaseUrl });
     await client.connect();
     schema = `vanblog_comments_${randomUUID().replace(/-/g, '')}`;
-    // The extension is database-wide; keep it out of the throwaway schema.
+    // Keep database-wide extensions in public so dropping the throwaway schema never removes them.
     await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public');
+    const extCheck = await client.query(
+      `SELECT 1 FROM pg_available_extensions WHERE name = 'vector'`,
+    );
+    if (extCheck.rows.length > 0) {
+      await client.query('CREATE EXTENSION IF NOT EXISTS vector SCHEMA public');
+    }
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}, public`);
     const store = {
@@ -373,7 +379,7 @@ describeWithPostgres('StructuredDataService PostgreSQL comments', () => {
     ]);
   });
 
-  it('rebuilds both tables from the record store and moves the id sequence past them', async () => {
+  it('skips manual record-store replay for retired comment SSoT and backfills only during cold startup migration', async () => {
     records.comments = [
       base({ id: 41 }),
       base({ id: 42, parentId: 41, rootId: 41 }),
@@ -387,6 +393,11 @@ describeWithPostgres('StructuredDataService PostgreSQL comments', () => {
     ];
     try {
       await service.refreshCollectionsFromRecordStore(['comments', 'commentLikes'], 'test');
+      const skippedRows = await client.query('SELECT id FROM vanblog_comments ORDER BY id');
+      expect(skippedRows.rows).toEqual([]);
+
+      await client.query('TRUNCATE TABLE vanblog_schema_migrations');
+      await service.refreshAllFromRecordStore('startup');
       const rows = await client.query('SELECT id FROM vanblog_comments ORDER BY id');
       expect(rows.rows.map((row) => Number(row.id))).toEqual([41, 42]);
       expect(await service.countCommentLikes(41)).toBe(1);

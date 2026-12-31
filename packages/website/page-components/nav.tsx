@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import Head from 'next/head';
 import Layout from '../components/Layout';
 import SectionHeading from '../components/SectionHeading';
 import { LayoutProps } from '../utils/getLayoutProps';
@@ -49,7 +48,7 @@ export interface NavPageProps {
 const defaultIcon = '/yly_tools_logo.png';
 
 export default function NavPage({ initialNavData, authorCardProps, layoutProps }: NavPageProps) {
-  const { siteName, description } = layoutProps;
+  const { siteName } = layoutProps;
   const [searchString, setSearchString] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const [currentCategory, setCurrentCategory] = useState('');
@@ -164,15 +163,6 @@ export default function NavPage({ initialNavData, authorCardProps, layoutProps }
   }, [filteredTools]);
 
   return (
-    <>
-      <Head>
-        <title>{`导航 - ${siteName}`}</title>
-        <meta name="description" content={description} />
-        <meta property="og:title" content={`导航 - ${siteName}`} />
-        <meta property="og:description" content={description} />
-        <meta property="og:type" content="website" />
-      </Head>
-
       <Layout
         option={layoutOption}
         contentWidthMode={layoutProps.articleWidthMode}
@@ -306,6 +296,5 @@ export default function NavPage({ initialNavData, authorCardProps, layoutProps }
             ))}
         </div>
       </Layout>
-    </>
   );
 }

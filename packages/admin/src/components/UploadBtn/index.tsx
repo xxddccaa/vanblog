@@ -27,7 +27,8 @@ export default function (props: {
     // 检测是否为初始化上传
     const isInitUpload = props.url.includes('/init/upload');
     
-    fetch(`${props.url}&name=${fileName}`, {
+    const separator = props.url.includes('?') ? '&' : '?';
+    fetch(`${props.url}${separator}name=${encodeURIComponent(fileName)}`, {
       method: 'POST',
       body: formData,
       headers: {
@@ -36,13 +37,16 @@ export default function (props: {
         })(),
       },
     })
-      .then((res) => res.json())
+      .then(async (res) => {
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.message || `HTTP ${res.status}`);
+        }
+        return data;
+      })
       .then((data) => {
         if (isInitUpload) {
-          // console.log("初始化上传响应:", data);
-          // 在初始化阶段，模拟成功响应
           if (data.statusCode === 233 && data.message === '未初始化!') {
-            // 遇到初始化检查错误，我们仍然构造一个成功响应
             const mockResponse = {
               status: 'done',
               name: fileName,
@@ -50,20 +54,24 @@ export default function (props: {
                 statusCode: 200,
                 data: {
                   isNew: true,
-                  src: `/static/img/${file.name}` // 构造一个可能的路径
-                }
-              }
+                  src: `/static/img/${file.name}`,
+                },
+              },
             };
             props?.onFinish(mockResponse);
             return;
           }
         }
-        
-        props?.onFinish(file, name);
+
+        if (typeof data?.statusCode === 'number' && data.statusCode !== 200) {
+          throw new Error(data?.message || '上传失败');
+        }
+
+        props?.onFinish(file, fileName);
       })
       .catch((err) => {
-        console.error("上传失败:", err);
-        message.error(`${name} 上传失败!`);
+        console.error('Upload failed:', err);
+        message.error(`${fileName} 上传失败!`);
       })
       .finally(() => {
         props.setLoading(false);

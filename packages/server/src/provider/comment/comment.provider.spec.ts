@@ -1,5 +1,4 @@
 import { HttpException } from '@nestjs/common';
-import { createStorageModel } from 'src/storage/collection-model';
 import { COMMENT_LIMITS, CommentSetting, defaultCommentSetting } from 'src/types/comment.dto';
 import { hashCommentActor } from 'src/utils/commentActor';
 import { CommentRequestService } from './comment-request.service';
@@ -12,53 +11,6 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 const IMAGE = `${'b'.repeat(64)}.webp`;
 const ACTOR_A = 'A'.repeat(43);
 const ACTOR_B = 'B'.repeat(43);
-
-/** Minimal in-memory PostgresStoreService for the real record models. */
-class MemoryRecordStore {
-  collections = new Map<string, Map<string, any>>();
-
-  private collection(name: string) {
-    if (!this.collections.has(name)) this.collections.set(name, new Map());
-    return this.collections.get(name)!;
-  }
-
-  all(name: string) {
-    return [...this.collection(name).values()].map(clone);
-  }
-
-  async upsert(name: string, payload: any) {
-    const normalized = clone(payload);
-    this.collection(name).set(String(normalized._id), normalized);
-    return clone(normalized);
-  }
-
-  async getAll(name: string) {
-    return this.all(name);
-  }
-
-  async getRecords(name: string) {
-    return [...this.collection(name).entries()].map(([recordId, payload]) => ({
-      recordId,
-      payload: clone(payload),
-    }));
-  }
-
-  async countRecords(name: string) {
-    return this.collection(name).size;
-  }
-
-  async mutateRecords(name: string, _plan: any, mutation: any) {
-    const records = await this.getRecords(name);
-    return await mutation(records, {
-      upsert: (payload: any) => this.upsert(name, payload),
-      deleteByIds: async (ids: string[]) => {
-        let deleted = 0;
-        for (const id of ids) if (this.collection(name).delete(id)) deleted += 1;
-        return deleted;
-      },
-    });
-  }
-}
 
 /** In-memory stand-in for the comment part of StructuredDataService (SQL is covered by the pg spec). */
 class MemoryStructuredData {
@@ -306,7 +258,6 @@ const codeOf = async (promise: Promise<unknown>) => {
 const createHarness = (
   options: { setting?: Partial<CommentSetting>; siteInfo?: Record<string, any> } = {},
 ) => {
-  const store = new MemoryRecordStore();
   const structured = new MemoryStructuredData();
   structured.articles = [
     {
@@ -399,8 +350,6 @@ const createHarness = (
   };
   const cloudflare = { purgeByTags: jest.fn().mockResolvedValue(undefined) };
   const provider = new CommentProvider(
-    createStorageModel('comments', store as any) as any,
-    createStorageModel('comment_likes', store as any) as any,
     structured as any,
     { getSiteInfo: jest.fn(async () => siteInfo) } as any,
     { getCommentSetting: jest.fn(async () => clone(setting)) } as any,
@@ -449,7 +398,6 @@ const createHarness = (
 
   return {
     provider,
-    store,
     structured,
     siteInfo,
     setting,
@@ -561,8 +509,8 @@ describe('CommentProvider', () => {
   });
 
   describe('create', () => {
-    it('stores an approved visitor comment directly in structured storage without dual-writing vanblog_records', async () => {
-      const { provider, store, structured, hooks, clientInfo, cacheProvider, cloudflare } =
+    it('stores an approved visitor comment directly in structured storage', async () => {
+      const { provider, structured, hooks, clientInfo, cacheProvider, cloudflare } =
         createHarness();
       const result = await provider.create(
         {
@@ -583,6 +531,7 @@ describe('CommentProvider', () => {
         rootId: null,
         replyToNick: null,
         nick: 'Alice',
+        mailHash: expect.stringMatching(/^[a-f0-9]{32}$/),
         link: 'https://alice.example/',
         isAdmin: false,
         pinned: false,
@@ -594,7 +543,6 @@ describe('CommentProvider', () => {
         os: 'macOS',
       });
       expect(JSON.stringify(result)).not.toMatch(/alice@example|203\.0\.113|Mozilla/u);
-      expect(store.all('comments')).toEqual([]);
       expect(structured.comments.get(1)).toEqual(
         expect.objectContaining({
           id: 1,
@@ -624,7 +572,7 @@ describe('CommentProvider', () => {
     });
 
     it('fakes success for honeypot hits without storing anything or using shared budgets', async () => {
-      const { provider, store, structured, hooks, consume } = createHarness();
+      const { provider, structured, hooks, consume } = createHarness();
       const result = await provider.create(
         { target: 'post:1', nick: 'Bot', content: 'buy now', website: 'http://spam.example' },
         visitor(),
@@ -633,7 +581,6 @@ describe('CommentProvider', () => {
       expect(result.comment).toEqual(
         expect.objectContaining({ id: expect.any(Number), content: 'buy now', nick: 'Bot' }),
       );
-      expect(store.all('comments')).toEqual([]);
       expect(structured.comments.size).toBe(0);
       await flush();
       expect(hooks.afterCreate).not.toHaveBeenCalled();
@@ -888,6 +835,7 @@ describe('CommentProvider', () => {
         createdAt: expect.any(String),
         deleted: true,
         replies: [expect.objectContaining({ nick: 'R2' })],
+        replyCount: 1,
       });
       expect(JSON.stringify(page)).not.toMatch(/@example\.com|198\.51\.100|"ua"|"mail"|"ip"/u);
       expect(page.config).toEqual({
@@ -991,7 +939,7 @@ describe('CommentProvider', () => {
 
   describe('likes', () => {
     it('toggles one like per browser identity and recomputes the total', async () => {
-      const { provider, seed, store, structured } = createHarness();
+      const { provider, seed, structured } = createHarness();
       const comment = await seed();
       const like = (actorToken: string) =>
         provider.toggleLike(String(comment.id), { actorToken, visitorKey: 'v' });
@@ -1001,8 +949,6 @@ describe('CommentProvider', () => {
       await expect(like(ACTOR_A)).resolves.toEqual({ liked: false, likes: 1 });
       await expect(like(ACTOR_A)).resolves.toEqual({ liked: true, likes: 2 });
 
-      expect(store.all('comment_likes')).toEqual([]);
-      expect(store.all('comments')).toEqual([]);
       const likeKeys = [...structured.likes.keys()].sort();
       expect(likeKeys).toEqual(
         [
@@ -1051,7 +997,6 @@ describe('CommentProvider', () => {
     });
 
     it('buffers comment likes in Redis/memory hashes and flushes them in batches', async () => {
-      const store = new MemoryRecordStore();
       const structured = new MemoryStructuredData();
       structured.articles = [
         {
@@ -1072,11 +1017,7 @@ describe('CommentProvider', () => {
         { checkSuperAdminSessionToken: jest.fn() } as any,
         { getUser: jest.fn() } as any,
       );
-      const commentModel = createStorageModel('comments', store as any) as any;
-      const commentLikeModel = createStorageModel('comment_likes', store as any) as any;
       const provider = new CommentProvider(
-        commentModel,
-        commentLikeModel,
         structured as any,
         { getSiteInfo: jest.fn(async () => ({ enableComment: 'true' })) } as any,
         { getCommentSetting: jest.fn(async () => clone(defaultCommentSetting)) } as any,
@@ -1124,7 +1065,6 @@ describe('CommentProvider', () => {
       ).resolves.toEqual({ liked: false, likes: 1 });
 
       // Nothing has hit PostgreSQL/comment_likes yet while buffered.
-      expect(store.all('comment_likes')).toHaveLength(0);
       expect(structured.likes.size).toBe(0);
       expect(structured.comments.get(commentId).likes).toBe(0);
 
@@ -1138,8 +1078,6 @@ describe('CommentProvider', () => {
 
       await provider.flushBufferedLikes();
 
-      expect(store.all('comment_likes')).toHaveLength(0);
-      expect(store.all('comments')).toHaveLength(0);
       expect(structured.likes.size).toBe(1);
       expect(structured.comments.get(commentId).likes).toBe(1);
       await expect(provider.likedIds(String(commentId), ACTOR_B)).resolves.toEqual({
@@ -1245,7 +1183,7 @@ describe('CommentProvider', () => {
     });
 
     it('cascades pending and spam to non-deleted descendants', async () => {
-      const { provider, seed, structured, store } = createHarness();
+      const { provider, seed, structured } = createHarness();
       const root = await seed();
       const reply = await seed({ parentId: root.id, rootId: root.id });
       const nested = await seed({ parentId: reply.id, rootId: root.id });
@@ -1260,7 +1198,6 @@ describe('CommentProvider', () => {
         'deleted',
         'approved',
       ]);
-      expect(store.all('comments')).toEqual([]);
       await provider.updateAdmin(root.id, { status: 'approved' });
       await provider.updateAdmin(reply.id, { status: 'pending' });
       expect([root.id, reply.id, nested.id].map(statusOf)).toEqual([
@@ -1317,11 +1254,10 @@ describe('CommentProvider', () => {
     });
 
     it('soft deletes and restores comments while keeping the data', async () => {
-      const { provider, seed, store, structured } = createHarness();
+      const { provider, seed, structured } = createHarness();
       const comment = await seed({ content: 'keep me' });
       const deleted = await provider.softDelete(comment.id);
       expect(deleted).toEqual(expect.objectContaining({ status: 'deleted', content: 'keep me' }));
-      expect(store.all('comments')).toEqual([]);
       expect(structured.comments.get(comment.id).content).toBe('keep me');
       expect((await provider.listAdmin({ status: 'deleted' })).items).toHaveLength(1);
       await expect(provider.updateAdmin(comment.id, { status: 'approved' })).resolves.toEqual(
@@ -1330,7 +1266,7 @@ describe('CommentProvider', () => {
     });
 
     it('purges a comment with all descendants and their likes', async () => {
-      const { provider, seed, store, structured } = createHarness();
+      const { provider, seed, structured } = createHarness();
       const root = await seed();
       const reply = await seed({ parentId: root.id, rootId: root.id });
       await seed({ parentId: reply.id, rootId: root.id });
@@ -1338,9 +1274,7 @@ describe('CommentProvider', () => {
       await provider.toggleLike(reply.id, { actorToken: ACTOR_A, visitorKey: 'v' });
       await provider.toggleLike(keep.id, { actorToken: ACTOR_A, visitorKey: 'v' });
       await expect(provider.purge(root.id)).resolves.toEqual({ purged: 3 });
-      expect(store.all('comments')).toEqual([]);
       expect([...structured.comments.keys()]).toEqual([keep.id]);
-      expect(store.all('comment_likes')).toEqual([]);
       expect([...structured.likes.values()].map((like) => like.commentId)).toEqual([keep.id]);
       expect((await codeOf(provider.purge(root.id)))?.code).toBe('COMMENT_NOT_FOUND');
     });
@@ -1451,7 +1385,7 @@ describe('CommentProvider', () => {
 
   describe('backup import', () => {
     it('restores valid comment and like records directly into structured tables and skips malformed ones', async () => {
-      const { provider, store, structured } = createHarness();
+      const { provider, structured } = createHarness();
       const hash = 'c'.repeat(64);
       const result = await provider.importRecords(
         [
@@ -1501,8 +1435,6 @@ describe('CommentProvider', () => {
         ],
       );
       expect(result).toEqual({ comments: 2, likes: 1, skipped: 7 });
-      expect(store.all('comments')).toEqual([]);
-      expect(store.all('comment_likes')).toEqual([]);
       const records = [...structured.comments.values()].sort((left, right) => left.id - right.id);
       expect(records.map((record) => [record.id, record.pinned, record.images])).toEqual([
         [1, true, [IMAGE]],

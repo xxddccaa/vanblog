@@ -36,18 +36,6 @@ export interface PreparedImportPayload {
   articleReactions: any[];
 }
 
-export type StructuredImportCollection = 'drafts' | 'documents' | 'moments';
-
-export const RETIRED_RAW_BACKUP_COLLECTIONS = [
-  'articles',
-  'visits',
-  'viewers',
-  'comments',
-  'comment_likes',
-] as const;
-
-const RETIRED_RAW_BACKUP_COLLECTION_SET = new Set<string>(RETIRED_RAW_BACKUP_COLLECTIONS);
-
 export function cloneAdminSnapshot(currentAdmin: any) {
   if (!currentAdmin) {
     return currentAdmin;
@@ -133,21 +121,6 @@ export function parseIncludeAnalyticsFlag(value: any) {
 
 export function sanitizeTokensForBackup(_tokens: any[]) {
   return [];
-}
-
-export function sanitizeRawCollectionsForBackup(
-  rawCollections: Record<string, any[]>,
-): Record<string, any[]> {
-  const sanitized: Record<string, any[]> = {};
-  for (const [collectionName, docs] of Object.entries(rawCollections || {})) {
-    // High-frequency domains are exported directly from structured tables, never from stale vanblog_records.
-    if (RETIRED_RAW_BACKUP_COLLECTION_SET.has(collectionName)) {
-      continue;
-    }
-    sanitized[collectionName] = docs;
-  }
-  sanitized.tokens = [];
-  return sanitized;
 }
 
 export function buildImportSummary(prepared: PreparedImportPayload) {
@@ -274,20 +247,6 @@ export function buildImportStages(prepared: PreparedImportPayload) {
   }
   stages.push({ key: 'syncTags', label: '同步标签与前台缓存', total: 1 });
   return stages;
-}
-
-export function getStructuredCollectionsForImport(prepared: PreparedImportPayload) {
-  const collections: StructuredImportCollection[] = [];
-  if (prepared.drafts.length > 0) {
-    collections.push('drafts');
-  }
-  if (prepared.moments.length > 0) {
-    collections.push('moments');
-  }
-  if (prepared.documents.length > 0) {
-    collections.push('documents');
-  }
-  return collections;
 }
 
 export function throwIfImportFailures(stageLabel: string, failures: string[]) {

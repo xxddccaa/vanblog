@@ -48,7 +48,17 @@ export const getPermissionLabel = (permissionId: string): string | undefined =>
   })?.label;
 
 // TODO: Add Types
-export default ({ onFinish, id, trigger, initialValues }) => (
+export default ({
+  onFinish,
+  id,
+  trigger,
+  initialValues,
+}: {
+  onFinish?: () => void;
+  id?: any;
+  trigger?: any;
+  initialValues?: any;
+}) => (
   <ModalForm
     title={id ? '修改协作者' : '新建协作者'}
     trigger={trigger}

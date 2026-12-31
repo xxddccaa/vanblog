@@ -1,22 +1,53 @@
-import React from 'react';
-import type { PublicComment } from '../../api/comments';
+import React, { useEffect, useState } from 'react';
+import type { PublicComment, PublicCommentModerateAction } from '../../api/comments';
 import CommentMarkdown from '../CommentMarkdown';
 import {
   avatarColor,
   avatarLetter,
+  buildCravatarUrl,
   displayNick,
   formatFullTime,
   formatRelativeTime,
   normalizeHomepage,
 } from './utils';
 
-export function LetterAvatar({ nick, small = false }: { nick: string; small?: boolean }) {
+export function LetterAvatar({
+  nick,
+  mailHash,
+  small = false,
+}: {
+  nick: string;
+  mailHash?: string;
+  small?: boolean;
+}) {
+  const cravatarUrl = buildCravatarUrl(mailHash);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [cravatarUrl]);
+
+  const sizeClass = small ? 'h-7 w-7 text-xs' : 'h-9 w-9 text-sm';
+
+  if (cravatarUrl && !avatarFailed) {
+    return (
+      <img
+        src={cravatarUrl}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+        decoding="async"
+        referrerPolicy="no-referrer"
+        onError={() => setAvatarFailed(true)}
+        className={`flex-shrink-0 rounded-full object-cover bg-vb-surface-muted ${sizeClass}`}
+      />
+    );
+  }
+
   return (
     <span
       aria-hidden="true"
-      className={`flex flex-shrink-0 select-none items-center justify-center rounded-full font-medium text-white ${
-        small ? 'h-7 w-7 text-xs' : 'h-9 w-9 text-sm'
-      }`}
+      className={`flex flex-shrink-0 select-none items-center justify-center rounded-full font-medium text-white ${sizeClass}`}
       style={{ backgroundColor: avatarColor(nick) }}
     >
       {avatarLetter(nick)}
@@ -26,9 +57,9 @@ export function LetterAvatar({ nick, small = false }: { nick: string; small?: bo
 
 function Badge({ children, tone }: { children: React.ReactNode; tone: 'blue' | 'amber' | 'gray' }) {
   const tones = {
-    blue: 'border-blue-300 text-blue-600 dark:border-blue-400 dark:text-blue-300',
-    amber: 'border-amber-300 text-amber-600 dark:border-amber-400 dark:text-amber-300',
-    gray: 'border-gray-300 text-gray-500 dark:border-dark dark:text-dark-light',
+    blue: 'border-vb-accent/50 bg-vb-accent-soft text-vb-accent',
+    amber: 'border-amber-400/60 text-amber-600 dark:text-amber-300',
+    gray: 'border-vb-border-strong text-vb-ink-muted',
   };
   return (
     <span
@@ -83,6 +114,9 @@ export interface CommentItemProps {
   now: number;
   onLike: (comment: PublicComment) => void;
   onReply: (comment: PublicComment) => void;
+  isSuperAdmin?: boolean;
+  moderateBusy?: boolean;
+  onModerate?: (comment: PublicComment, action: PublicCommentModerateAction) => void;
   /** Inline reply form, rendered right below this comment. */
   replyForm?: React.ReactNode;
   children?: React.ReactNode;
@@ -90,6 +124,7 @@ export interface CommentItemProps {
 
 export default function CommentItem(props: CommentItemProps) {
   const { comment, nested = false } = props;
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const anchorId = `comment-${comment.id}`;
   const className = `vb-comment-item${props.highlighted ? ' vb-comment-highlight' : ''}`;
 
@@ -99,14 +134,14 @@ export default function CommentItem(props: CommentItemProps) {
         <div className="flex gap-3 py-1">
           <span
             aria-hidden="true"
-            className={`flex flex-shrink-0 items-center justify-center rounded-full bg-gray-200 text-gray-400 dark:bg-dark-light dark:text-dark-400 ${
+            className={`flex flex-shrink-0 items-center justify-center rounded-full bg-vb-surface-muted text-vb-ink-muted ${
               nested ? 'h-7 w-7 text-xs' : 'h-9 w-9 text-sm'
             }`}
           >
             ?
           </span>
           <div className="min-w-0 flex-1">
-            <p className="py-1 text-sm italic text-gray-400 dark:text-dark-400">该评论已删除</p>
+            <p className="py-1 text-sm italic text-vb-ink-muted">该评论已删除</p>
             {props.children}
           </div>
         </div>
@@ -129,7 +164,7 @@ export default function CommentItem(props: CommentItemProps) {
   return (
     <article id={anchorId} className={className} data-comment-id={comment.id}>
       <div className="flex gap-3 py-1">
-        <LetterAvatar nick={comment.nick} small={nested} />
+        <LetterAvatar nick={comment.nick} mailHash={comment.mailHash} small={nested} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
             {homepage ? (
@@ -137,26 +172,26 @@ export default function CommentItem(props: CommentItemProps) {
                 href={homepage}
                 target="_blank"
                 rel="nofollow ugc noopener noreferrer"
-                className="font-medium text-gray-800 hover:text-blue-600 dark:text-dark dark:hover:text-blue-400"
+                className="font-medium text-vb-ink transition-colors hover:text-vb-accent"
               >
                 {nick}
               </a>
             ) : (
-              <span className="font-medium text-gray-800 dark:text-dark">{nick}</span>
+              <span className="font-medium text-vb-ink">{nick}</span>
             )}
             {comment.isAdmin && <Badge tone="blue">博主</Badge>}
             {comment.pinned && !nested && <Badge tone="amber">置顶</Badge>}
             {props.pending && <Badge tone="gray">待审核</Badge>}
             {isReplyToReply && (
-              <span className="text-xs text-gray-500 dark:text-dark-light">
+              <span className="text-xs text-vb-ink-muted">
                 回复 @{displayNick(comment.replyToNick)}
               </span>
             )}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-gray-400 dark:text-dark-400">
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-vb-ink-muted">
             <a
               href={`#${anchorId}`}
-              className="hover:text-blue-600 dark:hover:text-blue-400"
+              className="transition-colors hover:text-vb-accent"
               title={fullTime}
             >
               <time dateTime={comment.createdAt}>
@@ -167,11 +202,11 @@ export default function CommentItem(props: CommentItemProps) {
               <span key={value}>{value}</span>
             ))}
           </div>
-          <div className="mt-1.5 text-gray-700 dark:text-dark">
+          <div className="mt-1.5 text-vb-ink">
             <CommentMarkdown content={comment.content} />
           </div>
           {!props.pending && (
-            <div className="mt-1 flex items-center gap-4 text-xs text-gray-500 dark:text-dark-light">
+            <div className="mt-1 flex flex-wrap items-center gap-4 text-xs text-vb-ink-muted">
               <button
                 type="button"
                 onClick={() => props.onLike(comment)}
@@ -189,11 +224,61 @@ export default function CommentItem(props: CommentItemProps) {
                 type="button"
                 onClick={() => props.onReply(comment)}
                 aria-label={`回复 ${nick}`}
-                className="inline-flex min-h-[28px] items-center gap-1 rounded px-1 transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                className="inline-flex min-h-[28px] items-center gap-1 rounded px-1 transition-colors hover:text-vb-accent"
               >
                 <ReplyIcon />
                 <span aria-hidden="true">回复</span>
               </button>
+              {props.isSuperAdmin && props.onModerate && (
+                <>
+                  {!nested && (
+                    <button
+                      type="button"
+                      data-testid="comment-pin-btn"
+                      disabled={props.moderateBusy}
+                      onClick={() =>
+                        props.onModerate!(comment, comment.pinned ? 'unpin' : 'pin')
+                      }
+                      className="inline-flex min-h-[28px] items-center rounded px-1 transition-colors hover:text-vb-accent disabled:opacity-50"
+                    >
+                      {comment.pinned ? '取消置顶' : '置顶'}
+                    </button>
+                  )}
+                  {confirmDelete ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="comment-delete-confirm-btn"
+                        disabled={props.moderateBusy}
+                        onClick={() => {
+                          setConfirmDelete(false);
+                          props.onModerate!(comment, 'delete');
+                        }}
+                        className="inline-flex min-h-[28px] items-center rounded px-1 font-medium text-red-500 hover:underline disabled:opacity-50"
+                      >
+                        确认删除
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(false)}
+                        className="inline-flex min-h-[28px] items-center rounded px-1 hover:text-vb-ink"
+                      >
+                        取消
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="comment-delete-btn"
+                      disabled={props.moderateBusy}
+                      onClick={() => setConfirmDelete(true)}
+                      className="inline-flex min-h-[28px] items-center rounded px-1 transition-colors hover:text-red-500 disabled:opacity-50"
+                    >
+                      删除
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           )}
           {props.replyForm}

@@ -234,6 +234,7 @@ export interface FontSettingProp {
 export interface PublicMetaProp {
   version: string;
   rssEnabled?: boolean;
+  musicEnabled?: boolean;
   tags: string[];
   totalArticles: number;
   meta: MetaProps;

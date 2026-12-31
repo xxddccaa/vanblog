@@ -174,7 +174,7 @@ describe('DataManage lazy tab loading', () => {
       }),
     );
 
-    render(<DataManage tabLoaders={tabLoaders} />);
+    render(<DataManage tabLoaders={tabLoaders as any} />);
     expect(await screen.findByTestId('category-recovered')).not.toBeNull();
     expect(tagLoader).not.toHaveBeenCalled();
 

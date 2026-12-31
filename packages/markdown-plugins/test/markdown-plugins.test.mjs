@@ -1738,3 +1738,113 @@ test('inline extended syntax actions toggle cleanly on single-line and multi-lin
     );
   }
 });
+
+test('LinkTarget adds target=_blank only to external http(s) links and preserves anchors and footnotes', () => {
+  const processor = getProcessor({
+    plugins: [gfm(), esmPlugins.LinkTarget()],
+    sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+  });
+
+  const md = [
+    '[External](https://example.com/docs)',
+    '[Anchor](#section-1)',
+    '[Relative](/post/hello)',
+    '[Email](mailto:hi@example.com)',
+    'Body with footnote[^1].',
+    '',
+    '[^1]: Footnote body.',
+  ].join('\n');
+
+  const html = String(processor.processSync(md));
+
+  assert.match(html, /<a href="https:\/\/example\.com\/docs"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+  assert.doesNotMatch(html, /<a href="#section-1"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /<a href="\/post\/hello"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /<a href="mailto:hi@example\.com"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /href="#user-content-fn-1"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /href="#user-content-fnref-1"[^>]*target="_blank"/);
+});
+
+test('blockquote callouts render GitHub-style alerts with default and custom titles', () => {
+  const processor = getProcessor({
+    plugins: [esmPlugins.customContainer({ remarkDirective })],
+    sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+  });
+
+  const md = [
+    '> [!NOTE]',
+    '> Basic note content.',
+    '',
+    '> [!IMPORTANT] Breaking Change',
+    '> Review migration steps before deploying.',
+    '',
+    '> [!CAUTION]',
+    '> Irreversible operation.',
+  ].join('\n');
+
+  const html = String(processor.processSync(md));
+  assert.match(html, /class="custom-container note vb-callout vb-callout--note"/);
+  assert.match(html, /class="custom-container-title note"[^>]*>Note</);
+  assert.match(html, /Basic note content\./);
+
+  assert.match(html, /class="custom-container important vb-callout vb-callout--important"/);
+  assert.match(html, /class="custom-container-title important"[^>]*>Breaking Change</);
+  assert.match(html, /Review migration steps before deploying\./);
+
+  assert.match(html, /class="custom-container danger vb-callout vb-callout--caution"/);
+  assert.match(html, /class="custom-container-title danger"[^>]*>Caution</);
+});
+
+test('codeBlock parses fence title, line numbers, and highlight ranges without polluting copied code', () => {
+  assert.deepEqual(
+    esmPlugins.parseCodeFenceMeta('title="src/app.ts" {1,3-4} showLineNumbers'),
+    {
+      title: 'src/app.ts',
+      highlightLines: [1, 3, 4],
+      showLineNumbers: true,
+    },
+  );
+
+  const md = '```ts title="demo.ts" {2}\nconst a = 1;\nconst b = 2;\nconst c = 3;\n```';
+  const html = String(
+    getProcessor({
+      plugins: [esmPlugins.createCodeBlockPlugin({ maxLines: 15 })],
+      sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+    }).processSync(md),
+  );
+
+  assert.match(html, /class="code-block-title"[^>]*>demo\.ts</);
+  assert.match(html, /code-has-line-numbers/);
+  assert.match(html, /class="code-line code-line--highlighted"[^>]*data-line="2"/);
+
+  withDom(html, () => {
+    const copied = [];
+    const cleanup = esmPlugins.enhanceCodeBlocks(document.body, 15, {
+      copyText: (code) => copied.push(code),
+    });
+    document.querySelector('.code-copy-btn').click();
+    assert.deepEqual(copied, ['const a = 1;\nconst b = 2;\nconst c = 3;']);
+    cleanup();
+  });
+});
+
+test('extendedSyntax supports multi-line abbreviation blocks and CJK/symbol abbreviations', () => {
+  const processor = getProcessor({
+    plugins: [esmPlugins.extendedSyntaxPlugin()],
+    sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+  });
+
+  const md = [
+    'Use C++ and 人工智能 with HTTP today.',
+    '',
+    '*[C++]: C Plus Plus',
+    '*[人工智能]: Artificial Intelligence',
+    '*[HTTP]: Hypertext Transfer Protocol',
+  ].join('\n');
+
+  const html = String(processor.processSync(md));
+  assert.match(html, /<abbr title="C Plus Plus">C\+\+<\/abbr>/);
+  assert.match(html, /<abbr title="Artificial Intelligence">人工智能<\/abbr>/);
+  assert.match(html, /<abbr title="Hypertext Transfer Protocol">HTTP<\/abbr>/);
+  assert.doesNotMatch(html, /\*\[HTTP\]/);
+});

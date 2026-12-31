@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   COMMENT_LIMITS,
   createComment,
@@ -15,11 +15,15 @@ import CommentMarkdown from '../CommentMarkdown';
 import EmojiPanel from './EmojiPanel';
 import HelpTip from './HelpTip';
 import {
+  clearCommentDraft,
   clearCommentProfile,
   displayNick,
+  getCommentDraftKey,
   insertText,
   isAcceptedImage,
+  loadCommentDraft,
   normalizeContent,
+  saveCommentDraft,
   saveCommentProfile,
   validateCommentDraft,
   wrapBlockSnippet,
@@ -46,17 +50,17 @@ export interface CommentFormProps {
 }
 
 const inputClass =
-  'w-full rounded-md border border-gray-200 bg-transparent px-3 py-1.5 text-sm text-gray-700 outline-none transition-colors focus:border-blue-400 dark:border-dark-2 dark:text-dark dark:focus:border-blue-400';
+  'w-full rounded-vb-sm border border-vb-border bg-transparent px-3 py-1.5 text-sm text-vb-ink outline-none transition-colors focus:border-vb-accent placeholder:text-vb-ink-muted';
 
 const toolButtonClass =
-  'inline-flex h-8 min-w-[32px] items-center justify-center gap-1 rounded px-1.5 text-gray-500 transition-colors hover:bg-gray-100 hover:text-blue-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-dark-light dark:hover:bg-dark-hover dark:hover:text-blue-400';
+  'inline-flex h-8 min-w-[30px] items-center justify-center gap-1 rounded-vb-sm px-1.5 text-xs font-medium text-vb-ink-muted transition-colors hover:bg-vb-surface-muted hover:text-vb-accent disabled:cursor-not-allowed disabled:opacity-50';
 
 function EmojiIcon() {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 24 24"
-      className="h-5 w-5"
+      className="h-4 w-4"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.8"
@@ -73,7 +77,7 @@ function ImageIcon() {
     <svg
       aria-hidden="true"
       viewBox="0 0 24 24"
-      className="h-5 w-5"
+      className="h-4 w-4"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.8"
@@ -105,6 +109,11 @@ export default function CommentForm(props: CommentFormProps) {
     remember: `${baseId}-remember`,
   };
 
+  const draftKey = useMemo(
+    () => getCommentDraftKey(props.target, parent?.id ?? null),
+    [props.target, parent?.id],
+  );
+
   const [content, setContent] = useState('');
   const [tab, setTab] = useState<EditorTab>('write');
   const [emojiOpen, setEmojiOpen] = useState(false);
@@ -128,15 +137,25 @@ export default function CommentForm(props: CommentFormProps) {
   const overLimit = content.length > config.maxLength;
 
   useEffect(() => {
+    const saved = loadCommentDraft(draftKey);
+    contentRef.current = saved;
+    setContent(saved);
+  }, [draftKey]);
+
+  useEffect(() => {
     if (props.autoFocus) {
       textareaRef.current?.focus();
     }
   }, [props.autoFocus]);
 
-  const updateContent = useCallback((value: string) => {
-    contentRef.current = value;
-    setContent(value);
-  }, []);
+  const updateContent = useCallback(
+    (value: string) => {
+      contentRef.current = value;
+      setContent(value);
+      saveCommentDraft(draftKey, value);
+    },
+    [draftKey],
+  );
 
   const insertAtCursor = useCallback(
     (text: string, block = false) => {
@@ -153,6 +172,38 @@ export default function CommentForm(props: CommentFormProps) {
             textarea.setSelectionRange(next.cursor, next.cursor);
           } catch {
             // Detached or hidden textareas may refuse selection updates.
+          }
+        };
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(restore);
+        } else {
+          restore();
+        }
+      }
+    },
+    [updateContent],
+  );
+
+  const wrapSelection = useCallback(
+    (prefix: string, suffix: string, placeholder: string) => {
+      const textarea = textareaRef.current;
+      const current = contentRef.current;
+      const start = textarea ? textarea.selectionStart : current.length;
+      const end = textarea ? textarea.selectionEnd : current.length;
+      const selected = current.slice(start, end);
+      const inner = selected || placeholder;
+      const replacement = `${prefix}${inner}${suffix}`;
+      const next = insertText(current, start, end, replacement);
+      updateContent(next.value);
+      if (textarea) {
+        const selStart = start + prefix.length;
+        const selEnd = selStart + inner.length;
+        const restore = () => {
+          try {
+            textarea.focus();
+            textarea.setSelectionRange(selStart, selEnd);
+          } catch {
+            // Ignore selection errors when detached or hidden.
           }
         };
         if (typeof window.requestAnimationFrame === 'function') {
@@ -252,12 +303,12 @@ export default function CommentForm(props: CommentFormProps) {
     props.onProfileChange({ ...profile, [field]: value });
   };
 
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const submitComment = useCallback(async () => {
     if (submitting) {
       return;
     }
-    const problem = validateCommentDraft({ ...profile, content }, config, isAdmin);
+    const currentContent = contentRef.current;
+    const problem = validateCommentDraft({ ...profile, content: currentContent }, config, isAdmin);
     if (problem) {
       setError(problem);
       return;
@@ -269,7 +320,7 @@ export default function CommentForm(props: CommentFormProps) {
     const body: CreateCommentBody = {
       target: props.target,
       parentId: parent ? parent.id : null,
-      content: normalizeContent(content),
+      content: normalizeContent(currentContent),
       website: honeypot,
     };
     const trimmedProfile = {
@@ -293,7 +344,9 @@ export default function CommentForm(props: CommentFormProps) {
           clearCommentProfile();
         }
       }
-      updateContent('');
+      clearCommentDraft(draftKey);
+      contentRef.current = '';
+      setContent('');
       setTab('write');
       setEmojiOpen(false);
       props.onPosted(result);
@@ -301,6 +354,22 @@ export default function CommentForm(props: CommentFormProps) {
       setError(describeCommentError(submitError));
     } finally {
       setSubmitting(false);
+    }
+  }, [config, draftKey, honeypot, isAdmin, parent, profile, props, submitting, uploading]);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    await submitComment();
+  };
+
+  const onTextareaKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      (event.metaKey || event.ctrlKey) &&
+      event.key === 'Enter' &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      void submitComment();
     }
   };
 
@@ -315,12 +384,12 @@ export default function CommentForm(props: CommentFormProps) {
       className={parent ? 'mt-3' : ''}
     >
       {parent && (
-        <div className="mb-2 flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-dark-light">
+        <div className="mb-2 flex items-center justify-between gap-2 text-xs text-vb-ink-muted">
           <span className="min-w-0 truncate">回复 @{displayNick(parent.nick)}</span>
           <button
             type="button"
             onClick={props.onCancel}
-            className="flex-shrink-0 rounded px-1.5 py-0.5 hover:text-blue-600 dark:hover:text-blue-400"
+            className="flex-shrink-0 rounded px-1.5 py-0.5 transition-colors hover:text-vb-accent"
           >
             取消回复
           </button>
@@ -328,16 +397,13 @@ export default function CommentForm(props: CommentFormProps) {
       )}
 
       {isAdmin ? (
-        <p className="mb-2 text-sm text-gray-600 dark:text-dark-light">
+        <p className="mb-2 text-sm text-vb-ink-secondary">
           以博主身份发言{identity.nick ? `：${identity.nick}` : ''}
         </p>
       ) : (
         <div className="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
           <div className="min-w-0">
-            <label
-              htmlFor={ids.nick}
-              className="mb-1 block text-xs text-gray-500 dark:text-dark-light"
-            >
+            <label htmlFor={ids.nick} className="mb-1 block text-xs text-vb-ink-muted">
               昵称
             </label>
             <input
@@ -353,7 +419,7 @@ export default function CommentForm(props: CommentFormProps) {
             />
           </div>
           <div className="relative min-w-0">
-            <div className="mb-1 flex items-center text-xs text-gray-500 dark:text-dark-light">
+            <div className="mb-1 flex items-center text-xs text-vb-ink-muted">
               <label htmlFor={ids.mail}>
                 邮箱（不公开）
                 {config.requireMail && (
@@ -363,7 +429,7 @@ export default function CommentForm(props: CommentFormProps) {
                 )}
               </label>
               <HelpTip label="邮箱">
-                只在有人回复你的评论时，用来给你发邮件提醒。邮箱不会显示在页面上，也不会公开给其他访客。
+                只在有人回复你的评论时，用来给你发邮件提醒，并用于匹配 Cravatar 头像。邮箱不会公开显示。
               </HelpTip>
             </div>
             <input
@@ -382,7 +448,7 @@ export default function CommentForm(props: CommentFormProps) {
             />
           </div>
           <div className="relative min-w-0">
-            <div className="mb-1 flex items-center text-xs text-gray-500 dark:text-dark-light">
+            <div className="mb-1 flex items-center text-xs text-vb-ink-muted">
               <label htmlFor={ids.link}>个人网站</label>
               <HelpTip label="个人网站">
                 选填。填写你自己的博客或主页地址后，你的昵称会变成指向它的链接，方便其他人访问。
@@ -408,11 +474,11 @@ export default function CommentForm(props: CommentFormProps) {
         onDragOver={onDragOver}
         onDragLeave={() => setDragActive(false)}
         onDrop={onDrop}
-        className={`rounded-md border transition-colors ${
-          dragActive ? 'border-blue-400' : 'border-gray-200 dark:border-dark-2'
+        className={`rounded-vb-md border transition-colors ${
+          dragActive ? 'border-vb-accent' : 'border-vb-border'
         }`}
       >
-        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-gray-200 px-1 dark:border-dark-2">
+        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-vb-border px-1">
           <div role="tablist" aria-label="评论编辑模式" className="flex">
             {(['write', 'preview'] as const).map((value) => (
               <button
@@ -430,15 +496,64 @@ export default function CommentForm(props: CommentFormProps) {
                 onKeyDown={onTabKeyDown}
                 className={`-mb-px border-b-2 px-3 py-2 text-sm transition-colors ${
                   tab === value
-                    ? 'border-blue-500 text-gray-800 dark:text-dark-hover'
-                    : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-dark-light dark:hover:text-dark'
+                    ? 'border-vb-accent font-medium text-vb-ink'
+                    : 'border-transparent text-vb-ink-muted hover:text-vb-ink'
                 }`}
               >
                 {value === 'write' ? '编辑' : '预览'}
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-0.5">
+          <div className="flex flex-wrap items-center gap-0.5">
+            {tab === 'write' && (
+              <>
+                <button
+                  type="button"
+                  aria-label="加粗"
+                  title="加粗 (**文本**)"
+                  onClick={() => wrapSelection('**', '**', '加粗文本')}
+                  className={toolButtonClass}
+                >
+                  <strong className="font-bold">B</strong>
+                </button>
+                <button
+                  type="button"
+                  aria-label="斜体"
+                  title="斜体 (*文本*)"
+                  onClick={() => wrapSelection('*', '*', '斜体文本')}
+                  className={toolButtonClass}
+                >
+                  <em className="italic">I</em>
+                </button>
+                <button
+                  type="button"
+                  aria-label="行内代码"
+                  title="行内代码 (`code`)"
+                  onClick={() => wrapSelection('`', '`', 'code')}
+                  className={toolButtonClass}
+                >
+                  <span className="font-mono text-[11px]">&lt;/&gt;</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="引用"
+                  title="引用 (> 文本)"
+                  onClick={() => wrapSelection('> ', '', '引用内容')}
+                  className={toolButtonClass}
+                >
+                  <span aria-hidden="true">❝</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="链接"
+                  title="插入链接 ([描述](https://))"
+                  onClick={() => wrapSelection('[', '](https://)', '链接文字')}
+                  className={toolButtonClass}
+                >
+                  <span aria-hidden="true">🔗</span>
+                </button>
+              </>
+            )}
             <button
               ref={emojiButtonRef}
               type="button"
@@ -498,15 +613,16 @@ export default function CommentForm(props: CommentFormProps) {
             rows={parent ? 3 : 4}
             value={content}
             onChange={(event) => updateContent(event.target.value)}
+            onKeyDown={onTextareaKeyDown}
             onPaste={onPaste}
             aria-describedby={ids.counter}
             aria-invalid={overLimit || undefined}
             placeholder={
               canUpload
-                ? '写下你的评论，支持 Markdown，可粘贴或拖拽图片'
-                : '写下你的评论，支持 Markdown'
+                ? '写下你的评论，支持 Markdown，可粘贴或拖拽图片（Ctrl/⌘ + Enter 提交）'
+                : '写下你的评论，支持 Markdown（Ctrl/⌘ + Enter 提交）'
             }
-            className="block min-h-[96px] w-full resize-y bg-transparent px-3 py-2 text-sm leading-6 text-gray-700 outline-none dark:text-dark"
+            className="block min-h-[96px] w-full resize-y bg-transparent px-3 py-2 text-sm leading-6 text-vb-ink placeholder:text-vb-ink-muted outline-none"
           />
         </div>
         <div
@@ -520,7 +636,7 @@ export default function CommentForm(props: CommentFormProps) {
             (content.trim() ? (
               <CommentMarkdown content={content} />
             ) : (
-              <p className="text-sm text-gray-400 dark:text-dark-400">没有可预览的内容</p>
+              <p className="text-sm text-vb-ink-muted">没有可预览的内容</p>
             ))}
         </div>
       </div>
@@ -550,7 +666,7 @@ export default function CommentForm(props: CommentFormProps) {
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-dark-light">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-vb-ink-muted">
           <span id={ids.counter} className={overLimit ? 'text-red-500' : ''}>
             {content.length} / {config.maxLength}
           </span>
@@ -570,7 +686,7 @@ export default function CommentForm(props: CommentFormProps) {
         <button
           type="submit"
           disabled={busy}
-          className="rounded-md bg-blue-600 px-4 py-1.5 text-sm text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-blue-500 dark:hover:bg-blue-600"
+          className="rounded-vb-sm bg-vb-accent px-4 py-1.5 text-sm font-medium text-vb-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {submitLabel}
         </button>

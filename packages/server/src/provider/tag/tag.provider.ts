@@ -1,7 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
-import { Tag, TagDocument } from 'src/scheme/tag.schema';
 import { ArticleProvider } from '../article/article.provider';
 import { CacheProvider } from '../cache/cache.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
@@ -10,78 +7,19 @@ import { StructuredDataService } from 'src/storage/structured-data.service';
 export class TagProvider {
   constructor(
     private readonly articleProvider: ArticleProvider,
-    @InjectModel(Tag.name) private readonly tagModel: Model<TagDocument>,
     private readonly cacheProvider: CacheProvider,
     private readonly structuredDataService: StructuredDataService,
   ) {}
 
-  // 缓存键前缀
   private readonly CACHE_PREFIX = 'tag:';
-  private readonly CACHE_TTL = 300; // 5分钟
+  private readonly CACHE_TTL = 300;
 
-  /**
-   * 同步标签数据 - 从文章中提取标签并更新Tag表
-   * 文章变更时结构化文章表已同步，这里只需要重建标签聚合并清缓存
-   */
   async syncTagsFromArticles() {
     await this.structuredDataService.rebuildArticleTagAggregates();
     await this.clearTagCache();
   }
 
   async invalidateCache() {
-    await this.clearTagCache();
-  }
-
-  /**
-   * 更新单个标签的文章关联
-   */
-  async updateTagForArticle(articleId: number, oldTags: string[], newTags: string[]) {
-    const removedTags = oldTags.filter((tag) => !newTags.includes(tag));
-    const addedTags = newTags.filter((tag) => !oldTags.includes(tag));
-
-    const bulkOps = [];
-
-    // 处理移除的标签
-    for (const tagName of removedTags) {
-      bulkOps.push({
-        updateOne: {
-          filter: { name: tagName },
-          update: {
-            $pull: { articleIds: articleId },
-            $inc: { articleCount: -1 },
-            $set: { updatedAt: new Date() },
-          },
-        },
-      });
-    }
-
-    // 处理新增的标签
-    for (const tagName of addedTags) {
-      bulkOps.push({
-        updateOne: {
-          filter: { name: tagName },
-          update: {
-            $addToSet: { articleIds: articleId },
-            $inc: { articleCount: 1 },
-            $set: { updatedAt: new Date() },
-            $setOnInsert: {
-              name: tagName,
-              createdAt: new Date(),
-            },
-          },
-          upsert: true,
-        },
-      });
-    }
-
-    if (bulkOps.length > 0) {
-      await this.tagModel.bulkWrite(bulkOps);
-    }
-
-    // 删除文章数为0的标签
-    await this.tagModel.deleteMany({ articleCount: { $lte: 0 } });
-
-    // 清除相关缓存
     await this.clearTagCache();
   }
 

@@ -15,37 +15,34 @@ export { getEl, washMarkdownContent, type NavItem };
 
 const HEADING_TAG_SET = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
 
-const tocProcessor = getProcessor({
-  plugins: [
-    rawHTML(),
-    gfm(),
-    math({
-      katexOptions: {
-        strict: false,
-        throwOnError: false,
-      },
-    }),
-    bracketMathPlugin(),
-    extendedSyntaxPlugin(),
-    customContainer(),
-    Heading(),
-  ],
-  remarkRehype: { allowDangerousHtml: true },
-  sanitize: configureMarkdownSanitizeSchema,
-});
+let cachedTocProcessor: ReturnType<typeof getProcessor> | null = null;
 
-
-// Derive TOC directly from the same ByteMD AST pipeline as Markdown rendering so entities,
-// closing hashes, Unicode scripts, Setext/HTML headings, and single-char titles stay aligned.
-export const parseNavStructure = (source: string): NavItem[] => {
-  if (!source || typeof source !== "string") {
-    return [];
+const getTocProcessor = () => {
+  if (!cachedTocProcessor) {
+    cachedTocProcessor = getProcessor({
+      plugins: [
+        rawHTML(),
+        gfm(),
+        math({
+          katexOptions: {
+            strict: false,
+            throwOnError: false,
+          },
+        }),
+        bracketMathPlugin(),
+        extendedSyntaxPlugin(),
+        customContainer(),
+        Heading(),
+      ],
+      remarkRehype: { allowDangerousHtml: true },
+      sanitize: configureMarkdownSanitizeSchema,
+    });
   }
+  return cachedTocProcessor;
+};
 
-  const tree = tocProcessor.runSync(
-    tocProcessor.parse(source),
-    { value: source } as any,
-  );
+
+export const extractNavStructureFromTree = (tree: any): NavItem[] => {
   const matchResult: Array<{ level: number; text: string }> = [];
 
   visit(tree as any, (node: any) => {
@@ -73,6 +70,21 @@ export const parseNavStructure = (source: string): NavItem[] => {
   }));
 
   return generateListNumbers(navData);
+};
+
+// Derive TOC directly from the same ByteMD AST pipeline as Markdown rendering so entities,
+// closing hashes, Unicode scripts, Setext/HTML headings, and single-char titles stay aligned.
+export const parseNavStructure = (source: string): NavItem[] => {
+  if (!source || typeof source !== "string") {
+    return [];
+  }
+
+  const processor = getTocProcessor();
+  const tree = processor.runSync(
+    processor.parse(source),
+    { value: source } as any,
+  );
+  return extractNavStructureFromTree(tree);
 };
 
 // Helper function to generate list numbers

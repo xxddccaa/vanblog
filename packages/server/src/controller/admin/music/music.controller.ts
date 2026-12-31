@@ -237,7 +237,7 @@ export class MusicController {
       };
     }
     const res = await this.settingProvider.updateMusicSetting(body);
-    this.isrProvider.activeAll('更新音乐设置触发增量渲染！');
+    await this.isrProvider.activeAll('更新音乐设置触发增量渲染！');
     return {
       statusCode: 200,
       data: res,
@@ -313,7 +313,7 @@ export class MusicController {
     };
 
     const res = await this.settingProvider.updateMusicSetting(updatedSetting);
-    this.isrProvider.activeAll('更新音乐播放列表触发增量渲染！');
+    await this.isrProvider.activeAll('更新音乐播放列表触发增量渲染！');
     return {
       statusCode: 200,
       data: res,

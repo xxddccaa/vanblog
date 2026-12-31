@@ -201,6 +201,7 @@ export const NUMERIC_ID_SEQUENCES = [
   { name: 'vanblog_moments_id_seq', table: 'vanblog_moments', column: 'id' },
   { name: 'vanblog_comments_id_seq', table: 'vanblog_comments', column: 'id' },
   { name: 'vanblog_article_revisions_id_seq', table: 'vanblog_article_revisions', column: 'id' },
+  { name: 'vanblog_content_revisions_id_seq', table: 'vanblog_content_revisions', column: 'id' },
   { name: 'vanblog_series_id_seq', table: 'vanblog_series', column: 'id' },
 ] as const;
 
@@ -618,6 +619,25 @@ async function ensureStructuredDataSchemaUnlocked(
         cover_image TEXT,
         summary TEXT,
         metadata_version INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+  await query(`
+      CREATE TABLE IF NOT EXISTS vanblog_content_revisions (
+        id BIGINT PRIMARY KEY,
+        entity_type TEXT NOT NULL CHECK (entity_type IN ('draft', 'document')),
+        entity_id BIGINT NOT NULL,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        content_format TEXT NOT NULL DEFAULT 'markdown',
+        category TEXT,
+        tags TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
+        author TEXT,
+        cover_image TEXT,
+        summary TEXT,
+        source TEXT NOT NULL DEFAULT 'update',
+        word_count INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
@@ -1068,6 +1088,9 @@ async function ensureStructuredDataSchemaUnlocked(
   );
   await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_article_revisions_article_created ON vanblog_article_revisions (article_id, created_at DESC, id DESC)',
+  );
+  await query(
+    'CREATE INDEX IF NOT EXISTS idx_vanblog_content_revisions_entity_created ON vanblog_content_revisions (entity_type, entity_id, created_at DESC, id DESC)',
   );
   await query(
     'CREATE INDEX IF NOT EXISTS idx_vanblog_tags_hot ON vanblog_tags (article_count DESC, updated_at DESC)',

@@ -5,9 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
-import { PipelineDocument } from 'src/scheme/pipeline.schema';
+import { randomUUID } from 'crypto';
 import { VanblogSystemEvent, VanblogSystemEventNames } from 'src/types/event';
 import { CreatePipelineDto, UpdatePipelineDto } from 'src/types/pipeline.dto';
 import { fork, spawn } from 'child_process';
@@ -35,8 +33,6 @@ export class PipelineProvider {
   private readonly sandboxPreloadPath = `${this.runnerPath}/sandbox-preload.cjs`;
   private depsQueue: Promise<void> = Promise.resolve();
   constructor(
-    @InjectModel('Pipeline')
-    private pipelineModel: Model<PipelineDocument>,
     private readonly logProvider: LogProvider,
     private readonly structuredDataService: StructuredDataService,
   ) {
@@ -121,14 +117,19 @@ export class PipelineProvider {
 
 `;
     }
-    const newPipeline = await this.pipelineModel.create({
-      id,
+    const now = new Date();
+    const newPipeline = {
       ...pipeline,
+      _id: randomUUID(),
+      id,
+      enabled: Boolean(pipeline.enabled),
+      deps: Array.isArray(pipeline.deps) ? pipeline.deps : [],
       script,
-    });
-    await this.structuredDataService.upsertPipeline(
-      newPipeline.toObject ? newPipeline.toObject() : newPipeline,
-    );
+      deleted: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.structuredDataService.upsertPipeline(newPipeline);
     await this.saveOrUpdateScriptToRunnerPath(id, newPipeline.script);
     await this.addDeps(newPipeline.deps);
     return newPipeline;
@@ -136,11 +137,16 @@ export class PipelineProvider {
 
   async updatePipelineById(id: number, updateDto: UpdatePipelineDto) {
     const { id: _ignoredId, ...safeUpdateDto } = (updateDto || {}) as any;
-    await this.pipelineModel.updateOne({ id: id }, safeUpdateDto);
-    const latest = await this.pipelineModel.findOne({ id }).lean().exec();
-    if (!latest) {
+    const existing = await this.structuredDataService.getPipelineById(id, true);
+    if (!existing) {
       return null;
     }
+    const latest = {
+      ...existing,
+      ...safeUpdateDto,
+      id,
+      updatedAt: new Date(),
+    };
     await this.structuredDataService.upsertPipeline(latest);
     if (safeUpdateDto.script) {
       await this.saveOrUpdateScriptToRunnerPath(id, safeUpdateDto.script);
@@ -152,46 +158,29 @@ export class PipelineProvider {
   }
 
   async deletePipelineById(id: number) {
-    await this.pipelineModel.updateOne(
-      { id: id },
-      {
+    const existing = await this.structuredDataService.getPipelineById(id, true);
+    let latest: any = null;
+    if (existing) {
+      latest = {
+        ...existing,
         deleted: true,
-      },
-    );
-    const latest = await this.pipelineModel.findOne({ id }).lean().exec();
-    if (latest) {
+        updatedAt: new Date(),
+      };
       await this.structuredDataService.upsertPipeline(latest);
     }
     await this.deleteScriptById(id);
     return latest;
   }
   async getAll() {
-    if (this.structuredDataService.isInitialized()) {
-      const pipelines = await this.structuredDataService.listPipelines();
-      return pipelines as any;
-    }
-    return await this.pipelineModel.find({
-      deleted: false,
-    });
+    return (await this.structuredDataService.listPipelines()) as any;
   }
 
   async getPipelineById(id: number) {
-    if (this.structuredDataService.isInitialized()) {
-      const pipeline = await this.structuredDataService.getPipelineById(id);
-      return pipeline as any;
-    }
-    return await this.pipelineModel.findOne({ id: id });
+    return (await this.structuredDataService.getPipelineById(id)) as any;
   }
 
   async getPipelinesByEvent(eventName: string) {
-    if (this.structuredDataService.isInitialized()) {
-      const pipelines = await this.structuredDataService.getPipelinesByEvent(eventName);
-      return pipelines as any;
-    }
-    return await this.pipelineModel.find({
-      eventName,
-      deleted: false,
-    });
+    return (await this.structuredDataService.getPipelinesByEvent(eventName)) as any;
   }
 
   async triggerById(id: number, data: any) {

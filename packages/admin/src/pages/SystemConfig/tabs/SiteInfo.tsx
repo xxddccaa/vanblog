@@ -1,5 +1,6 @@
 import ResponsivePageTabs from '@/components/ResponsivePageTabs';
 import SiteInfoForm from '@/components/SiteInfoForm';
+import { getAdminApiErrorMessage, isAdminApiSuccess } from '@/services/request';
 import { getSiteInfo, updateSiteInfo } from '@/services/van-blog/api';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
@@ -90,7 +91,11 @@ export default function () {
             Modal.info({ title: '演示站禁止修改站点配置！' });
             return;
           }
-          await updateSiteInfo(data);
+          const res = await updateSiteInfo(data);
+          if (!isAdminApiSuccess(res)) {
+            message.error(getAdminApiErrorMessage(res, '站点配置更新失败！'));
+            return false;
+          }
           message.success('更新成功！');
         }}
       >

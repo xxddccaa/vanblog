@@ -1,21 +1,21 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
+import { randomUUID } from 'node:crypto';
 import { CreateArticleDto } from 'src/types/article.dto';
 import {
+  BatchUpdateDraftsDto,
   CreateDraftDto,
   PublishDraftDto,
   ScheduleDraftDto,
   SearchDraftOption,
   UpdateDraftDto,
 } from 'src/types/draft.dto';
+import { wordCount } from 'src/utils/wordCount';
 import { assertValidContentFormat, normalizeContentFormat } from 'src/types/content-format';
-import { Draft, DraftDocument } from 'src/scheme/draft.schema';
+import type { Draft } from 'src/types/models';
 import { ArticleProvider } from '../article/article.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import type { QueryExecutor } from 'src/storage/structured-data.schema';
-import { escapeRegExp } from 'src/utils/escapeRegExp';
 import { hashPasswordCredential, isArgonPasswordHash } from 'src/utils/crypto';
 import {
   normalizeOptionalArticleSummary,
@@ -30,7 +30,6 @@ export class DraftProvider {
   private readonly activeDraftLockIds = new AsyncLocalStorage<Set<number>>();
 
   constructor(
-    @InjectModel('Draft') private draftModel: Model<DraftDocument>,
     private readonly articleProvider: ArticleProvider,
     private readonly structuredDataService: StructuredDataService,
   ) {}
@@ -329,8 +328,17 @@ export class DraftProvider {
       createDraftDto.scheduledAt !== undefined || createDraftDto.scheduledOptions !== undefined
         ? await this.normalizeDraftScheduleMutation(createDraftDto as any)
         : createDraftDto;
+    const now = new Date();
+    const newId = await this.getNewId();
     const normalizedPayload: any = {
+      _id: randomUUID(),
+      content: '',
+      tags: [],
+      deleted: false,
+      createdAt: (createDraftDto as any).createdAt || now,
+      updatedAt: now,
       ...scheduleNormalized,
+      id: newId,
       contentFormat: validatedFormat || 'markdown',
     };
     if (normalizedCoverImage !== undefined) {
@@ -339,12 +347,8 @@ export class DraftProvider {
     if (normalizedSummary !== undefined) {
       normalizedPayload.summary = normalizedSummary;
     }
-    const createdData = new this.draftModel(normalizedPayload);
-    const newId = await this.getNewId();
-    createdData.id = newId;
-    const saved = await createdData.save();
-    await this.structuredDataService.upsertDraft(saved.toObject());
-    return saved;
+    await this.structuredDataService.upsertDraft(normalizedPayload);
+    return normalizedPayload;
   }
 
   async importDrafts(drafts: Draft[]) {
@@ -367,84 +371,12 @@ export class DraftProvider {
 
   async getByOption(option: SearchDraftOption): Promise<{ drafts: Draft[]; total: number }> {
     const pgResult = await this.structuredDataService.queryDrafts(option);
-    if (pgResult.drafts.length || pgResult.total || this.structuredDataService.isInitialized()) {
-      return {
-        drafts: pgResult.drafts.map((draft: any) =>
-          this.projectDraftForView(draft, option.toListView ? 'list' : 'admin'),
-        ),
-        total: pgResult.total,
-      } as any;
-    }
-    const query: any = {};
-    const $and: any = [
-      {
-        $or: [
-          {
-            deleted: false,
-          },
-          {
-            deleted: { $exists: false },
-          },
-        ],
-      },
-    ];
-    const and = [];
-    const sort: any = { createdAt: -1 };
-    if (option.sortCreatedAt) {
-      if (option.sortCreatedAt == 'asc') {
-        sort.createdAt = 1;
-      }
-    }
-    if (option.tags) {
-      const tags = option.tags.split(',');
-      const or: any = [];
-      tags.forEach((t) => {
-        or.push({
-          tags: { $regex: `${t}`, $options: 'i' },
-        });
-      });
-      and.push({ $or: or });
-    }
-    if (option.category) {
-      and.push({
-        category: { $regex: `${option.category}`, $options: 'i' },
-      });
-    }
-    if (option.title) {
-      and.push({
-        title: { $regex: `${option.title}`, $options: 'i' },
-      });
-    }
-    if (option.startTime || option.endTime) {
-      const obj: any = {};
-      if (option.startTime) {
-        obj['$gte'] = new Date(option.startTime);
-      }
-      if (option.endTime) {
-        obj['$lte'] = new Date(option.endTime);
-      }
-      $and.push({ createdAt: obj });
-    }
-
-    if (and.length) {
-      $and.push({ $and: and });
-    }
-
-    query.$and = $and;
-    const view = option.toListView ? this.listView : this.adminView;
-    const draftQuery = this.draftModel.find(query, view).sort(sort);
-    const shouldPaginate = typeof option.pageSize === 'number' ? option.pageSize > 0 : true;
-    if (shouldPaginate) {
-      const page = option.page && option.page > 0 ? option.page : 1;
-      draftQuery.skip(option.pageSize * page - option.pageSize).limit(option.pageSize);
-    }
-    const drafts = await draftQuery.exec();
-    const total = await this.draftModel.countDocuments(query).exec();
-
     return {
-      drafts,
-      total,
-    };
+      drafts: pgResult.drafts.map((draft: any) =>
+        this.projectDraftForView(draft, option.toListView ? 'list' : 'admin'),
+      ),
+      total: pgResult.total,
+    } as any;
   }
   async publish(id: number, options: PublishDraftDto) {
     return await this.withDraftLock(id, async () => {
@@ -506,35 +438,19 @@ export class DraftProvider {
   }
 
   async getAll(): Promise<Draft[]> {
-    const drafts = await this.structuredDataService.listDrafts();
-    if (drafts.length || this.structuredDataService.isInitialized()) {
-      return drafts as any;
-    }
-    return this.draftModel.find({ deleted: false }).exec();
+    return (await this.structuredDataService.listDrafts()) as any;
   }
 
   async getById(id: number): Promise<Draft> {
-    const draft = await this.structuredDataService.getDraftById(id);
-    if (draft || this.structuredDataService.isInitialized()) {
-      return draft as any;
-    }
-    return this.draftModel.findOne({ id, deleted: false }).exec();
+    return ((await this.structuredDataService.getDraftById(id)) as any) || null;
   }
 
   async findById(id: number): Promise<Draft> {
-    const draft = await this.structuredDataService.getDraftById(id, true);
-    if (draft || this.structuredDataService.isInitialized()) {
-      return draft as any;
-    }
-    return this.draftModel.findOne({ id }).exec();
+    return ((await this.structuredDataService.getDraftById(id, true)) as any) || null;
   }
 
   async findOneByTitle(title: string): Promise<Draft> {
-    const draft = await this.structuredDataService.findDraftByTitle(title);
-    if (draft || this.structuredDataService.isInitialized()) {
-      return draft as any;
-    }
-    return this.draftModel.findOne({ title }).exec();
+    return ((await this.structuredDataService.findDraftByTitle(title)) as any) || null;
   }
 
   async searchByString(str: string): Promise<Draft[]> {
@@ -542,142 +458,132 @@ export class DraftProvider {
     if (!normalizedSearch) {
       return [];
     }
-    const drafts = await this.structuredDataService.searchDrafts(str);
-    if (drafts.length || this.structuredDataService.isInitialized()) {
-      return drafts as any;
-    }
-    const safePattern = escapeRegExp(normalizedSearch);
-    const $and: any = [
-      {
-        $or: [
-          { content: { $regex: safePattern, $options: 'i' } },
-          { title: { $regex: safePattern, $options: 'i' } },
-          { category: { $regex: safePattern, $options: 'i' } },
-          { tags: { $regex: safePattern, $options: 'i' } },
-        ],
-      },
-      {
-        $or: [
-          {
-            deleted: false,
-          },
-          {
-            deleted: { $exists: false },
-          },
-        ],
-      },
-    ];
-    return this.draftModel
-      .find({
-        $and,
-      })
-      .exec();
+    return (await this.structuredDataService.searchDrafts(str)) as any;
   }
 
   async findAll(): Promise<Draft[]> {
-    const drafts = await this.structuredDataService.listDrafts(true);
-    if (drafts.length || this.structuredDataService.isInitialized()) {
-      return drafts as any;
-    }
-    return this.draftModel.find().exec();
+    return (await this.structuredDataService.listDrafts(true)) as any;
   }
 
   async deleteById(id: number) {
     return await this.withDraftLock(id, async () => {
-      const result = await this.draftModel.updateOne(
-        { id },
-        {
+      const current = await this.findById(id);
+      if (current) {
+        await this.structuredDataService.upsertDraft({
+          ...(current as any),
           deleted: true,
           scheduledAt: null,
           scheduledOptions: null,
           scheduleError: null,
           updatedAt: new Date(),
-        },
-      );
-      const latest = await this.draftModel.findOne({ id }).lean().exec();
-      if (latest) {
-        await this.structuredDataService.upsertDraft(latest);
+        });
       }
-      return result;
+      return {
+        acknowledged: true,
+        matchedCount: current ? 1 : 0,
+        modifiedCount: current ? 1 : 0,
+      };
     });
+  }
+
+  private hasSubstantiveDraftChange(before: any, after: any): boolean {
+    const beforeTags = Array.isArray(before?.tags) ? [...before.tags].filter(Boolean).sort() : [];
+    const afterTags = Array.isArray(after?.tags) ? [...after.tags].filter(Boolean).sort() : [];
+    return (
+      String(before?.title || '') !== String(after?.title || '') ||
+      String(before?.content || '') !== String(after?.content || '') ||
+      normalizeContentFormat(before?.contentFormat) !== normalizeContentFormat(after?.contentFormat) ||
+      String(before?.category || '') !== String(after?.category || '') ||
+      String(before?.coverImage || '') !== String(after?.coverImage || '') ||
+      String(before?.summary || '') !== String(after?.summary || '') ||
+      JSON.stringify(beforeTags) !== JSON.stringify(afterTags)
+    );
   }
 
   private async persistDraftUpdate(
     id: number,
     updateFields: Record<string, any>,
-    options?: { expectedUpdatedAt?: Date | string },
+    options?: { expectedUpdatedAt?: Date | string; source?: string; skipRevision?: boolean },
   ) {
     const hasExpectedUpdatedAt =
       options?.expectedUpdatedAt !== undefined && options?.expectedUpdatedAt !== null;
     const nextUpdatedAt = new Date();
-    if (hasExpectedUpdatedAt) {
-      const expectedIso = new Date(options!.expectedUpdatedAt!).toISOString();
-      if (this.structuredDataService?.isInitialized?.()) {
-        const runAtomic = async (txQuery?: QueryExecutor) => {
-          const current = await this.findById(id);
-          if (!current) {
-            throw new ConflictException({
-              statusCode: 409,
-              message: 'Draft was modified by another session',
-              data: { updatedAt: null },
-            });
-          }
-          const merged = {
-            ...(current?._doc || current),
-            ...updateFields,
-            updatedAt: nextUpdatedAt,
-          };
-          await this.structuredDataService.upsertDraft(
-            merged,
-            txQuery
-              ? { expectedUpdatedAt: options!.expectedUpdatedAt, query: txQuery }
-              : { expectedUpdatedAt: options!.expectedUpdatedAt },
-          );
-          return await this.draftModel.updateOne(
-            { id },
-            { ...updateFields, updatedAt: nextUpdatedAt },
-          );
-        };
-        if (typeof this.structuredDataService.withTransaction === 'function') {
-          return await this.structuredDataService.withTransaction(runAtomic);
+    let revisionCandidate: any = null;
+    const runUpdate = async (txQuery?: QueryExecutor) => {
+      const current = await this.findById(id);
+      if (!current) {
+        if (hasExpectedUpdatedAt) {
+          throw new ConflictException({
+            statusCode: 409,
+            message: 'Draft was modified by another session',
+            data: { updatedAt: null },
+          });
         }
-        return await runAtomic();
+        return {
+          acknowledged: true,
+          matchedCount: 0,
+          modifiedCount: 0,
+        };
       }
+      const merged = {
+        ...(current as any),
+        ...updateFields,
+        updatedAt: nextUpdatedAt,
+      };
+      if (hasExpectedUpdatedAt) {
+        await this.structuredDataService.upsertDraft(
+          merged,
+          txQuery
+            ? { expectedUpdatedAt: options!.expectedUpdatedAt, query: txQuery }
+            : { expectedUpdatedAt: options!.expectedUpdatedAt },
+        );
+      } else {
+        await this.structuredDataService.upsertDraft(merged);
+      }
+      if (!options?.skipRevision && this.hasSubstantiveDraftChange(current, merged)) {
+        revisionCandidate = current;
+      }
+      return {
+        acknowledged: true,
+        matchedCount: 1,
+        modifiedCount: 1,
+      };
+    };
 
-      const result = await this.draftModel.updateOne(
-        { id, updatedAt: expectedIso },
-        { ...updateFields, updatedAt: nextUpdatedAt },
-      );
-      if (!result?.matchedCount) {
-        const latestRecord = await this.draftModel.findOne({ id }).lean().exec();
-        throw new ConflictException({
-          statusCode: 409,
-          message: 'Draft was modified by another session',
-          data: { updatedAt: latestRecord?.updatedAt ?? null },
-        });
-      }
-      const latest = await this.draftModel.findOne({ id }).lean().exec();
-      if (latest) {
-        await this.structuredDataService.upsertDraft(latest);
-      }
-      return result;
+    const result =
+      hasExpectedUpdatedAt && typeof this.structuredDataService.withTransaction === 'function'
+        ? await this.structuredDataService.withTransaction(runUpdate)
+        : await runUpdate();
+
+    // Persist revision only after the update commits so 409 conflicts leave no stray history.
+    if (
+      revisionCandidate &&
+      typeof this.structuredDataService?.createContentRevision === 'function'
+    ) {
+      const contentFormat = normalizeContentFormat(revisionCandidate.contentFormat);
+      await this.structuredDataService.createContentRevision({
+        entityType: 'draft',
+        entityId: id,
+        title: String(revisionCandidate.title || ''),
+        content: String(revisionCandidate.content || ''),
+        contentFormat,
+        category: revisionCandidate.category,
+        tags: Array.isArray(revisionCandidate.tags) ? revisionCandidate.tags.filter(Boolean) : [],
+        author: revisionCandidate.author,
+        coverImage: revisionCandidate.coverImage ?? null,
+        summary: revisionCandidate.summary ?? null,
+        source: options?.source || 'update',
+        wordCount: contentFormat === 'html' ? 0 : wordCount(revisionCandidate.content || ''),
+      });
     }
 
-    const result = await this.draftModel.updateOne(
-      { id },
-      { ...updateFields, updatedAt: nextUpdatedAt },
-    );
-    const latest = await this.draftModel.findOne({ id }).lean().exec();
-    if (latest) {
-      await this.structuredDataService.upsertDraft(latest);
-    }
     return result;
   }
 
   async updateById(
     id: number,
     updateDraftDto: UpdateDraftDto,
-    options?: { expectedUpdatedAt?: Date | string },
+    options?: { expectedUpdatedAt?: Date | string; source?: string; skipRevision?: boolean },
   ) {
     const validatedFormat = assertValidContentFormat(updateDraftDto.contentFormat);
     const normalizedCoverImage =
@@ -795,28 +701,7 @@ export class DraftProvider {
   }
 
   async listDueScheduledDrafts(now: Date = new Date(), limit = 20): Promise<Draft[]> {
-    if (typeof this.structuredDataService?.listDueScheduledDrafts === 'function') {
-      const due = await this.structuredDataService.listDueScheduledDrafts(now, limit);
-      if (due.length || this.structuredDataService.isInitialized?.()) {
-        return due as any;
-      }
-    }
-    const drafts = await this.draftModel.find({ deleted: false }).exec();
-    const cutoff = now.getTime();
-    return drafts
-      .filter((draft: any) => {
-        if (!draft?.scheduledAt || draft?.scheduleError) {
-          return false;
-        }
-        const ts = new Date(draft.scheduledAt).getTime();
-        return Number.isFinite(ts) && ts <= cutoff;
-      })
-      .sort(
-        (a: any, b: any) =>
-          new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime() ||
-          Number(a.id) - Number(b.id),
-      )
-      .slice(0, limit);
+    return (await this.structuredDataService.listDueScheduledDrafts(now, limit)) as any;
   }
 
   async markScheduleError(id: number, errorMessage: string) {
@@ -828,6 +713,121 @@ export class DraftProvider {
         scheduleError: trimmed || 'Scheduled publish failed',
       });
     });
+  }
+
+  async listRevisions(draftId: number, limit = 30) {
+    const draft = await this.getById(draftId);
+    if (!draft) {
+      throw new NotFoundException(`Draft ${draftId} not found`);
+    }
+    if (typeof this.structuredDataService?.listContentRevisions !== 'function') {
+      return [];
+    }
+    return await this.structuredDataService.listContentRevisions('draft', draftId, limit);
+  }
+
+  async getRevision(draftId: number, revisionId: number) {
+    const draft = await this.getById(draftId);
+    if (!draft) {
+      throw new NotFoundException(`Draft ${draftId} not found`);
+    }
+    if (typeof this.structuredDataService?.getContentRevision !== 'function') {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    const revision = await this.structuredDataService.getContentRevision('draft', draftId, revisionId);
+    if (!revision) {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    return revision;
+  }
+
+  async restoreRevision(draftId: number, revisionId: number) {
+    return await this.withDraftLock(draftId, async () => {
+      const currentDraft = await this.getById(draftId);
+      if (!currentDraft) {
+        throw new NotFoundException(`Draft ${draftId} not found`);
+      }
+      const revision = await this.getRevision(draftId, revisionId);
+      const restoredPayload: UpdateDraftDto = {
+        title: revision.title,
+        content: revision.content || '',
+        contentFormat: normalizeContentFormat(revision.contentFormat),
+        category: revision.category || currentDraft.category || '',
+        tags: Array.isArray(revision.tags) ? revision.tags : [],
+        coverImage: revision.coverImage ?? null,
+        summary: revision.summary ?? null,
+        ...(revision.author ? { author: revision.author } : {}),
+      };
+      await this.persistDraftUpdate(draftId, restoredPayload as Record<string, any>, {
+        source: 'restore',
+      });
+      const updatedDraft = await this.getById(draftId);
+      return {
+        draft: updatedDraft,
+        restoredFromRevisionId: revisionId,
+      };
+    });
+  }
+
+  async batchUpdate(dto: BatchUpdateDraftsDto) {
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(dto?.ids) ? dto.ids : [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isSafeInteger(id) && id > 0),
+      ),
+    );
+    if (!ids.length) {
+      throw new BadRequestException('At least one valid draft id is required');
+    }
+
+    const updatedIds: number[] = [];
+    const failed: Array<{ id: number; message: string }> = [];
+    const normalizedCategory =
+      typeof dto?.category === 'string' && dto.category.trim() ? dto.category.trim() : undefined;
+    const hasTagsInput = Array.isArray(dto?.tags);
+    const inputTags = hasTagsInput
+      ? Array.from(new Set(dto.tags.map((t) => String(t || '').trim()).filter(Boolean)))
+      : [];
+    const tagsMode = dto?.tagsMode || 'replace';
+
+    for (const id of ids) {
+      try {
+        const current = await this.getById(id);
+        if (!current) {
+          failed.push({ id, message: 'Draft not found' });
+          continue;
+        }
+        const payload: UpdateDraftDto = {};
+        if (normalizedCategory !== undefined) {
+          payload.category = normalizedCategory;
+        }
+        if (hasTagsInput) {
+          const currentTags = Array.isArray(current.tags) ? current.tags.filter(Boolean) : [];
+          if (tagsMode === 'add') {
+            payload.tags = Array.from(new Set([...currentTags, ...inputTags]));
+          } else if (tagsMode === 'remove') {
+            const removeSet = new Set(inputTags);
+            payload.tags = currentTags.filter((tag) => !removeSet.has(tag));
+          } else {
+            payload.tags = inputTags;
+          }
+        }
+        if (Object.keys(payload).length === 0) {
+          continue;
+        }
+        await this.updateById(id, payload);
+        updatedIds.push(id);
+      } catch (error: any) {
+        failed.push({ id, message: error?.message || 'Batch update failed' });
+      }
+    }
+
+    return {
+      updatedCount: updatedIds.length,
+      updatedIds,
+      failed,
+    };
   }
 
   async getNewId() {

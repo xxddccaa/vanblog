@@ -122,8 +122,7 @@ export class BackupCollectionImporter {
 
       let processedCount = 0;
       await runWithConcurrency(payloads, getImportConcurrency(payloads.length), async (payload) => {
-        const newDraft = new this.deps.draftProvider['draftModel'](payload);
-        await newDraft.save();
+        await this.deps.structuredDataService.upsertDraft(payload);
         processedCount++;
         if (onProgress && shouldReportProgress(processedCount, payloads.length)) {
           await onProgress(processedCount, payload.title);
@@ -173,8 +172,7 @@ export class BackupCollectionImporter {
 
       let processedCount = 0;
       await runWithConcurrency(payloads, getImportConcurrency(payloads.length), async (payload) => {
-        const newMoment = new this.deps.momentProvider['momentModel'](payload);
-        await newMoment.save();
+        await this.deps.structuredDataService.upsertMoment(payload);
         processedCount++;
         if (onProgress && shouldReportProgress(processedCount, payloads.length)) {
           await onProgress(processedCount, payload.content?.substring(0, 30));
@@ -652,8 +650,7 @@ export class BackupCollectionImporter {
         payloads,
         getImportConcurrency(payloads.length, 6),
         async (payload) => {
-          const newDocument = new this.deps.documentProvider['documentModel'](payload);
-          await newDocument.save();
+          await this.deps.structuredDataService.upsertDocument(payload);
           processedCount++;
           if (onProgress && shouldReportProgress(processedCount, orderedDocuments.length)) {
             await onProgress(processedCount, payload.title);

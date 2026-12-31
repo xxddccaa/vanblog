@@ -1,6 +1,5 @@
 import { Client } from 'pg';
 import { loadDatabaseUrl } from 'src/config';
-import { randomUUID } from 'crypto';
 import { makeSalt } from './crypto';
 
 export const initJwt = async () => {
@@ -10,47 +9,72 @@ export const initJwt = async () => {
   await client.connect();
   try {
     await client.query(`
-      CREATE TABLE IF NOT EXISTS vanblog_records (
-        collection_name TEXT NOT NULL,
-        record_id TEXT NOT NULL,
-        payload JSONB NOT NULL,
+      CREATE TABLE IF NOT EXISTS vanblog_settings (
+        setting_type TEXT PRIMARY KEY,
+        setting_value JSONB NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        PRIMARY KEY (collection_name, record_id)
+        source_record_id TEXT UNIQUE
       )
     `);
 
-    const existing = await client.query<{ payload: { value?: { secret?: string } } }>(
+    const existing = await client.query<{ setting_value: { secret?: string } }>(
       `
-        SELECT payload
-        FROM vanblog_records
-        WHERE collection_name = 'settings' AND payload->>'type' = 'jwt'
+        SELECT setting_value
+        FROM vanblog_settings
+        WHERE setting_type = 'jwt'
         LIMIT 1
       `,
     );
-    const secret = existing.rows[0]?.payload?.value?.secret;
-    if (secret) {
-      return secret;
+    const existingSecret = existing.rows[0]?.setting_value?.secret;
+    if (existingSecret) {
+      return existingSecret;
     }
 
-    const nextSecret = makeSalt();
-    const payload = {
-      _id: randomUUID(),
-      type: 'jwt',
-      value: {
-        secret: nextSecret,
-      },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
+    // Preserve the signing secret on cold upgrades from legacy vanblog_records storage.
+    let migratedSecret: string | undefined;
+    let migratedRecordId: string | null = null;
+    const legacyTable = await client.query<{ tbl: string | null }>(
+      `SELECT to_regclass(format('%I.vanblog_records', current_schema())) AS tbl`,
+    );
+    if (legacyTable.rows[0]?.tbl) {
+      const legacy = await client.query<{
+        record_id?: string;
+        payload: { _id?: string; value?: { secret?: string } };
+      }>(
+        `
+          SELECT record_id, payload
+          FROM vanblog_records
+          WHERE collection_name = 'settings' AND payload->>'type' = 'jwt'
+          LIMIT 1
+        `,
+      );
+      migratedSecret = legacy.rows[0]?.payload?.value?.secret;
+      migratedRecordId =
+        legacy.rows[0]?.payload?._id || legacy.rows[0]?.record_id || null;
+    }
+
+    const nextSecret = migratedSecret || makeSalt();
     await client.query(
       `
-        INSERT INTO vanblog_records (collection_name, record_id, payload, created_at, updated_at)
-        VALUES ($1, $2, $3::jsonb, NOW(), NOW())
+        INSERT INTO vanblog_settings (
+          setting_type, setting_value, created_at, updated_at, source_record_id
+        )
+        VALUES ('jwt', $1::jsonb, NOW(), NOW(), $2)
+        ON CONFLICT (setting_type) DO NOTHING
       `,
-      ['settings', payload._id, JSON.stringify(payload)],
+      [JSON.stringify({ secret: nextSecret }), migratedRecordId],
     );
-    return nextSecret;
+
+    const persisted = await client.query<{ setting_value: { secret?: string } }>(
+      `
+        SELECT setting_value
+        FROM vanblog_settings
+        WHERE setting_type = 'jwt'
+        LIMIT 1
+      `,
+    );
+    return persisted.rows[0]?.setting_value?.secret || nextSecret;
   } finally {
     await client.end();
   }

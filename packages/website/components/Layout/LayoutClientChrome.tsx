@@ -126,7 +126,21 @@ export default function LayoutClientChrome(props: LayoutClientChromeProps) {
   }, [props.preview]);
 
   useEffect(() => {
-    document.title = props.title;
+    // Preserve App Router generateMetadata titles that already carry the site suffix.
+    const nextTitle = String(props.title || "").trim();
+    const currentTitle = String(document.title || "").trim();
+    if (
+      nextTitle &&
+      (props.preview ||
+        !currentTitle ||
+        (currentTitle !== nextTitle && !currentTitle.startsWith(`${nextTitle} - `)))
+    ) {
+      const siteName = String(props.option.siteName || "").trim();
+      document.title =
+        siteName && nextTitle !== siteName && !nextTitle.endsWith(` - ${siteName}`)
+          ? `${nextTitle} - ${siteName}`
+          : nextTitle;
+    }
 
     // SEO metadata (robots, description) is owned solely by App Router generateMetadata.
     upsertHeadLink(
@@ -158,7 +172,7 @@ export default function LayoutClientChrome(props: LayoutClientChromeProps) {
   return (
     <>
       <BackToTopBtn />
-      {!props.preview && <MusicPlayer />}
+      {!props.preview && props.option.musicEnabled === true && <MusicPlayer />}
       {props.option.baiduAnalysisID != "" &&
         process.env.NODE_ENV != "development" && (
           <BaiduAnalysis id={props.option.baiduAnalysisID} />

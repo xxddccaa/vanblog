@@ -75,7 +75,7 @@ describe('AITaggingController', () => {
 
     for (const invalidBody of [null, {}, { tags: 'ts' }, { tags: ['ok', 42] }]) {
       await expect(
-        controller.updateArticleTags('7', invalidBody),
+        controller.updateArticleTags('7', invalidBody as any),
       ).rejects.toBeInstanceOf(BadRequestException);
     }
 

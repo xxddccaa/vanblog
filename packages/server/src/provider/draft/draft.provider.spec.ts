@@ -1,19 +1,12 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createStorageModel } from 'src/storage/collection-model';
 import { PostgresStoreService } from 'src/storage/postgres-store.service';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 import { DraftProvider } from './draft.provider';
 
 describe('DraftProvider', () => {
   it('imports drafts incrementally without rebuilding the structured draft table', async () => {
-    const provider = new DraftProvider(
-      {} as any,
-      {} as any,
-      {
-        isInitialized: jest.fn().mockReturnValue(true),
-      } as any,
-    );
+    const provider = new DraftProvider({} as any, {} as any);
     provider.findOneByTitle = jest
       .fn()
       .mockResolvedValueOnce({ id: 10, title: 'Existing draft' })
@@ -35,30 +28,21 @@ describe('DraftProvider', () => {
     );
   });
 
-  it('returns no drafts for blank searches without triggering a collection scan', async () => {
-    const draftModel = {
-      find: jest.fn(),
-    };
-    const provider = new DraftProvider(
-      draftModel as any,
-      {} as any,
-      {
-        searchDrafts: jest.fn().mockResolvedValue([]),
-        isInitialized: jest.fn().mockReturnValue(false),
-      } as any,
-    );
+  it('returns no drafts for blank searches without querying storage', async () => {
+    const searchDrafts = jest.fn().mockResolvedValue([]);
+    const provider = new DraftProvider({} as any, { searchDrafts } as any);
 
     const result = await provider.searchByString('   ');
 
     expect(result).toEqual([]);
-    expect(draftModel.find).not.toHaveBeenCalled();
+    expect(searchDrafts).not.toHaveBeenCalled();
   });
 
   it('publishes drafts even when the content does not include a more marker', async () => {
     const articleProvider = {
       create: jest.fn().mockResolvedValue({ id: 22, title: 'Published draft' }),
     };
-    const provider = new DraftProvider({} as any, articleProvider as any, {} as any);
+    const provider = new DraftProvider(articleProvider as any, {} as any);
 
     provider.getById = jest.fn().mockResolvedValue({
       id: 21,
@@ -88,28 +72,10 @@ describe('DraftProvider', () => {
   });
 
   it('schedules a draft publish with hashed password, validates pathname/date, and cancels cleanly', async () => {
-    const updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
-    const latestDraft = {
-      id: 35,
-      title: 'Draft To Schedule',
-      category: 'Engineering',
-      scheduledAt: new Date('2026-12-20T08:00:00.000Z'),
-      scheduledOptions: { pathname: 'future-post', private: true, password: 'hashed-pw' },
-      scheduleError: null,
-    };
-    const draftModel = {
-      updateOne,
-      findOne: jest.fn().mockReturnValue({
-        lean: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue(latestDraft),
-        }),
-      }),
-    };
     const articleProvider = {
       getByPathName: jest.fn().mockResolvedValue(null),
     };
     const structuredDataService = {
-      isInitialized: jest.fn().mockReturnValue(true),
       getDraftById: jest.fn().mockResolvedValue({
         id: 35,
         title: 'Draft To Schedule',
@@ -118,11 +84,7 @@ describe('DraftProvider', () => {
       upsertDraft: jest.fn().mockResolvedValue(undefined),
     };
 
-    const provider = new DraftProvider(
-      draftModel as any,
-      articleProvider as any,
-      structuredDataService as any,
-    );
+    const provider = new DraftProvider(articleProvider as any, structuredDataService as any);
 
     await expect(
       provider.schedulePublish(35, { scheduledAt: 'not-a-date' } as any),
@@ -137,7 +99,7 @@ describe('DraftProvider', () => {
       top: 5,
     });
 
-    const updateArgs = updateOne.mock.calls[0][1];
+    const updateArgs = structuredDataService.upsertDraft.mock.calls[0][0];
     expect(updateArgs.scheduledAt).toEqual(new Date('2026-12-20T08:00:00.000Z'));
     expect(updateArgs.scheduledOptions.pathname).toBe('future-post');
     expect(updateArgs.scheduledOptions.top).toBe(5);
@@ -146,14 +108,13 @@ describe('DraftProvider', () => {
     expect(updateArgs.scheduleError).toBeNull();
 
     await provider.schedulePublish(35, { scheduledAt: null });
-    const cancelArgs = updateOne.mock.calls[1][1];
+    const cancelArgs = structuredDataService.upsertDraft.mock.calls[1][0];
     expect(cancelArgs.scheduledAt).toBeNull();
     expect(cancelArgs.scheduledOptions).toBeNull();
     expect(cancelArgs.scheduleError).toBeNull();
   });
 
   it('merges existing scheduledOptions on time-only reschedule and clears explicit empty overrides', async () => {
-    const updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
     const existingScheduledDraft = {
       id: 36,
       title: 'Existing Scheduled Draft',
@@ -169,27 +130,17 @@ describe('DraftProvider', () => {
         hasPassword: true,
       },
     };
-    const draftModel = {
-      updateOne,
-      findOne: jest.fn().mockReturnValue({
-        lean: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue(existingScheduledDraft),
-        }),
-      }),
-    };
     const structuredDataService = {
-      isInitialized: jest.fn().mockReturnValue(true),
       getDraftById: jest.fn().mockResolvedValue(existingScheduledDraft),
       upsertDraft: jest.fn().mockResolvedValue(undefined),
     };
     const provider = new DraftProvider(
-      draftModel as any,
       { getByPathName: jest.fn().mockResolvedValue(null) } as any,
       structuredDataService as any,
     );
 
     await provider.schedulePublish(36, { scheduledAt: '2026-12-21T09:00:00.000Z' });
-    const timeOnlyOptions = updateOne.mock.calls[0][1].scheduledOptions;
+    const timeOnlyOptions = structuredDataService.upsertDraft.mock.calls[0][0].scheduledOptions;
     expect(timeOnlyOptions).toEqual({
       pathname: 'kept-slug',
       private: true,
@@ -205,7 +156,7 @@ describe('DraftProvider', () => {
       private: false,
       pathname: '',
     });
-    const clearedOptions = updateOne.mock.calls[1][1].scheduledOptions;
+    const clearedOptions = structuredDataService.upsertDraft.mock.calls[1][0].scheduledOptions;
     expect(clearedOptions.private).toBe(false);
     expect(clearedOptions).not.toHaveProperty('password');
     expect(clearedOptions).not.toHaveProperty('pathname');
@@ -260,7 +211,6 @@ describe('DraftProvider', () => {
     ]);
 
     const structuredDataService = {
-      isInitialized: jest.fn().mockReturnValue(true),
       getDraftById: jest.fn(async (id: number) => draftStore.get(id) || null),
       upsertDraft: jest.fn().mockResolvedValue(undefined),
       getCategoriesByNames: jest.fn(async (names: string[]) =>
@@ -269,22 +219,9 @@ describe('DraftProvider', () => {
           : [],
       ),
     };
-    const draftModel = {
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      findOne: jest.fn().mockReturnValue({
-        lean: jest.fn().mockReturnValue({
-          exec: jest.fn().mockResolvedValue(null),
-        }),
-      }),
-    };
 
-    const provider = new DraftProvider(
-      draftModel as any,
-      articleProvider as any,
-      structuredDataService as any,
-    );
+    const provider = new DraftProvider(articleProvider as any, structuredDataService as any);
 
-    // Scheduled private draft published immediately with blank password must retain saved hash.
     await provider.publish(40, {
       private: true,
       password: undefined,
@@ -297,7 +234,6 @@ describe('DraftProvider', () => {
       }),
     );
 
-    // Private immediate or scheduled publish without any article/category password is rejected.
     await expect(provider.publish(41, { private: true, password: '' } as any)).rejects.toThrow(
       BadRequestException,
     );
@@ -309,7 +245,6 @@ describe('DraftProvider', () => {
       }),
     ).rejects.toThrow(BadRequestException);
 
-    // Category-level password satisfies private publish requirement.
     await provider.publish(42, { private: true } as any);
     expect(articleProvider.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -320,33 +255,10 @@ describe('DraftProvider', () => {
   });
 
   it('defaults contentFormat to markdown on create, validates format mutations, and preserves html on publish', async () => {
-    const savedPayloads: any[] = [];
-    function MockDraftModel(this: any, payload: any) {
-      savedPayloads.push(payload);
-      this.id = 0;
-      this.save = async () => ({
-        ...payload,
-        id: this.id,
-        toObject: () => ({ ...payload, id: this.id }),
-      });
-    }
-    MockDraftModel.updateOne = jest.fn().mockResolvedValue({ acknowledged: true });
-    MockDraftModel.findOne = jest.fn().mockReturnValue({
-      lean: jest.fn().mockReturnValue({
-        exec: jest.fn().mockImplementation(async () => ({
-          id: 77,
-          title: 'HTML Draft',
-          content: '<div>demo</div>',
-          contentFormat: 'html',
-        })),
-      }),
-    });
-
     const articleProvider = {
       create: jest.fn().mockResolvedValue({ id: 300, title: 'HTML Draft', contentFormat: 'html' }),
     };
     const structuredDataService = {
-      isInitialized: jest.fn().mockReturnValue(true),
       upsertDraft: jest.fn().mockResolvedValue(undefined),
       getDraftById: jest.fn().mockResolvedValue({
         id: 77,
@@ -359,11 +271,7 @@ describe('DraftProvider', () => {
       }),
     };
 
-    const provider = new DraftProvider(
-      MockDraftModel as any,
-      articleProvider as any,
-      structuredDataService as any,
-    );
+    const provider = new DraftProvider(articleProvider as any, structuredDataService as any);
     provider.getNewId = jest.fn().mockResolvedValueOnce(76).mockResolvedValueOnce(77);
     provider.deleteById = jest.fn().mockResolvedValue(undefined);
 
@@ -372,7 +280,6 @@ describe('DraftProvider', () => {
       content: '# hi',
       category: 'Demos',
     } as any);
-    expect(savedPayloads[0].contentFormat).toBe('markdown');
     expect(createdMd).toEqual(expect.objectContaining({ id: 76, contentFormat: 'markdown' }));
 
     const createdHtml = await provider.create({
@@ -381,7 +288,6 @@ describe('DraftProvider', () => {
       contentFormat: 'html',
       category: 'Demos',
     } as any);
-    expect(savedPayloads[1].contentFormat).toBe('html');
     expect(createdHtml).toEqual(expect.objectContaining({ id: 77, contentFormat: 'html' }));
 
     await expect(
@@ -398,9 +304,8 @@ describe('DraftProvider', () => {
     ).rejects.toThrow(BadRequestException);
 
     await provider.updateById(77, { contentFormat: 'html', title: 'Updated HTML Draft' } as any);
-    expect(MockDraftModel.updateOne).toHaveBeenCalledWith(
-      { id: 77 },
-      expect.objectContaining({ contentFormat: 'html', title: 'Updated HTML Draft' }),
+    expect(structuredDataService.upsertDraft).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 77, contentFormat: 'html', title: 'Updated HTML Draft' }),
     );
 
     await provider.publish(77, {});
@@ -413,7 +318,6 @@ describe('DraftProvider', () => {
       }),
     );
 
-    // coverImage & summary validate on create/update and flow cleanly through publish().
     await expect(
       provider.create({
         title: 'Bad Cover Draft',
@@ -446,10 +350,8 @@ describe('DraftProvider', () => {
     );
   });
 
-  it('aborts compatibility model write when structured upsertDraft throws ConflictException', async () => {
-    const updateOne = jest.fn();
+  it('propagates ConflictException when structured upsertDraft detects a concurrent update', async () => {
     const structuredDataService = {
-      isInitialized: jest.fn().mockReturnValue(true),
       getDraftById: jest.fn().mockResolvedValue({
         id: 80,
         title: 'Draft',
@@ -458,11 +360,7 @@ describe('DraftProvider', () => {
       }),
       upsertDraft: jest.fn().mockRejectedValue(new ConflictException('conflict')),
     };
-    const provider = new DraftProvider(
-      { updateOne } as any,
-      {} as any,
-      structuredDataService as any,
-    );
+    const provider = new DraftProvider({} as any, structuredDataService as any);
 
     await expect(
       provider.updateById(
@@ -475,10 +373,9 @@ describe('DraftProvider', () => {
       expect.objectContaining({ id: 80, content: 'stale' }),
       { expectedUpdatedAt: '2026-12-28T10:00:00.000Z' },
     );
-    expect(updateOne).not.toHaveBeenCalled();
   });
 
-  it('rolls back vanblog_drafts update inside a single transaction when draftModel.updateOne fails', async () => {
+  it('runs conditional vanblog_drafts updates inside a single transaction and rolls back on conflict', async () => {
     const expectedUpdatedAt = '2026-12-28T10:00:00.000Z';
     const sqlLog: string[] = [];
     let checkedOut = 0;
@@ -503,16 +400,13 @@ describe('DraftProvider', () => {
                 tags: [],
                 deleted: false,
                 created_at: expectedUpdatedAt,
-                updated_at: expectedUpdatedAt,
+                updated_at: '2026-12-28T10:05:00.000Z',
               },
             ],
           };
         }
         if (normalized.includes('UPDATE vanblog_drafts SET')) {
-          return { rows: [{ id: 81 }], rowCount: 1 };
-        }
-        if (normalized.includes('FROM vanblog_records')) {
-          throw new Error('record store write failed');
+          return { rows: [], rowCount: 0 };
         }
         return { rows: [], rowCount: 0 };
       }),
@@ -537,19 +431,17 @@ describe('DraftProvider', () => {
 
     const structuredDataService = new StructuredDataService(store);
     (structuredDataService as any).initialized = true;
-    const draftModel = createStorageModel<any>('drafts', store);
-    const provider = new DraftProvider(draftModel, {} as any, structuredDataService);
+    const provider = new DraftProvider({} as any, structuredDataService);
 
     await expect(
       provider.updateById(81, { content: 'new body' }, { expectedUpdatedAt }),
-    ).rejects.toThrow('record store write failed');
+    ).rejects.toBeInstanceOf(ConflictException);
 
     expect((store as any).pool.connect).toHaveBeenCalledTimes(1);
     expect(sqlLog.filter((s) => s === 'BEGIN')).toHaveLength(1);
     expect(sqlLog.filter((s) => s === 'COMMIT')).toHaveLength(0);
     expect(sqlLog.filter((s) => s === 'ROLLBACK')).toHaveLength(1);
     expect(sqlLog.some((s) => s.includes('UPDATE vanblog_drafts SET'))).toBe(true);
-    expect(sqlLog.some((s) => s.includes('FROM vanblog_records'))).toBe(true);
     expect(txClient.release).toHaveBeenCalledWith(false);
   });
 });

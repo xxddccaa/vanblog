@@ -1,6 +1,8 @@
 import { MiddlewareConsumer, Module, NestModule, RequestMethod } from '@nestjs/common';
 import { MulterModule } from '@nestjs/platform-express';
 import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AllExceptionsFilter } from './filter/all-exceptions.filter';
 import { PublicOutputInterceptor } from './provider/public-mask/public-output.interceptor';
 import { ApiTokenAuditInterceptor } from './provider/access/api-token-audit.interceptor';
@@ -9,12 +11,7 @@ import { PublicMaskScanService } from './provider/public-mask/public-mask-scan.s
 import { PublicMaskController } from './controller/admin/public-mask/public-mask.controller';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { MongooseModule } from 'src/storage/mongoose-compat';
-import { config } from './config/index';
-import { Article, ArticleSchema } from './scheme/article.schema';
-import { Draft, DraftSchema } from './scheme/draft.schema';
-import { Meta, MetaSchema } from './scheme/meta.schema';
-import { Tag, TagSchema } from './scheme/tag.schema';
+import { StorageModule } from './storage/storage.module';
 import { ArticleProvider } from './provider/article/article.provider';
 import { CategoryProvider } from './provider/category/category.provider';
 import { DraftProvider } from './provider/draft/draft.provider';
@@ -31,11 +28,9 @@ import { TagController } from './controller/admin/tag/tag.controller';
 import { ArticleController } from './controller/admin/article/article.controller';
 import { DraftController } from './controller/admin/draft/draft.controller';
 import { CategoryController } from './controller/admin/category/category.controller';
-import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './controller/admin/auth/auth.controller';
 import { UserProvider } from './provider/user/user.provider';
 import { AuthProvider } from './provider/auth/auth.provider';
-import { User, UserSchema } from './scheme/user.schema';
 import { LocalStrategy } from './provider/auth/local.strategy';
 import { JwtStrategy } from './provider/auth/jwt.strategy';
 import { InitController } from './controller/admin/init/init.controller';
@@ -43,16 +38,11 @@ import { InitProvider } from './provider/init/init.provider';
 import { InitMiddleware } from './provider/auth/init.middleware';
 import { BackupController } from './controller/admin/backup/backup.controller';
 import { MenuMetaController } from './controller/admin/menu/menu.meta.controller';
-import { ScheduleModule } from '@nestjs/schedule';
-import { Viewer, ViewerSchema } from './scheme/viewer.schema';
 import { ViewerProvider } from './provider/viewer/viewer.provider';
-import { Visit, VisitSchema } from './scheme/visit.schema';
 import { VisitProvider } from './provider/visit/visit.provider';
 import { MetaController } from './controller/admin/meta/meta.controller';
 import { AnalysisController } from './controller/admin/analysis/analysis.controller';
 import { AnalysisProvider } from './provider/analysis/analysis.provider';
-import { Setting, SettingSchema } from './scheme/setting.schema';
-import { Static, StaticSchema } from './scheme/static.schema';
 import { SettingProvider } from './provider/setting/setting.provider';
 import { StaticProvider } from './provider/static/static.provider';
 import { ImgController } from './controller/admin/img/img.controller';
@@ -72,32 +62,25 @@ import { CollaboratorController } from './controller/admin/collaborator/collabor
 import { ISRController } from './controller/admin/isr/isr.controller';
 import { ISRTask } from './schedule/isr.task';
 import { ScheduledPublishTask } from './schedule/scheduled-publish.task';
-import { CustomPage, CustomPageSchema } from './scheme/customPage.schema';
 import { CustomPageProvider } from './provider/customPage/customPage.provider';
 import { CustomPageController } from './controller/admin/customPage/customPage.controller';
 import { RssProvider } from './provider/rss/rss.provider';
 import { MarkdownProvider } from './provider/markdown/markdown.provider';
 import { SiteMapProvider } from './provider/sitemap/sitemap.provider';
 import { TokenProvider } from './provider/token/token.provider';
-import { Token, TokenSchema } from './scheme/token.schema';
 import { TokenGuard } from './provider/auth/token.guard';
 import { WebsiteProvider } from './provider/website/website.provider';
-import { Category, CategorySchema } from './scheme/category.schema';
 import {
   PublicCustomPageController,
   PublicOldCustomPageRedirectController,
 } from './controller/customPage/customPage.controller';
-import { Pipeline, PipelineSchema } from './scheme/pipeline.schema';
 import { PipelineProvider } from './provider/pipeline/pipeline.provider';
 import { PipelineController } from './controller/admin/pipeline/pipeline.controller';
 import { TokenController } from './controller/admin/token/token.controller';
 import { initJwt } from './utils/initJwt';
-import { Moment, MomentSchema } from './scheme/moment.schema';
 import { MomentProvider } from './provider/moment/moment.provider';
 import { MomentController } from './controller/admin/moment/moment.controller';
 import { PublicMomentController } from './controller/public/moment/moment.controller';
-import { Comment, CommentSchema } from './scheme/comment.schema';
-import { CommentLike, CommentLikeSchema } from './scheme/commentLike.schema';
 import { CommentRequestService } from './provider/comment/comment-request.service';
 import { CommentProvider } from './provider/comment/comment.provider';
 import { CommentController } from './controller/admin/comment/comment.controller';
@@ -108,11 +91,8 @@ import { CommentNotifyController } from './controller/admin/comment/comment-noti
 import { CommentImageProvider } from './provider/comment/comment-image.provider';
 import { CommentImageController } from './controller/public/comment/comment-image.controller';
 import { CommentImageCleanupTask } from './schedule/comment-image-cleanup.task';
-import { Icon, IconSchema } from './scheme/icon.schema';
 import { IconProvider } from './provider/icon/icon.provider';
 import { IconController } from './controller/admin/icon/icon.controller';
-import { NavTool, NavToolSchema } from './scheme/nav-tool.schema';
-import { NavCategory, NavCategorySchema } from './scheme/nav-category.schema';
 import { NavToolProvider } from './provider/nav-tool/nav-tool.provider';
 import { NavCategoryProvider } from './provider/nav-category/nav-category.provider';
 import { NavToolController } from './controller/admin/nav-tool/nav-tool.controller';
@@ -125,16 +105,13 @@ import { AutoBackupTask } from './schedule/auto-backup.task';
 import { AliyunpanProvider } from './provider/aliyunpan/aliyunpan.provider';
 import { MusicController } from './controller/admin/music/music.controller';
 import { FontController } from './controller/admin/font/font.controller';
-import { Document, DocumentSchema } from './scheme/document.schema';
 import { DocumentProvider } from './provider/document/document.provider';
 import { DocumentController } from './controller/admin/document/document.controller';
-import { MindMap, MindMapSchema } from './scheme/mindmap.schema';
 import { MindMapProvider } from './provider/mindmap/mindmap.provider';
 import { MindMapController } from './controller/admin/mindmap/mindmap.controller';
 import { SearchEmbeddingService } from './provider/search-index/search-embedding.service';
 import { SearchIndexProvider } from './provider/search-index/search-index.provider';
 import { PublicCacheMiddleware } from './provider/public-cache/public-cache.middleware';
-import { MongoBackupProvider } from './provider/mongo-backup/mongo-backup.provider';
 import { PublicDataCacheProvider } from './provider/public-data-cache/public-data-cache.provider';
 import { SearchController } from './controller/admin/search/search.controller';
 import { SeriesController } from './controller/admin/series/series.controller';
@@ -157,32 +134,7 @@ import {
 
 @Module({
   imports: [
-    MongooseModule.forRoot(config.databaseUrl, {
-      autoIndex: true,
-    }),
-    MongooseModule.forFeature([
-      { name: Article.name, schema: ArticleSchema },
-      { name: Draft.name, schema: DraftSchema },
-      { name: Meta.name, schema: MetaSchema },
-      { name: Tag.name, schema: TagSchema },
-      { name: User.name, schema: UserSchema },
-      { name: Viewer.name, schema: ViewerSchema },
-      { name: Visit.name, schema: VisitSchema },
-      { name: Setting.name, schema: SettingSchema },
-      { name: Static.name, schema: StaticSchema },
-      { name: CustomPage.name, schema: CustomPageSchema },
-      { name: Token.name, schema: TokenSchema },
-      { name: Category.name, schema: CategorySchema },
-      { name: Pipeline.name, schema: PipelineSchema },
-      { name: Moment.name, schema: MomentSchema },
-      { name: Icon.name, schema: IconSchema },
-      { name: NavTool.name, schema: NavToolSchema },
-      { name: NavCategory.name, schema: NavCategorySchema },
-      { name: Document.name, schema: DocumentSchema },
-      { name: MindMap.name, schema: MindMapSchema },
-      { name: Comment.name, schema: CommentSchema },
-      { name: CommentLike.name, schema: CommentLikeSchema },
-    ]),
+    StorageModule,
     JwtModule.registerAsync({
       useFactory: async () => {
         return {
@@ -317,7 +269,6 @@ import {
     MindMapProvider,
     SearchEmbeddingService,
     SearchIndexProvider,
-    MongoBackupProvider,
     PublicDataCacheProvider,
     CloudflareCacheProvider,
     PrivateSiteProvider,

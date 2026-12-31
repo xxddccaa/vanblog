@@ -16,17 +16,33 @@ export default function (props: {
   items: NavItem[];
   headingOffset: number;
   mobile?: boolean;
+  flat?: boolean;
+  onSelectHeading?: () => void;
 }) {
   const { items } = props;
   const [currIndex, setCurrIndex] = useState(-1);
   const currIndexRef = useRef(-1);
+  const headingElementsRef = useRef<Map<number, HTMLElement>>(new Map());
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const [tooltipReady, setTooltipReady] = useState(false);
 
   useEffect(() => {
     currIndexRef.current = -1;
+    headingElementsRef.current.clear();
     setCurrIndex(-1);
   }, [items]);
+
+  const resolveHeadingElement = (each: NavItem): HTMLElement | null => {
+    const cached = headingElementsRef.current.get(each.index);
+    if (cached && cached.isConnected) {
+      return cached;
+    }
+    const found = getEl(each, items) as HTMLElement | null;
+    if (found) {
+      headingElementsRef.current.set(each.index, found);
+    }
+    return found;
+  };
 
   const updateHash = (hash: string) => {
     if (hash) {
@@ -51,7 +67,7 @@ export default function (props: {
         let lastMin = Number.POSITIVE_INFINITY;
 
         for (const each of items) {
-          const el: any = getEl(each, items);
+          const el = resolveHeadingElement(each);
           if (!el) {
             continue;
           }
@@ -121,7 +137,15 @@ export default function (props: {
   // 悬停时，仅当标题被省略号截断（scrollWidth > clientWidth）才浮出完整内容。
   // 移动端已换行显示全文，无需 tooltip。
   const showTooltip = (e: React.SyntheticEvent<HTMLElement>, text: string) => {
-    if (props.mobile) {
+    if (props.mobile && props.flat) {
+    return (
+      <div className="markdown-navigation" style={{ position: "relative" }}>
+        {res}
+      </div>
+    );
+  }
+
+  if (props.mobile) {
       return;
     }
     const el = e.currentTarget;
@@ -167,9 +191,10 @@ export default function (props: {
       }
       scrollTo(window, { top: to, easing: "ease-in-out", duration: 800 });
     }
+    props.onSelectHeading?.();
   };
 
-  const res = [];
+  const res: React.ReactElement[] = [];
   for (const each of items) {
     const isActive = currIndex == each.index;
     const cls = `title-anchor title-level${each.level} ${
@@ -189,6 +214,14 @@ export default function (props: {
       >
         {each.text}
       </button>
+    );
+  }
+
+  if (props.mobile && props.flat) {
+    return (
+      <div className="markdown-navigation" style={{ position: "relative" }}>
+        {res}
+      </div>
     );
   }
 

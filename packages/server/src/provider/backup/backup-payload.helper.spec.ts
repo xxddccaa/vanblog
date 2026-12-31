@@ -4,7 +4,6 @@ import {
   buildImportSummary,
   normalizeBackupPayload,
   parseIncludeAnalyticsFlag,
-  sanitizeRawCollectionsForBackup,
   throwIfImportFailures,
   validatePreparedImportPayload,
   validateRawBackupPayload,
@@ -18,23 +17,6 @@ describe('backup-payload.helper', () => {
     expect(parseIncludeAnalyticsFlag('1')).toBe(true);
     expect(parseIncludeAnalyticsFlag('false')).toBe(false);
     expect(parseIncludeAnalyticsFlag(undefined)).toBe(false);
-  });
-
-  it('strips tokens and retired high-frequency collections from raw collections on export', () => {
-    const sanitized = sanitizeRawCollectionsForBackup({
-      articles: [{ id: 1 }],
-      visits: [{ date: '2026-01-01', pathname: '/post/1' }],
-      viewers: [{ date: '2026-01-01', viewer: 1 }],
-      comments: [{ id: 1 }],
-      comment_likes: [{ commentId: 1 }],
-      settings: [{ type: 'site', value: {} }],
-      tokens: [{ token: 'secret' }],
-    });
-
-    expect(sanitized).toEqual({
-      settings: [{ type: 'site', value: {} }],
-      tokens: [],
-    });
   });
 
   it('normalizes legacy mongoCollections into top-level fields', () => {

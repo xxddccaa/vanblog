@@ -77,11 +77,11 @@
 }
 
 .vb-comment-item.vb-comment-highlight {
-  background-color: rgba(59, 130, 246, 0.12);
+  background-color: rgb(var(--vb-color-accent-rgb, 59 130 246) / 0.12);
 }
 
 .dark .vb-comment-item.vb-comment-highlight {
-  background-color: rgba(96, 165, 250, 0.16);
+  background-color: rgb(var(--vb-color-accent-rgb, 96 165 250) / 0.16);
 }
 
 @media (prefers-reduced-motion: reduce) {

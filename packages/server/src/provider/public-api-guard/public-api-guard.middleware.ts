@@ -36,6 +36,7 @@ const INTERACTIVE_GET_PATTERNS = [
   /^\/api\/public\/icon\/[^/]+$/,
   /^\/api\/public\/article\/viewer\/[^/]+$/,
   /^\/api\/public\/article\/[^/]+\/(engagement|fragments|nav|series|reactions)$/,
+  /^\/api\/public\/comment\/[^/]+\/replies$/,
   /^\/api\/public\/og\/(post|series)\/[^/]+$/,
   /^\/api\/public\/series\/[^/]+\/items$/,
   /^\/api\/public\/timeline\/[^/]+\/articles$/,
@@ -51,6 +52,7 @@ const INTERACTIVE_POST_EXACT_PATHS = new Set([
 
 const INTERACTIVE_POST_PATTERNS = [
   /^\/api\/public\/comment\/[^/]+\/like$/,
+  /^\/api\/public\/comment\/[^/]+\/moderate$/,
   /^\/api\/public\/article\/[^/]+$/,
   /^\/api\/public\/article\/[^/]+\/admin$/,
   /^\/api\/public\/article\/[^/]+\/reactions$/,

@@ -57,6 +57,7 @@ export interface PublicComment {
   rootId: number | null;
   replyToNick: string | null;
   nick: string;
+  mailHash?: string;
   link: string;
   isAdmin: boolean;
   pinned: boolean;
@@ -68,7 +69,19 @@ export interface PublicComment {
   os?: string;
   deleted?: boolean;
   replies?: PublicComment[];
+  replyCount?: number;
 }
+
+export interface PublicCommentRepliesPage {
+  rootId: number;
+  items: PublicComment[];
+  total: number;
+  offset: number;
+  limit: number;
+  hasMore: boolean;
+}
+
+export type PublicCommentModerateAction = 'pin' | 'unpin' | 'delete';
 
 export interface PublicCommentConfig {
   pageSize: number;
@@ -419,6 +432,38 @@ export const toggleCommentLike = (id: number, signal?: AbortSignal) =>
   request<CommentLikeResult>(
     `/${encodeURIComponent(String(id))}/like`,
     jsonInit('POST', {}, signal),
+  );
+
+export const fetchCommentReplies = (
+  rootId: number,
+  options: { offset?: number; limit?: number; signal?: AbortSignal } = {},
+) => {
+  const params = new URLSearchParams();
+  if (typeof options.offset === 'number' && options.offset >= 0) {
+    params.set('offset', String(Math.floor(options.offset)));
+  }
+  if (typeof options.limit === 'number' && options.limit > 0) {
+    params.set('limit', String(Math.floor(options.limit)));
+  }
+  const qs = params.toString();
+  return request<PublicCommentRepliesPage>(
+    `/${encodeURIComponent(String(rootId))}/replies${qs ? `?${qs}` : ''}`,
+    {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: options.signal,
+    },
+  );
+};
+
+export const moderateCommentInline = (
+  id: number,
+  action: PublicCommentModerateAction,
+  signal?: AbortSignal,
+) =>
+  request<unknown>(
+    `/${encodeURIComponent(String(id))}/moderate`,
+    jsonInit('POST', { action }, signal),
   );
 
 export const uploadCommentImage = async (

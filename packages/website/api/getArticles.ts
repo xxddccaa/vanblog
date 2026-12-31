@@ -358,7 +358,7 @@ export const getArticleNavByIdOrPathname = async (
   id: string
 ): Promise<{ pre?: ArticleNavItem; next?: ArticleNavItem }> => {
   try {
-    const url = `${config.baseUrl}api/public/article/${id}/nav`;
+    const url = `${config.baseUrl}api/public/article/${encodeURIComponent(id)}/nav`;
     const res = await fetch(url, getServerFetchOptions());
     const { data } = await res.json();
     const result: { pre?: ArticleNavItem; next?: ArticleNavItem } = {};
@@ -416,7 +416,7 @@ export const getArticleFragmentsByIdOrPathname = async (
   limit: number = 4
 ): Promise<ArticleFragments> => {
   try {
-    const url = `/api/public/article/${id}/fragments?limit=${limit}`;
+    const url = `/api/public/article/${encodeURIComponent(id)}/fragments?limit=${limit}`;
     const res = await fetch(url, getServerFetchOptions());
     const { data } = await res.json();
     return {

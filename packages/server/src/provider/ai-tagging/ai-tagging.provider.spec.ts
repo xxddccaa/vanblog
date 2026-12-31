@@ -12,18 +12,18 @@ describe('AITaggingProvider', () => {
   });
 
   const createProvider = (articleProvider: any = {}, storedConfig: any = null) => {
-    const findOne = jest.fn().mockReturnValue({
-      exec: jest.fn().mockResolvedValue(storedConfig ? { value: storedConfig } : null),
-    });
-    const updateOne = jest.fn().mockResolvedValue(undefined);
+    const getSetting = jest
+      .fn()
+      .mockResolvedValue(storedConfig ? { type: 'aiTagging', value: storedConfig } : null);
+    const upsertSetting = jest.fn().mockResolvedValue(undefined);
     const provider = new AITaggingProvider(
       {
-        findOne,
-        updateOne,
+        getSetting,
+        upsertSetting,
       } as any,
       articleProvider,
     );
-    return { provider, findOne, updateOne };
+    return { provider, getSetting, upsertSetting };
   };
 
   it('fetches list-view articles without content for tagging and excludes hidden or deleted items', async () => {
@@ -166,7 +166,7 @@ describe('AITaggingProvider', () => {
       apiKey: 'sk-saved-key-9876',
       model: 'gpt-4o',
     };
-    const { provider, updateOne } = createProvider({}, stored);
+    const { provider, upsertSetting } = createProvider({}, stored);
 
     await provider.updateAdminConfig({
       baseUrl: 'https://api.openai.com/v1/',
@@ -175,34 +175,22 @@ describe('AITaggingProvider', () => {
       apiKeyMasked: 'sk-****9876',
       model: 'gpt-4o-mini',
     });
-    expect(updateOne).toHaveBeenLastCalledWith(
-      { type: 'aiTagging' },
-      {
-        value: {
-          baseUrl: 'https://api.openai.com/v1',
-          apiKey: 'sk-saved-key-9876',
-          model: 'gpt-4o-mini',
-        },
-      },
-      { upsert: true },
-    );
+    expect(upsertSetting).toHaveBeenLastCalledWith('aiTagging', {
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: 'sk-saved-key-9876',
+      model: 'gpt-4o-mini',
+    });
 
     await provider.updateAdminConfig({
       baseUrl: 'https://api.openai.com/v1',
       apiKey: null,
       model: 'gpt-4o-mini',
     });
-    expect(updateOne).toHaveBeenLastCalledWith(
-      { type: 'aiTagging' },
-      {
-        value: {
-          baseUrl: 'https://api.openai.com/v1',
-          apiKey: '',
-          model: 'gpt-4o-mini',
-        },
-      },
-      { upsert: true },
-    );
+    expect(upsertSetting).toHaveBeenLastCalledWith('aiTagging', {
+      baseUrl: 'https://api.openai.com/v1',
+      apiKey: '',
+      model: 'gpt-4o-mini',
+    });
 
     await expect(
       provider.updateAdminConfig({

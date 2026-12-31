@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import { HTML_SANDBOX_HOST_URL } from '@vanblog/markdown-plugins/html-sandbox';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Modal } from 'antd';
@@ -157,7 +158,7 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
     }
   });
 
-  it('indents and unindents selected lines with Tab/Shift+Tab, cancels pending debounce on Reset, and confirms before overwriting on file import', async () => {
+  it('mounts CodeMirror 6 in HTML mode, cancels pending debounce on Reset, and confirms before overwriting on file import', async () => {
     const confirmSpy = vi
       .spyOn(Modal, 'confirm')
       .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
@@ -166,20 +167,20 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
       latestValue = next;
     });
 
-    const { rerender } = render(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
-    const textarea = screen.getByTestId('html-article-textarea') as HTMLTextAreaElement;
+    const { container, rerender } = render(
+      <HtmlArticleEditor value={latestValue} onChange={onChange} />,
+    );
+    const host = screen.getByTestId('html-article-code-editor');
+    expect(host.dataset.language).toBe('html');
+    const cmEditor = container.querySelector('.cm-editor') as HTMLElement;
+    const view = EditorView.findFromDOM(cmEditor)!;
+    expect(view.state.doc.toString()).toBe('line1\nline2\nline3');
 
-    // Multi-line Tab indent preserves lines and indents by 2 spaces.
-    textarea.selectionStart = 0;
-    textarea.selectionEnd = latestValue.length;
-    fireEvent.keyDown(textarea, { key: 'Tab' });
+    // Editing through CodeMirror dispatches onChange cleanly.
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: '  line1\n  line2\n  line3' },
+    });
     expect(latestValue).toBe('  line1\n  line2\n  line3');
-
-    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
-    textarea.selectionStart = 0;
-    textarea.selectionEnd = latestValue.length;
-    fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true });
-    expect(latestValue).toBe('line1\nline2\nline3');
 
     // Clicking preview Reset inside the 350ms debounce window must mount only once.
     const iframeBeforeReset = document.querySelector(
@@ -223,36 +224,19 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
     expect(onChange).toHaveBeenCalledWith('<h1>Imported File</h1>');
   });
 
-  it('preserves leading newline on Shift+Tab at index 0 and confirms overwrite if edited while awaiting file import', async () => {
+  it('confirms overwrite if edited while awaiting file import', async () => {
     vi.useRealTimers();
     const confirmSpy = vi
       .spyOn(Modal, 'confirm')
       .mockImplementation((() => ({ destroy: vi.fn(), update: vi.fn() })) as any);
-    let latestValue = '\nfoo';
+    let latestValue = '';
     const onChange = vi.fn((next: string) => {
       latestValue = next;
     });
 
     const { rerender } = render(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
-    const textarea = screen.getByTestId('html-article-textarea') as HTMLTextAreaElement;
-
-    // Leading newline at cursor index 0 must not duplicate line breaks on Shift+Tab.
-    textarea.selectionStart = 0;
-    textarea.selectionEnd = 0;
-    fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true });
-    expect(latestValue).toBe('\nfoo');
-
-    // Indented leading line unindents cleanly without corrupting following lines.
-    latestValue = '  \nfoo';
-    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
-    textarea.selectionStart = 0;
-    textarea.selectionEnd = 0;
-    fireEvent.keyDown(textarea, { key: 'Tab', shiftKey: true });
-    expect(latestValue).toBe('\nfoo');
 
     // Start importing into an empty editor, then type before file.text() resolves.
-    latestValue = '';
-    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
     let resolveFileText: (content: string) => void = () => {};
     const deferredText = new Promise<string>((resolve) => {
       resolveFileText = resolve;
@@ -279,17 +263,6 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
       confirmSpy.mock.calls[0][0].onOk?.();
     });
     expect(onChange).toHaveBeenCalledWith('<h1>Delayed Import</h1>');
-
-    // Verify stable onChange handler reads latestValueRef after prop updates on Tab/Shift+Tab.
-    latestValue = 'initial';
-    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
-    latestValue = 'updated-line';
-    rerender(<HtmlArticleEditor value={latestValue} onChange={onChange} />);
-    const updatedTextarea = screen.getByTestId('html-article-textarea') as HTMLTextAreaElement;
-    updatedTextarea.selectionStart = 0;
-    updatedTextarea.selectionEnd = 0;
-    fireEvent.keyDown(updatedTextarea, { key: 'Tab' });
-    expect(latestValue).toBe('  updated-line');
   });
 
   it('ships 4 zero-network starter templates, sends reportErrors=true, and safely renders/dedups/clears console errors', async () => {
@@ -410,6 +383,17 @@ describe('HtmlArticleEditor live remount and fullscreen Escape handling', () => 
       });
       // Ensure message renders purely as text nodes, never injected DOM <script>.
       expect(screen.getByTestId('html-console-list').querySelector('script')).toBeNull();
+
+      // Clicking the error location button jumps CodeMirror cursor to the reported line/column.
+      const multiLineHtml = Array.from({ length: 20 }, (_, i) => `<div>line-${i + 1}</div>`).join(
+        '\n',
+      );
+      rerender(<HtmlArticleEditor value={multiLineHtml} onChange={onChange} />);
+      const locBtn = screen.getByTestId('html-console-loc-btn');
+      fireEvent.click(locBtn);
+      const cmEditor = document.querySelector('.cm-editor') as HTMLElement;
+      const cmView = EditorView.findFromDOM(cmEditor)!;
+      expect(cmView.state.selection.main.anchor).toBe(cmView.state.doc.line(14).from + 4);
 
       // Clicking Clear empties drawer; Reset clears on remount.
       fireEvent.click(screen.getByTestId('html-console-clear'));

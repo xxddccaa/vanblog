@@ -76,6 +76,25 @@ async function flushEffects() {
   });
 }
 
+async function waitForSelector(
+  host: HTMLElement,
+  selector: string,
+  timeoutMs = 5000,
+): Promise<HTMLElement> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await flushEffects();
+    const found = host.querySelector<HTMLElement>(selector);
+    if (found) {
+      return found;
+    }
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 25));
+    });
+  }
+  throw new Error(`Timed out waiting for selector "${selector}"`);
+}
+
 describe('CommentMarkdown KaTeX tag spacing', () => {
   let rectSpy: ReturnType<typeof mockTagRects> | undefined;
 
@@ -100,7 +119,7 @@ describe('CommentMarkdown KaTeX tag spacing', () => {
       await act(async () => {
         root.render(<CommentMarkdown content={NARROW_TAG_MD} />);
       });
-      await flushEffects();
+      await waitForSelector(host, '.katex-display');
 
       const wrapper = host.querySelector<HTMLElement>('.vb-comment-markdown')!;
       const markdownBody = wrapper.querySelector<HTMLElement>('.markdown-body')!;
@@ -142,7 +161,7 @@ describe('CommentMarkdown KaTeX tag spacing', () => {
       await act(async () => {
         root.render(<CommentMarkdown content={NARROW_TAG_MD} />);
       });
-      await flushEffects();
+      await waitForSelector(host, '.katex-display');
 
       const firstHtml = host.querySelector<HTMLElement>('.katex-html')!;
       expect(firstHtml.style.getPropertyValue(KATEX_TAG_SPACE_VAR)).toBe('32px');
@@ -150,7 +169,7 @@ describe('CommentMarkdown KaTeX tag spacing', () => {
       await act(async () => {
         root.render(<CommentMarkdown content={WIDE_TAG_MD} />);
       });
-      await flushEffects();
+      await waitForSelector(host, '.katex-tag');
 
       const wideHtml = host.querySelector<HTMLElement>('.katex-html')!;
       expect(wideHtml).not.toBe(firstHtml);
@@ -195,7 +214,7 @@ describe('CommentMarkdown KaTeX tag spacing', () => {
       await act(async () => {
         root.render(<CommentMarkdown content={attackMarkdown} />);
       });
-      await flushEffects();
+      await waitForSelector(host, '.katex-html');
 
       const wrapper = host.querySelector<HTMLElement>('.vb-comment-markdown')!;
       expect(wrapper.querySelector('script, iframe, svg')).toBeNull();

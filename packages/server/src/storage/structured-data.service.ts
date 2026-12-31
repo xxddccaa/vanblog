@@ -28,11 +28,26 @@ import { dedupeRecords, normalizeNumericId } from './structured-data.mappers';
 
 export const STRUCTURED_DATA_COLD_INIT_MIGRATION = 'structured_data_cold_init_v1';
 export const HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION = 'structured_data_high_freq_ssot_v1';
-export const FORCE_STRUCTURED_REPLAY_ENV = 'VANBLOG_FORCE_STRUCTURED_REPLAY';
+export const FULL_SSOT_RETIRED_MIGRATION = 'structured_data_full_ssot_v2';
 export const RETIRED_RECORD_STORE_COLLECTIONS = [
-  'articles',
-  'visits',
+  'users',
+  'settings',
+  'meta',
   'viewers',
+  'visits',
+  'categories',
+  'articles',
+  'drafts',
+  'customPages',
+  'navCategories',
+  'navTools',
+  'icons',
+  'pipelines',
+  'tokens',
+  'statics',
+  'documents',
+  'moments',
+  'mindMaps',
   'comments',
   'commentLikes',
 ] as const;
@@ -41,10 +56,25 @@ export type RetiredRecordStoreCollection = (typeof RETIRED_RECORD_STORE_COLLECTI
 
 const RETIRED_RECORD_STORE_COLLECTION_SET = new Set<string>(RETIRED_RECORD_STORE_COLLECTIONS);
 
-const RETIRED_COLLECTION_TABLES: Record<RetiredRecordStoreCollection, string> = {
-  articles: 'vanblog_articles',
-  visits: 'vanblog_visits',
+const LEGACY_COLLECTION_TABLES: Record<RetiredRecordStoreCollection, string> = {
+  users: 'vanblog_users',
+  settings: 'vanblog_settings',
+  meta: 'vanblog_meta',
   viewers: 'vanblog_viewers',
+  visits: 'vanblog_visits',
+  categories: 'vanblog_categories',
+  articles: 'vanblog_articles',
+  drafts: 'vanblog_drafts',
+  customPages: 'vanblog_custom_pages',
+  navCategories: 'vanblog_nav_categories',
+  navTools: 'vanblog_nav_tools',
+  icons: 'vanblog_icons',
+  pipelines: 'vanblog_pipelines',
+  tokens: 'vanblog_tokens',
+  statics: 'vanblog_statics',
+  documents: 'vanblog_documents',
+  moments: 'vanblog_moments',
+  mindMaps: 'vanblog_mindmaps',
   comments: 'vanblog_comments',
   commentLikes: 'vanblog_comment_likes',
 };
@@ -85,7 +115,12 @@ export class StructuredDataService implements OnModuleInit {
       (pathname) => this.safeDecodePathnameSegment(pathname),
     );
     this.commentsRepo = new StructuredDataCommentsRepository(this.store, dedupe, ensureSeq);
-    this.contentRepo = new StructuredDataContentRepository(this.store, dedupe, ensureSeq);
+    this.contentRepo = new StructuredDataContentRepository(
+      this.store,
+      dedupe,
+      ensureSeq,
+      () => this.nextContentRevisionId(),
+    );
     this.searchChunksRepo = new StructuredDataSearchChunksRepository(this.store);
     this.siteRepo = new StructuredDataSiteRepository(this.store, dedupe);
     this.systemRepo = new StructuredDataSystemRepository(this.store, dedupe, ensureSeq);
@@ -112,13 +147,6 @@ export class StructuredDataService implements OnModuleInit {
     } finally {
       release();
     }
-  }
-
-  private isForceStructuredReplayEnabled(): boolean {
-    const raw = String(process.env[FORCE_STRUCTURED_REPLAY_ENV] ?? '')
-      .trim()
-      .toLowerCase();
-    return raw === 'true' || raw === '1';
   }
 
   private async hasMigration(name: string): Promise<boolean> {
@@ -152,35 +180,90 @@ export class StructuredDataService implements OnModuleInit {
     await this.markMigrationApplied(HIGH_FREQ_DUAL_WRITE_RETIRED_MIGRATION);
   }
 
+  private async hasFullSsotMigration(): Promise<boolean> {
+    return await this.hasMigration(FULL_SSOT_RETIRED_MIGRATION);
+  }
+
+  private async markFullSsotMigrationApplied(): Promise<void> {
+    await this.markMigrationApplied(FULL_SSOT_RETIRED_MIGRATION);
+  }
+
   private async isTableEmpty(tableName: string): Promise<boolean> {
     const result = await this.store.query(`SELECT 1 FROM ${tableName} LIMIT 1`);
     return !Array.isArray(result?.rows) || result.rows.length === 0;
+  }
+
+  private async hasNonJwtSettings(): Promise<boolean> {
+    const result = await this.store.query(
+      `SELECT 1 FROM vanblog_settings WHERE setting_type <> 'jwt' LIMIT 1`,
+    );
+    return Array.isArray(result?.rows) && result.rows.length > 0;
   }
 
   isRetiredRecordStoreCollection(collection: string): boolean {
     return RETIRED_RECORD_STORE_COLLECTION_SET.has(collection);
   }
 
+  private async migrateLegacyAiTaggingIfNewer(): Promise<void> {
+    if (typeof (this.store as any).getLegacySettingRecord !== 'function') {
+      return;
+    }
+    const legacy = await this.store.getLegacySettingRecord('aiTagging');
+    if (!legacy || legacy.value === undefined) {
+      return;
+    }
+    const existing = await this.systemRepo.getSetting('aiTagging');
+    const legacyUpdatedMs = legacy.updatedAt ? new Date(legacy.updatedAt).getTime() : 0;
+    const existingUpdatedMs = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : -1;
+    if (!existing || legacyUpdatedMs > existingUpdatedMs) {
+      await this.systemRepo.upsertSetting(
+        'aiTagging',
+        legacy.value,
+        existing ? undefined : legacy.recordId || null,
+      );
+      this.logger.log(
+        'Migrated aiTagging setting from legacy vanblog_records to vanblog_settings',
+      );
+    }
+  }
+
   async onModuleInit() {
     await withSchemaAdvisoryLock(this.store, async () => {
       await this.ensureSchema();
-      const forceReplay = this.isForceStructuredReplayEnabled();
       const coldInitApplied = await this.hasColdInitMigration();
-      const needsColdInit = forceReplay || !coldInitApplied;
-      if (needsColdInit) {
-        await this.refreshAllFromRecordStore('startup');
+      const fullSsotApplied = await this.hasFullSsotMigration();
+      const needsColdBackfill = !coldInitApplied && !fullSsotApplied;
+      const hasLegacy = !fullSsotApplied
+        ? typeof (this.store as any).hasLegacyRecordStore === 'function'
+          ? await this.store.hasLegacyRecordStore()
+          : true
+        : false;
+
+      if (needsColdBackfill) {
+        if (hasLegacy) {
+          await this.refreshAllFromRecordStore('startup');
+          await this.migrateLegacyAiTaggingIfNewer();
+        }
         // Add article_id FKs and prune true orphans only after cold backfill populates vanblog_articles.
         await this.ensureForeignKeys();
-        // Record only after full replay succeeds so an interrupted cold start retries on next boot.
+        // Record only after cold backfill succeeds so an interrupted upgrade retries on next boot.
         await this.markColdInitMigrationApplied();
         await this.markHighFreqSsotMigrationApplied();
+        await this.markFullSsotMigrationApplied();
       } else {
+        // Older installations past cold_init_v1 only wrote aiTagging to vanblog_records; migrate once before retiring it.
+        if (!fullSsotApplied && hasLegacy) {
+          await this.migrateLegacyAiTaggingIfNewer();
+        }
         if (!(await this.hasHighFreqSsotMigration())) {
           await this.markHighFreqSsotMigrationApplied();
         }
+        if (!fullSsotApplied) {
+          await this.markFullSsotMigrationApplied();
+        }
         await this.ensureForeignKeys();
         this.logger.log(
-          `Skipping startup structured data replay; migration ${STRUCTURED_DATA_COLD_INIT_MIGRATION} already applied`,
+          'Skipping startup legacy record-store backfill; structured tables are already SSoT',
         );
       }
     });
@@ -223,7 +306,8 @@ export class StructuredDataService implements OnModuleInit {
 
   async refreshSettingsFromRecordStore() {
     const settings = await this.store.getAll('settings');
-    await this.replaceSettings(settings);
+    // Preserve any jwt row inserted by initJwt() before onModuleInit() ran.
+    await this.systemRepo.backfillSettingsFromLegacy(settings);
   }
 
 
@@ -339,138 +423,91 @@ export class StructuredDataService implements OnModuleInit {
 
 
   async refreshCollectionsFromRecordStore(
-    collections: Array<
-      | 'users'
-      | 'settings'
-      | 'meta'
-      | 'viewers'
-      | 'visits'
-      | 'categories'
-      | 'articles'
-      | 'drafts'
-      | 'customPages'
-      | 'navCategories'
-      | 'navTools'
-      | 'icons'
-      | 'pipelines'
-      | 'tokens'
-      | 'statics'
-      | 'documents'
-      | 'moments'
-      | 'mindMaps'
-      | 'comments'
-      | 'commentLikes'
-    >,
+    collections: Array<RetiredRecordStoreCollection>,
     reason = 'manual',
   ) {
     await this.ensureSchema();
-
-    const refreshers = {
-      users: () => this.refreshUsersFromRecordStore(),
-      settings: () => this.refreshSettingsFromRecordStore(),
-      meta: () => this.refreshMetaFromRecordStore(),
-      viewers: () => this.refreshViewersFromRecordStore(),
-      visits: () => this.refreshVisitsFromRecordStore(),
-      categories: () => this.refreshCategoriesFromRecordStore(),
-      articles: () => this.refreshArticlesFromRecordStore(reason),
-      drafts: () => this.refreshDraftsFromRecordStore(),
-      customPages: () => this.refreshCustomPagesFromRecordStore(),
-      navCategories: () => this.refreshNavCategoriesFromRecordStore(),
-      navTools: () => this.refreshNavToolsFromRecordStore(),
-      icons: () => this.refreshIconsFromRecordStore(),
-      pipelines: () => this.refreshPipelinesFromRecordStore(),
-      tokens: () => this.refreshTokensFromRecordStore(),
-      statics: () => this.refreshStaticsFromRecordStore(),
-      documents: () => this.refreshDocumentsFromRecordStore(),
-      moments: () => this.refreshMomentsFromRecordStore(),
-      mindMaps: () => this.refreshMindMapsFromRecordStore(),
-      comments: () => this.refreshCommentsFromRecordStore(),
-      commentLikes: () => this.refreshCommentLikesFromRecordStore(),
-    } as const;
-
-    const uniqueCollections = Array.from(new Set(collections || []));
-    const skippedRetired: string[] = [];
-    const activeCollections: typeof uniqueCollections = [];
-    for (const collection of uniqueCollections) {
-      if (this.isRetiredRecordStoreCollection(collection)) {
-        skippedRetired.push(collection);
-      } else {
-        activeCollections.push(collection);
-      }
-    }
-    if (skippedRetired.length > 0) {
+    if (collections?.length) {
       this.logger.log(
-        `Skipping record-store replay for structured-SSoT collections (${reason}): ${skippedRetired.join(', ')}`,
+        `Skipping legacy record-store replay for structured-SSoT collections (${reason}): ${Array.from(
+          new Set(collections),
+        ).join(', ')}`,
       );
     }
-    for (const collection of activeCollections) {
-      await refreshers[collection]();
-    }
-
     await this.syncNumericIdSequences();
-    this.logger.log(
-      `Targeted structured table sync completed: ${reason} (${activeCollections.join(', ') || 'none'})`,
-    );
   }
 
 
   async refreshAllFromRecordStore(reason = 'manual') {
     await this.ensureSchema();
-    // High-frequency domains are structured-table SSoT; only allow one-time cold backfill when
-    // neither cold-init nor high-freq SSOT migration has run and the target table is still empty.
-    const highFreqRetired =
+    // All collections are structured-table SSoT; allow one-shot cold-upgrade backfill strictly on
+    // startup before any cold-init or full-SSoT migration has been recorded, and never overwrite non-empty tables.
+    const alreadyRetired =
       reason !== 'startup' ||
-      (await this.hasHighFreqSsotMigration()) ||
-      (await this.hasColdInitMigration());
+      (await this.hasColdInitMigration()) ||
+      (await this.hasFullSsotMigration());
 
-    await this.refreshUsersFromRecordStore();
-    await this.refreshSettingsFromRecordStore();
-    await this.refreshMetaFromRecordStore();
-    await this.refreshCategoriesFromRecordStore();
-    await this.refreshDraftsFromRecordStore();
-    await this.refreshCustomPagesFromRecordStore();
-    await this.refreshNavCategoriesFromRecordStore();
-    await this.refreshNavToolsFromRecordStore();
-    await this.refreshIconsFromRecordStore();
-    await this.refreshPipelinesFromRecordStore();
-    await this.refreshTokensFromRecordStore();
-    await this.refreshStaticsFromRecordStore();
-    await this.refreshDocumentsFromRecordStore();
-    await this.refreshMomentsFromRecordStore();
-    await this.refreshMindMapsFromRecordStore();
-
-    if (highFreqRetired) {
+    if (alreadyRetired) {
       this.logger.log(
-        `Skipping retired high-frequency collections during record-store replay (${reason}): ${RETIRED_RECORD_STORE_COLLECTIONS.join(', ')}`,
+        `Skipping legacy record-store replay (${reason}); all collections are structured-table SSoT`,
       );
-    } else {
-      const retiredRefreshers: Array<
-        readonly [RetiredRecordStoreCollection, () => Promise<void>]
-      > = [
-        ['viewers', () => this.refreshViewersFromRecordStore()],
-        ['visits', () => this.refreshVisitsFromRecordStore()],
-        ['articles', () => this.refreshArticlesFromRecordStore(reason)],
-        ['comments', () => this.refreshCommentsFromRecordStore()],
-        ['commentLikes', () => this.refreshCommentLikesFromRecordStore()],
-      ];
-      for (const [collection, refresh] of retiredRefreshers) {
-        const tableName = RETIRED_COLLECTION_TABLES[collection];
-        if (await this.isTableEmpty(tableName)) {
+      await this.syncNumericIdSequences();
+      return;
+    }
+
+    const legacyRefreshers: Array<
+      readonly [RetiredRecordStoreCollection, () => Promise<void>]
+    > = [
+      ['users', () => this.refreshUsersFromRecordStore()],
+      ['settings', () => this.refreshSettingsFromRecordStore()],
+      ['meta', () => this.refreshMetaFromRecordStore()],
+      ['categories', () => this.refreshCategoriesFromRecordStore()],
+      ['drafts', () => this.refreshDraftsFromRecordStore()],
+      ['customPages', () => this.refreshCustomPagesFromRecordStore()],
+      ['navCategories', () => this.refreshNavCategoriesFromRecordStore()],
+      ['navTools', () => this.refreshNavToolsFromRecordStore()],
+      ['icons', () => this.refreshIconsFromRecordStore()],
+      ['pipelines', () => this.refreshPipelinesFromRecordStore()],
+      ['tokens', () => this.refreshTokensFromRecordStore()],
+      ['statics', () => this.refreshStaticsFromRecordStore()],
+      ['documents', () => this.refreshDocumentsFromRecordStore()],
+      ['moments', () => this.refreshMomentsFromRecordStore()],
+      ['mindMaps', () => this.refreshMindMapsFromRecordStore()],
+      ['viewers', () => this.refreshViewersFromRecordStore()],
+      ['visits', () => this.refreshVisitsFromRecordStore()],
+      ['articles', () => this.refreshArticlesFromRecordStore(reason)],
+      ['comments', () => this.refreshCommentsFromRecordStore()],
+      ['commentLikes', () => this.refreshCommentLikesFromRecordStore()],
+    ];
+
+    for (const [collection, refresh] of legacyRefreshers) {
+      if (collection === 'settings') {
+        if (!(await this.hasNonJwtSettings())) {
           await refresh();
         } else {
           this.logger.log(
-            `Skipping cold backfill for ${collection}: structured table ${tableName} already contains data`,
+            'Skipping cold backfill for settings: vanblog_settings already contains non-jwt data',
           );
         }
+        continue;
+      }
+
+      const tableName = LEGACY_COLLECTION_TABLES[collection];
+      if (await this.isTableEmpty(tableName)) {
+        await refresh();
+      } else {
+        this.logger.log(
+          `Skipping cold backfill for ${collection}: structured table ${tableName} already contains data`,
+        );
       }
     }
 
     await this.syncNumericIdSequences();
-    this.logger.log(`Structured table sync completed: ${reason}`);
+    this.logger.log(`Cold legacy backfill to structured tables completed: ${reason}`);
   }
 
 
-  private async syncNumericIdSequences() {
+  async syncNumericIdSequences() {
     for (const sequence of NUMERIC_ID_SEQUENCES) {
       await this.syncSequence(sequence.name, sequence.table, sequence.column);
     }
@@ -573,6 +610,10 @@ export class StructuredDataService implements OnModuleInit {
     return await this.reserveNextId('vanblog_article_revisions_id_seq');
   }
 
+  async nextContentRevisionId() {
+    return await this.reserveNextId('vanblog_content_revisions_id_seq');
+  }
+
   async nextSeriesId() {
     return await this.reserveNextId('vanblog_series_id_seq');
   }
@@ -587,6 +628,7 @@ export class StructuredDataService implements OnModuleInit {
       'TRUNCATE TABLE vanblog_tags CASCADE',
       'TRUNCATE TABLE vanblog_articles CASCADE',
       'TRUNCATE TABLE vanblog_article_revisions CASCADE',
+      'TRUNCATE TABLE vanblog_content_revisions CASCADE',
       'TRUNCATE TABLE vanblog_drafts CASCADE',
       'TRUNCATE TABLE vanblog_custom_pages CASCADE',
       'TRUNCATE TABLE vanblog_nav_categories CASCADE',
@@ -693,6 +735,12 @@ export class StructuredDataService implements OnModuleInit {
 
   async queryPublicComments(option: Parameters<StructuredDataCommentsRepository['queryPublicComments']>[0]) {
     return await this.commentsRepo.queryPublicComments(option);
+  }
+
+  async queryPublicCommentReplies(
+    option: Parameters<StructuredDataCommentsRepository['queryPublicCommentReplies']>[0],
+  ) {
+    return await this.commentsRepo.queryPublicCommentReplies(option);
   }
 
 
@@ -1215,6 +1263,8 @@ export class StructuredDataService implements OnModuleInit {
     sortCreatedAt?: 'asc' | 'desc';
     startTime?: string;
     endTime?: string;
+    contentFormat?: 'markdown' | 'html';
+    scheduled?: boolean;
   }) {
     return await this.contentRepo.queryDrafts(option);
   }
@@ -1227,8 +1277,30 @@ export class StructuredDataService implements OnModuleInit {
     return await this.contentRepo.replaceDocuments(documents);
   }
 
-  async upsertDocument(document: any) {
-    return await this.contentRepo.upsertDocument(document);
+  async upsertDocument(
+    document: any,
+    options?: { expectedUpdatedAt?: Date | string; query?: QueryExecutor },
+  ) {
+    return await this.contentRepo.upsertDocument(document, options);
+  }
+
+  async createContentRevision(
+    revision: Parameters<StructuredDataContentRepository['createContentRevision']>[0],
+    maxPerEntity = 30,
+  ) {
+    return await this.contentRepo.createContentRevision(revision, maxPerEntity);
+  }
+
+  async listContentRevisions(entityType: 'draft' | 'document', entityId: number, limit = 30) {
+    return await this.contentRepo.listContentRevisions(entityType, entityId, limit);
+  }
+
+  async getContentRevision(
+    entityType: 'draft' | 'document',
+    entityId: number,
+    revisionId: number,
+  ) {
+    return await this.contentRepo.getContentRevision(entityType, entityId, revisionId);
   }
 
   async getDocumentById(id: number) {
@@ -1300,6 +1372,7 @@ export class StructuredDataService implements OnModuleInit {
     sortCreatedAt?: 'asc' | 'desc';
     startTime?: string;
     endTime?: string;
+    search?: string;
   }) {
     return await this.contentRepo.queryMoments(option);
   }
@@ -1487,8 +1560,18 @@ export class StructuredDataService implements OnModuleInit {
     return await this.siteRepo.exportStatics();
   }
 
-  async queryStatics(option: { staticType?: string; page?: number; pageSize?: number }) {
+  async queryStatics(option: {
+    staticType?: string;
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    storageType?: string;
+  }) {
     return await this.siteRepo.queryStatics(option);
+  }
+
+  async collectImageReferenceTexts() {
+    return await this.siteRepo.collectImageReferenceTexts();
   }
 
   async deleteStaticBySign(sign: string) {
@@ -1697,6 +1780,30 @@ export class StructuredDataService implements OnModuleInit {
 
   async deleteAllTokens() {
     return await this.systemRepo.deleteAllTokens();
+  }
+
+  async deleteAllMeta() {
+    return await this.systemRepo.deleteAllMeta();
+  }
+
+  async deleteAllTags() {
+    await this.store.query('TRUNCATE TABLE vanblog_tags CASCADE');
+  }
+
+  async deleteAllDrafts() {
+    return await this.contentRepo.deleteAllDrafts();
+  }
+
+  async deleteAllMoments() {
+    return await this.contentRepo.deleteAllMoments();
+  }
+
+  async deleteAllDocuments() {
+    return await this.contentRepo.deleteAllDocuments();
+  }
+
+  async deleteAllMindMaps() {
+    return await this.contentRepo.deleteAllMindMaps();
   }
 
   async countAllSeries() {

@@ -14,11 +14,11 @@ import {
 } from './utils';
 
 describe('MarkdownEditor utils', () => {
-  it('resolves editor engine with bytemd as default', () => {
+  it('always resolves editor engine to bytemd', () => {
     expect(resolveEditorEngine(null)).toBe('bytemd');
     expect(resolveEditorEngine('invalid')).toBe('bytemd');
     expect(resolveEditorEngine('bytemd')).toBe('bytemd');
-    expect(resolveEditorEngine('milkdown')).toBe('milkdown');
+    expect(resolveEditorEngine('milkdown')).toBe('bytemd');
   });
 
   it('builds toolbar insertion snippets for more, container, code block and emoji insertion', () => {

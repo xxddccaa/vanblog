@@ -1,5 +1,4 @@
 import React from "react";
-import Head from "next/head";
 import { useEffect, useState } from "react";
 import { getArticlesByOption } from "../../api/getArticles";
 import Layout from "../../components/Layout";
@@ -10,7 +9,6 @@ import { getArticlePath } from "../../utils/getArticlePath";
 import { LayoutProps } from "../../utils/getLayoutProps";
 import { getPostPagesProps } from "../../utils/getPageProps";
 import { hasToc } from "../../utils/hasToc";
-import { getArticlesKeyWord } from "../../utils/keywords";
 import { revalidate } from "../../utils/loadConfig";
 import Custom404 from "../404";
 
@@ -44,12 +42,6 @@ const PostPages = (props: PostPagesProps) => {
       }
       contentWidthMode={props.layoutProps.articleWidthMode}
     >
-      <Head>
-        <meta
-          name="keywords"
-          content={getArticlesKeyWord([props.article]).join(",")}
-        ></meta>
-      </Head>
       <PostCard
         showEditButton={props.layoutProps.showEditButton === "true"}
         showExpirationReminder={

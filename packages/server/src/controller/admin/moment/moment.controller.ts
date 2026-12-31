@@ -35,6 +35,7 @@ export class MomentController {
     @Query('sortCreatedAt') sortCreatedAt?: SortOrder,
     @Query('startTime') startTime?: string,
     @Query('endTime') endTime?: string,
+    @Query('search') search?: string,
   ) {
     const option = {
       page: this.normalizePositiveInt(page, 1, 100000),
@@ -42,6 +43,7 @@ export class MomentController {
       sortCreatedAt,
       startTime,
       endTime,
+      search: typeof search === 'string' && search.trim() ? search.trim() : undefined,
     };
     const data = await this.momentProvider.getByOption(option, false);
     return {

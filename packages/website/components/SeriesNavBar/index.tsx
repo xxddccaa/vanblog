@@ -11,8 +11,17 @@ import {
   getPublicArticleSeriesNav,
   getPublicSeriesItems,
 } from "../../api/series";
+import { acquireBodyScrollLock } from "../../utils/bodyScrollLock";
+import {
+  acquireKeyboardLayer,
+  isTopKeyboardLayer,
+  KEYBOARD_LAYER_SERIES_TOC,
+} from "../../utils/keyboardLayers";
 
 const TOC_PAGE_SIZE = 30;
+
+const getChapterPage = (chapter?: number): number =>
+  Math.max(1, Math.ceil(Math.max(1, Number(chapter) || 1) / TOC_PAGE_SIZE));
 
 export default function SeriesNavBar(props: {
   articleId: number;
@@ -73,8 +82,15 @@ export default function SeriesNavBar(props: {
     if (!drawerOpen || !activeEntry) {
       return;
     }
+    const releaseScroll = acquireBodyScrollLock();
+    const releaseKeyboard = acquireKeyboardLayer(KEYBOARD_LAYER_SERIES_TOC);
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        isTopKeyboardLayer(KEYBOARD_LAYER_SERIES_TOC)
+      ) {
+        event.preventDefault();
         tocRequestSeqRef.current += 1;
         setDrawerLoading(false);
         setDrawerOpen(false);
@@ -83,6 +99,8 @@ export default function SeriesNavBar(props: {
     window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
+      releaseKeyboard();
+      releaseScroll();
     };
   }, [drawerOpen, activeEntry]);
 
@@ -97,14 +115,14 @@ export default function SeriesNavBar(props: {
 
   const handleOpenToc = () => {
     setDrawerOpen(true);
-    void loadTocPage(activeEntry.slug, 1);
+    void loadTocPage(activeEntry.slug, getChapterPage(activeEntry.chapter));
   };
 
   const handleSwitchSeries = (nextId: number) => {
     setSelectedSeriesId(nextId);
     const nextEntry = seriesList.find((entry) => entry.id === nextId);
     if (drawerOpen && nextEntry) {
-      void loadTocPage(nextEntry.slug, 1);
+      void loadTocPage(nextEntry.slug, getChapterPage(nextEntry.chapter));
     }
   };
 

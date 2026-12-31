@@ -6,6 +6,7 @@ import net from 'node:net';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { assertNativeCommentFlow, assertWalineRoutesRemoved } from './native-comment-smoke.mjs';
+import { runBlogBrowserE2E } from './playwright/blog-browser.e2e.mjs';
 
 const repoRoot = process.cwd();
 const projectName = `vanblog-e2e-${Date.now().toString(36)}`;
@@ -646,6 +647,17 @@ test('split stack supports init, login, draft publish, and frontend browsing', {
       false,
       'Caddy admin API must stay internal-only and must not publish a host port',
     );
+
+    if (process.env.VANBLOG_RUN_BROWSER_E2E === '1') {
+      await runBlogBrowserE2E({
+        baseUrl,
+        articlePath: `/post/${articlePathname}`,
+        articleTitle,
+        adminUsername: username,
+        adminPassword: password,
+        expectSubpathRedirect: true,
+      });
+    }
   } finally {
     clearInterval(keepAlive);
     runCommand(['-f', 'docker-compose.yml', 'down', '-v', '--remove-orphans'], {

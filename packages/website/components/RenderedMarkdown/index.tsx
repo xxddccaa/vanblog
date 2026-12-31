@@ -82,6 +82,8 @@ function RenderedMarkdownEnhancer({
     };
   }, [containerRef, theme]);
 
+  // Bind theme-independent Markdown enhancements once per HTML/codeMaxLines update so
+  // light/dark toggles do not tear down code controls, heading anchors, or medium-zoom.
   React.useEffect(() => {
     const markdownBody = containerRef.current;
     if (!markdownBody) {
@@ -91,20 +93,15 @@ function RenderedMarkdownEnhancer({
     const hasCodeBlocks = Boolean(markdownBody.querySelector('.code-block-wrapper'));
     const hasHeadings = Boolean(markdownBody.querySelector('.markdown-heading'));
     const hasImages = Boolean(markdownBody.querySelector('.img-zoom'));
-    const hasMermaid = Boolean(
-      markdownBody.querySelector('pre > code.language-mermaid') ||
-        markdownBody.querySelector('.bytemd-mermaid, .mermaid'),
-    );
-    const hasDiagrams = Boolean(markdownBody.querySelector(DIAGRAM_BLOCK_SELECTOR));
 
-    if (!hasCodeBlocks && !hasHeadings && !hasImages && !hasMermaid && !hasDiagrams) {
+    if (!hasCodeBlocks && !hasHeadings && !hasImages) {
       return;
     }
 
     let disposed = false;
     const cleanups: Array<() => void> = [];
 
-    const applyEnhancements = async () => {
+    const applyStaticEnhancements = async () => {
       if (hasCodeBlocks || hasHeadings) {
         const [codeBlockMod, headingMod] = await Promise.all([
           hasCodeBlocks ? import('../Markdown/codeBlock') : Promise.resolve(null),
@@ -129,9 +126,40 @@ function RenderedMarkdownEnhancer({
           cleanups.push(enhanceImages(markdownBody));
         }
       }
+    };
 
+    void applyStaticEnhancements().catch((error) => {
+      if (!disposed) console.error('Markdown enhancement failed', error);
+    });
+
+    return () => {
+      disposed = true;
+      cleanups.forEach((cleanup) => cleanup());
+    };
+  }, [codeMaxLines, containerRef, html]);
+
+  // Re-render only theme-sensitive diagrams (Mermaid / WaveDrom) when theme changes.
+  React.useEffect(() => {
+    const markdownBody = containerRef.current;
+    if (!markdownBody) {
+      return;
+    }
+
+    const hasMermaid = Boolean(
+      markdownBody.querySelector('pre > code.language-mermaid') ||
+        markdownBody.querySelector('.bytemd-mermaid, .mermaid'),
+    );
+    const hasDiagrams = Boolean(markdownBody.querySelector(DIAGRAM_BLOCK_SELECTOR));
+
+    if (!hasMermaid && !hasDiagrams) {
+      return;
+    }
+
+    let disposed = false;
+    const diagramThemeMode = normalizeMermaidThemeMode(theme);
+
+    const applyDiagramEnhancements = async () => {
       if (hasMermaid) {
-        const mermaidThemeMode = normalizeMermaidThemeMode(theme);
         const [{ renderMermaidBlocks }, { enhanceMermaidExportControls }] = await Promise.all([
           import('../Markdown/mermaidTheme'),
           import('../Markdown/mermaidExport'),
@@ -141,31 +169,28 @@ function RenderedMarkdownEnhancer({
           return;
         }
 
-        await renderMermaidBlocks(markdownBody, mermaidThemeMode, () => !disposed);
+        await renderMermaidBlocks(markdownBody, diagramThemeMode, () => !disposed);
         if (!disposed && containerRef.current) {
-          enhanceMermaidExportControls(markdownBody, mermaidThemeMode);
+          enhanceMermaidExportControls(markdownBody, diagramThemeMode);
         }
       }
 
-      // Render non-Mermaid diagrams (WaveDrom)
       if (hasDiagrams) {
         const { renderDiagramBlocks } = await import('../Markdown/diagrams/renderDiagramBlocks');
         if (!disposed && containerRef.current) {
-          const diagramThemeMode = normalizeMermaidThemeMode(theme);
           await renderDiagramBlocks(markdownBody, diagramThemeMode, () => !disposed);
         }
       }
     };
 
-    void applyEnhancements().catch((error) => {
-      if (!disposed) console.error('Markdown enhancement failed', error);
+    void applyDiagramEnhancements().catch((error) => {
+      if (!disposed) console.error('Diagram enhancement failed', error);
     });
 
     return () => {
       disposed = true;
-      cleanups.forEach((cleanup) => cleanup());
     };
-  }, [codeMaxLines, containerRef, theme, html]);
+  }, [containerRef, html, theme]);
 
   return null;
 }

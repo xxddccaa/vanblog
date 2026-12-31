@@ -3,6 +3,8 @@ import {
   Controller,
   Get,
   HttpCode,
+  HttpException,
+  HttpStatus,
   Optional,
   Param,
   Post,
@@ -12,10 +14,13 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import { publicCommentModerateSchema } from 'src/types/validation.schemas';
 import { CommentRequestService } from 'src/provider/comment/comment-request.service';
 import { CommentProvider } from 'src/provider/comment/comment.provider';
 import { PrivateSiteProvider } from 'src/provider/private-site/private-site.provider';
-import { COMMENT_ACTOR_COOKIE } from 'src/types/comment.dto';
+import { COMMENT_ACTOR_COOKIE, type PublicCommentModerateAction } from 'src/types/comment.dto';
 import {
   commentActorCookieOptions,
   createCommentActorToken,
@@ -103,6 +108,60 @@ export class PublicCommentController {
       ua: this.requestService.userAgent(req),
       visitorKey: this.requestService.visitorKey(req),
     });
+    return { statusCode: 200, data };
+  }
+
+  @Get('/:rootId/replies')
+  async replies(
+    @Param('rootId') rootId: string,
+    @Query('offset') offset: unknown,
+    @Query('limit') limit: unknown,
+    @Req() req: Request,
+  ) {
+    await this.consumeRead(req);
+    const data = await this.commentProvider.listPublicReplies(rootId, { offset, limit });
+    return { statusCode: 200, data };
+  }
+
+  @Post('/:id/moderate')
+  @HttpCode(200)
+  async moderate(
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(publicCommentModerateSchema)) body: { action?: unknown },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    setNoStore(res);
+    this.requestService.assertJson(req);
+    this.requestService.assertSameOrigin(req);
+    const admin = await this.requestService.getSuperAdmin(req);
+    if (!admin) {
+      throw new HttpException(
+        { statusCode: HttpStatus.FORBIDDEN, message: 'Super admin session required' },
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    if (config?.demo == true || config?.demo == 'true') {
+      throw new HttpException(
+        { statusCode: HttpStatus.UNAUTHORIZED, message: '演示站禁止修改评论！' },
+        HttpStatus.UNAUTHORIZED,
+      );
+    }
+    const action = body?.action;
+    if (action !== 'pin' && action !== 'unpin' && action !== 'delete') {
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.BAD_REQUEST,
+          code: 'COMMENT_INVALID_INPUT',
+          message: 'action must be one of pin, unpin, delete',
+        },
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const data = await this.commentProvider.moderateInline(
+      id,
+      action as PublicCommentModerateAction,
+    );
     return { statusCode: 200, data };
   }
 

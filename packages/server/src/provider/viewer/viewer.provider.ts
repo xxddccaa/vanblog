@@ -1,24 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
 import { createViewerDto } from 'src/types/viewer.dto';
-import { Viewer, ViewerDocument } from 'src/scheme/viewer.schema';
+import type { Viewer } from 'src/types/models';
 import dayjs from 'dayjs';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 
 @Injectable()
 export class ViewerProvider {
-  constructor(
-    @InjectModel('Viewer') private viewerModel: Model<ViewerDocument>,
-    private readonly structuredDataService: StructuredDataService,
-  ) {}
-
-  private getViewerUpdateFilter(viewer: any) {
-    if (viewer?._id) {
-      return { _id: viewer._id };
-    }
-    return { date: viewer?.date };
-  }
+  constructor(private readonly structuredDataService: StructuredDataService) {}
 
   async create(createViewerDto: createViewerDto): Promise<Viewer> {
     const payload = {
@@ -33,7 +21,7 @@ export class ViewerProvider {
     const { date } = createViewerDto;
     const oldData = await this.findByDate(date);
     const payload = {
-      ...(oldData?._doc || oldData || {}),
+      ...(oldData || {}),
       ...createViewerDto,
       createdAt: oldData?.createdAt || (createViewerDto as any)?.createdAt || new Date(),
     };
@@ -53,9 +41,7 @@ export class ViewerProvider {
     const lastDay = { viewer: 0, visited: 0 };
     for (let i = num; i >= 0; i--) {
       const last = curDate.add(-1 * i, 'day').format('YYYY-MM-DD');
-      const lastDayData: any =
-        viewerMap.get(last) ||
-        (!this.structuredDataService.isInitialized() ? await this.findByDate(last) : null);
+      const lastDayData: any = viewerMap.get(last) || null;
       if (i == 0) {
         if (lastDayData) {
           today.viewer = lastDayData.viewer;
@@ -140,7 +126,7 @@ export class ViewerProvider {
     for (const each of data) {
       const oldData = await this.findByDate(each.date);
       await this.structuredDataService.upsertViewer({
-        ...(oldData?.toObject?.() || oldData || each),
+        ...(oldData || each),
         ...each,
       });
     }

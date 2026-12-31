@@ -5,7 +5,6 @@ import { EDITOR_ENGINE_STORAGE_KEY } from './utils';
 
 type EngineLoads = {
   bytemd: number;
-  milkdown: number;
 };
 
 const getEngineLoads = () =>
@@ -23,13 +22,6 @@ vi.mock('./engines/bytemd', () => {
   };
 });
 
-vi.mock('./engines/milkdown', () => {
-  getEngineLoads().milkdown += 1;
-  return {
-    default: () => <div data-testid="milkdown-engine" />,
-  };
-});
-
 const editorProps = {
   value: '',
   onChange: vi.fn(),
@@ -42,7 +34,6 @@ describe('MarkdownEditor engine loading', () => {
     vi.resetModules();
     (globalThis as typeof globalThis & { __engineLoads: EngineLoads }).__engineLoads = {
       bytemd: 0,
-      milkdown: 0,
     };
     window.localStorage.clear();
   });
@@ -51,7 +42,8 @@ describe('MarkdownEditor engine loading', () => {
     cleanup();
   });
 
-  it('loads only the default Bytemd engine', async () => {
+  it('loads the ByteMD engine by default and falls back from legacy storage values', async () => {
+    window.localStorage.setItem(EDITOR_ENGINE_STORAGE_KEY, 'milkdown');
     const { default: MarkdownEditor } = await import('./index');
 
     render(<MarkdownEditor {...editorProps} />);
@@ -59,18 +51,6 @@ describe('MarkdownEditor engine loading', () => {
     expect(screen.getByTestId('markdown-editor-loading')).not.toBeNull();
     expect(await screen.findByTestId('bytemd-engine')).not.toBeNull();
     expect(getEngineLoads().bytemd).toBe(1);
-    expect(getEngineLoads().milkdown).toBe(0);
-  });
-
-  it('loads only the persisted Milkdown engine without starting Bytemd first', async () => {
-    window.localStorage.setItem(EDITOR_ENGINE_STORAGE_KEY, 'milkdown');
-    const { default: MarkdownEditor } = await import('./index');
-
-    render(<MarkdownEditor {...editorProps} />);
-
-    expect(await screen.findByTestId('milkdown-engine')).not.toBeNull();
-    expect(getEngineLoads().milkdown).toBe(1);
-    expect(getEngineLoads().bytemd).toBe(0);
   });
 
   it('shows a retryable error and recreates the lazy loader after a rejection', async () => {
@@ -81,21 +61,18 @@ describe('MarkdownEditor engine loading', () => {
       .fn()
       .mockRejectedValueOnce(new Error('bytemd chunk failed'))
       .mockResolvedValueOnce({ default: RetryEngine });
-    const milkdownLoader = vi.fn();
 
     render(
       <MarkdownEditor
         {...editorProps}
         engineLoaders={{
           bytemd: bytemdLoader,
-          milkdown: milkdownLoader,
         }}
       />,
     );
 
     expect(await screen.findByTestId('markdown-editor-error')).not.toBeNull();
     expect(bytemdLoader).toHaveBeenCalledTimes(1);
-    expect(milkdownLoader).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
 

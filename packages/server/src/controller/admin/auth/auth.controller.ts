@@ -12,6 +12,12 @@ import {
 import { AuthGuard } from '@nestjs/passport';
 import { ApiTags } from '@nestjs/swagger';
 import { config } from 'src/config/index';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import {
+  authRestoreBodySchema,
+  updateAuthUserSchema,
+  type AuthRestoreBodyInput,
+} from 'src/types/validation.schemas';
 import { UpdateUserDto } from 'src/types/user.dto';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { AuthProvider } from 'src/provider/auth/auth.provider';
@@ -135,7 +141,7 @@ export class AuthController {
   @Post('/restore')
   async restore(
     @Request() request: Request,
-    @Body() body: { key: string; name: string; password: string },
+    @Body(new ZodValidationPipe(authRestoreBodySchema)) body: AuthRestoreBodyInput,
   ) {
     await this.ensureSensitiveRecoveryRequestIsPrivate(request);
     const token = body?.key;
@@ -165,7 +171,9 @@ export class AuthController {
   @UseGuards(...AdminGuard)
   @ApiToken
   @Put()
-  async updateUser(@Body() updateUserDto: UpdateUserDto) {
+  async updateUser(
+    @Body(new ZodValidationPipe(updateAuthUserSchema)) updateUserDto: UpdateUserDto,
+  ) {
     if (config?.demo == true || config?.demo == 'true') {
       return { statusCode: 401, message: '演示站禁止修改账号密码！' };
     }

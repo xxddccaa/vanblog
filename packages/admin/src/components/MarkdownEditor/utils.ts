@@ -46,8 +46,8 @@ export const COMMON_CODE_LANGUAGES = [
   'yaml',
 ] as const;
 
-export function resolveEditorEngine(rawValue?: string | null): EditorEngine {
-  return rawValue === 'bytemd' || rawValue === 'milkdown' ? rawValue : DEFAULT_EDITOR_ENGINE;
+export function resolveEditorEngine(_rawValue?: string | null): EditorEngine {
+  return DEFAULT_EDITOR_ENGINE;
 }
 
 export function getEditorEngine(): EditorEngine {

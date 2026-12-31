@@ -1,4 +1,6 @@
+import MediaGalleryModal from '@/components/MediaGalleryModal';
 import {
+  aiWritingAssist,
   createCategory,
   getAllCategories,
   getTags,
@@ -11,6 +13,7 @@ import {
   validateCoverImageField,
   validateSummaryField,
 } from '@/utils/articleMetaValidation';
+import { BulbOutlined, PictureOutlined } from '@ant-design/icons';
 import {
   ModalForm,
   ProFormDateTimePicker,
@@ -18,8 +21,8 @@ import {
   ProFormText,
   ProFormTextArea,
 } from '@ant-design/pro-form';
-import { Form, message, Modal } from 'antd';
-import { useEffect } from 'react';
+import { Button, Form, Image, message, Modal, Space } from 'antd';
+import { useEffect, useState } from 'react';
 import AuthorField from '../AuthorField';
 const normalizeCategories = (value: any) => {
   const source = Array.isArray(value) ? value : value ? [value] : [];
@@ -54,6 +57,49 @@ export default function (props: {
 }) {
   const { currObj, setLoading, type, onFinish } = props;
   const [form] = Form.useForm();
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [aiLoadingField, setAiLoadingField] = useState<string | null>(null);
+  const coverImageValue = Form.useWatch('coverImage', form);
+
+  const handleAiMetaFill = async (field: 'summary' | 'tags' | 'title_slug') => {
+    setAiLoadingField(field);
+    try {
+      const currentTitle = String(form.getFieldValue('title') || currObj?.title || '');
+      const currentContent = String(currObj?.content || '');
+      const existingTags =
+        field === 'tags' ? (await getTags().catch(() => ({ data: [] })))?.data || [] : undefined;
+      const res = await aiWritingAssist({
+        action: field,
+        title: currentTitle,
+        content: currentContent,
+        existingTags,
+      });
+      if (res?.statusCode !== 200) {
+        throw new Error(res?.message || 'AI 生成失败');
+      }
+      if (field === 'summary' && res?.data?.summary) {
+        form.setFieldsValue({ summary: res.data.summary });
+        message.success('已填充 AI 生成摘要');
+      } else if (field === 'tags' && Array.isArray(res?.data?.tags) && res.data.tags.length) {
+        const currentTags = Array.isArray(form.getFieldValue('tags'))
+          ? form.getFieldValue('tags')
+          : [];
+        form.setFieldsValue({
+          tags: Array.from(new Set([...currentTags, ...res.data.tags])),
+        });
+        message.success('已填充 AI 推荐标签');
+      } else if (field === 'title_slug' && res?.data?.slug) {
+        form.setFieldsValue({ pathname: res.data.slug });
+        message.success('已填充 AI 建议路径名');
+      } else {
+        message.warning('AI 未返回可用建议，请先保存正文后再试');
+      }
+    } catch (error: any) {
+      message.error(error?.message || 'AI 生成失败，请先配置 AI 标签服务');
+    } finally {
+      setAiLoadingField(null);
+    }
+  };
   const ensureSuccess = (result: any, fallbackMessage: string) => {
     if (result?.statusCode !== 200) {
       throw new Error(result?.message || fallbackMessage);
@@ -173,6 +219,25 @@ export default function (props: {
             label="封面图"
             placeholder="可选，支持 /static/... 或 http(s)://..."
             rules={[{ validator: validateCoverImageField }]}
+            extra={
+              <Space style={{ marginTop: 6 }} align="center">
+                <Button
+                  size="small"
+                  icon={<PictureOutlined />}
+                  onClick={() => setGalleryOpen(true)}
+                >
+                  从图片库选择
+                </Button>
+                {coverImageValue ? (
+                  <Image
+                    src={String(coverImageValue)}
+                    width={48}
+                    height={30}
+                    style={{ objectFit: 'cover', borderRadius: 4 }}
+                  />
+                ) : null}
+              </Space>
+            }
           />
           <ProFormTextArea
             width="md"
@@ -182,6 +247,27 @@ export default function (props: {
             placeholder="可选，用于作品卡片与社交分享简介（不超过 500 字）"
             fieldProps={{ rows: 3, maxLength: 500, showCount: true }}
             rules={[{ validator: validateSummaryField }]}
+            extra={
+              <Button
+                size="small"
+                type="link"
+                icon={<BulbOutlined />}
+                loading={aiLoadingField === 'summary'}
+                style={{ paddingLeft: 0 }}
+                onClick={() => void handleAiMetaFill('summary')}
+              >
+                AI 生成摘要
+              </Button>
+            }
+          />
+          <MediaGalleryModal
+            open={galleryOpen}
+            title="选择封面图"
+            onCancel={() => setGalleryOpen(false)}
+            onSelect={(selection) => {
+              form.setFieldsValue({ coverImage: selection.realPath });
+              setGalleryOpen(false);
+            }}
           />
         </>
       )}
@@ -195,6 +281,20 @@ export default function (props: {
             mode: 'tags',
             tokenSeparators: [','],
           }}
+          extra={
+            type === 'article' || type === 'draft' ? (
+              <Button
+                size="small"
+                type="link"
+                icon={<BulbOutlined />}
+                loading={aiLoadingField === 'tags'}
+                style={{ paddingLeft: 0 }}
+                onClick={() => void handleAiMetaFill('tags')}
+              >
+                AI 推荐标签
+              </Button>
+            ) : undefined
+          }
           request={async () => {
             const msg = await getTags();
             return msg?.data?.map((item) => ({ label: item, value: item })) || [];
@@ -262,6 +362,18 @@ export default function (props: {
             label="自定义路径名"
             tooltip="文章发布后的路径将为 /post/[自定义路径名]，如果未设置则使用文章 id 作为路径名"
             placeholder="留空或为空则使用 id 作为路径名"
+            extra={
+              <Button
+                size="small"
+                type="link"
+                icon={<BulbOutlined />}
+                loading={aiLoadingField === 'title_slug'}
+                style={{ paddingLeft: 0 }}
+                onClick={() => void handleAiMetaFill('title_slug')}
+              >
+                AI 生成路径名
+              </Button>
+            }
             rules={[
               {
                 validator: async (_, value) => {

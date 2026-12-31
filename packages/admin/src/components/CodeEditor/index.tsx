@@ -6,11 +6,16 @@ import { json } from '@codemirror/lang-json';
 import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { resolveAdminThemeMode } from '@/utils/adminTheme';
-import { EditorView, keymap } from '@codemirror/view';
+import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
 import { useModel } from '@umijs/max';
 import { basicSetup } from 'codemirror';
 import type React from 'react';
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+
+export interface CodeEditorHandle {
+  jumpToLine: (line: number, column?: number) => void;
+  focus: () => void;
+}
 
 export interface CodeEditorProps {
   value: string;
@@ -19,6 +24,8 @@ export interface CodeEditorProps {
   width?: number;
   height?: string | number;
   style?: React.CSSProperties;
+  placeholder?: string;
+  dataTestId?: string;
 }
 
 const ExternalSyncAnnotation = Annotation.define<boolean>();
@@ -174,15 +181,11 @@ function computeTextDiff(current: string, next: string) {
   };
 }
 
-export default function CodeEditor({
-  style,
-  width,
-  height,
-  language,
-  onChange,
-  value,
-}: CodeEditorProps) {
-  const { initialState } = useModel('@@initialState');
+const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
+  { style, width, height, language, onChange, value, placeholder, dataTestId },
+  ref,
+) {
+  const { initialState } = useModel('@@initialState') || {};
   const isDark = resolveAdminThemeMode(initialState?.settings?.navTheme) === 'dark';
   const normalizedLanguage = normalizeCodeLanguage(language);
   const normalizedValue = value ?? '';
@@ -191,16 +194,48 @@ export default function CodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const languageCompartmentRef = useRef(new Compartment());
   const themeCompartmentRef = useRef(new Compartment());
+  const placeholderCompartmentRef = useRef(new Compartment());
 
   const onChangeRef = useRef(onChange);
   const latestValueRef = useRef(normalizedValue);
   const latestLanguageRef = useRef(language);
   const latestIsDarkRef = useRef(isDark);
+  const latestPlaceholderRef = useRef(placeholder);
 
   onChangeRef.current = onChange;
   latestValueRef.current = normalizedValue;
   latestLanguageRef.current = language;
   latestIsDarkRef.current = isDark;
+  latestPlaceholderRef.current = placeholder;
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      jumpToLine(line: number, column = 1) {
+        const view = viewRef.current;
+        if (!view) {
+          return;
+        }
+        const totalLines = view.state.doc.lines;
+        const safeLineNumber = Math.min(Math.max(1, Math.floor(line || 1)), totalLines);
+        const lineInfo = view.state.doc.line(safeLineNumber);
+        const safeColumnOffset = Math.min(
+          Math.max(0, Math.floor((column || 1) - 1)),
+          lineInfo.length,
+        );
+        const targetPos = clampUtf16Offset(view.state.doc.toString(), lineInfo.from + safeColumnOffset);
+        view.dispatch({
+          selection: { anchor: targetPos, head: targetPos },
+          effects: EditorView.scrollIntoView(targetPos, { y: 'center' }),
+        });
+        view.focus();
+      },
+      focus() {
+        viewRef.current?.focus();
+      },
+    }),
+    [],
+  );
 
   useEffect(() => {
     const container = containerRef.current;
@@ -216,6 +251,9 @@ export default function CodeEditor({
         baseEditorTheme,
         languageCompartmentRef.current.of(getLanguageExtension(latestLanguageRef.current)),
         themeCompartmentRef.current.of(latestIsDarkRef.current ? oneDark : lightEditorTheme),
+        placeholderCompartmentRef.current.of(
+          latestPlaceholderRef.current ? cmPlaceholder(latestPlaceholderRef.current) : [],
+        ),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) {
             return;
@@ -282,6 +320,18 @@ export default function CodeEditor({
     });
   }, [isDark]);
 
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) {
+      return;
+    }
+    view.dispatch({
+      effects: placeholderCompartmentRef.current.reconfigure(
+        placeholder ? cmPlaceholder(placeholder) : [],
+      ),
+    });
+  }, [placeholder]);
+
   const editorHostStyle: React.CSSProperties = {
     width: toCssSize(width) ?? '100%',
     height: toCssSize(height) ?? '100%',
@@ -292,11 +342,13 @@ export default function CodeEditor({
     <div style={style}>
       <div
         ref={containerRef}
-        data-testid="code-editor"
+        data-testid={dataTestId || 'code-editor'}
         data-language={normalizedLanguage}
         data-theme={isDark ? 'dark' : 'light'}
         style={editorHostStyle}
       />
     </div>
   );
-}
+});
+
+export default CodeEditor;

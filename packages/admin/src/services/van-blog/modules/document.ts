@@ -53,6 +53,30 @@ export async function deleteDocument(id: IdParam): Promise<ApiResponse> {
   });
 }
 
+export async function getDocumentRevisions(id: IdParam, limit = 30): Promise<ApiResponse> {
+  return request(`/api/admin/document/${id}/revisions?limit=${limit}`, {
+    method: 'GET',
+  });
+}
+
+export async function getDocumentRevisionById(
+  id: IdParam,
+  revisionId: IdParam,
+): Promise<ApiResponse> {
+  return request(`/api/admin/document/${id}/revisions/${revisionId}`, {
+    method: 'GET',
+  });
+}
+
+export async function restoreDocumentRevision(
+  id: IdParam,
+  revisionId: IdParam,
+): Promise<ApiResponse> {
+  return request(`/api/admin/document/${id}/revisions/${revisionId}/restore`, {
+    method: 'POST',
+  });
+}
+
 export async function moveDocument(id: IdParam, data: RequestPayload): Promise<ApiResponse> {
   return request(`/api/admin/document/${id}/move`, {
     method: 'PUT',

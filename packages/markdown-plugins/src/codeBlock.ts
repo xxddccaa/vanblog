@@ -137,12 +137,204 @@ const setToggleButtonState = (toggleBtn: HTMLElement, isCollapsed: boolean) => {
   toggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
 };
 
+export interface ParsedCodeFenceMeta {
+  title?: string;
+  highlightLines: number[];
+  showLineNumbers: boolean;
+}
+
+export function parseCodeFenceMeta(rawMeta?: string | null): ParsedCodeFenceMeta {
+  const meta = String(rawMeta || '').trim();
+  if (!meta) {
+    return { highlightLines: [], showLineNumbers: false };
+  }
+
+  let title: string | undefined;
+  const quotedTitle = meta.match(/(?:^|\s)(?:title|filename)=(?:"([^"]+)"|'([^']+)')/i);
+  if (quotedTitle) {
+    title = (quotedTitle[1] || quotedTitle[2] || '').trim().slice(0, 120) || undefined;
+  } else {
+    const bareTitle = meta.match(/(?:^|\s)(?:title|filename)=([^\s{}]+)/i);
+    if (bareTitle) {
+      title = bareTitle[1].trim().slice(0, 120) || undefined;
+    }
+  }
+
+  const lineSet = new Set<number>();
+  const highlightMatch = meta.match(/\{([\d,\s-]+)\}/);
+  if (highlightMatch) {
+    for (const part of highlightMatch[1].split(',')) {
+      if (lineSet.size >= 1000) break;
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const range = trimmed.match(/^(\d+)\s*-\s*(\d+)$/);
+      if (range) {
+        const start = Math.max(1, parseInt(range[1], 10));
+        const end = Math.min(start + 500, parseInt(range[2], 10));
+        for (let line = start; line <= end && lineSet.size < 1000; line += 1) {
+          lineSet.add(line);
+        }
+      } else if (/^\d+$/.test(trimmed)) {
+        const line = parseInt(trimmed, 10);
+        if (line >= 1 && line <= 100000) {
+          lineSet.add(line);
+        }
+      }
+    }
+  }
+
+  const showLineNumbers =
+    /(?:^|\s)(?:showLineNumbers|lineNumbers|linenos)(?:\s|$)/i.test(meta) || lineSet.size > 0;
+
+  return {
+    ...(title ? { title } : {}),
+    highlightLines: Array.from(lineSet).sort((a, b) => a - b),
+    showLineNumbers,
+  };
+}
+
+const VB_CODE_META_DATA_KEY = '__vbCodeBlockMeta';
+
+function normalizeCodeKey(value: string): string {
+  return String(value || '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+}
+
+function extractHastText(node: any): string {
+  if (!node) return '';
+  if (node.type === 'text') return String(node.value || '');
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractHastText).join('');
+  }
+  return '';
+}
+
+export function createCodeBlockMetaRemarkPlugin() {
+  return () => (tree: any, file: any) => {
+    const metaQueues = new Map<string, ParsedCodeFenceMeta[]>();
+    visitTree(tree, 'code', (node: any) => {
+      if (!node || typeof node.meta !== 'string' || !node.meta.trim()) {
+        return;
+      }
+      const lang = String(node.lang || '').trim().toLowerCase();
+      if (lang === 'mermaid' || lang === 'html-preview' || ALL_DIAGRAM_LANGUAGES.includes(lang)) {
+        return;
+      }
+      const parsed = parseCodeFenceMeta(node.meta);
+      if (!parsed.title && parsed.highlightLines.length === 0 && !parsed.showLineNumbers) {
+        return;
+      }
+      const key = `${lang}\0${normalizeCodeKey(node.value || '')}`;
+      const queue = metaQueues.get(key);
+      if (queue) {
+        queue.push(parsed);
+      } else {
+        metaQueues.set(key, [parsed]);
+      }
+    });
+    if (file && metaQueues.size > 0) {
+      file.data = file.data || {};
+      file.data[VB_CODE_META_DATA_KEY] = metaQueues;
+    }
+  };
+}
+
+function splitHastNodeByNewline(node: any): any[][] {
+  if (!node) {
+    return [[]];
+  }
+  if (node.type === 'text') {
+    const parts = String(node.value || '').split('\n');
+    return parts.map((part) => (part ? [{ type: 'text', value: part }] : []));
+  }
+  if (node.type === 'element' && Array.isArray(node.children)) {
+    const lines = splitHastChildrenByNewline(node.children);
+    return lines.map((lineChildren) =>
+      lineChildren.length > 0
+        ? [
+            {
+              type: 'element',
+              tagName: node.tagName,
+              properties: { ...(node.properties || {}) },
+              children: lineChildren,
+            },
+          ]
+        : [],
+    );
+  }
+  return [[node]];
+}
+
+function splitHastChildrenByNewline(children: any[]): any[][] {
+  const lines: any[][] = [[]];
+  for (const child of children || []) {
+    const childLines = splitHastNodeByNewline(child);
+    lines[lines.length - 1].push(...childLines[0]);
+    for (let i = 1; i < childLines.length; i += 1) {
+      lines.push([...childLines[i]]);
+    }
+  }
+  return lines;
+}
+
+function wrapCodeNodeLines(
+  codeNode: any,
+  highlightSet: Set<number>,
+  showLineNumbers: boolean,
+) {
+  const lines = splitHastChildrenByNewline(codeNode.children || []);
+  // Drop the trailing empty slice produced by a single trailing newline at EOF.
+  if (lines.length > 1 && lines[lines.length - 1].length === 0) {
+    lines.pop();
+  }
+  const wrappedChildren: any[] = [];
+  lines.forEach((lineChildren, index) => {
+    const lineNum = index + 1;
+    const isHighlighted = highlightSet.has(lineNum);
+    const classes = ['code-line'];
+    if (isHighlighted) {
+      classes.push('code-line--highlighted');
+    }
+    wrappedChildren.push({
+      type: 'element',
+      tagName: 'span',
+      properties: {
+        className: classes,
+        dataLine: String(lineNum),
+        ...(isHighlighted ? { dataHighlighted: 'true' } : {}),
+      },
+      children: lineChildren.length > 0 ? lineChildren : [{ type: 'text', value: '' }],
+    });
+    if (index < lines.length - 1) {
+      wrappedChildren.push({ type: 'text', value: '\n' });
+    }
+  });
+  codeNode.children = wrappedChildren;
+  const existingClasses = Array.isArray(codeNode.properties?.className)
+    ? [...codeNode.properties.className]
+    : codeNode.properties?.className
+      ? [String(codeNode.properties.className)]
+      : [];
+  if (showLineNumbers && !existingClasses.includes('code-has-line-numbers')) {
+    existingClasses.push('code-has-line-numbers');
+  }
+  if (highlightSet.size > 0 && !existingClasses.includes('code-has-highlights')) {
+    existingClasses.push('code-has-highlights');
+  }
+  codeNode.properties = {
+    ...(codeNode.properties || {}),
+    className: existingClasses,
+  };
+}
+
 export function createCodeBlockRehypePlugin(options?: CodeBlockRehypeOptions) {
   const disableCollapse = Boolean(options?.disableCollapse);
   const defaultWrapEnabled = options?.defaultWrapEnabled !== false;
   const markInlineCode = options?.markInlineCode !== false;
 
-  return () => (tree: any) => {
+  return () => (tree: any, file: any) => {
+    const metaQueues = file?.data?.[VB_CODE_META_DATA_KEY] as
+      | Map<string, ParsedCodeFenceMeta[]>
+      | undefined;
     visitTree(tree, (node: any) => {
       if (node.type === 'element' && node.tagName === 'pre') {
         const oldChildren = JSON.parse(JSON.stringify(node.children));
@@ -161,6 +353,22 @@ export function createCodeBlockRehypePlugin(options?: CodeBlockRehypeOptions) {
         if (language === 'mermaid') return;
         if (language.toLowerCase() === 'html-preview') return;
         if (ALL_DIAGRAM_LANGUAGES.includes(language)) return;
+
+        let parsedMeta: ParsedCodeFenceMeta | undefined;
+        if (metaQueues && metaQueues.size > 0) {
+          const normalizedLang = language.trim().toLowerCase();
+          const codeKey = `${normalizedLang}\0${normalizeCodeKey(extractHastText(codeNode))}`;
+          const queue = metaQueues.get(codeKey);
+          if (queue && queue.length > 0) {
+            parsedMeta = queue.shift();
+          }
+        }
+        const codeTitle = parsedMeta?.title || '';
+        const highlightSet = new Set<number>(parsedMeta?.highlightLines || []);
+        const showLineNumbers = Boolean(parsedMeta?.showLineNumbers) || highlightSet.size > 0;
+        if (showLineNumbers || highlightSet.size > 0) {
+          wrapCodeNodeLines(codeNode, highlightSet, showLineNumbers);
+        }
 
         const codeCopyBtn = {
           type: 'element',
@@ -202,7 +410,19 @@ export function createCodeBlockRehypePlugin(options?: CodeBlockRehypeOptions) {
           ],
         };
 
-        const headerChildren: any[] = [languageTag, codeCopyBtn, codeWrapBtn];
+        const headerChildren: any[] = [];
+        if (codeTitle) {
+          headerChildren.push({
+            type: 'element',
+            tagName: 'span',
+            properties: {
+              class: 'code-block-title',
+              title: codeTitle,
+            },
+            children: [{ type: 'text', value: codeTitle }],
+          });
+        }
+        headerChildren.push(languageTag, codeCopyBtn, codeWrapBtn);
 
         if (!disableCollapse) {
           const codeToggleBtn = {
@@ -439,6 +659,7 @@ export function createCodeBlockPlugin(options?: CodeBlockOptions): MarkdownBytem
   const disableCollapse = Boolean(options?.disableCollapse);
 
   return {
+    remark: (processor) => processor.use(createCodeBlockMetaRemarkPlugin() as any),
     rehype: (processor) =>
       processor.use(
         createCodeBlockRehypePlugin({

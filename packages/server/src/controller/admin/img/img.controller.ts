@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Delete,
   Get,
@@ -20,6 +21,11 @@ import { SearchStaticOption } from 'src/types/setting.dto';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { StaticProvider } from 'src/provider/static/static.provider';
 import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import {
+  deleteOrphanImagesSchema,
+  type DeleteOrphanImagesInput,
+} from 'src/types/validation.schemas';
 import { isTrue } from 'src/utils/isTrue';
 import { ApiToken } from 'src/provider/swagger/token';
 import { createAdminUploadMulterOptions } from 'src/utils/uploadLimits';
@@ -120,6 +126,33 @@ export class ImgController {
     res.setHeader('Cache-Control', 'no-store');
     return res.download(filePath, path.basename(filePath));
   }
+  @Get('orphans')
+  async findOrphans() {
+    const data = await this.staticProvider.findOrphanImages();
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Post('orphans/delete')
+  async deleteOrphans(
+    @Body(new ZodValidationPipe(deleteOrphanImagesSchema)) body: DeleteOrphanImagesInput,
+  ) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止删除图片！',
+      };
+    }
+    const signs = Array.isArray(body?.signs) ? body.signs : [];
+    const data = await this.staticProvider.deleteOrphanImages(signs);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
   @Delete('/all/delete')
   async deleteALL() {
     if (config?.demo == true || config?.demo == 'true') {
@@ -149,12 +182,21 @@ export class ImgController {
     };
   }
   @Get('')
-  async getByOption(@Query('page') page: number, @Query('pageSize') pageSize = 5) {
+  async getByOption(
+    @Query('page') page: number,
+    @Query('pageSize') pageSize = 5,
+    @Query('search') search?: string,
+    @Query('storageType') storageType?: string,
+  ) {
+    const normalizedStorageType =
+      storageType === 'local' || storageType === 'picgo' ? storageType : undefined;
     const option: SearchStaticOption = {
       page: this.normalizePositiveInt(page, 1, 100000),
       pageSize: this.normalizePositiveInt(pageSize, 5, 100),
       staticType: 'img',
       view: 'public',
+      search: typeof search === 'string' && search.trim() ? search.trim() : undefined,
+      storageType: normalizedStorageType,
     };
     const data = await this.staticProvider.getByOption(option);
     return {

@@ -1,13 +1,21 @@
 import { Body, ConflictException, Controller, Delete, Get, Logger, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { Response } from 'express';
-import { CreateDraftDto, PublishDraftDto, ScheduleDraftDto, UpdateDraftDto } from 'src/types/draft.dto';
+import {
+  BatchUpdateDraftsDto,
+  CreateDraftDto,
+  PublishDraftDto,
+  ScheduleDraftDto,
+  UpdateDraftDto,
+} from 'src/types/draft.dto';
 import { SortOrder } from 'src/types/sort';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
 import { DraftProvider } from 'src/provider/draft/draft.provider';
 import { ArticleProvider } from 'src/provider/article/article.provider';
 import { ISRProvider } from 'src/provider/isr/isr.provider';
 import { config } from 'src/config';
+import { ZodValidationPipe } from 'src/pipe/zod-validation.pipe';
+import { batchUpdateDraftSchema } from 'src/types/validation.schemas';
 import { PipelineProvider } from 'src/provider/pipeline/pipeline.provider';
 import { ApiToken } from 'src/provider/swagger/token';
 import { DocumentProvider } from 'src/provider/document/document.provider';
@@ -76,7 +84,13 @@ export class DraftController {
     @Query('sortCreatedAt') sortCreatedAt?: SortOrder,
     @Query('startTime') startTime?: string,
     @Query('endTime') endTime?: string,
+    @Query('contentFormat') contentFormat?: string,
+    @Query('scheduled') scheduled?: string,
   ) {
+    const normalizedFormat: 'markdown' | 'html' | undefined =
+      contentFormat === 'markdown' || contentFormat === 'html' ? contentFormat : undefined;
+    const normalizedScheduled =
+      scheduled === 'true' ? true : scheduled === 'false' ? false : undefined;
     const option = {
       page: this.normalizePositiveInt(page, 1, 100000),
       pageSize: this.normalizePositiveInt(pageSize, 5, 100),
@@ -87,11 +101,35 @@ export class DraftController {
       startTime,
       endTime,
       toListView,
+      contentFormat: normalizedFormat,
+      scheduled: normalizedScheduled,
     };
     const data = await this.draftProvider.getByOption(option);
     return {
       statusCode: 200,
       data: this.sanitizeDraftPayload(data),
+    };
+  }
+
+  @Post('/batch-update')
+  async batchUpdate(
+    @Body(new ZodValidationPipe(batchUpdateDraftSchema)) body: BatchUpdateDraftsDto,
+  ) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止批量修改草稿！',
+      };
+    }
+    const data = await this.draftProvider.batchUpdate(body);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
+      for (const id of data.updatedIds || []) {
+        void this.searchIndexProvider.syncSource('draft', id, 'draft batch update').catch(() => undefined);
+      }
+    }
+    return {
+      statusCode: 200,
+      data,
     };
   }
 
@@ -110,6 +148,69 @@ export class DraftController {
           createdAt: draft.createdAt,
           updatedAt: draft.updatedAt,
         })),
+      },
+    };
+  }
+
+  @Get('/:id/revisions')
+  async getRevisions(@Param('id') id: number, @Query('limit') limit = 30) {
+    const draftId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    if (!draftId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid draft id',
+      };
+    }
+    const safeLimit = this.normalizePositiveInt(limit, 30, 100);
+    const data = await this.draftProvider.listRevisions(draftId, safeLimit);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Get('/:id/revisions/:revisionId')
+  async getRevision(@Param('id') id: number, @Param('revisionId') revisionId: number) {
+    const draftId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    const targetRevisionId = this.normalizePositiveInt(revisionId, 0, Number.MAX_SAFE_INTEGER);
+    if (!draftId || !targetRevisionId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid draft or revision id',
+      };
+    }
+    const data = await this.draftProvider.getRevision(draftId, targetRevisionId);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Post('/:id/revisions/:revisionId/restore')
+  async restoreRevision(@Param('id') id: number, @Param('revisionId') revisionId: number) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止恢复草稿版本！',
+      };
+    }
+    const draftId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    const targetRevisionId = this.normalizePositiveInt(revisionId, 0, Number.MAX_SAFE_INTEGER);
+    if (!draftId || !targetRevisionId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid draft or revision id',
+      };
+    }
+    const data = await this.draftProvider.restoreRevision(draftId, targetRevisionId);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
+      void this.searchIndexProvider.syncSource('draft', draftId, 'draft revision restore').catch(() => undefined);
+    }
+    return {
+      statusCode: 200,
+      data: {
+        ...data,
+        draft: this.sanitizeDraftPayload(data?.draft),
       },
     };
   }

@@ -5,19 +5,6 @@ const withBundleAnalyzer = require("@next/bundle-analyzer")({
 const os = require("os");
 const isDev = process.env.NODE_ENV == "development";
 const DEV_ASSET_DEPLOYMENT_ID = "dev-nocache-1";
-const rewites =
-  process.env.NODE_ENV == "development"
-    ? {
-        async rewrites() {
-          return [
-            {
-              source: "/api/:path*",
-              destination: "http://127.0.0.1:3000/api/:path*", // Proxy to Backend
-            },
-          ];
-        },
-      }
-    : {};
 
 const getAllowDomains = () => {
   const domainsInEnv = process.env.VAN_BLOG_ALLOW_DOMAINS || "";
@@ -460,7 +447,7 @@ module.exports = withBundleAnalyzer({
       },
       {
         source:
-          "/:path(background.svg|favicon.ico|logo.svg|markdown.css|more.png|robots.txt|yly_tools_logo.png)",
+          "/:path(background.svg|favicon.ico|logo.svg|markdown.css|more.png|yly_tools_logo.png)",
         headers: [
           {
             key: "Cache-Control",
@@ -481,6 +468,16 @@ module.exports = withBundleAnalyzer({
   images: {
     remotePatterns: getRemotePatterns(),
   },
+  async rewrites() {
+    if (isDev) {
+      return [
+        {
+          source: "/api/:path*",
+          destination: "http://127.0.0.1:3000/api/:path*", // Proxy to Backend
+        },
+      ];
+    }
+    return [];
+  },
   ...getCdnUrl(),
-  ...rewites,
 });

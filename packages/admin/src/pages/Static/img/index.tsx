@@ -4,7 +4,9 @@ import UploadBtn from '@/components/UploadBtn';
 import {
   deleteAllIMG,
   deleteImgBySign,
+  deleteOrphanImgs,
   getImgs,
+  getOrphanImgs,
   searchArtclesByLink,
 } from '@/services/van-blog/api';
 import { useNum } from '@/services/van-blog/useNum';
@@ -21,6 +23,7 @@ import {
   Select,
   Space,
   Spin,
+  Switch,
   Table,
   Tag,
   Typography,
@@ -71,6 +74,21 @@ type UploadResult = {
   isNew?: boolean;
 };
 
+const WATERMARK_PREF_KEY = 'vanblog-admin-upload-watermark';
+
+function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B';
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 const ImgPage = () => {
   const [data, setData] = useState<StaticItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -84,6 +102,23 @@ const ImgPage = () => {
   const [storageTypeFilter, setStorageTypeFilter] = useState<StorageTypeFilter>('all');
   const [selectedSigns, setSelectedSigns] = useState<string[]>([]);
   const [batchDeleting, setBatchDeleting] = useState(false);
+  const [withWaterMark, setWithWaterMark] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(WATERMARK_PREF_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [orphanModalOpen, setOrphanModalOpen] = useState(false);
+  const [orphanScanning, setOrphanScanning] = useState(false);
+  const [orphanDeleting, setOrphanDeleting] = useState(false);
+  const [orphanScanResult, setOrphanScanResult] = useState<{
+    totalImages: number;
+    orphanCount: number;
+    totalBytes: number;
+    items: Array<StaticItem & { sizeBytes?: number }>;
+  } | null>(null);
+  const [selectedOrphanSigns, setSelectedOrphanSigns] = useState<string[]>([]);
   const { initialState } = useModel('@@initialState');
 
   const showDelBtn = useMemo(() => {
@@ -141,6 +176,70 @@ const ImgPage = () => {
       message.error('刷新图片列表失败！');
     }
   }
+  const showReferencesForItem = useCallback(async (item: StaticItem) => {
+    const { data: hits } = await searchArtclesByLink(getImgLink(item.realPath));
+    const articleHits: ArticleLinkHit[] = hits || [];
+    Modal.info({
+      title: '被引用文章',
+      content: (
+        <Table<ArticleLinkHit>
+          pagination={{
+            hideOnSinglePage: true,
+          }}
+          rowKey={'id'}
+          dataSource={articleHits}
+          size="small"
+          columns={[
+            { title: '文章 ID', dataIndex: 'id', key: 'id' },
+            { title: '标题', dataIndex: 'title', key: 'title' },
+            {
+              title: '操作',
+              key: 'action',
+              render: (_, record) => (
+                <a
+                  key={'editable' + record.id}
+                  onClick={() => {
+                    history.push(`/editor?type=article&id=${record.id}`);
+                  }}
+                >
+                  编辑
+                </a>
+              ),
+            },
+          ]}
+        />
+      ),
+    });
+  }, []);
+
+  const handleToggleWatermark = useCallback((checked: boolean) => {
+    setWithWaterMark(checked);
+    try {
+      window.localStorage.setItem(WATERMARK_PREF_KEY, checked ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
+  }, []);
+
+  const handleScanOrphans = useCallback(async () => {
+    setOrphanModalOpen(true);
+    setOrphanScanning(true);
+    setSelectedOrphanSigns([]);
+    try {
+      const res = await getOrphanImgs();
+      if (res?.statusCode !== 200) {
+        throw new Error(res?.message || '扫描未引用图片失败');
+      }
+      const scanData = res?.data || { totalImages: 0, orphanCount: 0, totalBytes: 0, items: [] };
+      setOrphanScanResult(scanData);
+      setSelectedOrphanSigns((scanData.items || []).map((item: StaticItem) => item.sign).filter(Boolean));
+    } catch (error: any) {
+      message.error(error?.message || '扫描未引用图片失败');
+    } finally {
+      setOrphanScanning(false);
+    }
+  }, []);
+
   async function handleItemClick({ event, props, triggerEvent, data }) {
     if (!clickItem) {
       return;
@@ -178,43 +277,7 @@ const ImgPage = () => {
         downloadImg(clickItem.name, clickItem.realPath);
         break;
       case 'searchByLink':
-        const { data } = await searchArtclesByLink(getImgLink(clickItem.realPath));
-        const articleHits: ArticleLinkHit[] = data || [];
-        Modal.info({
-          title: '被引用文章',
-
-          content: (
-            <Table<ArticleLinkHit>
-              pagination={{
-                hideOnSinglePage: true,
-              }}
-              rowKey={'id'}
-              dataSource={articleHits}
-              size="small"
-              columns={[
-                { title: '文章 ID', dataIndex: 'id', key: 'id' },
-                { title: '标题', dataIndex: 'title', key: 'title' },
-                {
-                  title: '操作',
-                  key: 'action',
-                  render: (_, record) => {
-                    return (
-                      <a
-                        key={'editable' + record.id}
-                        onClick={() => {
-                          history.push(`/editor?type=${'article'}&id=${record.id}`);
-                        }}
-                      >
-                        编辑
-                      </a>
-                    );
-                  },
-                },
-              ]}
-            />
-          ),
-        });
-        // console.log(data);
+        await showReferencesForItem(clickItem);
         break;
     }
   }
@@ -239,7 +302,13 @@ const ImgPage = () => {
     const requestSeq = ++fetchSeqRef.current;
     setLoading(true);
     try {
-      const { data: res } = await getImgs(page, pageSize as number);
+      const hasServerFilter = searchKeyword.trim() !== '' || storageTypeFilter !== 'all';
+      const { data: res } = hasServerFilter
+        ? await getImgs(page, pageSize as number, {
+            search: searchKeyword.trim() || undefined,
+            storageType: storageTypeFilter === 'all' ? undefined : storageTypeFilter,
+          })
+        : await getImgs(page, pageSize as number);
       if (!mountedRef.current || requestSeq !== fetchSeqRef.current) {
         return;
       }
@@ -255,10 +324,36 @@ const ImgPage = () => {
         setLoading(false);
       }
     }
-  }, [setData, page, pageSize, setTotal, setLoading]);
+  }, [page, pageSize, searchKeyword, storageTypeFilter]);
   useEffect(() => {
     fetchData();
   }, [fetchData]);
+
+  const handleDeleteOrphans = useCallback(async () => {
+    if (selectedOrphanSigns.length === 0) {
+      return;
+    }
+    setOrphanDeleting(true);
+    try {
+      const res = await deleteOrphanImgs(selectedOrphanSigns);
+      if (res?.statusCode !== 200) {
+        throw new Error(res?.message || '清理未引用图片失败');
+      }
+      const deletedCount = Array.isArray(res?.data?.deletedSigns) ? res.data.deletedSigns.length : 0;
+      const skippedCount = Array.isArray(res?.data?.skippedSigns) ? res.data.skippedSigns.length : 0;
+      message.success(
+        skippedCount > 0
+          ? `已清理 ${deletedCount} 张未引用图片（跳过 ${skippedCount} 张已恢复引用/受保护图片）`
+          : `已清理 ${deletedCount} 张未引用图片`,
+      );
+      setOrphanModalOpen(false);
+      await fetchData();
+    } catch (error: any) {
+      message.error(error?.message || '清理未引用图片失败');
+    } finally {
+      setOrphanDeleting(false);
+    }
+  }, [fetchData, selectedOrphanSigns]);
 
   useEffect(() => {
     const validSigns = new Set(data.map((item) => item.sign));
@@ -376,6 +471,7 @@ const ImgPage = () => {
     }
     return false;
   }, [initialState]);
+  const uploadUrl = `/api/admin/img/upload?withWaterMark=${withWaterMark ? 'true' : 'false'}`;
   return (
     <PageContainer
       className="t-0"
@@ -383,12 +479,26 @@ const ImgPage = () => {
         title: (
           <TipTitle
             title="图片管理"
-            tip="设置页可更改图片存储方式。对着图片点右键可解锁更多操作哦"
+            tip="支持全库检索、上传水印开关、孤儿图扫描；也可直接点击卡片下方操作或右键菜单"
           />
         ),
       }}
       extra={
-        <Space>
+        <Space wrap>
+          <Space size={6}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              上传水印
+            </Typography.Text>
+            <Switch
+              size="small"
+              aria-label="上传水印开关"
+              checked={withWaterMark}
+              onChange={handleToggleWatermark}
+            />
+          </Space>
+          <Button onClick={() => void handleScanOrphans()} data-testid="scan-orphan-imgs-btn">
+            扫描未引用图片
+          </Button>
           {showDelAllBtn && (
             <Button
               danger
@@ -474,7 +584,7 @@ const ImgPage = () => {
 
               fetchData();
             }}
-            url="/api/admin/img/upload?withWaterMark=true"
+            url={uploadUrl}
             accept=".png,.jpg,.jpeg,.webp,.jiff,.gif"
           />
           <UploadBtn
@@ -491,7 +601,7 @@ const ImgPage = () => {
 
               fetchData();
             }}
-            url="/api/admin/img/upload?withWaterMark=true"
+            url={uploadUrl}
             accept=".png,.jpg,.jpeg,.webp,.jiff,.gif"
           />
         </Space>
@@ -552,28 +662,41 @@ const ImgPage = () => {
             <Input
               allowClear
               aria-label="按文件名搜索"
-              placeholder="按文件名搜索"
+              placeholder="按文件名搜索全库"
               style={{ width: 220 }}
               value={searchKeyword}
-              onChange={(e) => setSearchKeyword(e.target.value)}
+              onChange={(e) => {
+                setSearchKeyword(e.target.value);
+                if (page !== 1) {
+                  (setPage as any)(1);
+                }
+              }}
             />
             <Select<StorageTypeFilter>
               aria-label="按存储类型筛选"
               style={{ width: 140 }}
               value={storageTypeFilter}
               options={STORAGE_TYPE_OPTIONS}
-              onChange={(val) => setStorageTypeFilter(val)}
+              onChange={(val) => {
+                setStorageTypeFilter(val);
+                if (page !== 1) {
+                  (setPage as any)(1);
+                }
+              }}
             />
             {isFiltered && (
               <>
                 <Typography.Text type="secondary">
-                  当前页匹配 {filteredData.length} / {data.length} 张
+                  匹配 {total} 张（本页 {filteredData.length} 张）
                 </Typography.Text>
                 <Button
                   size="small"
                   onClick={() => {
                     setSearchKeyword('');
                     setStorageTypeFilter('all');
+                    if (page !== 1) {
+                      (setPage as any)(1);
+                    }
                   }}
                 >
                   重置筛选
@@ -747,6 +870,61 @@ const ImgPage = () => {
                         {item.storageType === 'picgo' ? 'OSS' : '本地'}
                       </Tag>
                     </div>
+                    <div
+                      data-testid={`static-img-actions-${item.sign}`}
+                      style={{
+                        width: '100%',
+                        marginTop: 6,
+                        paddingTop: 6,
+                        borderTop: '1px dashed rgba(148, 163, 184, 0.2)',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        gap: 4,
+                      }}
+                    >
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                        onClick={() => copyImgLink(item.realPath)}
+                      >
+                        链接
+                      </Button>
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                        onClick={() => copyImgLink(item.realPath, true, undefined, false)}
+                      >
+                        MD
+                      </Button>
+                      <Button
+                        size="small"
+                        type="link"
+                        style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                        onClick={() => void showReferencesForItem(item)}
+                      >
+                        引用
+                      </Button>
+                      {showDelBtn ? (
+                        <Button
+                          size="small"
+                          type="link"
+                          danger
+                          style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                          onClick={() => {
+                            const targetSign = item.sign;
+                            Modal.confirm({
+                              title: '确定删除该图片吗？删除后不可恢复！',
+                              onOk: () => deleteImg(targetSign),
+                            });
+                          }}
+                        >
+                          删除
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 );
               })}
@@ -770,6 +948,94 @@ const ImgPage = () => {
           />
         </Spin>
       </RcResizeObserver>
+
+      {orphanModalOpen ? (
+        <Modal
+          open={orphanModalOpen}
+          title="未引用图片扫描"
+          width="min(92vw, 760px)"
+          onCancel={() => setOrphanModalOpen(false)}
+          footer={[
+            <Button key="close" onClick={() => setOrphanModalOpen(false)}>
+              关闭
+            </Button>,
+            ...(showDelBtn && (orphanScanResult?.orphanCount || 0) > 0
+              ? [
+                  <Button
+                    key="delete"
+                    danger
+                    type="primary"
+                    loading={orphanDeleting}
+                    disabled={selectedOrphanSigns.length === 0}
+                    onClick={() => void handleDeleteOrphans()}
+                  >
+                    清理所选 ({selectedOrphanSigns.length})
+                  </Button>,
+                ]
+              : []),
+          ]}
+        >
+          <Spin spinning={orphanScanning}>
+            {orphanScanResult ? (
+              <div>
+                <Space wrap style={{ marginBottom: 12 }}>
+                  <Tag>图片总数：{orphanScanResult.totalImages}</Tag>
+                  <Tag color={orphanScanResult.orphanCount > 0 ? 'orange' : 'green'}>
+                    未引用：{orphanScanResult.orphanCount}
+                  </Tag>
+                  <Tag color="blue">
+                    预计可释放：{formatByteSize(orphanScanResult.totalBytes)}
+                  </Tag>
+                </Space>
+                {orphanScanResult.items.length === 0 ? (
+                  <Empty description="所有图片均已被站点内容或配置引用，无需清理" />
+                ) : (
+                  <div style={{ maxHeight: 360, overflowY: 'auto' }}>
+                    {orphanScanResult.items.map((item) => {
+                      const checked = selectedOrphanSigns.includes(item.sign);
+                      return (
+                        <div
+                          key={item.sign}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 10,
+                            padding: '6px 8px',
+                            borderBottom: '1px solid rgba(148, 163, 184, 0.16)',
+                          }}
+                        >
+                          <Checkbox
+                            checked={checked}
+                            disabled={!showDelBtn}
+                            onChange={(e) => {
+                              setSelectedOrphanSigns((prev) =>
+                                e.target.checked
+                                  ? Array.from(new Set([...prev, item.sign]))
+                                  : prev.filter((s) => s !== item.sign),
+                              );
+                            }}
+                          >
+                            <Space size={8}>
+                              <Typography.Text>{item.name}</Typography.Text>
+                              <Tag color={item.storageType === 'picgo' ? 'blue' : 'default'}>
+                                {item.storageType === 'picgo' ? 'OSS' : '本地'}
+                              </Tag>
+                            </Space>
+                          </Checkbox>
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                            {formatByteSize(item.sizeBytes || 0)}
+                          </Typography.Text>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </Spin>
+        </Modal>
+      ) : null}
     </PageContainer>
   );
 };

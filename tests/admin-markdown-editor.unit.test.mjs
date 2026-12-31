@@ -12,10 +12,6 @@ import {
   insertTextAtRange,
   resolveEditorEngine,
 } from '../packages/admin/src/components/MarkdownEditor/utils.ts';
-import {
-  consumeMarkdownUpdate,
-  shouldSyncExternalMarkdown,
-} from '../packages/admin/src/components/MarkdownEditor/sync.ts';
 import { remarkBracketMath } from '../packages/admin/src/components/Editor/plugins/bracketMath.ts';
 
 test('markdown editor snippet builders keep expected markdown syntax', () => {
@@ -40,37 +36,6 @@ test('markdown editor insertion helper applies toolbar text at the cursor', () =
   const result = insertTextAtRange('hello world', { start: 6, end: 11 }, '😊');
   assert.equal(result.value, 'hello 😊');
   assert.deepEqual(result.selection, { start: 8, end: 8 });
-});
-
-test('markdown editor sync helpers avoid controlled update loops', () => {
-  assert.equal(shouldSyncExternalMarkdown('next', 'prev'), true);
-  assert.equal(shouldSyncExternalMarkdown('same', 'same'), false);
-
-  const suppressed = consumeMarkdownUpdate(
-    {
-      currentMarkdown: 'server value',
-      suppressNextChange: true,
-    },
-    'server value',
-  );
-  assert.equal(suppressed.shouldEmit, false);
-  assert.deepEqual(suppressed.state, {
-    currentMarkdown: 'server value',
-    suppressNextChange: false,
-  });
-
-  const emitted = consumeMarkdownUpdate(
-    {
-      currentMarkdown: 'before',
-      suppressNextChange: false,
-    },
-    'after',
-  );
-  assert.equal(emitted.shouldEmit, true);
-  assert.deepEqual(emitted.state, {
-    currentMarkdown: 'after',
-    suppressNextChange: false,
-  });
 });
 
 // mdast 的 text.value 里转义已经被消解，所以插件必须回原文取公式。

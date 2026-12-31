@@ -9,6 +9,8 @@ export default function MarkdownTocBar(props: {
   items?: NavItem[];
   headingOffset?: number;
   mobile?: boolean;
+  flat?: boolean;
+  onSelectHeading?: () => void;
 }) {
   const hasPrecomputedItems = props.items !== undefined;
   const [parsedItems, setParsedItems] = useState<NavItem[]>([]);
@@ -45,6 +47,8 @@ export default function MarkdownTocBar(props: {
     <Core
       items={navData}
       mobile={props.mobile}
+      flat={props.flat}
+      onSelectHeading={props.onSelectHeading}
       headingOffset={props.headingOffset || 0}
     />
   );

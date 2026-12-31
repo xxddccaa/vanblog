@@ -4,12 +4,10 @@ import {
   Injectable,
   Logger,
   NotImplementedException,
-  Optional,
 } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
+import { randomUUID } from 'crypto';
 import { SearchStaticOption, StaticType, StorageType } from 'src/types/setting.dto';
-import { Static, StaticDocument } from 'src/scheme/static.schema';
+import type { Static } from 'src/types/models';
 import { encryptFileMD5 } from 'src/utils/crypto';
 import { ArticleProvider } from '../article/article.provider';
 import { SettingProvider } from '../setting/setting.provider';
@@ -53,32 +51,12 @@ export class StaticProvider {
   private readonly imageJobWaiters: Array<() => void> = [];
 
   constructor(
-    @InjectModel('Static')
-    private staticModel: Model<StaticDocument>,
     private readonly settingProvider: SettingProvider,
     private readonly metaProvider: MetaProvider,
     private readonly localProvider: LocalProvider,
     private readonly articleProvder: ArticleProvider,
-    @Optional()
-    private readonly structuredDataService?: StructuredDataService,
+    private readonly structuredDataService: StructuredDataService,
   ) {}
-  publicView = {
-    _id: 0,
-  };
-  adminView = undefined;
-  getView(view: 'admin' | 'public') {
-    if (view == 'admin') {
-      return this.adminView;
-    }
-    return this.publicView;
-  }
-
-  private getStaticUpdateFilter(item: any) {
-    if (item?._id) {
-      return { _id: item._id };
-    }
-    return { sign: item?.sign };
-  }
 
   private async runWithImageProcessingLimit<T>(task: () => Promise<T>): Promise<T> {
     if (this.activeImageJobs >= MAX_IMAGE_PROCESSING_CONCURRENCY) {
@@ -276,9 +254,7 @@ export class StaticProvider {
   }
   async importItems(items: Static[], clearExisting: boolean = false) {
     if (clearExisting) {
-      // 可选：清空现有的静态文件记录（不删除实际文件）
-      await this.staticModel.deleteMany({});
-      await this.structuredDataService?.deleteAllStatics();
+      await this.structuredDataService.deleteAllStatics();
     }
 
     for (const each of items) {
@@ -286,9 +262,8 @@ export class StaticProvider {
       if (!oldItem) {
         await this.createInDB(each);
       } else {
-        await this.staticModel.updateOne(this.getStaticUpdateFilter(oldItem), each);
-        await this.structuredDataService?.upsertStatic({
-          ...(oldItem?._doc || oldItem),
+        await this.structuredDataService.upsertStatic({
+          ...oldItem,
           ...each,
         });
       }
@@ -421,74 +396,46 @@ export class StaticProvider {
     }
   }
   async createInDB(dto: Partial<Static>) {
-    const newModal = new this.staticModel(dto);
-    const saved = await newModal.save();
-    await this.structuredDataService?.upsertStatic(saved.toObject());
-    return saved;
+    const payload = {
+      _id: randomUUID(),
+      ...dto,
+      updatedAt: dto.updatedAt || new Date(),
+    };
+    await this.structuredDataService.upsertStatic(payload);
+    return payload;
   }
   async getOneBySign(sign: string) {
-    const item = await this.structuredDataService?.getStaticBySign(sign);
-    if (item || this.structuredDataService?.isInitialized()) {
-      return item as any;
-    }
-    return await this.staticModel.findOne({ sign }).exec();
+    return ((await this.structuredDataService.getStaticBySign(sign)) as any) || null;
   }
   async getAll(type: StaticType, view: 'admin' | 'public') {
-    const items = await this.structuredDataService?.listStatics(type);
-    if (items?.length || this.structuredDataService?.isInitialized()) {
-      if (view === 'public') {
-        return items.map((item: any) => {
-          const payload = { ...(item?._doc || item) };
-          delete payload._id;
-          return payload;
-        }) as any;
-      }
-      return items as any;
-    }
-    return await this.staticModel.find({ staticType: type }, this.getView(view)).exec();
-  }
-  async exportAll() {
-    const items = await this.structuredDataService?.exportStatics();
-    if (items?.length || this.structuredDataService?.isInitialized()) {
+    const items = await this.structuredDataService.listStatics(type);
+    if (view === 'public') {
       return items.map((item: any) => {
-        const payload = { ...(item?._doc || item) };
+        const payload = { ...item };
         delete payload._id;
         return payload;
       }) as any;
     }
-    return await this.staticModel.find({}, this.getView('public')).exec();
+    return items as any;
+  }
+  async exportAll() {
+    const items = await this.structuredDataService.exportStatics();
+    return items.map((item: any) => {
+      const payload = { ...item };
+      delete payload._id;
+      return payload;
+    }) as any;
   }
   async getByOption(option: SearchStaticOption) {
-    const pgResult = await this.structuredDataService?.queryStatics(option);
-    if (
-      pgResult &&
-      (pgResult.items.length || pgResult.total || this.structuredDataService?.isInitialized())
-    ) {
-      const data = await mapWithConcurrency(
-        pgResult.items,
-        STATIC_LIST_STAT_CONCURRENCY,
-        (item: any) => this.decorateStaticItem(item),
-      );
-      return {
-        total: pgResult.total,
-        data,
-      };
-    }
-    const query: any = {};
-    if (option.staticType) {
-      query.staticType = option.staticType;
-    }
-    const total = await this.staticModel.countDocuments(query);
-    const items = await this.staticModel
-      .find(query, this.getView(option.view))
-      .sort({ updatedAt: -1 })
-      .limit(option.pageSize)
-      .skip(option.page * option.pageSize - option.pageSize);
+    const pgResult = await this.structuredDataService.queryStatics(option);
+    const data = await mapWithConcurrency(
+      pgResult.items,
+      STATIC_LIST_STAT_CONCURRENCY,
+      (item: any) => this.decorateStaticItem(item),
+    );
     return {
-      total,
-      data: await mapWithConcurrency(items, STATIC_LIST_STAT_CONCURRENCY, (item) =>
-        this.decorateStaticItem(item),
-      ),
+      total: pgResult.total,
+      data,
     };
   }
   async deleteCustomPage(path: string) {
@@ -518,12 +465,10 @@ export class StaticProvider {
   }
 
   async deleteOneBySign(sign: string) {
-    // 先删除实际上的。
     const toDeleteData = await this.getOneBySign(sign);
     if (!toDeleteData) {
-      const result = await this.staticModel.deleteOne({ sign });
-      await this.structuredDataService?.deleteStaticBySign(sign);
-      return result;
+      await this.structuredDataService.deleteStaticBySign(sign);
+      return { acknowledged: true, deletedCount: 0 };
     }
     const storageType = toDeleteData.storageType;
     switch (storageType) {
@@ -535,9 +480,8 @@ export class StaticProvider {
           `Deleted database record only for external PicGo asset: ${toDeleteData.name || sign}`,
         );
     }
-    const result = await this.staticModel.deleteOne({ sign });
-    await this.structuredDataService?.deleteStaticBySign(sign);
-    return result;
+    await this.structuredDataService.deleteStaticBySign(sign);
+    return { acknowledged: true, deletedCount: 1 };
   }
   async deleteAllIMG() {
     // 获取站点信息，确定哪些图片需要保留
@@ -605,6 +549,186 @@ export class StaticProvider {
       deletedCount,
       skippedCount,
       message: `成功删除 ${deletedCount} 张图片，跳过 ${skippedCount} 张必要图片（网站图标、用户头像、站点Logo、后台品牌图）`,
+    };
+  }
+
+  private safeDecodeText(raw: string): string {
+    // Decode each contiguous percent-encoded sequence independently so a single literal '%'
+    // (such as "100%" or CSS widths) never aborts decoding for the rest of the corpus.
+    return String(raw || '').replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
+  }
+
+  private isProtectedSiteImage(item: any, siteInfo: any): boolean {
+    if (item?.name && String(item.name).startsWith('favicon.')) {
+      return true;
+    }
+    const protectedFields = [
+      siteInfo?.authorLogo,
+      siteInfo?.authorLogoDark,
+      siteInfo?.siteLogo,
+      siteInfo?.siteLogoDark,
+      siteInfo?.adminLogo,
+      siteInfo?.adminFavicon,
+      siteInfo?.favicon,
+    ]
+      .map((val) => String(val || '').trim())
+      .filter(Boolean);
+    const currentRealPath = String(item?.realPath || '').trim();
+    const currentFileName = currentRealPath.split('/').pop() || '';
+    for (const url of protectedFields) {
+      if (url === currentRealPath) {
+        return true;
+      }
+      const fieldFileName = url.split('?')[0].split('#')[0].split('/').pop() || '';
+      if (fieldFileName && (fieldFileName === currentFileName || fieldFileName === item?.name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async estimateImageBytes(item: any): Promise<number> {
+    if (item?.storageType === 'local' && item?.staticType && item?.name) {
+      const storagePath = StoragePath[item.staticType] || StoragePath['img'];
+      const filePath = path.join(config.staticPath, storagePath, item.name);
+      try {
+        const stat = await fs.promises.stat(filePath);
+        if (Number.isFinite(stat.size) && stat.size >= 0) {
+          return stat.size;
+        }
+      } catch {
+        return 0;
+      }
+    }
+    const sizeText = String(item?.meta?.size || '').trim();
+    const match = sizeText.match(/^([\d.]+)\s*(B|KB|MB|GB)$/i);
+    if (!match) {
+      return 0;
+    }
+    const num = Number(match[1]);
+    const unit = match[2].toUpperCase();
+    if (!Number.isFinite(num) || num <= 0) {
+      return 0;
+    }
+    const scale =
+      unit === 'GB' ? 1024 ** 3 : unit === 'MB' ? 1024 ** 2 : unit === 'KB' ? 1024 : 1;
+    return Math.round(num * scale);
+  }
+
+  async findOrphanImages() {
+    const [allImages, siteInfo, refTexts] = await Promise.all([
+      this.getAll('img', 'admin'),
+      this.metaProvider.getSiteInfo(),
+      this.structuredDataService.collectImageReferenceTexts(),
+    ]);
+
+    const rawCorpus = (refTexts || []).join('\n');
+    const decodedCorpus = this.safeDecodeText(rawCorpus);
+
+    const orphanCandidates = (allImages || []).filter((item: any) => {
+      if (this.isProtectedSiteImage(item, siteInfo)) {
+        return false;
+      }
+      const candidates = new Set<string>();
+      const realPath = String(item?.realPath || '').trim();
+      const name = String(item?.name || '').trim();
+      if (realPath) {
+        candidates.add(realPath);
+        candidates.add(this.safeDecodeText(realPath));
+        try {
+          candidates.add(encodeURI(realPath));
+        } catch {
+          // Ignore malformed URI paths.
+        }
+      }
+      if (name) {
+        candidates.add(name);
+        candidates.add(this.safeDecodeText(name));
+      }
+      for (const token of candidates) {
+        if (token && (rawCorpus.includes(token) || decodedCorpus.includes(token))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const decorated = await mapWithConcurrency(
+      orphanCandidates,
+      STATIC_LIST_STAT_CONCURRENCY,
+      async (item: any) => {
+        const [decoratedItem, bytes] = await Promise.all([
+          this.decorateStaticItem(item),
+          this.estimateImageBytes(item),
+        ]);
+        return {
+          ...decoratedItem,
+          sizeBytes: bytes,
+        };
+      },
+    );
+
+    const totalBytes = decorated.reduce(
+      (sum: number, item: any) => sum + Number(item?.sizeBytes || 0),
+      0,
+    );
+
+    return {
+      totalImages: Array.isArray(allImages) ? allImages.length : 0,
+      orphanCount: decorated.length,
+      totalBytes,
+      items: decorated,
+    };
+  }
+
+  async deleteOrphanImages(signs: string[]) {
+    const requestedSigns = Array.from(
+      new Set((Array.isArray(signs) ? signs : []).map((s) => String(s || '').trim()).filter(Boolean)),
+    );
+    if (requestedSigns.length === 0) {
+      return {
+        deletedSigns: [] as string[],
+        skippedSigns: [] as string[],
+        failedSigns: [] as string[],
+      };
+    }
+
+    // Re-verify orphan status on the server so referenced or protected images cannot be deleted via forged signs.
+    const scanResult = await this.findOrphanImages();
+    const validOrphanSigns = new Set(
+      (scanResult.items || []).map((item: any) => String(item?.sign || '')).filter(Boolean),
+    );
+
+    const deletedSigns: string[] = [];
+    const skippedSigns: string[] = [];
+    const failedSigns: string[] = [];
+
+    for (const sign of requestedSigns) {
+      if (!validOrphanSigns.has(sign)) {
+        skippedSigns.push(sign);
+        continue;
+      }
+      try {
+        await this.deleteOneBySign(sign);
+        deletedSigns.push(sign);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to delete orphan image ${sign}: ${(error as any)?.message || error}`,
+        );
+        failedSigns.push(sign);
+      }
+    }
+
+    return {
+      deletedSigns,
+      skippedSigns,
+      failedSigns,
     };
   }
 }

@@ -6,11 +6,6 @@ import { decode } from 'js-base64';
 
 describe('SettingProvider adminTheme', () => {
   const createProvider = () => {
-    const settingModel = {
-      create: jest.fn().mockResolvedValue({ _id: 'setting-1' }),
-      updateOne: jest.fn().mockResolvedValue({ acknowledged: true }),
-      find: jest.fn(),
-    };
     const structuredDataService = {
       getSetting: jest.fn().mockResolvedValue(null),
       upsertSetting: jest.fn().mockResolvedValue(undefined),
@@ -18,30 +13,23 @@ describe('SettingProvider adminTheme', () => {
     };
 
     const provider = new SettingProvider(
-      settingModel as any,
       null as any,
       structuredDataService as any,
     );
 
     return {
       provider,
-      settingModel,
       structuredDataService,
     };
   };
 
   it('creates the default admin theme when the setting is missing', async () => {
-    const { provider, settingModel, structuredDataService } = createProvider();
+    const { provider, structuredDataService } = createProvider();
 
     await expect(provider.getAdminThemeSetting()).resolves.toEqual(defaultAdminThemeSetting);
-    expect(settingModel.create).toHaveBeenCalledWith({
-      type: 'adminTheme',
-      value: defaultAdminThemeSetting,
-    });
     expect(structuredDataService.upsertSetting).toHaveBeenCalledWith(
       'adminTheme',
       defaultAdminThemeSetting,
-      'setting-1',
     );
   });
 
@@ -85,7 +73,7 @@ describe('SettingProvider adminTheme', () => {
   });
 
   it('normalizes and persists legacy 4-color updates alongside full v1 style configs', async () => {
-    const { provider, settingModel, structuredDataService } = createProvider();
+    const { provider, structuredDataService } = createProvider();
     structuredDataService.getSetting
       .mockResolvedValueOnce({ value: defaultAdminThemeSetting })
       .mockResolvedValueOnce({ value: defaultAdminThemeSetting });
@@ -112,15 +100,6 @@ describe('SettingProvider adminTheme', () => {
       } as any),
     ).resolves.toEqual(expectedLegacyMigrated);
 
-    expect(settingModel.updateOne).toHaveBeenCalledWith(
-      { type: 'adminTheme' },
-      {
-        type: 'adminTheme',
-        value: expectedLegacyMigrated,
-        updatedAt: expect.any(Date),
-      },
-      { upsert: true },
-    );
     expect(structuredDataService.upsertSetting).toHaveBeenCalledWith(
       'adminTheme',
       expectedLegacyMigrated,
@@ -347,7 +326,7 @@ describe('SettingProvider adminTheme', () => {
 
   describe('font setting validation', () => {
     it('rejects malicious CSS/XSS payloads, disallowed protocols, and invalid whitelist values', async () => {
-      const { provider, structuredDataService, settingModel } = createProvider();
+      const { provider, structuredDataService } = createProvider();
       structuredDataService.getSetting.mockResolvedValue({
         value: { mode: 'off', scope: 'body', fontFamily: '', faces: [] },
       });
@@ -421,11 +400,11 @@ describe('SettingProvider adminTheme', () => {
       for (const payload of invalidPayloads) {
         await expect(provider.updateFontSetting(payload)).rejects.toThrow(BadRequestException);
       }
-      expect(settingModel.updateOne).not.toHaveBeenCalled();
+      expect(structuredDataService.upsertSetting).not.toHaveBeenCalled();
     });
 
     it('accepts valid custom fonts and drops unsafe faces when reading legacy records', async () => {
-      const { provider, structuredDataService, settingModel } = createProvider();
+      const { provider, structuredDataService } = createProvider();
       structuredDataService.getSetting.mockResolvedValue({
         value: {
           mode: 'custom',
@@ -477,32 +456,29 @@ describe('SettingProvider adminTheme', () => {
         ],
       });
 
-      expect(settingModel.updateOne).toHaveBeenCalledWith(
-        { type: 'font' },
+      expect(structuredDataService.upsertSetting).toHaveBeenCalledWith(
+        'font',
         expect.objectContaining({
-          value: expect.objectContaining({
-            mode: 'custom',
-            scope: 'body',
-            fontFamily: '"MyFont", "PingFang SC", sans-serif',
-            faces: [
-              {
-                family: 'MyFont',
-                src: 'https://cdn.example.com/fonts/MyFont.woff2',
-                weight: '100 900',
-                style: 'normal',
-                format: 'woff2',
-              },
-              {
-                family: 'LXGW WenKai',
-                src: '/static/font/abc123.LXGW WenKai.woff2',
-                weight: '400',
-                style: 'normal',
-                format: 'woff2',
-              },
-            ],
-          }),
+          mode: 'custom',
+          scope: 'body',
+          fontFamily: '"MyFont", "PingFang SC", sans-serif',
+          faces: [
+            {
+              family: 'MyFont',
+              src: 'https://cdn.example.com/fonts/MyFont.woff2',
+              weight: '100 900',
+              style: 'normal',
+              format: 'woff2',
+            },
+            {
+              family: 'LXGW WenKai',
+              src: '/static/font/abc123.LXGW WenKai.woff2',
+              weight: '400',
+              style: 'normal',
+              format: 'woff2',
+            },
+          ],
         }),
-        { upsert: true },
       );
     });
   });

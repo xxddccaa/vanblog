@@ -22,9 +22,36 @@ export async function downloadImgExport(fileName: string): Promise<Blob> {
   });
 }
 
-export async function getImgs(page: number, pageSize = 10): Promise<ApiResponse> {
-  return request(`/api/admin/img?page=${page}&pageSize=${pageSize}`, {
+export async function getImgs(
+  page: number,
+  pageSize = 10,
+  options?: { search?: string; storageType?: string },
+): Promise<ApiResponse> {
+  const params = new URLSearchParams({
+    page: String(page),
+    pageSize: String(pageSize),
+  });
+  if (options?.search && options.search.trim()) {
+    params.set('search', options.search.trim());
+  }
+  if (options?.storageType === 'local' || options?.storageType === 'picgo') {
+    params.set('storageType', options.storageType);
+  }
+  return request(`/api/admin/img?${params.toString()}`, {
     method: 'GET',
+  });
+}
+
+export async function getOrphanImgs(): Promise<ApiResponse> {
+  return request('/api/admin/img/orphans', {
+    method: 'GET',
+  });
+}
+
+export async function deleteOrphanImgs(signs: string[]): Promise<ApiResponse> {
+  return request('/api/admin/img/orphans/delete', {
+    method: 'POST',
+    data: { signs },
   });
 }
 

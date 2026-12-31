@@ -89,15 +89,74 @@ describe('App Router error boundaries and robots.txt', () => {
     });
   });
 
-  it('removes misspelled public/robot.txt and blocks /preview/ and /sandbox/ in public/robots.txt', () => {
+  it('serves dynamic /robots.txt with fail-closed no-store headers on privateSite or upstream failure', async () => {
     const publicDir = path.resolve(__dirname, '../public');
     expect(fs.existsSync(path.join(publicDir, 'robot.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(publicDir, 'robots.txt'))).toBe(false);
 
-    const robotsContent = fs.readFileSync(path.join(publicDir, 'robots.txt'), 'utf8');
-    expect(robotsContent).toContain('Disallow: /api/');
-    expect(robotsContent).toContain('Disallow: /admin/');
-    expect(robotsContent).toContain('Disallow: /preview/');
-    expect(robotsContent).toContain('Disallow: /sandbox/');
-    expect(robotsContent).toMatch(/Sitemap:/i);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            statusCode: 200,
+            data: {
+              meta: {
+                siteInfo: {
+                  privateSite: 'false',
+                  baseUrl: 'https://blog.example.com/',
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            statusCode: 200,
+            data: {
+              meta: {
+                siteInfo: {
+                  privateSite: 'true',
+                  baseUrl: 'https://blog.example.com/',
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ statusCode: 503, message: 'unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { GET } = await import('../app/robots.txt/route');
+
+    const publicRes = await GET();
+    const publicText = await publicRes.text();
+    expect(publicText).toContain('Disallow: /api/');
+    expect(publicText).toContain('Disallow: /admin/');
+    expect(publicText).toContain('Disallow: /preview/');
+    expect(publicText).toContain('Disallow: /sandbox/');
+    expect(publicText).toContain('Sitemap: https://blog.example.com/sitemap.xml');
+    expect(publicRes.headers.get('cdn-cache-control')).toContain('s-maxage=3600');
+
+    for (const label of ['privateSite', 'missing-siteInfo', 'network-error']) {
+      const closedRes = await GET();
+      const closedText = await closedRes.text();
+      expect(closedText, label).toContain('Disallow: /');
+      expect(closedText, label).not.toContain('Sitemap:');
+      expect(closedRes.headers.get('cache-control'), label).toContain('no-store');
+      expect(closedRes.headers.get('cdn-cache-control'), label).toBe('no-store');
+      expect(closedRes.headers.get('cloudflare-cdn-cache-control'), label).toBe('no-store');
+    }
+    vi.unstubAllGlobals();
   });
 });

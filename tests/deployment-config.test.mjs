@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { verifyCaddyfiles } from '../scripts/sync-caddyfiles.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -1729,4 +1730,13 @@ test('dev and script entrypoints build @vanblog/style-engine before starting con
       `${scriptPath} must build @vanblog/style-engine before launching consumer processes`,
     );
   }
+});
+
+test('production Caddyfiles stay synchronized with scripts/sync-caddyfiles.mjs', () => {
+  const drifted = verifyCaddyfiles();
+  assert.deepEqual(
+    drifted,
+    [],
+    `Caddyfiles drifted from canonical template: ${drifted.join(', ')}. Run "pnpm caddy:sync".`,
+  );
 });

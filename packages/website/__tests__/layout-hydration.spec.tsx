@@ -4,6 +4,10 @@ import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compileStyleConfig, DEFAULT_STYLE_CONFIG, STYLE_PRESETS } from '@vanblog/style-engine';
+import {
+  buildSinglePresetBootBundle,
+  VISITOR_PRESET_BUNDLE_STORAGE_KEY,
+} from '../utils/presetBootBundles';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -80,8 +84,13 @@ describe('RootLayout visitor preset hydration consistency', () => {
     document.body.innerHTML = parsed.body.innerHTML;
 
     window.localStorage.setItem('vb_visitor_preset', 'editorial-print');
+    window.localStorage.setItem(
+      VISITOR_PRESET_BUNDLE_STORAGE_KEY,
+      JSON.stringify(buildSinglePresetBootBundle('editorial-print')),
+    );
     const bootScript = document.head.querySelector('script')?.textContent || '';
     expect(bootScript).toContain('PRESET_BUNDLES');
+    expect(bootScript.length).toBeLessThan(3500);
 
     new Function(bootScript)();
 

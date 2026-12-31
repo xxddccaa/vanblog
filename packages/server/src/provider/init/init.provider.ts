@@ -1,9 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { InjectModel } from 'src/storage/mongoose-compat';
-import { Model } from 'src/storage/mongoose-compat';
 import { InitDto } from 'src/types/init.dto';
-import { MetaDocument } from 'src/scheme/meta.schema';
-import { UserDocument } from 'src/scheme/user.schema';
 import { SettingProvider } from '../setting/setting.provider';
 import { version } from '../../utils/loadConfig';
 import { hashPasswordCredential, makeSalt } from 'src/utils/crypto';
@@ -12,8 +8,6 @@ import { CacheProvider } from '../cache/cache.provider';
 import fs from 'fs';
 import path from 'path';
 import { WebsiteProvider } from '../website/website.provider';
-import { CategoryDocument } from 'src/scheme/category.schema';
-import { CustomPageDocument } from 'src/scheme/customPage.schema';
 import { StructuredDataService } from 'src/storage/structured-data.service';
 
 const normalizeDefaultTheme = (
@@ -25,11 +19,6 @@ const normalizeDefaultTheme = (
 export class InitProvider {
   logger = new Logger(InitProvider.name);
   constructor(
-    @InjectModel('Meta') private metaModel: Model<MetaDocument>,
-    @InjectModel('User') private userModel: Model<UserDocument>,
-    @InjectModel('Category') private categoryModal: Model<CategoryDocument>,
-    @InjectModel('CustomPage')
-    private customPageModal: Model<CustomPageDocument>,
     private readonly settingProvider: SettingProvider,
     private readonly cacheProvider: CacheProvider,
     private readonly websiteProvider: WebsiteProvider,
@@ -72,11 +61,7 @@ export class InitProvider {
   }
 
   private async upsertAdminUser(user: InitDto['user']) {
-    const existingAdmin =
-      (await this.structuredDataService.getUserById(0)) ||
-      (!this.structuredDataService.isInitialized()
-        ? await this.userModel.findOne({ id: 0 }).exec()
-        : null);
+    const existingAdmin = await this.structuredDataService.getUserById(0);
     const salt = makeSalt();
     const payload = {
       id: 0,
@@ -87,25 +72,12 @@ export class InitProvider {
       salt,
     };
     const nextAdmin = this.mergeSnapshot(existingAdmin as any, payload);
-
-    if (existingAdmin) {
-      await this.userModel.updateOne({ id: 0 }, payload);
-      await this.structuredDataService.upsertUser(nextAdmin);
-      return nextAdmin;
-    }
-
-    const admin = await this.userModel.create(payload);
-    const plainAdmin = admin.toObject();
-    await this.structuredDataService.upsertUser(plainAdmin);
-    return plainAdmin;
+    await this.structuredDataService.upsertUser(nextAdmin);
+    return nextAdmin;
   }
 
   private async upsertMeta(siteInfo: InitDto['siteInfo']) {
-    const existingMeta =
-      (await this.structuredDataService.getMeta()) ||
-      (!this.structuredDataService.isInitialized()
-        ? await this.metaModel.findOne().lean().exec()
-        : null);
+    const existingMeta = await this.structuredDataService.getMeta();
     const payload = {
       siteInfo: {
         ...(existingMeta?.siteInfo || {}),
@@ -125,17 +97,8 @@ export class InitProvider {
       totalWordCount: existingMeta?.totalWordCount || 0,
     };
     const nextMeta = this.mergeSnapshot(existingMeta as any, payload);
-
-    if (existingMeta) {
-      await this.metaModel.updateOne({}, payload);
-      await this.structuredDataService.upsertMeta(nextMeta);
-      return nextMeta;
-    }
-
-    const meta = await this.metaModel.create(payload);
-    const plainMeta = meta.toObject();
-    await this.structuredDataService.upsertMeta(plainMeta);
-    return plainMeta;
+    await this.structuredDataService.upsertMeta(nextMeta);
+    return nextMeta;
   }
 
   async init(initDto: InitDto) {
@@ -149,27 +112,24 @@ export class InitProvider {
       await this.upsertMeta(siteInfoPayload);
       await this.settingProvider.updateMenuSetting({ data: defaultMenu });
     } catch (err) {
-      this.logger.error(`初始化核心数据失败: ${err?.message || err}`);
+      this.logger.error(`Failed to initialize core site data: ${err?.message || err}`);
       throw new BadRequestException('初始化失败');
     }
 
     try {
       await this.websiteProvider.restart('初始化');
     } catch (err) {
-      this.logger.warn(`初始化后同步 Website 失败: ${err?.message || err}`);
+      this.logger.warn(`Failed to sync website after initialization: ${err?.message || err}`);
     }
 
     return '初始化成功!';
   }
 
   async checkHasInited() {
-    const user =
-      (await this.structuredDataService.getUserById(0)) ||
-      (!this.structuredDataService.isInitialized()
-        ? await this.userModel.findOne({ id: 0 }).exec()
-        : null);
+    const user = await this.structuredDataService.getUserById(0);
     return Boolean(user);
   }
+
   async initRestoreKey() {
     const key = makeSalt();
     await this.cacheProvider.set('restoreKey', key);
@@ -177,19 +137,17 @@ export class InitProvider {
     try {
       fs.writeFileSync(filePath, key, { encoding: 'utf-8' });
     } catch (err) {
-      this.logger.error('写入恢复密钥到文件失败！');
+      this.logger.error('Failed to write restore key file');
     }
     this.logger.warn(
-      '已生成忘记密码恢复密钥，并写入日志目录中的 restore.key 文件；每次重启 vanblog 或恢复流程使用后都会自动轮换。',
+      'Generated password recovery key in log directory (restore.key); rotates on restart or recovery.',
     );
   }
 
   async washStaticSetting() {
-    // 新版加入了图床自动压缩功能，默认开启，需要洗一下。
     const staticSetting = await this.settingProvider.getStaticSetting();
-    console.log(staticSetting);
     if (staticSetting && staticSetting.enableWebp === undefined) {
-      this.logger.log('新版本自动开启图床压缩功能');
+      this.logger.log('Enabling WebP image compression by default');
       await this.settingProvider.updateStaticSetting({
         enableWebp: true,
       });
@@ -197,39 +155,26 @@ export class InitProvider {
   }
 
   async washCustomPage() {
-    // Legacy migration only: older custom page records may not have a type.
-    const all = await this.customPageModal.find({
-      type: {
-        $exists: false,
-      },
-    });
-    if (all && all.length) {
-      for (const each of all) {
-        this.logger.log(`清洗老版本自定义页面数据：${each.name}`);
-        await this.customPageModal.updateOne(
-          {
-            _id: each._id,
-          },
-          {
-            type: 'file',
-          },
-        );
+    const all = await this.structuredDataService.listCustomPages(true);
+    for (const each of all || []) {
+      if (!each.type) {
+        this.logger.log(`Normalizing legacy custom page type: ${each.name}`);
+        await this.structuredDataService.upsertCustomPage({
+          ...each,
+          type: 'file',
+        });
       }
     }
   }
 
   async washCategory() {
-    //! 因为新增了 category 的表，所以需要清洗数据。
-    // 条件： meta.category 有数据，但 category 表为空。
-    const meta =
-      (await this.structuredDataService.getMeta()) ||
-      (!this.structuredDataService.isInitialized() ? await this.metaModel.findOne() : null);
+    const meta = await this.structuredDataService.getMeta();
     const categoryInMeta = meta?.categories || [];
     const data = await this.structuredDataService.listCategories();
-    if (!data.length && !!categoryInMeta.length) {
-      this.logger.warn('版本升级，自动清洗分类数据！');
+    if (!data.length && categoryInMeta.length) {
+      this.logger.warn('Migrating legacy category list from meta');
       for (const [index, c] of categoryInMeta.entries()) {
-        const created = await this.categoryModal.create({
+        await this.structuredDataService.upsertCategory({
           id: index + 1,
           name: c,
           type: 'category',
@@ -237,33 +182,22 @@ export class InitProvider {
           password: '',
           sort: index,
         });
-        await this.structuredDataService.upsertCategory(
-          created.toObject ? created.toObject() : created,
-        );
       }
-      this.logger.warn(`清洗完成！共 ${categoryInMeta.length} 条！`);
+      this.logger.warn(`Migrated ${categoryInMeta.length} legacy categories`);
     }
   }
+
   async initVersion() {
     if (!version || version == 'dev') {
-      this.logger.debug('开发版本');
+      this.logger.debug('Development build detected');
       return;
     }
     try {
-      const versionSetting = await this.settingProvider.getVersionSetting();
-      if (!versionSetting || !versionSetting?.version) {
-        // 没有版本信息，加进去
-        await this.settingProvider.updateVersionSetting({
-          version: version,
-        });
-      } else {
-        // TODO 后面这里会判断版本执行一些版本迁移的数据清洗脚本
-        await this.settingProvider.updateVersionSetting({
-          version,
-        });
-      }
+      await this.settingProvider.updateVersionSetting({
+        version,
+      });
     } catch (err) {
-      this.logger.error(`初始化版本信息失败: ${JSON.stringify(err, null, 2)}`);
+      this.logger.error(`Failed to persist version setting: ${JSON.stringify(err, null, 2)}`);
     }
   }
 }

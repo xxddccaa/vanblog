@@ -91,8 +91,8 @@ export class BackupRestoreCleaner {
           clearResults.tags = remainingTags.length;
           this.deps.logger.log(`文章清空后标签同步完成，剩余标签: ${remainingTags.length} 条`);
         } catch (tagError) {
-          this.deps.logger.warn('标签同步失败，使用强制删除:', tagError.message);
-          await this.deps.tagProvider['tagModel'].deleteMany({});
+          this.deps.logger.warn('Tag sync failed, truncating tag aggregates:', tagError.message);
+          await this.deps.structuredDataService.deleteAllTags?.();
           clearResults.tags = 0;
         }
       } catch (error) {
@@ -103,7 +103,7 @@ export class BackupRestoreCleaner {
         const drafts = await this.deps.draftProvider.getAll();
         const draftCount = drafts.length;
 
-        await this.deps.draftProvider['draftModel'].deleteMany({});
+        await this.deps.structuredDataService.deleteAllDrafts?.();
 
         clearResults.drafts = draftCount;
         this.deps.logger.log(`清空草稿数据完成: ${clearResults.drafts} 条`);
@@ -118,7 +118,7 @@ export class BackupRestoreCleaner {
         );
         const momentCount = momentsResult.moments.length;
 
-        await this.deps.momentProvider['momentModel'].deleteMany({});
+        await this.deps.structuredDataService.deleteAllMoments?.();
 
         clearResults.moments = momentCount;
         this.deps.logger.log(`清空动态数据完成: ${clearResults.moments} 条`);
@@ -188,7 +188,7 @@ export class BackupRestoreCleaner {
       try {
         const documents = await this.deps.documentProvider.getByOption({ page: 1, pageSize: -1 });
 
-        await this.deps.documentProvider['documentModel'].deleteMany({});
+        await this.deps.structuredDataService.deleteAllDocuments?.();
 
         clearResults.documents = documents.documents.length;
         this.deps.logger.log(`清空私密文档库完成: ${clearResults.documents} 条`);
@@ -198,7 +198,7 @@ export class BackupRestoreCleaner {
 
       try {
         const { total } = await this.deps.mindMapProvider.getByOption({ page: 1, pageSize: 1 });
-        await this.deps.mindMapProvider['mindMapModel'].deleteMany({});
+        await this.deps.structuredDataService.deleteAllMindMaps?.();
         clearResults.mindMaps = total || 0;
         this.deps.logger.log(`清空脑图数据完成: ${clearResults.mindMaps} 条`);
       } catch (error) {
@@ -267,7 +267,6 @@ export class BackupRestoreCleaner {
       try {
         const staticItems = await this.deps.staticProvider.exportAll();
         await this.purgePersistedFiles([], staticItems);
-        await this.deps.staticProvider['staticModel'].deleteMany({});
         await this.deps.structuredDataService.deleteAllStatics();
         clearResults.staticItems = staticItems?.length || 0;
         this.deps.logger.log(`清空静态文件记录完成: ${clearResults.staticItems} 条`);
@@ -283,14 +282,12 @@ export class BackupRestoreCleaner {
       }
 
       try {
-        await this.deps.metaProvider['metaModel'].deleteMany({});
+        await this.deps.structuredDataService.deleteAllMeta?.();
         this.deps.logger.log('清空网站元数据完成');
 
-        await this.deps.userProvider['userModel'].deleteMany({});
         await this.deps.structuredDataService.deleteUsersExcept([]);
         this.deps.logger.log('清空用户数据完成');
 
-        await this.deps.settingProvider['settingModel'].deleteMany({});
         await this.deps.structuredDataService.deleteAllSettings();
         this.deps.logger.log('清空网站设置完成，网站已重置为未初始化状态');
       } catch (error) {
@@ -308,7 +305,7 @@ export class BackupRestoreCleaner {
       }
 
       this.deps.logger.warn('所有数据清空完成！', clearResults);
-      await this.deps.refreshStructuredData('clear-all');
+      await this.deps.syncNumericIdSequences('clear-all');
       if (this.deps.searchIndexProvider) {
         void this.deps.searchIndexProvider
           .rebuildAll({ backfillEmbeddings: false, forceRestart: true })
@@ -577,28 +574,7 @@ export class BackupRestoreCleaner {
     };
 
     try {
-      await Promise.all([
-        this.deps.draftProvider['draftModel']?.deleteMany?.({}),
-        this.deps.momentProvider['momentModel']?.deleteMany?.({}),
-        this.deps.categoryProvider['categoryModal']?.deleteMany?.({}),
-        this.deps.tagProvider['tagModel']?.deleteMany?.({}),
-        this.deps.customPageProvider['customPageModal']?.deleteMany?.({}),
-        this.deps.pipelineProvider['pipelineModel']?.deleteMany?.({}),
-        this.deps.navToolProvider['navToolModel']?.deleteMany?.({}),
-        this.deps.navCategoryProvider['navCategoryModel']?.deleteMany?.({}),
-        this.deps.iconProvider['iconModel']?.deleteMany?.({}),
-        this.deps.staticProvider['staticModel']?.deleteMany?.({}),
-        this.deps.tokenProvider['tokenModel']?.deleteMany?.({}),
-        this.deps.documentProvider['documentModel']?.deleteMany?.({}),
-        this.deps.mindMapProvider['mindMapModel']?.deleteMany?.({}),
-        this.deps.commentProvider.deleteAllRecords(),
-        this.deps.settingProvider['settingModel']?.deleteMany?.({}),
-        this.deps.metaProvider['metaModel']?.deleteMany?.({}),
-        keepAdminId === undefined
-          ? this.deps.userProvider['userModel']?.deleteMany?.({})
-          : this.deps.userProvider['userModel']?.deleteMany?.({ id: { $ne: keepAdminId } }),
-      ]);
-
+      await this.deps.commentProvider.deleteAllRecords();
       await this.deps.structuredDataService.clearStructuredDataForRestore(
         keepAdminId === undefined ? [] : [Number(keepAdminId)],
       );
@@ -662,7 +638,6 @@ export class BackupRestoreCleaner {
     const payload = { ...meta };
     delete payload._id;
     delete payload.__v;
-    await this.deps.metaProvider['metaModel'].updateOne({}, payload, { upsert: true });
     await this.deps.structuredDataService.upsertMeta(payload);
   }
 }

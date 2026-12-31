@@ -1,4 +1,4 @@
-import type { Article } from 'src/scheme/article.schema';
+import type { Article } from 'src/types/models';
 import { normalizeContentFormat } from 'src/types/content-format';
 import { hasArticleCategory, projectPublicWorkItem } from './article-sanitizer.helper';
 

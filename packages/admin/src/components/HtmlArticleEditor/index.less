@@ -62,20 +62,11 @@
   opacity: 0.68;
 }
 
-.vb-html-editor-textarea {
+.vb-html-editor-code-host {
   flex: 1 1 auto;
   width: 100%;
   min-height: 0;
-  padding: 14px 16px;
-  border: 0;
-  outline: none;
-  resize: none;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 13px;
-  line-height: 1.6;
-  background: transparent;
-  color: inherit;
-  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .vb-html-editor-stage {
@@ -257,8 +248,27 @@
 .vb-html-console-loc,
 .vb-html-console-dup {
   flex-shrink: 0;
-  opacity: 0.7;
+  opacity: 0.75;
   font-size: 11px;
+}
+
+.vb-html-console-loc--clickable {
+  border: 0;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
+  cursor: pointer;
+  opacity: 1;
+}
+
+.vb-html-console-loc--clickable:hover {
+  background: rgba(59, 130, 246, 0.24);
+}
+
+.vb-html-article-editor.dark .vb-html-console-loc--clickable {
+  color: #60a5fa;
+  background: rgba(96, 165, 250, 0.18);
 }
 
 @media (max-width: 960px) {

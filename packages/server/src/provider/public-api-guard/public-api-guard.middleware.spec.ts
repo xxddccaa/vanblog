@@ -135,6 +135,8 @@ describe('public api guard middleware', () => {
     ['POST', '/api/public/comment'],
     ['POST', '/api/public/comment/image'],
     ['POST', '/api/public/comment/42/like'],
+    ['POST', '/api/public/comment/42/moderate'],
+    ['GET', '/api/public/comment/42/replies?page=1&pageSize=10'],
     ['GET', '/api/public/article/viewer/12'],
     ['GET', '/api/public/article/12/engagement'],
     ['GET', '/api/public/article/12/fragments?limit=4'],

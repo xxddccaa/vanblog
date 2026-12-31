@@ -31,10 +31,94 @@ export const CUSTOM_CONTAINER_ACTIONS = [
 export const CUSTOM_CONTAINER_TITLE: Record<string, string> = {
   note: '注',
   info: '相关信息',
+  important: '重要',
   warning: '注意',
   danger: '警告',
   tip: '提示',
 };
+
+const CALLOUT_KIND_MAP: Record<string, { containerType: string; defaultTitle: string }> = {
+  NOTE: { containerType: 'note', defaultTitle: 'Note' },
+  TIP: { containerType: 'tip', defaultTitle: 'Tip' },
+  IMPORTANT: { containerType: 'important', defaultTitle: 'Important' },
+  WARNING: { containerType: 'warning', defaultTitle: 'Warning' },
+  CAUTION: { containerType: 'danger', defaultTitle: 'Caution' },
+};
+
+const CALLOUT_MARKER_REGEX = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/i;
+
+export function createBlockquoteCalloutRemarkPlugin(options?: { injectTitleNode?: boolean }) {
+  const injectTitleNode = options?.injectTitleNode !== false;
+
+  return () => (tree: any) => {
+    visitTree(tree, 'blockquote', (node: any) => {
+      if (!Array.isArray(node.children) || node.children.length === 0) {
+        return;
+      }
+      const firstChild = node.children[0];
+      if (!firstChild || firstChild.type !== 'paragraph' || !Array.isArray(firstChild.children) || firstChild.children.length === 0) {
+        return;
+      }
+      const firstInline = firstChild.children[0];
+      if (!firstInline || firstInline.type !== 'text' || typeof firstInline.value !== 'string') {
+        return;
+      }
+
+      const match = firstInline.value.match(CALLOUT_MARKER_REGEX);
+      if (!match) {
+        return;
+      }
+
+      const kind = match[1].toUpperCase();
+      const mapping = CALLOUT_KIND_MAP[kind];
+      if (!mapping) {
+        return;
+      }
+
+      const explicitTitle = (match[2] || '').trim();
+      const trailingText = match[3] ?? '';
+      const title = explicitTitle || mapping.defaultTitle;
+
+      // Strip the [!KIND] marker line from the first paragraph, keeping any remaining inline nodes.
+      if (trailingText) {
+        firstInline.value = trailingText;
+      } else {
+        firstChild.children.shift();
+        if (firstChild.children[0]?.type === 'break') {
+          firstChild.children.shift();
+        }
+        if (firstChild.children.length === 0) {
+          node.children.shift();
+        }
+      }
+
+      const data = (node.data ??= {});
+      data.hName = 'div';
+      data.hProperties = {
+        class: `custom-container ${mapping.containerType} vb-callout vb-callout--${kind.toLowerCase()}`,
+        type: title,
+      };
+
+      if (injectTitleNode) {
+        const titleParagraph = {
+          type: 'paragraph',
+          data: {
+            hProperties: {
+              class: `custom-container-title ${mapping.containerType}`,
+            },
+          },
+          children: [
+            {
+              type: 'text',
+              value: title,
+            },
+          ],
+        };
+        node.children = [titleParagraph, ...node.children];
+      }
+    });
+  };
+}
 
 export interface CustomContainerRemarkOptions {
   injectTitleNode?: boolean;
@@ -127,7 +211,10 @@ export function enhanceCustomContainerTitles(
     if (hasTitle) {
       return;
     }
-    const type = element.className.replace('custom-container', '').trim();
+    const type =
+      Array.from(element.classList).find(
+        (cls) => cls !== 'custom-container' && !cls.startsWith('vb-callout'),
+      ) || '';
     const title = element.getAttribute('type') ?? '';
     const safeType = type.replace(/[^a-zA-Z0-9_-]/g, '');
     const titleEl = document.createElement('p');
@@ -179,7 +266,9 @@ export function customContainer(options?: CustomContainerOptions): MarkdownBytem
       const withDirective = options?.remarkDirective
         ? processor.use(options.remarkDirective)
         : processor;
-      return withDirective.use(createCustomContainerRemarkPlugin(options) as any);
+      return withDirective
+        .use(createCustomContainerRemarkPlugin(options) as any)
+        .use(createBlockquoteCalloutRemarkPlugin(options) as any);
     },
     ...(options?.viewerEffect ? { viewerEffect: options.viewerEffect } : {}),
     ...(options?.withActions ? { actions: createCustomContainerActions() } : {}),
