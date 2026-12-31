@@ -36,8 +36,8 @@ export class NavToolProvider {
   async createTool(toolDto: CreateNavToolDto): Promise<NavToolItem> {
     const now = new Date();
     const payload = {
-      _id: randomUUID(),
       ...toolDto,
+      _id: randomUUID(),
       sort: toolDto.sort ?? 0,
       hide: Boolean(toolDto.hide),
       useCustomIcon: Boolean(toolDto.useCustomIcon),

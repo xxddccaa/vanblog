@@ -98,6 +98,7 @@ describe('TokenProvider', () => {
     await provider.importTokens([{ token: 'abc', userId: 1, disabled: false }]);
 
     expect(structuredDataService.upsertToken).toHaveBeenCalledWith({
+      _id: expect.any(String),
       token: 'abc',
       userId: 1,
       disabled: false,

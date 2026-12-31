@@ -119,9 +119,9 @@ export class PipelineProvider {
     }
     const now = new Date();
     const newPipeline = {
+      ...pipeline,
       _id: randomUUID(),
       id,
-      ...pipeline,
       enabled: Boolean(pipeline.enabled),
       deps: Array.isArray(pipeline.deps) ? pipeline.deps : [],
       script,

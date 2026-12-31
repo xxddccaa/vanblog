@@ -40,8 +40,10 @@ export class TokenProvider {
         continue;
       }
 
-      const payload = { ...token };
-      delete payload._id;
+      const payload = {
+        ...token,
+        _id: token._id ? String(token._id) : randomUUID(),
+      };
       delete payload.__v;
 
       await this.structuredDataService.upsertToken(payload);

@@ -42,8 +42,8 @@ export class IconProvider {
 
     const now = new Date();
     const payload = {
-      _id: randomUUID(),
       ...iconDto,
+      _id: randomUUID(),
       usage: iconDto.usage || 'social',
       createdAt: now,
       updatedAt: now,
@@ -70,6 +70,7 @@ export class IconProvider {
     const updated = {
       ...existing,
       ...iconDto,
+      _id: existing._id,
       name,
       usage: iconDto.usage || existing.usage || 'social',
       updatedAt: new Date(),

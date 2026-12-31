@@ -392,25 +392,27 @@ describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain C
         updatedAt: nowIso,
       });
 
-      // Simulate initJwt() creating vanblog_settings and persisting the jwt secret before onModuleInit().
+      // Simulate initJwt() creating vanblog_settings with UNIQUE source_record_id and persisting the jwt secret.
       await legacyClient.query(`
         CREATE TABLE vanblog_settings (
           setting_type TEXT PRIMARY KEY,
           setting_value JSONB NOT NULL,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-          source_record_id TEXT
+          source_record_id TEXT UNIQUE
         )
       `);
       await legacyClient.query(
-        `INSERT INTO vanblog_settings (setting_type, setting_value) VALUES ('jwt', $1::jsonb)`,
+        `INSERT INTO vanblog_settings (setting_type, setting_value, source_record_id) VALUES ('jwt', $1::jsonb, 'set-jwt')`,
         [JSON.stringify({ secret: 'initjwt-preserved-secret' })],
       );
 
       const legacyStore = {
         query: async (sql: string, params: any[] = []) => await legacyClient.query(sql, params),
         hasLegacyRecordStore: async () => {
-          const res = await legacyClient.query(`SELECT to_regclass('vanblog_records') AS table_name`);
+          const res = await legacyClient.query(
+            `SELECT to_regclass(format('%I.vanblog_records', current_schema())) AS table_name`,
+          );
           return Boolean(res.rows[0]?.table_name);
         },
         getAll: async (collectionName: string) => {
@@ -419,6 +421,25 @@ describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain C
             [collectionName],
           );
           return res.rows.map((row: any) => row.payload);
+        },
+        getLegacySettingRecord: async (settingType: string) => {
+          const res = await legacyClient.query(
+            `
+              SELECT record_id, payload, updated_at
+              FROM vanblog_records
+              WHERE collection_name = 'settings' AND payload->>'type' = $1
+              ORDER BY updated_at DESC, record_id DESC
+              LIMIT 1
+            `,
+            [settingType],
+          );
+          const row = res.rows[0];
+          if (!row) return null;
+          return {
+            recordId: String(row.payload?._id || row.record_id),
+            value: row.payload?.value,
+            updatedAt: row.updated_at ? new Date(row.updated_at) : null,
+          };
         },
         withAdvisoryLock: async (_k1: number, _k2: number, cb: (q?: any) => Promise<any>) =>
           await cb(async (sql: string, params: any[] = []) => await legacyClient.query(sql, params)),
@@ -464,6 +485,113 @@ describeWithPostgres('StructuredDataService PostgreSQL schema and multi-domain C
     } finally {
       await legacyClient.query(`DROP SCHEMA IF EXISTS ${legacySchema} CASCADE`).catch(() => undefined);
       await legacyClient.end().catch(() => undefined);
+    }
+  });
+
+  it('migrates newer legacy aiTagging setting when upgrading from cold_init_v1 to full_ssot_v2 without touching other schemas', async () => {
+    const upgradeSchema = `vanblog_ai_upgrade_${randomUUID().replace(/-/g, '')}`;
+    const upgradeClient = new Client({ connectionString: databaseUrl });
+    await upgradeClient.connect();
+    try {
+      await upgradeClient.query(`CREATE SCHEMA ${upgradeSchema}`);
+      await upgradeClient.query(`SET search_path TO ${upgradeSchema}, public`);
+
+      const store = {
+        query: async (sql: string, params: any[] = []) => await upgradeClient.query(sql, params),
+        hasLegacyRecordStore: async () => {
+          const res = await upgradeClient.query(
+            `SELECT to_regclass(format('%I.vanblog_records', current_schema())) AS table_name`,
+          );
+          return Boolean(res.rows[0]?.table_name);
+        },
+        getAll: async () => [],
+        getLegacySettingRecord: async (settingType: string) => {
+          const hasLegacy = await store.hasLegacyRecordStore();
+          if (!hasLegacy) return null;
+          const res = await upgradeClient.query(
+            `
+              SELECT record_id, payload, updated_at
+              FROM vanblog_records
+              WHERE collection_name = 'settings' AND payload->>'type' = $1
+              ORDER BY updated_at DESC, record_id DESC
+              LIMIT 1
+            `,
+            [settingType],
+          );
+          const row = res.rows[0];
+          if (!row) return null;
+          return {
+            recordId: String(row.payload?._id || row.record_id),
+            value: row.payload?.value,
+            updatedAt: row.updated_at ? new Date(row.updated_at) : null,
+          };
+        },
+        withAdvisoryLock: async (_k1: number, _k2: number, cb: (q?: any) => Promise<any>) =>
+          await cb(async (sql: string, params: any[] = []) => await upgradeClient.query(sql, params)),
+        withTransaction: async (cb: (q: any) => Promise<any>) => {
+          await upgradeClient.query('BEGIN');
+          try {
+            const result = await cb(
+              async (sql: string, params: any[] = []) => await upgradeClient.query(sql, params),
+            );
+            await upgradeClient.query('COMMIT');
+            return result;
+          } catch (error) {
+            await upgradeClient.query('ROLLBACK');
+            throw error;
+          }
+        },
+      };
+
+      // Provision structured schema first, record cold_init_v1 (simulating an existing deployment).
+      const preUpgrade = new StructuredDataService(store as any);
+      await preUpgrade.ensureSchema();
+      await upgradeClient.query(
+        `INSERT INTO vanblog_schema_migrations (name) VALUES ('structured_data_cold_init_v1') ON CONFLICT DO NOTHING`,
+      );
+      await upgradeClient.query(
+        `INSERT INTO vanblog_settings (setting_type, setting_value, created_at, updated_at, source_record_id)
+         VALUES ('aiTagging', $1::jsonb, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'old-ai-rec')`,
+        [JSON.stringify({ enabled: false, model: 'stale-model' })],
+      );
+      // Newer aiTagging record written solely to vanblog_records after cold_init_v1.
+      await upgradeClient.query(`
+        CREATE TABLE vanblog_records (
+          collection_name TEXT NOT NULL,
+          record_id TEXT NOT NULL,
+          payload JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          PRIMARY KEY (collection_name, record_id)
+        )
+      `);
+      await upgradeClient.query(
+        `INSERT INTO vanblog_records (collection_name, record_id, payload, updated_at)
+         VALUES ('settings', 'new-ai-rec', $1::jsonb, '2026-06-01T00:00:00Z')`,
+        [JSON.stringify({ _id: 'new-ai-rec', type: 'aiTagging', value: { enabled: true, model: 'fresh-model', apiKey: 'sk-live' } })],
+      );
+
+      // Upgrade boot must migrate the newer aiTagging setting before recording full_ssot_v2.
+      const upgraded = new StructuredDataService(store as any);
+      await upgraded.onModuleInit();
+      expect((await upgraded.getSetting('aiTagging'))?.value).toEqual({
+        enabled: true,
+        model: 'fresh-model',
+        apiKey: 'sk-live',
+      });
+
+      // Subsequent updates in vanblog_settings must never be overwritten on later boots.
+      await upgraded.upsertSetting('aiTagging', { enabled: true, model: 'v3-model', apiKey: 'sk-v3' });
+      const laterBoot = new StructuredDataService(store as any);
+      await laterBoot.onModuleInit();
+      expect((await laterBoot.getSetting('aiTagging'))?.value).toEqual({
+        enabled: true,
+        model: 'v3-model',
+        apiKey: 'sk-v3',
+      });
+    } finally {
+      await upgradeClient.query(`DROP SCHEMA IF EXISTS ${upgradeSchema} CASCADE`).catch(() => undefined);
+      await upgradeClient.end().catch(() => undefined);
     }
   });
 });

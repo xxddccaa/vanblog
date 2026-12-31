@@ -24,10 +24,10 @@ export class MindMapProvider {
   async create(createMindMapDto: CreateMindMapDto): Promise<MindMap> {
     const now = new Date();
     const created = {
+      ...createMindMapDto,
       _id: randomUUID(),
       viewer: 0,
       deleted: false,
-      ...createMindMapDto,
       createdAt: now,
       updatedAt: now,
     };

@@ -199,19 +199,45 @@ export class StructuredDataService implements OnModuleInit {
     return RETIRED_RECORD_STORE_COLLECTION_SET.has(collection);
   }
 
+  private async migrateLegacyAiTaggingIfNewer(): Promise<void> {
+    if (typeof (this.store as any).getLegacySettingRecord !== 'function') {
+      return;
+    }
+    const legacy = await this.store.getLegacySettingRecord('aiTagging');
+    if (!legacy || legacy.value === undefined) {
+      return;
+    }
+    const existing = await this.systemRepo.getSetting('aiTagging');
+    const legacyUpdatedMs = legacy.updatedAt ? new Date(legacy.updatedAt).getTime() : 0;
+    const existingUpdatedMs = existing?.updatedAt ? new Date(existing.updatedAt).getTime() : -1;
+    if (!existing || legacyUpdatedMs > existingUpdatedMs) {
+      await this.systemRepo.upsertSetting(
+        'aiTagging',
+        legacy.value,
+        existing ? undefined : legacy.recordId || null,
+      );
+      this.logger.log(
+        'Migrated aiTagging setting from legacy vanblog_records to vanblog_settings',
+      );
+    }
+  }
+
   async onModuleInit() {
     await withSchemaAdvisoryLock(this.store, async () => {
       await this.ensureSchema();
       const coldInitApplied = await this.hasColdInitMigration();
       const fullSsotApplied = await this.hasFullSsotMigration();
       const needsColdBackfill = !coldInitApplied && !fullSsotApplied;
+      const hasLegacy = !fullSsotApplied
+        ? typeof (this.store as any).hasLegacyRecordStore === 'function'
+          ? await this.store.hasLegacyRecordStore()
+          : true
+        : false;
+
       if (needsColdBackfill) {
-        const hasLegacy =
-          typeof (this.store as any).hasLegacyRecordStore === 'function'
-            ? await this.store.hasLegacyRecordStore()
-            : true;
         if (hasLegacy) {
           await this.refreshAllFromRecordStore('startup');
+          await this.migrateLegacyAiTaggingIfNewer();
         }
         // Add article_id FKs and prune true orphans only after cold backfill populates vanblog_articles.
         await this.ensureForeignKeys();
@@ -220,6 +246,10 @@ export class StructuredDataService implements OnModuleInit {
         await this.markHighFreqSsotMigrationApplied();
         await this.markFullSsotMigrationApplied();
       } else {
+        // Older installations past cold_init_v1 only wrote aiTagging to vanblog_records; migrate once before retiring it.
+        if (!fullSsotApplied && hasLegacy) {
+          await this.migrateLegacyAiTaggingIfNewer();
+        }
         if (!(await this.hasHighFreqSsotMigration())) {
           await this.markHighFreqSsotMigrationApplied();
         }

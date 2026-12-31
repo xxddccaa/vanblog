@@ -114,6 +114,11 @@ export class UserProvider {
     });
   }
 
+  private sanitizeUserResponse<T extends Record<string, any>>(user: T): Omit<T, 'password' | 'salt'> {
+    const { password: _password, salt: _salt, ...safeUser } = user;
+    return safeUser;
+  }
+
   async updateUser(updateUserDto: UpdateUserDto) {
     if (
       !updateUserDto?.name ||
@@ -126,7 +131,7 @@ export class UserProvider {
       throw new BadRequestException('用户名和密码不能为空');
     }
 
-    const currUser = await this.getUser();
+    const currUser = await this.structuredDataService.getUserById(0);
 
     if (!currUser) {
       throw new NotFoundException();
@@ -135,10 +140,14 @@ export class UserProvider {
       const nextUser = {
         ...currUser,
         ...updateUserDto,
+        id: currUser.id,
+        type: currUser.type || ('admin' as const),
+        _id: currUser._id,
         password,
+        salt: currUser.salt,
       };
       await this.structuredDataService.upsertUser(nextUser);
-      return nextUser;
+      return this.sanitizeUserResponse(nextUser);
     }
   }
 
@@ -186,16 +195,16 @@ export class UserProvider {
     }
     const salt = makeSalt();
     const created = {
+      ...collaboratorDto,
       _id: randomUUID(),
       id: await this.getNewId(),
       type: 'collaborator' as const,
-      ...collaboratorDto,
       password: await hashPasswordCredential(collaboratorDto.password),
       salt,
       createdAt: new Date(),
     };
     await this.structuredDataService.upsertUser(created);
-    return created;
+    return this.sanitizeUserResponse(created);
   }
 
   async updateCollaborator(collaboratorDto: Collaborator) {
@@ -209,19 +218,21 @@ export class UserProvider {
     const updated = {
       ...oldData,
       ...collaboratorDto,
-      password,
-      salt,
+      _id: oldData._id,
       id: oldData.id,
       type: 'collaborator' as const,
+      password,
+      salt,
     };
     await this.structuredDataService.upsertUser(updated);
-    return updated;
+    return this.sanitizeUserResponse(updated);
   }
 
   async deleteCollaborator(id: number) {
-    if (id === 0) {
+    const existing = await this.getCollaboratorById(id);
+    if (!existing) {
       return;
     }
-    await this.structuredDataService.deleteUserById(id);
+    await this.structuredDataService.deleteUserById(existing.id);
   }
 }

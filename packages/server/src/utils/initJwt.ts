@@ -35,7 +35,7 @@ export const initJwt = async () => {
     let migratedSecret: string | undefined;
     let migratedRecordId: string | null = null;
     const legacyTable = await client.query<{ tbl: string | null }>(
-      `SELECT to_regclass('vanblog_records') AS tbl`,
+      `SELECT to_regclass(format('%I.vanblog_records', current_schema())) AS tbl`,
     );
     if (legacyTable.rows[0]?.tbl) {
       const legacy = await client.query<{

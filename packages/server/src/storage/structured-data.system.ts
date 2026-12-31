@@ -284,7 +284,7 @@ export class StructuredDataSystemRepository {
             FROM unnest(
               $1::text[], $2::text[], $3::timestamptz[], $4::timestamptz[], $5::text[]
             ) AS u(setting_type, setting_value_json, created_at, updated_at, source_record_id)
-            ON CONFLICT (setting_type) DO NOTHING
+            ON CONFLICT DO NOTHING
           `,
           [
             batch.map((row) => row.settingType),

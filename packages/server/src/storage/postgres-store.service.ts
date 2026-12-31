@@ -105,7 +105,7 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
     }
     const executor = active ? active.client : this.pool;
     const result = await executor.query<{ table_name: string | null }>(
-      `SELECT to_regclass('vanblog_records') AS table_name`,
+      `SELECT to_regclass(format('%I.vanblog_records', current_schema())) AS table_name`,
     );
     return Boolean(result.rows[0]?.table_name);
   }
@@ -122,6 +122,46 @@ export class PostgresStoreService implements OnModuleInit, OnApplicationShutdown
       [collectionName],
     );
     return result.rows.map((row) => structuredClone(row.payload));
+  }
+
+  // Read-only helper for targeted legacy setting migration (e.g., aiTagging written only to vanblog_records).
+  async getLegacySettingRecord(
+    settingType: string,
+  ): Promise<{ recordId: string; value: any; updatedAt: Date | null } | null> {
+    if (!settingType || !(await this.hasLegacyRecordStore())) {
+      return null;
+    }
+    const active = this.activeClientStorage.getStore();
+    const executor = active ? active.client : this.pool;
+    const result = await executor.query<{
+      record_id: string;
+      payload: any;
+      updated_at: Date | string | null;
+    }>(
+      `
+        SELECT record_id, payload, updated_at
+        FROM vanblog_records
+        WHERE collection_name = 'settings' AND payload->>'type' = $1
+        ORDER BY updated_at DESC, record_id DESC
+        LIMIT 1
+      `,
+      [settingType],
+    );
+    const row = result.rows[0];
+    if (!row) {
+      return null;
+    }
+    const rowUpdatedMs = row.updated_at ? new Date(row.updated_at).getTime() : NaN;
+    const payloadUpdatedMs = row.payload?.updatedAt ? new Date(row.payload.updatedAt).getTime() : NaN;
+    const bestMs = Math.max(
+      Number.isFinite(rowUpdatedMs) ? rowUpdatedMs : -1,
+      Number.isFinite(payloadUpdatedMs) ? payloadUpdatedMs : -1,
+    );
+    return {
+      recordId: String(row.payload?._id || row.record_id),
+      value: structuredClone(row.payload?.value),
+      updatedAt: bestMs >= 0 ? new Date(bestMs) : null,
+    };
   }
 
   async query<T = any>(sql: string, params: any[] = []): Promise<QueryResult<T>> {

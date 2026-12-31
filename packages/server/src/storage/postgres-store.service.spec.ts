@@ -96,7 +96,9 @@ describe('PostgresStoreService', () => {
 
     await expect(store.getAll('settings')).resolves.toEqual([]);
     expect(poolQuery).toHaveBeenCalledTimes(1);
-    expect(poolQuery).toHaveBeenCalledWith(`SELECT to_regclass('vanblog_records') AS table_name`);
+    expect(poolQuery).toHaveBeenCalledWith(
+      `SELECT to_regclass(format('%I.vanblog_records', current_schema())) AS table_name`,
+    );
   });
 
   it('acquires and unlocks a session advisory lock on the same client', async () => {
@@ -279,7 +281,7 @@ describe('PostgresStoreService', () => {
       'SELECT pg_advisory_lock($1, $2)',
       'SELECT 1',
       'SELECT 2',
-      `SELECT to_regclass('vanblog_records') AS table_name`,
+      `SELECT to_regclass(format('%I.vanblog_records', current_schema())) AS table_name`,
       'SELECT payload FROM vanblog_records WHERE collection_name = $1 ORDER BY updated_at ASC, record_id ASC',
       'SELECT 3',
       'BEGIN',
