@@ -1,13 +1,19 @@
 import { z } from 'zod';
 
+const optionalCoercedNumber = (schema: z.ZodNumber) =>
+  z.preprocess(
+    (value) => (value === '' || value === null || value === undefined ? undefined : value),
+    z.coerce.number().pipe(schema).optional(),
+  );
+
 export const aiTaggingConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
     baseUrl: z.string().max(500).optional(),
-    apiKey: z.string().max(500).optional(),
+    apiKey: z.string().max(500).nullable().optional(),
     model: z.string().max(200).optional(),
-    maxTags: z.number().int().min(1).max(20).optional(),
-    concurrency: z.number().int().min(1).max(10).optional(),
+    maxTags: optionalCoercedNumber(z.number().int().min(1).max(20)),
+    concurrency: optionalCoercedNumber(z.number().int().min(1).max(10)),
     prompt: z.string().max(4000).optional(),
     clearApiKey: z.boolean().optional(),
   })
@@ -16,11 +22,11 @@ export const aiTaggingConfigSchema = z
 export const aiGenerateTagsSchema = z
   .object({
     baseUrl: z.string().min(1, 'baseUrl is required').max(500),
-    apiKey: z.string().max(500).optional(),
+    apiKey: z.string().max(500).nullable().optional(),
     model: z.string().max(200).optional(),
-    temperature: z.number().min(0).max(2).optional(),
-    topP: z.number().min(0).max(1).optional(),
-    maxTokens: z.number().int().min(1).max(128_000).optional(),
+    temperature: optionalCoercedNumber(z.number().min(0).max(2)),
+    topP: optionalCoercedNumber(z.number().min(0).max(1)),
+    maxTokens: optionalCoercedNumber(z.number().int().min(1).max(128_000)),
     conversations: z.array(z.any()).min(1, 'conversations must not be empty').max(200),
   })
   .passthrough();
@@ -30,7 +36,7 @@ export const aiAssistWritingSchema = z.object({
   title: z.string().max(500).optional(),
   content: z.string().max(200_000).optional(),
   selection: z.string().max(50_000).optional(),
-  existingTags: z.array(z.string().max(100)).max(200).optional(),
+  existingTags: z.array(z.string().max(100)).max(2000).optional(),
   instruction: z.string().max(2000).optional(),
 });
 
@@ -41,7 +47,7 @@ export const aiUpdateArticleTagsSchema = z.object({
 
 export const backupImportBodySchema = z
   .object({
-    includeAnalytics: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
+    includeAnalytics: z.union([z.boolean(), z.string().max(16)]).optional(),
   })
   .passthrough()
   .optional()
@@ -51,18 +57,19 @@ export const batchUpdateArticleSchema = z.object({
   ids: z.array(z.coerce.number().int().positive()).min(1).max(500),
   category: z.string().max(200).optional(),
   categories: z.array(z.string().max(200)).max(50).optional(),
-  addTags: z.array(z.string().max(100)).max(50).optional(),
-  removeTags: z.array(z.string().max(100)).max(50).optional(),
+  tags: z.array(z.string().max(100)).max(100).optional(),
+  tagsMode: z.enum(['replace', 'add', 'remove']).optional(),
   hidden: z.boolean().optional(),
+  private: z.boolean().optional(),
+  password: z.string().max(256).optional(),
   top: z.number().int().min(0).max(99999).optional(),
-  publicDiscoverable: z.boolean().optional(),
 });
 
 export const batchUpdateDraftSchema = z.object({
   ids: z.array(z.coerce.number().int().positive()).min(1).max(500),
   category: z.string().max(200).optional(),
-  addTags: z.array(z.string().max(100)).max(50).optional(),
-  removeTags: z.array(z.string().max(100)).max(50).optional(),
+  tags: z.array(z.string().max(100)).max(100).optional(),
+  tagsMode: z.enum(['replace', 'add', 'remove']).optional(),
 });
 
 export const deleteOrphanImagesSchema = z.object({
@@ -90,7 +97,7 @@ export const publicCommentModerateSchema = z.object({
 export interface AITaggingConfigInput {
   enabled?: boolean;
   baseUrl?: string;
-  apiKey?: string;
+  apiKey?: string | null;
   model?: string;
   maxTags?: number;
   concurrency?: number;
@@ -101,7 +108,7 @@ export interface AITaggingConfigInput {
 
 export interface AIGenerateTagsInput {
   baseUrl: string;
-  apiKey?: string;
+  apiKey?: string | null;
   model?: string;
   temperature?: number;
   topP?: number;
@@ -125,7 +132,7 @@ export interface AIUpdateArticleTagsInput {
 }
 
 export interface BackupImportBodyInput {
-  includeAnalytics?: boolean | 'true' | 'false';
+  includeAnalytics?: boolean | string;
   [key: string]: unknown;
 }
 

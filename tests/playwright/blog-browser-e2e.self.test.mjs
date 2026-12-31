@@ -99,8 +99,10 @@ function startFixtureServer() {
       <button type="button" role="tab" aria-selected="false" id="tab-preview">预览</button>
     </div>
     <button type="button" aria-label="加粗" id="bold-btn">B</button>
-    <textarea name="content" id="comment-input"></textarea>
-    <div id="preview-pane" style="display:none"></div>
+    <div id="write-pane" role="tabpanel">
+      <textarea name="content" id="comment-input"></textarea>
+    </div>
+    <div id="preview-pane" role="tabpanel" hidden></div>
   </section>
   <script>
     const copyBtn = document.getElementById('copy-md');
@@ -111,14 +113,16 @@ function startFixtureServer() {
       copyBtn.setAttribute('aria-label', '已复制 Markdown');
     });
     const input = document.getElementById('comment-input');
+    const writePane = document.getElementById('write-pane');
     const preview = document.getElementById('preview-pane');
     document.getElementById('bold-btn').addEventListener('click', () => {
       input.value += '**加粗文本**';
-      localStorage.setItem('vanblog:comment-draft:post:1:root', input.value);
+      localStorage.setItem('vb-comment-draft:post:1:root', input.value);
     });
     document.getElementById('tab-preview').addEventListener('click', () => {
+      writePane.hidden = true;
       preview.innerHTML = '<strong>加粗文本</strong>';
-      preview.style.display = 'block';
+      preview.hidden = false;
     });
   </script>
 </body>

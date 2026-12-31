@@ -223,7 +223,7 @@ export async function runBlogBrowserE2E(options = {}) {
         );
         const savedDraftKeys = await page.evaluate(() =>
           Object.keys(window.localStorage).filter((key) =>
-            key.startsWith('vanblog:comment-draft:'),
+            key.startsWith('vb-comment-draft:'),
           ),
         );
         assert.ok(
@@ -234,7 +234,10 @@ export async function runBlogBrowserE2E(options = {}) {
         const previewTab = page.locator('[role="tab"]', { hasText: '预览' }).first();
         if ((await previewTab.count()) > 0) {
           await previewTab.click();
-          await page.locator('strong').first().waitFor({ state: 'visible' });
+          await page
+            .locator('[role="tabpanel"]:not([hidden]) strong')
+            .first()
+            .waitFor({ state: 'visible' });
         }
       }
     }

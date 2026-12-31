@@ -2,26 +2,88 @@ import { HttpException, HttpStatus } from '@nestjs/common';
 import { ZodValidationPipe } from './zod-validation.pipe';
 import {
   aiAssistWritingSchema,
+  aiGenerateTagsSchema,
+  aiTaggingConfigSchema,
   aiUpdateArticleTagsSchema,
   authRestoreBodySchema,
+  backupImportBodySchema,
   batchUpdateArticleSchema,
+  batchUpdateDraftSchema,
   deleteOrphanImagesSchema,
   publicCommentModerateSchema,
 } from 'src/types/validation.schemas';
 
 describe('ZodValidationPipe and validation schemas', () => {
-  it('passes valid payloads and coerces numeric batch ids', () => {
-    const pipe = new ZodValidationPipe(batchUpdateArticleSchema);
-    const parsed = pipe.transform({
+  it('preserves full batch article and draft DTO fields including tagsMode and privacy', () => {
+    const articlePipe = new ZodValidationPipe(batchUpdateArticleSchema);
+    const parsedArticle = articlePipe.transform({
       ids: ['1', 2],
       hidden: true,
-      addTags: ['TypeScript'],
+      private: true,
+      password: 'secret',
+      tags: ['TypeScript'],
+      tagsMode: 'add',
+      top: 5,
     });
-    expect(parsed).toEqual({
+    expect(parsedArticle).toEqual({
       ids: [1, 2],
       hidden: true,
-      addTags: ['TypeScript'],
+      private: true,
+      password: 'secret',
+      tags: ['TypeScript'],
+      tagsMode: 'add',
+      top: 5,
     });
+
+    const draftPipe = new ZodValidationPipe(batchUpdateDraftSchema);
+    const parsedDraft = draftPipe.transform({
+      ids: ['3'],
+      category: 'Notes',
+      tags: ['DraftTag'],
+      tagsMode: 'replace',
+    });
+    expect(parsedDraft).toEqual({
+      ids: [3],
+      category: 'Notes',
+      tags: ['DraftTag'],
+      tagsMode: 'replace',
+    });
+  });
+
+  it('coerces numeric AI tagging form strings, allows apiKey null, and accepts large tag lists', () => {
+    const configPipe = new ZodValidationPipe(aiTaggingConfigSchema);
+    expect(configPipe.transform({ baseUrl: 'https://api.example.com/v1', apiKey: null })).toEqual({
+      baseUrl: 'https://api.example.com/v1',
+      apiKey: null,
+    });
+
+    const generatePipe = new ZodValidationPipe(aiGenerateTagsSchema);
+    expect(
+      generatePipe.transform({
+        baseUrl: 'https://api.example.com/v1',
+        temperature: '0.7',
+        topP: '0.9',
+        maxTokens: '200',
+        conversations: [{ role: 'user', content: 'hello' }],
+      }),
+    ).toEqual({
+      baseUrl: 'https://api.example.com/v1',
+      temperature: 0.7,
+      topP: 0.9,
+      maxTokens: 200,
+      conversations: [{ role: 'user', content: 'hello' }],
+    });
+
+    const assistPipe = new ZodValidationPipe(aiAssistWritingSchema);
+    const manyTags = Array.from({ length: 300 }, (_, i) => `tag-${i}`);
+    expect(assistPipe.transform({ action: 'tags', existingTags: manyTags })).toEqual({
+      action: 'tags',
+      existingTags: manyTags,
+    });
+
+    const backupPipe = new ZodValidationPipe(backupImportBodySchema);
+    expect(backupPipe.transform({ includeAnalytics: 'yes' })).toEqual({ includeAnalytics: 'yes' });
+    expect(backupPipe.transform({ includeAnalytics: '0' })).toEqual({ includeAnalytics: '0' });
   });
 
   it('rejects malformed payloads with 400 and structured field errors', () => {
