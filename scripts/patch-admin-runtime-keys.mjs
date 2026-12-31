@@ -2,8 +2,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const repoRoot = process.cwd();
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const defaultRepoRoot = path.resolve(scriptDir, '..');
 const requiredKeys = ['request', 'getInitialState', 'initialStateConfig'];
 
 function patchFile(filePath, replacer) {
@@ -58,23 +60,33 @@ function patchBuiltBundle(filePath) {
   });
 }
 
-const sourcePluginPath = path.join(repoRoot, 'packages/admin/src/.umi-production/core/plugin.ts');
-const distDir = path.join(repoRoot, 'packages/admin/dist');
-const distBundle = fs.existsSync(distDir)
-  ? fs
-      .readdirSync(distDir)
-      .find((entry) => /^umi\..+\.js$/.test(entry))
-  : null;
+export function patchAdminRuntimeKeys(repoRoot = defaultRepoRoot) {
+  const sourcePluginPath = path.join(repoRoot, 'packages/admin/src/.umi-production/core/plugin.ts');
+  const distDir = path.join(repoRoot, 'packages/admin/dist');
+  const distBundle = fs.existsSync(distDir)
+    ? fs
+        .readdirSync(distDir)
+        .find((entry) => /^umi\..+\.js$/.test(entry))
+    : null;
 
-let changed = false;
-changed = patchSourcePlugin(sourcePluginPath) || changed;
+  let changed = false;
+  changed = patchSourcePlugin(sourcePluginPath) || changed;
 
-if (distBundle) {
-  changed = patchBuiltBundle(path.join(distDir, distBundle)) || changed;
+  if (distBundle) {
+    changed = patchBuiltBundle(path.join(distDir, distBundle)) || changed;
+  }
+
+  return { changed, sourcePluginPath, distBundle };
 }
 
-if (!changed) {
-  console.log('[patch-admin-runtime-keys] no changes needed');
-} else {
-  console.log('[patch-admin-runtime-keys] patched admin runtime keys');
+const isDirectEntry =
+  process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  const { changed } = patchAdminRuntimeKeys();
+  if (!changed) {
+    console.log('[patch-admin-runtime-keys] no changes needed');
+  } else {
+    console.log('[patch-admin-runtime-keys] patched admin runtime keys');
+  }
 }

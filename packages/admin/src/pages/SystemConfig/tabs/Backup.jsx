@@ -419,23 +419,35 @@ export default function BackupTab() {
             beforeUpload={(file) => {
               if (!file.name.endsWith('.json')) {
                 message.error('请选择正确的备份文件（.json格式）');
-                return false;
+                return Upload.LIST_IGNORE;
               }
-              setUploadLoading(true);
-              setImportProgress(null);
-              return true;
+              if (location.hostname == 'blog-demo.mereith.com') {
+                Modal.info({
+                  title: '演示站禁止修改此项！',
+                  content: '演示站已禁用站点数据导入功能。',
+                });
+                return Upload.LIST_IGNORE;
+              }
+              return new Promise((resolve) => {
+                Modal.confirm({
+                  title: '确认导入站点备份？',
+                  content: `即将导入备份文件「${file.name}」，该操作会覆盖当前站点的文章、评论、配置等全部数据库记录（系统会先创建恢复前快照）。确认继续吗？`,
+                  okText: '确认导入并覆盖',
+                  okType: 'danger',
+                  cancelText: '取消',
+                  onOk: () => {
+                    setUploadLoading(true);
+                    setImportProgress(null);
+                    resolve(true);
+                  },
+                  onCancel: () => {
+                    resolve(Upload.LIST_IGNORE);
+                  },
+                });
+              });
             }}
             onChange={(info) => {
               if (info.file.status === 'done') {
-                if (location.hostname == 'blog-demo.mereith.com') {
-                  setUploadLoading(false);
-                  Modal.info({
-                    title: '演示站禁止修改此项！',
-                    content: '因为有个人在演示站首页放黄色信息，所以关了这个权限了。',
-                  });
-                  return;
-                }
-
                 const response = info.file.response;
                 if (response?.statusCode === 202 && response?.data?.jobId) {
                   startPolling(response.data.jobId);

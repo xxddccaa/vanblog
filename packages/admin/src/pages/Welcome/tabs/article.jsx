@@ -70,38 +70,27 @@ const ArticleTab = ({ compact = false }) => {
         ? false
         : getWelcomeLegendStyle(palette, {
             position: 'bottom',
-            flipPage: false,
           }),
-      color: chartColors,
-      interactions: compact
-        ? []
-        : [
-            { type: 'element-selected' },
-            { type: 'element-active' },
-            { type: 'pie-statistic-active' },
-          ],
-      statistic: {
-        title: {
-          style: {
-            whiteSpace: 'pre-wrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            fill: palette.textSecondary,
-          },
-          content: '分类分布',
-        },
-        content: {
-          style: {
-            whiteSpace: 'pre-wrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            fontSize: compact ? '20px' : '24px',
-            fontWeight: 'bold',
-            color: palette.statisticText,
-          },
-          content: `${data?.categoryNum || 0}个`,
+      scale: {
+        color: {
+          range: chartColors,
         },
       },
+      interaction: compact ? {} : { elementHighlight: true },
+      annotations: [
+        {
+          type: 'text',
+          style: {
+            text: `分类分布\n${data?.categoryNum || 0}个`,
+            x: '50%',
+            y: '50%',
+            textAlign: 'center',
+            fontSize: compact ? 16 : 18,
+            fontWeight: 'bold',
+            fill: palette.statisticText,
+          },
+        },
+      ],
     }),
     [chartColors, compact, compactCategoryData, data?.categoryNum, data?.categoryPieData, palette],
   );
@@ -111,33 +100,36 @@ const ArticleTab = ({ compact = false }) => {
       data: data?.columnData || [],
       xField: 'type',
       yField: 'value',
+      colorField: 'type',
+      legend: false,
+      scale: {
+        color: {
+          range: chartColors,
+        },
+      },
       label: {
-        position: 'top',
+        text: 'value',
+        position: 'outside',
         style: {
           fill: palette.chartLabel,
           fontSize: 12,
           fontWeight: 'bold',
         },
       },
-      color: ({ type }) => {
-        const index = (data?.columnData || []).findIndex((item) => item.type === type);
-        return chartColors[index % chartColors.length];
+      style: {
+        radiusTopLeft: 4,
+        radiusTopRight: 4,
       },
-      columnStyle: {
-        radius: [4, 4, 0, 0],
-      },
-      xAxis: {
-        ...getWelcomeAxisStyle(palette),
-        label: {
-          ...getWelcomeAxisStyle(palette).label,
-          autoHide: true,
-          autoRotate: false,
+      axis: {
+        x: {
+          ...getWelcomeAxisStyle(palette),
+          labelAutoHide: true,
+          labelAutoRotate: false,
         },
+        y: getWelcomeAxisStyle(palette, true),
       },
-      yAxis: getWelcomeAxisStyle(palette, true),
-      meta: {
-        type: { alias: '标签名' },
-        value: { alias: '文章数量' },
+      tooltip: {
+        items: [{ channel: 'y', name: '文章数量' }],
       },
     }),
     [chartColors, data?.columnData, palette],
@@ -148,25 +140,22 @@ const ArticleTab = ({ compact = false }) => {
       data: data?.categoryPieData || [],
       xField: 'type',
       yField: 'value',
-      seriesField: 'type',
+      colorField: 'type',
       radius: 0.9,
+      scale: {
+        color: {
+          range: chartColors,
+        },
+      },
       legend: getWelcomeLegendStyle(palette, { position: 'bottom' }),
       label: {
-        offset: palette.isDark ? 12 : -15,
+        text: 'value',
         style: {
           fontSize: 12,
           fontWeight: 'bold',
           fill: palette.roseLabel,
         },
       },
-      labelLine: palette.isDark
-        ? {
-            style: {
-              stroke: palette.chartGrid,
-            },
-          }
-        : undefined,
-      color: chartColors,
     }),
     [chartColors, data?.categoryPieData, palette],
   );

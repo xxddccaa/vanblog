@@ -658,8 +658,8 @@ export default function EditorPage() {
     }
     if (window.location.hostname === 'blog-demo.mereith.com' && type !== 'draft') {
       Modal.info({
-        title: type === 'moment' ? '确定删除这条动态吗？' : `确定删除 "${currObj.title}" 吗？`,
-        content: '本来是可以的，但有个人在演示站首页放黄色信息，所以关了这个权限了。',
+        title: type === 'moment' ? '演示站禁止保存动态！' : `演示站禁止保存 "${currObj.title}"！`,
+        content: '演示站已关闭在线内容修改权限。',
       });
       return;
     }
@@ -940,7 +940,7 @@ export default function EditorPage() {
                             您可以在{' '}
                             <a
                               onClick={() => {
-                                history.push('/site/setting?subTab=layout');
+                                history.push('/site/setting?siteInfoTab=layout');
                               }}
                             >
                               布局配置

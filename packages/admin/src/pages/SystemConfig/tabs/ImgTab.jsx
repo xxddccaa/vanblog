@@ -1,6 +1,7 @@
 import HelpTip from '@/components/HelpTip';
 import StaticForm from '@/components/StaticForm';
 import WatchMarkForm from '@/components/WaterMarkForm';
+import { getAdminApiErrorMessage, isAdminApiSuccess } from '@/services/request';
 import { downloadImgExport, exportAllImgs, scanImgsOfArticles } from '@/services/van-blog/api';
 import { Button, Card, message, Modal, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
@@ -23,7 +24,13 @@ export default function () {
               onClick={async () => {
                 setLoading(true);
                 try {
-                  const { data } = await scanImgsOfArticles();
+                  const res = await scanImgsOfArticles();
+                  if (!isAdminApiSuccess(res)) {
+                    message.error(getAdminApiErrorMessage(res, '扫描文章图片失败！'));
+                    setLoading(false);
+                    return;
+                  }
+                  const { data } = res;
                   message.success(`扫描成功！共 ${data?.total || 0} 项`);
                   setLoading(false);
                   const { errorLinks } = data;
@@ -69,6 +76,7 @@ export default function () {
                     });
                   }
                 } catch (err) {
+                  message.error(err instanceof Error ? err.message : '扫描文章图片失败！');
                   setLoading(false);
                 }
               }}
@@ -89,7 +97,12 @@ export default function () {
               onClick={async () => {
                 setExporting(true);
                 try {
-                  const { data } = await exportAllImgs();
+                  const res = await exportAllImgs();
+                  if (!isAdminApiSuccess(res) || !res?.data?.fileName) {
+                    message.error(getAdminApiErrorMessage(res, '导出图床压缩包失败！'));
+                    return;
+                  }
+                  const { data } = res;
                   // The archive is served only to authenticated admins, so fetch it with
                   // the session token instead of linking to a public URL.
                   const blob = await downloadImgExport(data.fileName);
@@ -99,8 +112,8 @@ export default function () {
                   link.download = data.fileName;
                   link.click();
                   setTimeout(() => URL.revokeObjectURL(url), 0);
-                  setExporting(false);
                 } catch (err) {
+                  message.error(err instanceof Error ? err.message : '导出图床压缩包失败！');
                 } finally {
                   setExporting(false);
                 }

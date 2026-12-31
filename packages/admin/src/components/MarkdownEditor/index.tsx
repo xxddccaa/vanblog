@@ -10,14 +10,11 @@ type EngineComponent = ComponentType<MarkdownEditorProps>;
 type Loader = () => Promise<{ default: EngineComponent }>;
 type EngineLoaders = {
   bytemd: Loader;
-  milkdown: Loader;
 };
 
 const loadBytemd = () => import('./engines/bytemd');
-const loadMilkdown = () => import('./engines/milkdown');
 const defaultEngineLoaders: EngineLoaders = {
   bytemd: loadBytemd,
-  milkdown: loadMilkdown,
 };
 
 class EditorEngineErrorBoundary extends Component<

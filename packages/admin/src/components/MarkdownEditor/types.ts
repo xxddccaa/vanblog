@@ -14,7 +14,7 @@ export type MarkdownEditorProps = {
   previewMode?: AdminEditorPreviewMode;
 };
 
-export type EditorEngine = 'milkdown' | 'bytemd';
+export type EditorEngine = 'bytemd';
 
 export type CustomContainerType = 'info' | 'note' | 'warning' | 'danger' | 'tip';
 

@@ -79,6 +79,16 @@ export async function request(url: string, options: RequestOptions = {}) {
         handleAdminAuthExpired();
       }
     }
+    if (response.ok === false) {
+      const parsed = await parseResponsePayload(response.clone());
+      const errorMessage =
+        typeof parsed === 'object' && parsed && 'message' in parsed && parsed.message
+          ? String(parsed.message)
+          : typeof parsed === 'string' && parsed.trim()
+            ? parsed.trim()
+            : response.statusText || `HTTP ${response.status || 500}`;
+      throw new Error(errorMessage);
+    }
     return response.blob();
   }
 
@@ -86,7 +96,47 @@ export async function request(url: string, options: RequestOptions = {}) {
   if (shouldHandleAuthExpired && isAuthExpiredResponse(parsed)) {
     handleAdminAuthExpired();
   }
+  if (response.ok === false) {
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof parsed.statusCode === 'number' &&
+      parsed.statusCode >= 400
+    ) {
+      return parsed;
+    }
+    return {
+      statusCode: response.status || 500,
+      message:
+        typeof parsed === 'object' && parsed && 'message' in parsed && parsed.message
+          ? String(parsed.message)
+          : typeof parsed === 'string' && parsed.trim()
+            ? parsed.trim()
+            : response.statusText || 'Request failed',
+    };
+  }
   return parsed;
+}
+
+export function isAdminApiSuccess(res: any): boolean {
+  if (!res || typeof res !== 'object') {
+    return false;
+  }
+  if (typeof res.statusCode === 'number') {
+    return res.statusCode >= 200 && res.statusCode < 300;
+  }
+  return true;
+}
+
+export function getAdminApiErrorMessage(res: any, fallback = '操作失败，请稍后重试！'): string {
+  if (res && typeof res === 'object' && res.message) {
+    return Array.isArray(res.message) ? res.message.join('；') : String(res.message);
+  }
+  if (typeof res === 'string' && res.trim()) {
+    return res.trim();
+  }
+  return fallback;
 }
 
 export default request;

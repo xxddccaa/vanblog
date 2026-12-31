@@ -134,11 +134,12 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
             locale={cn}
             sanitize={configureMarkdownSanitizeSchema}
             uploadImages={async (files: File[]) => {
+              // uploadImg already percent-encodes and escapes the returned path; do not double-encode.
               if (files.length === 1) {
                 setLoading(true);
                 const url = await uploadImg(files[0]);
                 setLoading(false);
-                return url ? [{ url: encodeURI(url) }] : [];
+                return url ? [{ url }] : [];
               }
 
               setLoading(true);
@@ -147,13 +148,13 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
               try {
                 const uploadPromises = files.map(async (file) => {
                   const url = await uploadImg(file);
-                  return url ? { url: encodeURI(url) } : null;
+                  return url ? { url } : null;
                 });
 
                 const results = await Promise.all(uploadPromises);
                 items.push(...results.filter(Boolean));
               } catch (error) {
-                console.error('批量上传图片失败:', error);
+                console.error('Batch image upload failed:', error);
               } finally {
                 setLoading(false);
               }

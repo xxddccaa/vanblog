@@ -33,6 +33,7 @@ import {
   shouldSkipInitialAuthHandlers,
 } from './runtime/initialState';
 import { buildConfiguredAdminMenus } from './runtime/menuData';
+import { compareSemver } from '@/utils/semver';
 import { adminRequestConfig } from './runtime/requestConfig';
 import { fetchInitStatus } from './services/van-blog/api';
 import { checkUrl } from './services/van-blog/checkUrl';
@@ -452,7 +453,7 @@ export async function getInitialState() {
   }
   // 来一个横幅提示
   if (version && latestVersion && version != 'dev') {
-    if (version >= latestVersion) {
+    if (compareSemver(version, latestVersion) >= 0) {
     } else {
       const skipVersion = localStorage.getItem('skipVersion');
       if (skipVersion != latestVersion) {

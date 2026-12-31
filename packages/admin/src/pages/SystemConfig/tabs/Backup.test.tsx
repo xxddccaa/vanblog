@@ -150,6 +150,10 @@ describe('SystemConfig BackupTab', () => {
     const originalXHR = window.XMLHttpRequest;
     const modalSuccessSpy = vi.spyOn(Modal, 'success').mockImplementation((() => ({})) as any);
     const modalErrorSpy = vi.spyOn(Modal, 'error').mockImplementation((() => ({})) as any);
+    const modalConfirmSpy = vi.spyOn(Modal, 'confirm').mockImplementation(((config: any) => {
+      config?.onOk?.();
+      return {} as any;
+    }) as any);
 
     class FakeXHR {
       status = 200;
@@ -196,8 +200,10 @@ describe('SystemConfig BackupTab', () => {
       await act(async () => {
         fireEvent.change(fileInput, { target: { files: [backupFile] } });
         await Promise.resolve();
+        await Promise.resolve();
       });
 
+      expect(modalConfirmSpy).toHaveBeenCalledTimes(1);
       expect(mockState.getBackupImportStatus).toHaveBeenCalledTimes(1);
       expect(mockState.getBackupImportStatus).toHaveBeenCalledWith('job-1');
 
@@ -248,7 +254,44 @@ describe('SystemConfig BackupTab', () => {
       (window as any).XMLHttpRequest = originalXHR;
       modalSuccessSpy.mockRestore();
       modalErrorSpy.mockRestore();
+      modalConfirmSpy.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it('aborts JSON backup upload when the user cancels the overwrite confirmation', async () => {
+    const sendSpy = vi.fn();
+    const originalXHR = window.XMLHttpRequest;
+    const modalConfirmSpy = vi.spyOn(Modal, 'confirm').mockImplementation(((config: any) => {
+      config?.onCancel?.();
+      return {} as any;
+    }) as any);
+
+    class FakeXHR {
+      upload: Record<string, any> = {};
+      open() {}
+      setRequestHeader() {}
+      send = sendSpy;
+      abort() {}
+    }
+    (window as any).XMLHttpRequest = FakeXHR;
+
+    try {
+      const { container } = render(<BackupTab />);
+      const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+      const backupFile = new File(['{}'], 'backup.json', { type: 'application/json' });
+
+      await act(async () => {
+        fireEvent.change(fileInput, { target: { files: [backupFile] } });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(modalConfirmSpy).toHaveBeenCalledTimes(1);
+      expect(sendSpy).not.toHaveBeenCalled();
+    } finally {
+      (window as any).XMLHttpRequest = originalXHR;
+      modalConfirmSpy.mockRestore();
     }
   });
 
@@ -257,6 +300,10 @@ describe('SystemConfig BackupTab', () => {
     const originalXHR = window.XMLHttpRequest;
     const modalSuccessSpy = vi.spyOn(Modal, 'success').mockImplementation((() => ({})) as any);
     const modalErrorSpy = vi.spyOn(Modal, 'error').mockImplementation((() => ({})) as any);
+    const modalConfirmSpy = vi.spyOn(Modal, 'confirm').mockImplementation(((config: any) => {
+      config?.onOk?.();
+      return {} as any;
+    }) as any);
 
     class FakeXHR {
       status = 200;
@@ -353,6 +400,7 @@ describe('SystemConfig BackupTab', () => {
       (window as any).XMLHttpRequest = originalXHR;
       modalSuccessSpy.mockRestore();
       modalErrorSpy.mockRestore();
+      modalConfirmSpy.mockRestore();
       vi.useRealTimers();
     }
   });

@@ -1,6 +1,7 @@
 import { Spin, Empty, Segmented } from 'antd';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getWelcomeData } from '@/services/van-blog/api';
+import { getPathname } from '@/services/van-blog/getPathname';
 import { getRecentTimeDes } from '@/services/van-blog/tool';
 import style from '../index.less';
 import NumSelect from '@/components/NumSelect';
@@ -67,25 +68,25 @@ const Viewer = ({ compact = false }) => {
       xField: 'title',
       yField: 'viewer',
       height: 320,
-      color: palette.chartColors.accent[0],
-      columnStyle: {
-        radius: [4, 4, 0, 0],
+      style: {
+        fill: palette.chartColors.accent[0],
+        radiusTopLeft: 4,
+        radiusTopRight: 4,
       },
-      xAxis: {
-        ...getWelcomeAxisStyle(palette),
-        label: {
-          ...getWelcomeAxisStyle(palette).label,
-          autoHide: true,
-          autoRotate: false,
+      axis: {
+        x: {
+          ...getWelcomeAxisStyle(palette),
+          labelAutoHide: true,
+          labelAutoRotate: false,
         },
+        y: getWelcomeAxisStyle(palette, true),
       },
-      yAxis: getWelcomeAxisStyle(palette, true),
-      meta: {
-        title: { alias: '文章标题' },
-        viewer: { alias: '访问量' },
+      tooltip: {
+        items: [{ channel: 'y', name: '访问量' }],
       },
       label: {
-        position: 'top',
+        text: 'viewer',
+        position: 'outside',
         style: {
           fill: palette.chartLabel,
           fontSize: 12,
@@ -177,7 +178,7 @@ const Viewer = ({ compact = false }) => {
         key: `top-${article.id}`,
         title: article.title,
         meta: `${article.viewer} 次访问 · ${article.visited} 位访客`,
-        href: `/post/${article.id}`,
+        href: `/post/${getPathname(article)}`,
       })),
     },
     recentVisit: {
@@ -186,7 +187,7 @@ const Viewer = ({ compact = false }) => {
         key: `recent-${article.id}`,
         title: article.title,
         meta: formatVisitTime(article.lastVisitedTime),
-        href: `/post/${article.id}`,
+        href: `/post/${getPathname(article)}`,
       })),
     },
     topPath: {
@@ -318,7 +319,7 @@ const Viewer = ({ compact = false }) => {
                     items: (data?.recentVisitArticles || []).slice(0, num).map((article) => ({
                       key: article.id,
                       title: article.title,
-                      href: `/post/${article.id}`,
+                      href: `/post/${getPathname(article)}`,
                       meta: formatVisitTime(article.lastVisitedTime),
                     })),
                     emptyText: '暂无最近访问文章',
@@ -348,7 +349,7 @@ const Viewer = ({ compact = false }) => {
                     items: (data?.topViewer || []).slice(0, num).map((article) => ({
                       key: article.id,
                       title: article.title,
-                      href: `/post/${article.id}`,
+                      href: `/post/${getPathname(article)}`,
                       viewer: article.viewer,
                       visited: article.visited,
                     })),

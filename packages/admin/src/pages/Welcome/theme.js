@@ -55,44 +55,23 @@ export const useWelcomeThemePalette = () => {
 };
 
 export const getWelcomeAxisStyle = (palette, withGrid = false) => ({
-  label: {
-    style: {
-      fill: palette.chartLabel,
-      fontSize: 12,
-    },
-  },
-  line: {
-    style: {
-      stroke: palette.chartGrid,
-    },
-  },
-  tickLine: {
-    style: {
-      stroke: palette.chartGrid,
-    },
-  },
-  grid: withGrid
+  labelFill: palette.chartLabel,
+  labelFontSize: 12,
+  lineStroke: palette.chartGrid,
+  tickStroke: palette.chartGrid,
+  ...(withGrid
     ? {
-        line: {
-          style: {
-            stroke: palette.chartGrid,
-            lineDash: [4, 4],
-          },
-        },
+        grid: true,
+        gridStroke: palette.chartGrid,
+        gridLineDash: [4, 4],
       }
-    : undefined,
+    : { grid: false }),
 });
 
 export const getWelcomeLegendStyle = (palette, extra = {}) => ({
-  itemName: {
-    style: {
-      fill: palette.textSecondary,
-    },
+  color: {
+    position: 'bottom',
+    itemLabelFill: palette.textSecondary,
+    ...extra,
   },
-  itemValue: {
-    style: {
-      fill: palette.textTertiary,
-    },
-  },
-  ...extra,
 });

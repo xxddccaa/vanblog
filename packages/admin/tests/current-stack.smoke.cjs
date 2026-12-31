@@ -366,26 +366,21 @@ async function assertDarkEditorSurface(page, token) {
 
   await page.evaluate(() => {
     window.localStorage.setItem('theme', 'dark');
-    window.localStorage.setItem('vanblog_editor_engine', 'milkdown');
+    window.localStorage.setItem('vanblog_editor_engine', 'bytemd');
   });
 
   const bodyText = await openAdminRoute(page, `/editor?type=article&id=${articleId}`);
   assert.ok(bodyText.includes('保存'), 'editor page did not render save action');
 
   const syntaxState = await page.evaluate(() => {
-    // The text-color action is a ByteMD toolbar plugin (tippy tooltip, no DOM title attr) and,
-    // if the Milkdown engine is active, an antd button with a title. Match the stable icon marker
-    // so detection works regardless of which engine resolves.
     const textColorButton = document.querySelector(
       '[data-vb-text-color-icon="true"], button[title="文字颜色"], [title="文字颜色"]',
     );
     const htmlTheme = document.documentElement.dataset.theme || '';
-    const milkdownEditor = document.querySelector('.vb-milkdown-editor .milkdown .editor');
-    const byteMDEditor = document.querySelector('.CodeMirror');
-    const editor = milkdownEditor || byteMDEditor;
+    const editor = document.querySelector('.CodeMirror');
     const editorBaseColor = editor ? getComputedStyle(editor).color : '';
     const editorBackground = editor ? getComputedStyle(editor).backgroundColor : '';
-    const editorType = milkdownEditor ? 'milkdown' : byteMDEditor ? 'bytemd' : 'missing';
+    const editorType = editor ? 'bytemd' : 'missing';
     const editorTokenColors =
       editorType === 'bytemd'
         ? Array.from(document.querySelectorAll('.CodeMirror span[class*="cm-"]'))
@@ -396,14 +391,10 @@ async function assertDarkEditorSurface(page, token) {
             .filter((token) => token.color && token.color !== editorBaseColor)
         : [];
 
-    const previewBody =
-      document.querySelector('.vb-milkdown-editor__pane--preview .markdown-body') ||
-      document.querySelector('.bytemd-preview .markdown-body');
+    const previewBody = document.querySelector('.bytemd-preview .markdown-body');
     const previewBaseColor = previewBody ? getComputedStyle(previewBody).color : '';
     const previewTokenColors = Array.from(
-      document.querySelectorAll(
-        '.vb-milkdown-editor__pane--preview [class*="hljs-"], .bytemd-preview [class*="hljs-"]',
-      ),
+      document.querySelectorAll('.bytemd-preview [class*="hljs-"]'),
     )
       .map((element) => ({
         classes: element.className,

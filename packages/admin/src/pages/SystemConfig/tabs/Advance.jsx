@@ -1,4 +1,5 @@
 import HelpTip from '@/components/HelpTip';
+import { getAdminApiErrorMessage, isAdminApiSuccess } from '@/services/request';
 import {
   activeISR,
   getISRConfig,
@@ -32,7 +33,11 @@ export default function (props) {
               Modal.info({ title: '演示站禁止修改登录安全策略！' });
               return;
             }
-            await updateLoginConfig(data);
+            const res = await updateLoginConfig(data);
+            if (!isAdminApiSuccess(res)) {
+              message.error(getAdminApiErrorMessage(res, '登录安全策略更新失败！'));
+              return false;
+            }
             message.success('更新成功！');
           }}
         >
@@ -93,7 +98,11 @@ export default function (props) {
               Modal.info({ title: '演示站禁止修改静态页面更新策略！' });
               return;
             }
-            await updateISRConfig(data);
+            const res = await updateISRConfig(data);
+            if (!isAdminApiSuccess(res)) {
+              message.error(getAdminApiErrorMessage(res, '静态页面更新策略保存失败！'));
+              return false;
+            }
             message.success('更新成功！');
           }}
         >
@@ -138,8 +147,12 @@ export default function (props) {
           onClick={async () => {
             setIsrLoading(true);
             try {
-              await activeISR();
-              message.success('ISR 手动触发成功！');
+              const res = await activeISR();
+              if (!isAdminApiSuccess(res)) {
+                message.error(getAdminApiErrorMessage(res, 'ISR 触发失败！'));
+              } else {
+                message.success('ISR 手动触发成功！');
+              }
             } catch (err) {
               message.error('ISR 触发失败！');
             }

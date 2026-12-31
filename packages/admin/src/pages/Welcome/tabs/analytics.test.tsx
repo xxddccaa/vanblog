@@ -7,15 +7,32 @@ vi.mock('@/services/van-blog/tool', () => ({ getRecentTimeDes: () => '5 min ago'
 vi.mock('@/services/van-blog/useNum', () => ({ useNum: () => [15, () => undefined] }));
 vi.mock('@/components/NumSelect', () => ({ default: () => null }));
 vi.mock('@ant-design/plots', () => ({
-  Column: ({ data }: { data: unknown[] }) => (
-    <div data-testid="column-chart" data-count={data.length} />
+  Column: ({ data, axis, xAxis, yAxis }: { data: unknown[]; axis?: unknown; xAxis?: unknown; yAxis?: unknown }) => (
+    <div
+      data-testid="column-chart"
+      data-count={data.length}
+      data-has-v2-axis={axis ? 'true' : 'false'}
+      data-has-v1-axis={xAxis || yAxis ? 'true' : 'false'}
+    />
   ),
-  Pie: () => <div data-testid="pie-chart" />,
-  Rose: () => <div data-testid="rose-chart" />,
+  Pie: ({ scale, statistic }: { scale?: unknown; statistic?: unknown }) => (
+    <div
+      data-testid="pie-chart"
+      data-has-v2-scale={scale ? 'true' : 'false'}
+      data-has-v1-statistic={statistic ? 'true' : 'false'}
+    />
+  ),
+  Rose: ({ colorField, seriesField }: { colorField?: string; seriesField?: string }) => (
+    <div
+      data-testid="rose-chart"
+      data-color-field={colorField || ''}
+      data-has-v1-series={seriesField ? 'true' : 'false'}
+    />
+  ),
 }));
 vi.mock('@/pages/Welcome/theme', () => ({
-  getWelcomeAxisStyle: () => ({ label: { style: {} } }),
-  getWelcomeLegendStyle: () => ({}),
+  getWelcomeAxisStyle: () => ({ labelFill: '#333' }),
+  getWelcomeLegendStyle: () => ({ color: { position: 'bottom' } }),
   useWelcomeThemePalette: () => ({
     chartColors: {
       accent: ['#654321'],
@@ -67,12 +84,12 @@ describe.each([false, true])('Welcome analytics with compact=%s', (compact) => {
       maxArticleViewer: 52,
       siteLastVisitedTime: '2026-12-01T12:00:00Z',
       siteLastVisitedPathname: '/latest',
-      topViewer: [{ id: 42, title: 'Popular post', viewer: 52, visited: 17 }],
+      topViewer: [{ id: 42, pathname: 'popular-slug', title: 'Popular post', viewer: 52, visited: 17 }],
       topVisitedPaths: [{ pathname: '/archive', viewer: 21, visited: 12 }],
     });
 
     const { container } = render(<Viewer compact={compact} />);
-    expect((await screen.findByText('Popular post')).getAttribute('href')).toBe('/post/42');
+    expect((await screen.findByText('Popular post')).getAttribute('href')).toBe('/post/popular-slug');
     expect(screen.getByText('/latest').getAttribute('href')).toBe('/latest');
     expect(screen.getByText('5 min ago')).toBeTruthy();
     for (const count of ['40', '125', '17', '52']) {
@@ -115,13 +132,18 @@ describe.each([false, true])('Welcome analytics with compact=%s', (compact) => {
     expect(await screen.findByText('24000')).toBeTruthy();
     expect(screen.getByText('平均 2000 字/篇')).toBeTruthy();
     expect(screen.getByText('平均 4 篇/分类')).toBeTruthy();
-    expect(screen.getByTestId('pie-chart')).toBeTruthy();
+    expect(screen.getByTestId('pie-chart').getAttribute('data-has-v2-scale')).toBe('true');
+    expect(screen.getByTestId('pie-chart').getAttribute('data-has-v1-statistic')).toBe('false');
     expect(screen.queryByText('内容概况')).toBeNull();
     if (compact) {
       expect(screen.getByText('Notes')).toBeTruthy();
     } else {
-      expect(screen.getByTestId('column-chart')).toBeTruthy();
-      expect(screen.getByTestId('rose-chart')).toBeTruthy();
+      const columnChart = screen.getByTestId('column-chart');
+      expect(columnChart.getAttribute('data-has-v2-axis')).toBe('true');
+      expect(columnChart.getAttribute('data-has-v1-axis')).toBe('false');
+      const roseChart = screen.getByTestId('rose-chart');
+      expect(roseChart.getAttribute('data-color-field')).toBe('type');
+      expect(roseChart.getAttribute('data-has-v1-series')).toBe('false');
     }
   });
 });

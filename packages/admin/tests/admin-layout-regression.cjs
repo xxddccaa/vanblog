@@ -837,7 +837,7 @@ async function assertEditorPreviewAndCodeContrast(page, baseUrl, token) {
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => {
-    window.localStorage.setItem('vanblog_editor_engine', 'milkdown');
+    window.localStorage.setItem('vanblog_editor_engine', 'bytemd');
   });
   await openAdminRoute(page, `/editor?type=article&id=${articleId}`, origin);
 
@@ -845,23 +845,13 @@ async function assertEditorPreviewAndCodeContrast(page, baseUrl, token) {
   await switcher.waitFor({ state: 'visible', timeout: 15000 });
 
   const previewCheck = await page.evaluate(() => {
-    const milkToolbar = document.querySelector('.vb-milkdown-toolbar');
-    const milkEditorPane = document.querySelector('.vb-milkdown-editor__pane--editor');
-    const previewContainer =
-      document.querySelector('.vb-milkdown-editor__pane--preview') ||
-      document.querySelector('.bytemd-preview');
-    const previewBody =
-      document.querySelector('.vb-milkdown-editor__pane--preview .markdown-body') ||
-      document.querySelector('.bytemd-preview .markdown-body');
+    const previewContainer = document.querySelector('.bytemd-preview');
+    const previewBody = document.querySelector('.bytemd-preview .markdown-body');
     const rect = previewContainer ? previewContainer.getBoundingClientRect() : null;
-    const milkToolbarRect = milkToolbar ? milkToolbar.getBoundingClientRect() : null;
-    const milkEditorRect = milkEditorPane ? milkEditorPane.getBoundingClientRect() : null;
     const bodyCs = previewBody ? getComputedStyle(previewBody) : null;
     const containerCs = previewContainer ? getComputedStyle(previewContainer) : null;
 
-    const tagEl = document.querySelector(
-      '.vb-milkdown-editor__pane--preview .language-tag, .bytemd-preview .language-tag',
-    );
+    const tagEl = document.querySelector('.bytemd-preview .language-tag');
     let tagStyle = null;
     if (tagEl) {
       const cs = getComputedStyle(tagEl);
@@ -882,25 +872,12 @@ async function assertEditorPreviewAndCodeContrast(page, baseUrl, token) {
 
     return {
       hasPreview: Boolean(rect && rect.width > 100 && rect.height >= 200),
-      milkToolbarHeight: milkToolbarRect ? milkToolbarRect.height : null,
-      milkEditorHeight: milkEditorRect ? milkEditorRect.height : null,
-      milkPreviewHeight: rect ? rect.height : null,
       textColor: bodyCs ? bodyCs.color : '',
       bgColor: containerCs ? containerCs.backgroundColor : '',
       tagStyle,
     };
   });
 
-  if (previewCheck.milkToolbarHeight !== null) {
-    assert.ok(
-      previewCheck.milkToolbarHeight <= 160,
-      `Milkdown toolbar stretched abnormally (${previewCheck.milkToolbarHeight}px)`,
-    );
-    assert.ok(
-      previewCheck.milkEditorHeight >= 200 && previewCheck.milkPreviewHeight >= 200,
-      `Milkdown split panes collapsed vertically: ${JSON.stringify(previewCheck)}`,
-    );
-  }
   assert.equal(previewCheck.hasPreview, true, 'editor preview pane failed to lay out');
 
   if (previewCheck.tagStyle?.color && previewCheck.tagStyle?.bg) {

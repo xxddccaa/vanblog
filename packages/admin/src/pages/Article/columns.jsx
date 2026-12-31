@@ -196,7 +196,7 @@ export const columns = [
                             您可以在{' '}
                             <a
                               onClick={() => {
-                                history.push('/site/setting?subTab=layout');
+                                history.push('/site/setting?siteInfoTab=layout');
                               }}
                             >
                               布局配置

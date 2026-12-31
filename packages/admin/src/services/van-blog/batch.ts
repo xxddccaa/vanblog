@@ -1,127 +1,106 @@
 import { checkDemo } from './check';
 import { parseObjToMarkdown } from './markdownExport';
 import { getArticleById, deleteArticle, deleteDraft, getDraftById, deleteMoment } from './api';
-import { Modal } from 'antd';
+import { getAdminApiErrorMessage, isAdminApiSuccess, request } from '../request';
+import { message, Modal } from 'antd';
 
-// 批量操作
+const BATCH_CONCURRENCY = 4;
+
+async function runBoundedDelete(
+  ids: string[],
+  deleteOne: (id: string) => Promise<any>,
+): Promise<{ succeeded: number; failed: number; lastError: string }> {
+  const queue = [...ids];
+  let succeeded = 0;
+  let failed = 0;
+  let lastError = '';
+
+  const worker = async () => {
+    while (queue.length > 0) {
+      const id = queue.shift();
+      if (id === undefined) {
+        break;
+      }
+      try {
+        const res = await deleteOne(id);
+        if (isAdminApiSuccess(res)) {
+          succeeded += 1;
+        } else {
+          failed += 1;
+          lastError = getAdminApiErrorMessage(res, '删除失败');
+        }
+      } catch (error) {
+        failed += 1;
+        lastError = error instanceof Error ? error.message : '删除失败';
+      }
+    }
+  };
+
+  const workers = Array.from({ length: Math.min(BATCH_CONCURRENCY, queue.length) }, () => worker());
+  await Promise.all(workers);
+  return { succeeded, failed, lastError };
+}
+
+function confirmBatchDelete(
+  ids: string[],
+  title: string,
+  content: string,
+  deleteOne: (id: string) => Promise<any>,
+): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    const result = checkDemo();
+    if (!result) {
+      reject(new Error('Demo site does not allow deletion'));
+      return;
+    }
+    if (!Array.isArray(ids) || ids.length === 0) {
+      resolve(false);
+      return;
+    }
+    Modal.confirm({
+      title,
+      content,
+      onOk: async () => {
+        const summary = await runBoundedDelete(ids, deleteOne);
+        if (summary.failed > 0) {
+          message.error(
+            `已删除 ${summary.succeeded} 项，失败 ${summary.failed} 项${summary.lastError ? `：${summary.lastError}` : ''}`,
+          );
+          if (summary.succeeded === 0) {
+            reject(new Error(summary.lastError || 'Batch delete failed'));
+            return;
+          }
+        }
+        resolve(summary.succeeded > 0);
+      },
+      onCancel: () => {
+        resolve(false);
+      },
+    });
+  });
+}
+
 export const batchDelete = (ids: string[], isDraft = false) => {
-  return new Promise((resolve, reject) => {
-    const result = checkDemo();
-    if (!result) {
-      reject();
-      return;
-    }
-    Modal.confirm({
-      title: '确定要删除选中内容吗？',
-      content: '删除后无法恢复',
-      onOk: async () => {
-        let cnt = 0;
-        for (const id of ids) {
-          const fn = isDraft ? deleteDraft : deleteArticle;
-
-          fn(id).finally(() => {
-            cnt = cnt + 1;
-            if (cnt >= ids.length) {
-              resolve(true);
-              return;
-            }
-          });
-        }
-      },
-    });
-  });
+  const fn = isDraft ? deleteDraft : deleteArticle;
+  return confirmBatchDelete(ids, '确定要删除选中内容吗？', '删除后无法恢复', fn);
 };
 
-// 批量删除动态
-export const batchDeleteMoments = (ids: string[]) => {
-  return new Promise((resolve, reject) => {
-    const result = checkDemo();
-    if (!result) {
-      reject();
-      return;
-    }
-    Modal.confirm({
-      title: '确定要删除选中的动态吗？',
-      content: '删除后无法恢复',
-      onOk: async () => {
-        let cnt = 0;
-        for (const id of ids) {
-          deleteMoment(id).finally(() => {
-            cnt = cnt + 1;
-            if (cnt >= ids.length) {
-              resolve(true);
-              return;
-            }
-          });
-        }
-      },
-    });
-  });
-};
+export const batchDeleteMoments = (ids: string[]) =>
+  confirmBatchDelete(ids, '确定要删除选中的动态吗？', '删除后无法恢复', deleteMoment);
 
-// 批量删除导航工具
-export const batchDeleteNavTools = (ids: string[]) => {
-  return new Promise((resolve, reject) => {
-    const result = checkDemo();
-    if (!result) {
-      reject();
-      return;
-    }
-    Modal.confirm({
-      title: '确定要删除选中的工具吗？',
-      content: '删除后无法恢复',
-      onOk: async () => {
-        let cnt = 0;
-        for (const id of ids) {
-          fetch(`/api/admin/nav-tool/${id}`, {
-            method: 'DELETE',
-            headers: {
-              'token': localStorage.getItem('token') || '',
-            },
-          }).finally(() => {
-            cnt = cnt + 1;
-            if (cnt >= ids.length) {
-              resolve(true);
-              return;
-            }
-          });
-        }
-      },
-    });
-  });
-};
+export const batchDeleteNavTools = (ids: string[]) =>
+  confirmBatchDelete(ids, '确定要删除选中的工具吗？', '删除后无法恢复', (id) =>
+    request(`/api/admin/nav-tool/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  );
 
-// 批量删除导航分类
-export const batchDeleteNavCategories = (ids: string[]) => {
-  return new Promise((resolve, reject) => {
-    const result = checkDemo();
-    if (!result) {
-      reject();
-      return;
-    }
-    Modal.confirm({
-      title: '确定要删除选中的分类吗？',
-      content: '删除前请确保这些分类下没有工具',
-      onOk: async () => {
-        let cnt = 0;
-        for (const id of ids) {
-          fetch(`/api/admin/nav-category/${id}`, {
-            method: 'DELETE',
-            headers: {
-              'token': localStorage.getItem('token') || '',
-            },
-          }).finally(() => {
-            cnt = cnt + 1;
-            if (cnt >= ids.length) {
-              resolve(true);
-              return;
-            }
-          });
-        }
-      },
-    });
-  });
-};
+export const batchDeleteNavCategories = (ids: string[]) =>
+  confirmBatchDelete(
+    ids,
+    '确定要删除选中的分类吗？',
+    '删除前请确保这些分类下没有工具',
+    (id) =>
+      request(`/api/admin/nav-category/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  );
 
 export const batchExport = async (ids: string[], isDraft = false) => {
   for (const id of ids) {

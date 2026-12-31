@@ -1,6 +1,7 @@
 import ResponsivePageTabs from '@/components/ResponsivePageTabs';
 import AnimationEffects from '@/components/AnimationEffects';
 import StyleWorkbench from '@/components/StyleWorkbench';
+import { getAdminApiErrorMessage, isAdminApiSuccess } from '@/services/request';
 import { getLayoutConfig, getSiteInfo, updateLayoutConfig, updateSiteInfo } from '@/services/van-blog/api';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
 import { useTab } from '@/services/van-blog/useTab';
@@ -84,9 +85,19 @@ export default function () {
 
     setLoading(true);
     try {
-      await updateLayoutConfig(values);
-      await updateSiteInfo({ styleConfig: validation.config });
+      const layoutRes = await updateLayoutConfig(values);
+      if (!isAdminApiSuccess(layoutRes)) {
+        message.error(getAdminApiErrorMessage(layoutRes, '客制化配置保存失败！'));
+        return;
+      }
+      const siteInfoRes = await updateSiteInfo({ styleConfig: validation.config });
+      if (!isAdminApiSuccess(siteInfoRes)) {
+        message.error(getAdminApiErrorMessage(siteInfoRes, '风格配置保存失败！'));
+        return;
+      }
       message.success('更新成功！');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '更新失败，请稍后重试！');
     } finally {
       setLoading(false);
     }
