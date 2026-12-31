@@ -46,6 +46,7 @@ export interface LayoutProps {
   showDonateButton: "true" | "false";
   showCopyRight: "true" | "false";
   showRSS: "true" | "false";
+  musicEnabled?: boolean;
   showExpirationReminder: "true" | "false";
   openArticleLinksInNewWindow: "true" | "false";
   showEditButton: "true" | "false";
@@ -214,6 +215,7 @@ export function getLayoutProps(data: PublicMetaProp): LayoutProps {
     showCopyRight,
     showDonateButton,
     showRSS,
+    musicEnabled: data?.musicEnabled === true,
     showEditButton,
     homePageSize: siteInfo?.homePageSize || 5,
     privateSite: siteInfo?.privateSite || "false",

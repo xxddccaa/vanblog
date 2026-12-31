@@ -20,13 +20,27 @@ export default function (props: {
   const { items } = props;
   const [currIndex, setCurrIndex] = useState(-1);
   const currIndexRef = useRef(-1);
+  const headingElementsRef = useRef<Map<number, HTMLElement>>(new Map());
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
   const [tooltipReady, setTooltipReady] = useState(false);
 
   useEffect(() => {
     currIndexRef.current = -1;
+    headingElementsRef.current.clear();
     setCurrIndex(-1);
   }, [items]);
+
+  const resolveHeadingElement = (each: NavItem): HTMLElement | null => {
+    const cached = headingElementsRef.current.get(each.index);
+    if (cached && cached.isConnected) {
+      return cached;
+    }
+    const found = getEl(each, items) as HTMLElement | null;
+    if (found) {
+      headingElementsRef.current.set(each.index, found);
+    }
+    return found;
+  };
 
   const updateHash = (hash: string) => {
     if (hash) {
@@ -51,7 +65,7 @@ export default function (props: {
         let lastMin = Number.POSITIVE_INFINITY;
 
         for (const each of items) {
-          const el: any = getEl(each, items);
+          const el = resolveHeadingElement(each);
           if (!el) {
             continue;
           }

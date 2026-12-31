@@ -17,6 +17,7 @@ import {
   type StyleMode,
 } from '@vanblog/style-engine';
 import { applyTheme } from './theme';
+import { VISITOR_PRESET_BUNDLE_STORAGE_KEY } from './presetBootBundles';
 
 export const VISITOR_PRESET_STORAGE_KEY = 'vb_visitor_preset';
 
@@ -32,11 +33,15 @@ export interface StyleConfigContextValue {
 
 export const StyleConfigContext = createContext<StyleConfigContextValue | null>(null);
 
-export function applyCompiledStyleToDocument(config: StyleConfigV1, targetMode: StyleMode) {
+export function applyCompiledStyleToDocument(
+  config: StyleConfigV1,
+  targetMode: StyleMode,
+  persistPresetId?: string | null,
+) {
   if (typeof document === 'undefined') {
     return;
   }
-  const compiled = compileStyleConfig(config);
+  const compiled = compileStyleConfig(config, { skipContrastAudit: true });
   let styleEl = document.getElementById('vanblog-style-tokens') as HTMLStyleElement | null;
   if (!styleEl) {
     styleEl = document.createElement('style');
@@ -49,6 +54,25 @@ export function applyCompiledStyleToDocument(config: StyleConfigV1, targetMode: 
   const root = document.documentElement;
   for (const [attr, value] of Object.entries(compiled.rootDataAttributes)) {
     root.setAttribute(attr, value);
+  }
+  if (persistPresetId) {
+    // Cache the single active preset bundle so the inline bootstrap script applies it
+    // before first paint without shipping all 19 presets in every SSR HTML <head>.
+    try {
+      window.localStorage.setItem(
+        VISITOR_PRESET_BUNDLE_STORAGE_KEY,
+        JSON.stringify({
+          presetId: persistPresetId,
+          cssText: compiled.cssText,
+          attrs: compiled.rootDataAttributes,
+          lightBg: compiled.lightTokens.bg,
+          darkBg: compiled.darkTokens.bg,
+          defaultMode: compiled.config.defaultMode,
+        }),
+      );
+    } catch {
+      // Ignore storage quota or private-mode errors.
+    }
   }
   applyTheme(targetMode, 'preset-switch', true);
 }
@@ -93,7 +117,7 @@ export function StyleConfigProvider({
           ? storedTheme
           : preset.config.defaultMode;
       setActiveVisitorPresetId(preset.id);
-      applyCompiledStyleToDocument(preset.config, targetMode);
+      applyCompiledStyleToDocument(preset.config, targetMode, preset.id);
     } catch {
       // Ignore storage access failures in restricted environments.
     }
@@ -127,7 +151,7 @@ export function StyleConfigProvider({
       } catch {
         // Ignore storage write errors.
       }
-      applyCompiledStyleToDocument(preset.config, nextMode);
+      applyCompiledStyleToDocument(preset.config, nextMode, preset.id);
       setActiveVisitorPresetId(preset.id);
       return nextMode;
     },
@@ -139,6 +163,7 @@ export function StyleConfigProvider({
     if (preview) return nextMode;
     try {
       window.localStorage.removeItem(VISITOR_PRESET_STORAGE_KEY);
+      window.localStorage.removeItem(VISITOR_PRESET_BUNDLE_STORAGE_KEY);
       window.localStorage.setItem('theme', nextMode);
       document.cookie = `theme=${nextMode}; path=/; max-age=31536000; samesite=lax`;
     } catch {

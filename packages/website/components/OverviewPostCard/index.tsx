@@ -39,7 +39,6 @@ export default function OverviewPostCard(props: {
     return (
       <article className="post-card-wrapper">
         <div
-          id="post-card"
           style={{ position: 'relative' }}
           className="vb-stretched-card overflow-hidden post-card vb-surface-card vb-overview-card rounded-vb-md bg-vb-surface shadow-vb-sm transition-colors"
         >
@@ -94,7 +93,6 @@ export default function OverviewPostCard(props: {
     <article className="post-card-wrapper h-full">
       <div
         style={{ position: 'relative' }}
-        id="post-card"
         data-vb-pinned={!isFeatured && props.top !== 0 ? 'true' : undefined}
         data-vb-featured={isFeatured ? 'true' : undefined}
         className="vb-stretched-card overflow-hidden post-card vb-surface-card vb-overview-card rounded-vb-md bg-vb-surface shadow-vb-sm h-full flex flex-col justify-between"

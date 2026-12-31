@@ -4,12 +4,16 @@ import { cache } from 'react';
 import { notFound } from 'next/navigation';
 import PostPage from '../../../../page-components/post/[id]';
 import { getPublicMeta } from '../../../../api/getAllData';
-import { getArticlesByOption } from '../../../../api/getArticles';
-import { parseNavStructure } from '../../../../components/MarkdownTocBar/tools';
+import {
+  getArticleFragmentsByIdOrPathname,
+  getArticleNavByIdOrPathname,
+  getArticlesByOption,
+} from '../../../../api/getArticles';
+import { getPublicArticleSeriesNav } from '../../../../api/series';
 import { getArticlePath } from '../../../../utils/getArticlePath';
 import { getPostPagesProps } from '../../../../utils/getPageProps';
 import { hasToc } from '../../../../utils/hasToc';
-import { renderMarkdownToHtml } from '../../../../utils/renderMarkdown';
+import { renderMarkdownWithToc } from '../../../../utils/renderMarkdown';
 import {
   buildArticleJsonLd,
   buildPostMetadata,
@@ -65,19 +69,28 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
   const markdownSource = isPublicMarkdownArticle
     ? rawContent.replace('<!-- more -->', '')
     : '';
-  const initialRenderedHtml = isPublicMarkdownArticle
-    ? renderMarkdownToHtml(markdownSource, props.layoutProps.codeMaxLines)
-    : '';
-  // Match baseline TOC visibility (hasToc) while still parsing ByteMD headings for TOC entries.
+  const rendered = isPublicMarkdownArticle
+    ? renderMarkdownWithToc(markdownSource, props.layoutProps.codeMaxLines)
+    : null;
+  const initialRenderedHtml = rendered?.html ?? '';
+  // Match baseline TOC visibility (hasToc) while deriving TOC entries from the single SSR AST pass.
   const initialHasToc = isPublicMarkdownArticle ? hasToc(rawContent) : undefined;
   const initialTocItems = isPublicMarkdownArticle
     ? initialHasToc
-      ? parseNavStructure(markdownSource)
+      ? rendered?.tocItems ?? []
       : []
     : undefined;
   const initialWordStats = isPublicMarkdownArticle
     ? countWords(markdownSource)
     : undefined;
+  const articlePath = String(getArticlePath(props.article));
+  const [initialNav, initialFragments, initialSeriesNav] = !props.article.private
+    ? await Promise.all([
+        getArticleNavByIdOrPathname(articlePath),
+        getArticleFragmentsByIdOrPathname(articlePath, 4, { serverSide: true }),
+        props.article.id ? getPublicArticleSeriesNav(props.article.id) : Promise.resolve([]),
+      ])
+    : [undefined, undefined, undefined];
   // Compute summary from raw content so `<!-- more -->` still separates adjacent words as in RichPostCard.
   const initialShareSummary = isPublicMarkdownArticle
     ? String(props.article.summary || '')
@@ -108,6 +121,9 @@ export default async function PostRoute({ params }: { params: Promise<{ id: stri
         initialTocItems={initialTocItems}
         initialWordStats={initialWordStats}
         initialShareSummary={initialShareSummary}
+        initialNav={initialNav}
+        initialFragments={initialFragments}
+        initialSeriesNav={initialSeriesNav}
       />
     </>
   );

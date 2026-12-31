@@ -1436,6 +1436,7 @@ export class PublicController {
         layoutSetting,
         socialsWithIcons,
         fontSetting,
+        musicSetting,
       ] = await Promise.all([
         this.tagProvider.getAllTags(false),
         this.metaProvider.getAll(),
@@ -1446,6 +1447,9 @@ export class PublicController {
         this.settingProvider.getLayoutSetting(),
         this.metaProvider.getSocials(),
         this.settingProvider.getFontSetting(),
+        typeof this.settingProvider.getMusicSetting === 'function'
+          ? this.settingProvider.getMusicSetting()
+          : Promise.resolve(null),
       ]);
       const metaDoc = (meta as any)?._doc || meta;
       const layoutRes = layoutSetting
@@ -1455,6 +1459,7 @@ export class PublicController {
       return {
         version: version,
         rssEnabled: isPublicRssEnabled(),
+        musicEnabled: Boolean(musicSetting?.enabled),
         tags,
         meta: {
           ...metaDoc,

@@ -1738,3 +1738,29 @@ test('inline extended syntax actions toggle cleanly on single-line and multi-lin
     );
   }
 });
+
+test('LinkTarget adds target=_blank only to external http(s) links and preserves anchors and footnotes', () => {
+  const processor = getProcessor({
+    plugins: [gfm(), esmPlugins.LinkTarget()],
+    sanitize: esmPlugins.configureMarkdownSanitizeSchema,
+  });
+
+  const md = [
+    '[External](https://example.com/docs)',
+    '[Anchor](#section-1)',
+    '[Relative](/post/hello)',
+    '[Email](mailto:hi@example.com)',
+    'Body with footnote[^1].',
+    '',
+    '[^1]: Footnote body.',
+  ].join('\n');
+
+  const html = String(processor.processSync(md));
+
+  assert.match(html, /<a href="https:\/\/example\.com\/docs"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+  assert.doesNotMatch(html, /<a href="#section-1"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /<a href="\/post\/hello"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /<a href="mailto:hi@example\.com"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /href="#user-content-fn-1"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /href="#user-content-fnref-1"[^>]*target="_blank"/);
+});

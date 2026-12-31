@@ -14,7 +14,7 @@ const headings = [
 
 const onClickHeading = (e: Event) => {
   const target = e.currentTarget as HTMLElement | null;
-  const id = target?.getAttribute('data-id');
+  const id = target?.getAttribute('id') || target?.getAttribute('data-id');
   if (id) {
     window.location.hash = `#${id}`;
   }
@@ -90,6 +90,7 @@ export const normalizeHeadingTitle = (title: string): string =>
     .trim();
 
 const headingPlugin = ({ summary }: { summary: boolean }) => (tree: Root) => {
+  const seenHeadingIds = new Map<string, number>();
   visit(tree, (node) => {
     if (node.type === "element" && headings.includes(node.tagName)) {
       if (summary) {
@@ -99,9 +100,12 @@ const headingPlugin = ({ summary }: { summary: boolean }) => (tree: Root) => {
       const title = normalizeHeadingTitle(extractHeadingText(node));
 
       if (title) {
+        const count = (seenHeadingIds.get(title) || 0) + 1;
+        seenHeadingIds.set(title, count);
+        const uniqueId = count === 1 ? title : `${title}-${count}`;
         node.properties = node.properties ?? {};
         node.properties['data-id'] = title;
-        node.properties['id'] = title;
+        node.properties['id'] = uniqueId;
         node.properties['class'] = 'markdown-heading cursor-pointer';
       }
     }

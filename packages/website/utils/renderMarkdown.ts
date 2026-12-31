@@ -1,5 +1,7 @@
 import { getProcessor } from 'bytemd';
 import type { Article } from '../types/article';
+import type { NavItem } from '../components/MarkdownTocBar/dom';
+import { extractNavStructureFromTree } from '../components/MarkdownTocBar/tools';
 import gfm from '@bytemd/plugin-gfm';
 import highlight from '@bytemd/plugin-highlight-ssr';
 import math from '@bytemd/plugin-math-ssr';
@@ -63,6 +65,21 @@ const getServerMarkdownProcessor = (codeMaxLines = 15, summary = false) => {
 
 export function renderMarkdownToHtml(content: string, codeMaxLines = 15) {
   return String(getServerMarkdownProcessor(codeMaxLines).processSync(content || ''));
+}
+
+export function renderMarkdownWithToc(
+  content: string,
+  codeMaxLines = 15,
+): { html: string; tocItems: NavItem[] } {
+  const source = content || '';
+  if (!source) {
+    return { html: '', tocItems: [] };
+  }
+  const processor = getServerMarkdownProcessor(codeMaxLines);
+  const tree = processor.runSync(processor.parse(source), { value: source } as any);
+  const tocItems = extractNavStructureFromTree(tree);
+  const html = String(processor.stringify(tree as any));
+  return { html, tocItems };
 }
 
 const escapeHtml = (value: string): string =>

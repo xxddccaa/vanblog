@@ -4,12 +4,17 @@ import ArticleList from "../ArticleList";
 
 export default function PostFragments(props: {
   id: number | string;
+  initialFragments?: ArticleFragments;
   openArticleLinksInNewWindow: boolean;
   enableComment?: string | boolean;
 }) {
-  const [data, setData] = useState<ArticleFragments | null>(null);
+  const [loadedData, setData] = useState<ArticleFragments | null>(props.initialFragments ?? null);
+  const data = props.initialFragments ?? loadedData;
 
   useEffect(() => {
+    if (props.initialFragments !== undefined) {
+      return;
+    }
     let active = true;
 
     void getArticleFragmentsByIdOrPathname(String(props.id), 4).then((result) => {
@@ -21,7 +26,7 @@ export default function PostFragments(props: {
     return () => {
       active = false;
     };
-  }, [props.id]);
+  }, [props.id, props.initialFragments]);
 
   const relatedArticles = data?.related || [];
   if (!data || relatedArticles.length === 0) {

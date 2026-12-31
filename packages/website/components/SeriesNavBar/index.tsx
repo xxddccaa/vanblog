@@ -16,10 +16,15 @@ const TOC_PAGE_SIZE = 30;
 
 export default function SeriesNavBar(props: {
   articleId: number;
+  initialEntries?: ArticleSeriesNavEntry[];
   openArticleLinksInNewWindow: boolean;
 }) {
-  const [seriesList, setSeriesList] = useState<ArticleSeriesNavEntry[]>([]);
-  const [selectedSeriesId, setSelectedSeriesId] = useState<number | null>(null);
+  const [seriesList, setSeriesList] = useState<ArticleSeriesNavEntry[]>(
+    props.initialEntries ?? [],
+  );
+  const [selectedSeriesId, setSelectedSeriesId] = useState<number | null>(
+    props.initialEntries?.[0]?.id ?? null,
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerItems, setDrawerItems] = useState<PublicSeriesChapterItem[]>([]);
   const [drawerTotal, setDrawerTotal] = useState(0);
@@ -35,6 +40,15 @@ export default function SeriesNavBar(props: {
     setDrawerPage(1);
     setDrawerLoading(false);
 
+    if (props.initialEntries !== undefined) {
+      setSeriesList(props.initialEntries);
+      setSelectedSeriesId(props.initialEntries[0]?.id ?? null);
+      return () => {
+        active = false;
+        tocRequestSeqRef.current += 1;
+      };
+    }
+
     void getPublicArticleSeriesNav(props.articleId).then((entries) => {
       if (!active) return;
       setSeriesList(entries);
@@ -45,7 +59,7 @@ export default function SeriesNavBar(props: {
       active = false;
       tocRequestSeqRef.current += 1;
     };
-  }, [props.articleId]);
+  }, [props.articleId, props.initialEntries]);
 
   const activeEntry =
     seriesList.find((entry) => entry.id === selectedSeriesId) ?? seriesList[0] ?? null;

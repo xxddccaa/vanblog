@@ -1007,3 +1007,15 @@ test('createMermaidExportViewerEffect returns cleanup that disconnects observer 
     URL.revokeObjectURL = originalRevokeObjectURL;
   }
 });
+
+test('compileStyleConfig supports skipContrastAudit while producing identical CSS and tokens', () => {
+  const full = compileStyleConfig(DEFAULT_STYLE_CONFIG);
+  const fast = compileStyleConfig(DEFAULT_STYLE_CONFIG, { skipContrastAudit: true });
+
+  assert.equal(fast.cssText, full.cssText);
+  assert.deepEqual(fast.lightTokens, full.lightTokens);
+  assert.deepEqual(fast.darkTokens, full.darkTokens);
+  assert.deepEqual(fast.rootDataAttributes, full.rootDataAttributes);
+  assert.deepEqual(fast.contrastAudit.light.checks, []);
+  assert.deepEqual(fast.contrastAudit.dark.checks, []);
+});

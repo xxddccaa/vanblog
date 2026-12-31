@@ -333,10 +333,8 @@ class GlobalMusicPlayer {
     return [];
   }
 
-  // 初始化播放器
+  // Initialize player
   public async initialize(): Promise<void> {
-    console.log('初始化全局音乐播放器');
-    
     if (!this.audio) {
       this.initializeAudio();
     }
@@ -344,36 +342,26 @@ class GlobalMusicPlayer {
     this.updateState({ isLoading: true });
     
     const setting = await this.fetchMusicSetting();
+    if (!setting || !setting.enabled) {
+      this.updateState({ isLoading: false });
+      return;
+    }
+
     const list = await this.fetchMusicList();
-    
-    console.log('音乐设置:', setting);
-    console.log('音乐列表长度:', list.length);
-    
-    if (setting && setting.enabled && list.length > 0) {
-      // 如果没有当前音轨或当前音轨不在列表中，选择一个
+
+    if (list.length > 0) {
       if (!this.state.currentTrack || !list.find(track => track.sign === this.state.currentTrack?.sign)) {
         const currentIndex = Math.max(0, Math.min(setting.currentIndex || 0, list.length - 1));
         const selectedTrack = list[currentIndex];
-        console.log('选择音轨:', selectedTrack.name);
-        this.setCurrentTrack(selectedTrack, false); // 不自动播放
+        this.setCurrentTrack(selectedTrack, false);
       }
-      
-      // 如果启用了自动播放，尝试自动播放
+
       if (setting.autoPlay) {
-        console.log('检测到自动播放设置已启用');
-        
-        // 首先尝试直接播放（可能会因为浏览器策略失败）
         if (this.audio && this.state.currentTrack) {
           try {
-            console.log('尝试直接自动播放');
             await this.audio.play();
-            console.log('直接自动播放成功');
-          } catch (error) {
-            console.log(
-              '直接自动播放失败，等待用户交互:',
-              error instanceof Error ? error.message : String(error),
-            );
-            // 如果直接播放失败，设置待播放状态并添加交互监听器
+          } catch {
+            // Autoplay blocked by browser policy; wait for the next user interaction.
             this.updateState({ autoPlayPending: true });
             this.addInteractionListeners();
           }

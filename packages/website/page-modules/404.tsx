@@ -1,14 +1,8 @@
 import Image from "next/image";
-import Head from "next/head";
 import Link from "next/link";
 
 export default function (props: { name?: string }) {
   return (
-    <>
-      <Head>
-        <title>{`此${props?.name ? props.name : "页面"}不存在`}</title>
-        <link rel="icon" href={"/logo.svg"}></link>
-      </Head>
       <div
         className="flex items-center justify-center"
         style={{ top: 0, left: 0, bottom: 0, right: 0, position: "absolute" }}
@@ -28,6 +22,5 @@ export default function (props: { name?: string }) {
           </Link>
         </div>
       </div>
-    </>
   );
 }

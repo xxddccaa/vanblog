@@ -15,10 +15,9 @@ export default function ReadingProgressBar() {
       ticking = false;
       const el = document.documentElement;
       const max = el.scrollHeight - el.clientHeight;
-      const percent =
-        max > 0 ? Math.min(100, Math.max(0, (window.scrollY / max) * 100)) : 0;
+      const ratio = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
       if (barRef.current) {
-        barRef.current.style.width = `${percent}%`;
+        barRef.current.style.transform = `scaleX(${ratio})`;
       }
     };
 

@@ -1,18 +1,18 @@
 'use client';
 
 import React from 'react';
-import Head from 'next/head';
 import Layout from '../../components/Layout';
 import ReadingProgressBar from '../../components/ReadingProgressBar';
 import RichPostCard from '../../components/RichPostCard';
 import type { ArticleNavigation } from '../../components/PostCard/bottom';
+import type { ArticleFragments } from '../../api/getArticles';
+import type { ArticleSeriesNavEntry } from '../../api/series';
 import type { NavItem } from '../../components/MarkdownTocBar/dom';
 import Toc from '../../components/Toc';
 import { Article } from '../../types/article';
 import { getArticlePath } from '../../utils/getArticlePath';
 import { LayoutProps } from '../../utils/getLayoutProps';
 import { hasToc } from '../../utils/hasToc';
-import { getArticlesKeyWord } from '../../utils/keywords';
 import { useEffectiveStyleConfig } from '../../utils/styleContext';
 import type { WordCountResult } from '../../utils/wordCount';
 import Custom404 from '../../page-modules/404';
@@ -30,6 +30,9 @@ export interface PostPagesProps {
   initialTocItems?: NavItem[];
   initialWordStats?: WordCountResult;
   initialShareSummary?: string;
+  initialNav?: ArticleNavigation;
+  initialFragments?: ArticleFragments;
+  initialSeriesNav?: ArticleSeriesNavEntry[];
 }
 
 export default function PostPages(props: PostPagesProps) {
@@ -77,13 +80,13 @@ export default function PostPages(props: PostPagesProps) {
       }
       contentWidthMode={effectiveWidthMode}
     >
-      <Head>
-        <meta name="keywords" content={getArticlesKeyWord([props.article]).join(',')} />
-      </Head>
       <ReadingProgressBar />
       <RichPostCard
         key={articlePath}
         previewNav={props.previewNav}
+        initialNav={props.initialNav}
+        initialFragments={props.initialFragments}
+        initialSeriesNav={props.initialSeriesNav}
         showEditButton={props.layoutProps.showEditButton === 'true'}
         showExpirationReminder={props.layoutProps.showExpirationReminder == 'true'}
         copyrightAggreement={props.layoutProps.copyrightAggreement}

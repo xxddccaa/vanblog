@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { compileStyleConfig, DEFAULT_STYLE_CONFIG } from "@vanblog/style-engine";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildPresetBootBundles } from "../utils/presetBootBundles";
+import {
+  buildPresetBootBundles,
+  buildSinglePresetBootBundle,
+  VISITOR_PRESET_BUNDLE_STORAGE_KEY,
+} from "../utils/presetBootBundles";
 import {
   getThemePreferenceFromCookie,
   getThemeBootstrapScript,
@@ -141,5 +145,52 @@ describe("theme boot", () => {
       expect(document.documentElement.dataset.vbPreset).toBe("observatory");
       expect(document.documentElement.classList.contains("light")).toBe(true);
     }
+  });
+});
+
+describe("cached single-preset boot optimization", () => {
+  afterEach(() => {
+    window.localStorage.clear();
+    document.cookie = "theme=; path=/; max-age=0";
+    document.head.innerHTML = "";
+    document.documentElement.className = "";
+    document.documentElement.removeAttribute("style");
+    for (const attr of Array.from(document.documentElement.attributes)) {
+      if (attr.name.startsWith("data-")) {
+        document.documentElement.removeAttribute(attr.name);
+      }
+    }
+  });
+
+  it("memoizes buildPresetBootBundles across calls", () => {
+    const first = buildPresetBootBundles();
+    const second = buildPresetBootBundles();
+    expect(first).toBe(second);
+  });
+
+  it("applies the cached localStorage preset bundle without embedding 19 presets into head", () => {
+    const compiledDefault = compileStyleConfig(DEFAULT_STYLE_CONFIG, { skipContrastAudit: true });
+    const styleEl = document.createElement("style");
+    styleEl.id = "vanblog-style-tokens";
+    styleEl.textContent = compiledDefault.cssText;
+    document.head.appendChild(styleEl);
+
+    const singleBundle = buildSinglePresetBootBundle("geek-terminal");
+    expect(singleBundle).toBeTruthy();
+    window.localStorage.setItem("vb_visitor_preset", "geek-terminal");
+    window.localStorage.setItem(VISITOR_PRESET_BUNDLE_STORAGE_KEY, JSON.stringify(singleBundle));
+
+    const script = getThemeBootstrapScript("light", {
+      lightBackground: compiledDefault.lightTokens.bg,
+      darkBackground: compiledDefault.darkTokens.bg,
+      visitorSwitch: "presets",
+    });
+
+    expect(script.length).toBeLessThan(3500);
+    new Function(script)();
+
+    expect(styleEl.textContent).toContain("--vb-color-bg: #060807;");
+    expect(document.documentElement.dataset.vbPreset).toBe("geek-terminal");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
   });
 });
