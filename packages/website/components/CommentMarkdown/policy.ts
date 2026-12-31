@@ -259,15 +259,18 @@ async function loadMathPlugins() {
     return cachedMathPlugins;
   }
   if (!mathLoadPromise) {
-    mathLoadPromise = Promise.all([import('remark-math'), import('rehype-katex')]).then(
-      ([remarkMathMod, rehypeKatexMod]) => {
+    mathLoadPromise = Promise.all([import('remark-math'), import('rehype-katex')])
+      .then(([remarkMathMod, rehypeKatexMod]) => {
         cachedMathPlugins = {
           remarkMath: remarkMathMod.default ?? remarkMathMod,
           rehypeKatex: rehypeKatexMod.default ?? rehypeKatexMod,
         };
         return cachedMathPlugins;
-      },
-    );
+      })
+      .catch((error) => {
+        mathLoadPromise = null;
+        throw error;
+      });
   }
   return mathLoadPromise;
 }
@@ -277,10 +280,15 @@ async function loadHighlightPlugin() {
     return cachedHighlightPlugin;
   }
   if (!highlightLoadPromise) {
-    highlightLoadPromise = import('rehype-highlight').then((mod) => {
-      cachedHighlightPlugin = mod.default ?? mod;
-      return cachedHighlightPlugin;
-    });
+    highlightLoadPromise = import('rehype-highlight')
+      .then((mod) => {
+        cachedHighlightPlugin = mod.default ?? mod;
+        return cachedHighlightPlugin;
+      })
+      .catch((error) => {
+        highlightLoadPromise = null;
+        throw error;
+      });
   }
   return highlightLoadPromise;
 }

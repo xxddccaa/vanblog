@@ -19,6 +19,13 @@ const cleanInline = (value?: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+const NO_STORE_HEADERS = {
+  "Content-Type": "text/plain; charset=utf-8",
+  "Cache-Control": "private, no-store, max-age=0",
+  "CDN-Cache-Control": "no-store",
+  "Cloudflare-CDN-Cache-Control": "no-store",
+};
+
 export async function GET() {
   let publicMeta;
   try {
@@ -26,22 +33,22 @@ export async function GET() {
   } catch {
     return new NextResponse("Service Unavailable", {
       status: 503,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "private, no-store, max-age=0",
-      },
+      headers: NO_STORE_HEADERS,
     });
   }
 
   const siteInfo = publicMeta?.meta?.siteInfo;
-  if (siteInfo?.privateSite === "true") {
+  if (!siteInfo) {
+    return new NextResponse("Service Unavailable", {
+      status: 503,
+      headers: NO_STORE_HEADERS,
+    });
+  }
+  if (siteInfo.privateSite === "true") {
     return new NextResponse("Not Found", {
       status: 404,
       headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "private, no-store, max-age=0",
-        "CDN-Cache-Control": "no-store",
-        "Cloudflare-CDN-Cache-Control": "no-store",
+        ...NO_STORE_HEADERS,
         "X-Robots-Tag": "noindex, nofollow",
       },
     });
@@ -63,7 +70,10 @@ export async function GET() {
         article.publicDiscoverable !== false,
     );
   } catch {
-    articles = [];
+    return new NextResponse("Service Unavailable", {
+      status: 503,
+      headers: NO_STORE_HEADERS,
+    });
   }
 
   const origin = normalizeBaseUrl(siteInfo?.baseUrl);

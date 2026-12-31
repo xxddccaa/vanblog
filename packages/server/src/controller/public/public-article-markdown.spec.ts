@@ -46,6 +46,7 @@ describe('PublicArticlesHandler.getArticleMarkdown', () => {
 
     const headers: Record<string, string> = {};
     const res = {
+      getHeader: jest.fn((key: string) => headers[key.toLowerCase()]),
       setHeader: jest.fn((key: string, value: string) => {
         headers[key.toLowerCase()] = value;
       }),
@@ -54,6 +55,17 @@ describe('PublicArticlesHandler.getArticleMarkdown', () => {
     const output = await handler.getArticleMarkdown('hello-world', res);
     expect(headers['content-type']).toBe('text/markdown; charset=utf-8');
     expect(headers['cache-control']).toContain('must-revalidate');
+
+    const authHeaders: Record<string, string> = { 'cache-control': 'private, no-store' };
+    const authRes = {
+      getHeader: jest.fn((key: string) => authHeaders[key.toLowerCase()]),
+      setHeader: jest.fn((key: string, value: string) => {
+        authHeaders[key.toLowerCase()] = value;
+      }),
+    } as any;
+    await handler.getArticleMarkdown('hello-world', authRes);
+    expect(authHeaders['cache-control']).toBe('private, no-store');
+    expect(authHeaders['cdn-cache-control']).toBeUndefined();
     expect(output).toContain('title: "Hello World"');
     expect(output).toContain('url: "https://blog.example.com/post/hello-world"');
     expect(output).toContain('categories: ["Tech"]');

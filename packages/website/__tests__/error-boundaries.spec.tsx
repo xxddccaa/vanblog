@@ -89,7 +89,7 @@ describe('App Router error boundaries and robots.txt', () => {
     });
   });
 
-  it('replaces static public/robots.txt with dynamic app/robots.ts supporting public and privateSite modes', async () => {
+  it('serves dynamic /robots.txt with fail-closed no-store headers on privateSite or upstream failure', async () => {
     const publicDir = path.resolve(__dirname, '../public');
     expect(fs.existsSync(path.join(publicDir, 'robot.txt'))).toBe(false);
     expect(fs.existsSync(path.join(publicDir, 'robots.txt'))).toBe(false);
@@ -127,24 +127,36 @@ describe('App Router error boundaries and robots.txt', () => {
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         ),
-      );
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ statusCode: 503, message: 'unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockRejectedValueOnce(new Error('ECONNREFUSED'));
     vi.stubGlobal('fetch', fetchMock);
 
-    const { default: robots } = await import('../app/robots');
+    const { GET } = await import('../app/robots.txt/route');
 
-    const publicRobots = await robots();
-    expect(publicRobots.sitemap).toBe('https://blog.example.com/sitemap.xml');
-    const publicRules = Array.isArray(publicRobots.rules) ? publicRobots.rules : [publicRobots.rules];
-    expect(publicRules[0]?.disallow).toEqual(
-      expect.arrayContaining(['/api/', '/admin/', '/preview/', '/sandbox/']),
-    );
+    const publicRes = await GET();
+    const publicText = await publicRes.text();
+    expect(publicText).toContain('Disallow: /api/');
+    expect(publicText).toContain('Disallow: /admin/');
+    expect(publicText).toContain('Disallow: /preview/');
+    expect(publicText).toContain('Disallow: /sandbox/');
+    expect(publicText).toContain('Sitemap: https://blog.example.com/sitemap.xml');
+    expect(publicRes.headers.get('cdn-cache-control')).toContain('s-maxage=3600');
 
-    const privateRobots = await robots();
-    expect(privateRobots.sitemap).toBeUndefined();
-    const privateRules = Array.isArray(privateRobots.rules)
-      ? privateRobots.rules
-      : [privateRobots.rules];
-    expect(privateRules[0]?.disallow).toBe('/');
+    for (const label of ['privateSite', 'missing-siteInfo', 'network-error']) {
+      const closedRes = await GET();
+      const closedText = await closedRes.text();
+      expect(closedText, label).toContain('Disallow: /');
+      expect(closedText, label).not.toContain('Sitemap:');
+      expect(closedRes.headers.get('cache-control'), label).toContain('no-store');
+      expect(closedRes.headers.get('cdn-cache-control'), label).toBe('no-store');
+      expect(closedRes.headers.get('cloudflare-cdn-cache-control'), label).toBe('no-store');
+    }
     vi.unstubAllGlobals();
   });
 });

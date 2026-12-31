@@ -118,5 +118,17 @@ describe('Stage 4C public comments extensions', () => {
       limit: '20',
     });
     expect(repliesRes.statusCode).toBe(200);
+
+    const { config } = require('src/config');
+    const prevDemo = config.demo;
+    try {
+      config.demo = 'true';
+      requestService.getSuperAdmin.mockResolvedValueOnce({ nick: 'Owner' });
+      await expect(controller.moderate('1', { action: 'delete' }, req)).rejects.toMatchObject({
+        status: HttpStatus.UNAUTHORIZED,
+      });
+    } finally {
+      config.demo = prevDemo;
+    }
   });
 });

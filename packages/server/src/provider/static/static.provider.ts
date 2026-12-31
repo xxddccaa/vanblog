@@ -553,11 +553,15 @@ export class StaticProvider {
   }
 
   private safeDecodeText(raw: string): string {
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
+    // Decode each contiguous percent-encoded sequence independently so a single literal '%'
+    // (such as "100%" or CSS widths) never aborts decoding for the rest of the corpus.
+    return String(raw || '').replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+      try {
+        return decodeURIComponent(seq);
+      } catch {
+        return seq;
+      }
+    });
   }
 
   private isProtectedSiteImage(item: any, siteInfo: any): boolean {

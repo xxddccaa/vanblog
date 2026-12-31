@@ -230,6 +230,7 @@ const getPublicCacheTags = (path: string, query: Record<string, unknown> = {}) =
   // while captured name segments keep their original spelling.
   const lowerPath = path.toLowerCase();
   const articleMatch = path.match(/^\/api\/public\/article\/([^/]+)$/i);
+  const articleMarkdownMatch = path.match(/^\/api\/public\/article\/([^/]+)\/markdown$/i);
   const navMatch = path.match(/^\/api\/public\/article\/([^/]+)\/nav$/i);
   const articleSeriesMatch = path.match(/^\/api\/public\/article\/([^/]+)\/series$/i);
   const seriesDetailMatch = path.match(/^\/api\/public\/series\/([^/]+)$/i);
@@ -254,6 +255,9 @@ const getPublicCacheTags = (path: string, query: Record<string, unknown> = {}) =
 
   if (articleMatch) {
     tags.push('article-shell', toCacheTag('post', articleMatch[1]));
+  }
+  if (articleMarkdownMatch) {
+    tags.push('article-shell', toCacheTag('post', articleMarkdownMatch[1]));
   }
   if (navMatch) {
     tags.push('article-nav', toCacheTag('post', navMatch[1]));

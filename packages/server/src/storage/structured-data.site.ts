@@ -874,8 +874,9 @@ export class StructuredDataSiteRepository {
   async collectImageReferenceTexts(): Promise<string[]> {
     const queries = [
       `SELECT content AS ref_text, cover_image AS ref_extra FROM vanblog_articles WHERE deleted = FALSE`,
-      `SELECT content AS ref_text, cover_image AS ref_extra FROM vanblog_drafts WHERE deleted = FALSE`,
+      `SELECT content AS ref_text, (COALESCE(cover_image, '') || ' ' || COALESCE(scheduled_options::text, '')) AS ref_extra FROM vanblog_drafts WHERE deleted = FALSE`,
       `SELECT content AS ref_text, NULL::text AS ref_extra FROM vanblog_documents WHERE deleted = FALSE`,
+      `SELECT content AS ref_text, NULL::text AS ref_extra FROM vanblog_mindmaps WHERE deleted = FALSE`,
       `SELECT content AS ref_text, NULL::text AS ref_extra FROM vanblog_moments WHERE deleted = FALSE`,
       `SELECT html AS ref_text, NULL::text AS ref_extra FROM vanblog_custom_pages`,
       `SELECT logo AS ref_text, custom_icon AS ref_extra FROM vanblog_nav_tools`,

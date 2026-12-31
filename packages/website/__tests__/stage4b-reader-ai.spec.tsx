@@ -142,6 +142,11 @@ describe('Stage 4B reader UX and AI endpoints', () => {
     expect(privateRes.status).toBe(404);
     expect(privateRes.headers.get('cache-control')).toContain('no-store');
     expect(privateRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ statusCode: 503, message: 'down' }, 503));
+    const missingMetaRes = await GET();
+    expect(missingMetaRes.status).toBe(503);
+    expect(missingMetaRes.headers.get('cdn-cache-control')).toBe('no-store');
   });
 
   it('proxies /post/[id]/raw with session token forwarding and no internal token bypass', async () => {

@@ -349,6 +349,8 @@ export class CommentProvider implements CommentTargetResolver {
     rootIdParam: unknown,
     query: { offset?: unknown; limit?: unknown } = {},
   ): Promise<PublicCommentRepliesPage> {
+    const siteInfo = await this.getSiteInfo();
+    this.assertEnabled(siteInfo);
     const rootId = parsePositiveInteger(rootIdParam);
     if (rootId === null) {
       throw commentError(404, 'COMMENT_NOT_FOUND', 'Comment not found');
@@ -362,7 +364,7 @@ export class CommentProvider implements CommentTargetResolver {
       throw commentError(404, 'COMMENT_NOT_FOUND', 'Comment not found');
     }
     const targetKey = formatCommentTargetKey(root.targetType, root.targetId);
-    await this.resolvePublicTarget(targetKey);
+    await this.resolvePublicTarget(targetKey, siteInfo);
     const setting = await this.settingProvider.getCommentSetting();
     const rawOffset = Number(query.offset);
     const offset =

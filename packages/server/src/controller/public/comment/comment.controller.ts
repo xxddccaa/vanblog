@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
+import { config } from 'src/config';
 import { CommentRequestService } from 'src/provider/comment/comment-request.service';
 import { CommentProvider } from 'src/provider/comment/comment.provider';
 import { PrivateSiteProvider } from 'src/provider/private-site/private-site.provider';
@@ -136,6 +137,12 @@ export class PublicCommentController {
       throw new HttpException(
         { statusCode: HttpStatus.FORBIDDEN, message: 'Super admin session required' },
         HttpStatus.FORBIDDEN,
+      );
+    }
+    if (config?.demo == true || config?.demo == 'true') {
+      throw new HttpException(
+        { statusCode: HttpStatus.UNAUTHORIZED, message: '演示站禁止修改评论！' },
+        HttpStatus.UNAUTHORIZED,
       );
     }
     const action = body?.action;

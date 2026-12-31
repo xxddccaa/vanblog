@@ -107,12 +107,16 @@ export class PublicArticlesHandler {
 
     setLastModified(res, article?.updatedAt, article?.createdAt);
     res?.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-    res?.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
-    res?.setHeader('CDN-Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
-    res?.setHeader(
-      'Cloudflare-CDN-Cache-Control',
-      'public, s-maxage=3600, stale-while-revalidate=86400',
-    );
+    // Preserve no-store headers set by PublicCacheMiddleware for authenticated callers.
+    const existingCacheControl = String(res?.getHeader?.('Cache-Control') || '').toLowerCase();
+    if (!existingCacheControl.includes('no-store')) {
+      res?.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res?.setHeader('CDN-Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+      res?.setHeader(
+        'Cloudflare-CDN-Cache-Control',
+        'public, s-maxage=3600, stale-while-revalidate=86400',
+      );
+    }
 
     return `${frontmatterLines.join('\n')}\n\n# ${title}\n\n${rawBody}\n`;
   }
