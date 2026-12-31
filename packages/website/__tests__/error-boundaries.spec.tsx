@@ -89,15 +89,62 @@ describe('App Router error boundaries and robots.txt', () => {
     });
   });
 
-  it('removes misspelled public/robot.txt and blocks /preview/ and /sandbox/ in public/robots.txt', () => {
+  it('replaces static public/robots.txt with dynamic app/robots.ts supporting public and privateSite modes', async () => {
     const publicDir = path.resolve(__dirname, '../public');
     expect(fs.existsSync(path.join(publicDir, 'robot.txt'))).toBe(false);
+    expect(fs.existsSync(path.join(publicDir, 'robots.txt'))).toBe(false);
 
-    const robotsContent = fs.readFileSync(path.join(publicDir, 'robots.txt'), 'utf8');
-    expect(robotsContent).toContain('Disallow: /api/');
-    expect(robotsContent).toContain('Disallow: /admin/');
-    expect(robotsContent).toContain('Disallow: /preview/');
-    expect(robotsContent).toContain('Disallow: /sandbox/');
-    expect(robotsContent).toMatch(/Sitemap:/i);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            statusCode: 200,
+            data: {
+              meta: {
+                siteInfo: {
+                  privateSite: 'false',
+                  baseUrl: 'https://blog.example.com/',
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            statusCode: 200,
+            data: {
+              meta: {
+                siteInfo: {
+                  privateSite: 'true',
+                  baseUrl: 'https://blog.example.com/',
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { default: robots } = await import('../app/robots');
+
+    const publicRobots = await robots();
+    expect(publicRobots.sitemap).toBe('https://blog.example.com/sitemap.xml');
+    const publicRules = Array.isArray(publicRobots.rules) ? publicRobots.rules : [publicRobots.rules];
+    expect(publicRules[0]?.disallow).toEqual(
+      expect.arrayContaining(['/api/', '/admin/', '/preview/', '/sandbox/']),
+    );
+
+    const privateRobots = await robots();
+    expect(privateRobots.sitemap).toBeUndefined();
+    const privateRules = Array.isArray(privateRobots.rules)
+      ? privateRobots.rules
+      : [privateRobots.rules];
+    expect(privateRules[0]?.disallow).toBe('/');
+    vi.unstubAllGlobals();
   });
 });

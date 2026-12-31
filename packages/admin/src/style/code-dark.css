@@ -444,3 +444,57 @@ html[data-theme='dark'] .hljs-deletion {
   box-shadow: inset 0 -0.08em 0 var(--vb-md-code-deleted-shadow, var(--vb-code-deleted-shadow));
   color: var(--vb-md-code-deleted-text, var(--vb-code-deleted-text));
 }
+
+.dark .markdown-body .code-block-wrapper .code-block-title,
+html.dark .markdown-body .code-block-wrapper .code-block-title,
+html[data-theme='dark'] .markdown-body .code-block-wrapper .code-block-title,
+body[data-theme='dark'] .markdown-body .code-block-wrapper .code-block-title {
+  display: inline-flex;
+  align-items: center;
+  max-width: 16rem;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--vb-md-code-header-text, var(--vb-code-header-text));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dark .markdown-body .code-block-wrapper code span.code-line,
+html.dark .markdown-body .code-block-wrapper code span.code-line,
+html[data-theme='dark'] .markdown-body .code-block-wrapper code span.code-line,
+body[data-theme='dark'] .markdown-body .code-block-wrapper code span.code-line {
+  display: inline-block;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 0 6px 0 4px;
+}
+
+.dark .markdown-body .code-block-wrapper code.code-has-line-numbers span.code-line::before,
+html.dark .markdown-body .code-block-wrapper code.code-has-line-numbers span.code-line::before,
+html[data-theme='dark'] .markdown-body .code-block-wrapper code.code-has-line-numbers span.code-line::before,
+body[data-theme='dark'] .markdown-body .code-block-wrapper code.code-has-line-numbers span.code-line::before {
+  content: attr(data-line);
+  display: inline-block;
+  width: 2.25em;
+  margin-right: 0.9em;
+  text-align: right;
+  color: var(--vb-md-code-muted-text, var(--vb-code-muted-text));
+  opacity: 0.65;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dark .markdown-body .code-block-wrapper code span.code-line.code-line--highlighted,
+html.dark .markdown-body .code-block-wrapper code span.code-line.code-line--highlighted,
+html[data-theme='dark'] .markdown-body .code-block-wrapper code span.code-line.code-line--highlighted,
+body[data-theme='dark'] .markdown-body .code-block-wrapper code span.code-line.code-line--highlighted {
+  background: rgba(96, 165, 250, 0.16) !important;
+  box-shadow: inset 2px 0 0 #60a5fa !important;
+  padding-left: 6px;
+}

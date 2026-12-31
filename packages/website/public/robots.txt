@@ -1,8 +1,0 @@
-User-agent: *
-Disallow: /api/
-Disallow: /admin/
-Disallow: /preview/
-Disallow: /sandbox/
-
-# Sitemap is served at /sitemap.xml via Caddy; set a full origin URL if required by your crawler.
-Sitemap: /sitemap.xml

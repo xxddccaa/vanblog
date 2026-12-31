@@ -144,3 +144,53 @@ html.dark .markdown-body .hljs *,
   width: 100%;
   max-width: none !important;
 }
+
+/* Code fence metadata: filename/title badge, non-copyable CSS line numbers, and highlighted lines. */
+.markdown-body .code-block-wrapper .code-block-title {
+  display: inline-flex;
+  align-items: center;
+  max-width: 16rem;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 10%, transparent) !important;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markdown-body .code-block-wrapper code span.code-line {
+  display: inline-block;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 0 6px 0 4px;
+}
+
+.markdown-body .code-block-wrapper code.code-has-line-numbers span.code-line::before {
+  content: attr(data-line);
+  display: inline-block;
+  width: 2.25em;
+  margin-right: 0.9em;
+  text-align: right;
+  color: var(--vb-md-code-muted-text, var(--vb-code-muted-text, #64748b));
+  opacity: 0.65;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Outrank the generic code-span reset rules so highlighted code lines stay visible in light and dark modes. */
+html .markdown-body .code-block-wrapper code span.code-line.code-line--highlighted {
+  background: rgba(37, 99, 235, 0.12) !important;
+  border-left: 2px solid var(--vb-color-accent, #2563eb) !important;
+  padding-left: 6px;
+}
+
+html.dark .markdown-body .code-block-wrapper code span.code-line.code-line--highlighted,
+.dark .markdown-body .code-block-wrapper code span.code-line.code-line--highlighted {
+  background: rgba(96, 165, 250, 0.16) !important;
+  border-left: 2px solid var(--vb-color-accent, #60a5fa) !important;
+  padding-left: 6px;
+}

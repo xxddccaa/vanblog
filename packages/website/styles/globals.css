@@ -567,3 +567,75 @@ html[data-vb-elevation="flat"] .post-card.vb-surface-card.vb-overview-card[data-
     -webkit-backdrop-filter: none;
   }
 }
+
+@media print {
+  html,
+  html.dark,
+  body,
+  body.dark,
+  body[data-theme="dark"] {
+    background: #ffffff !important;
+    background-image: none !important;
+    color: #111827 !important;
+  }
+
+  #nav,
+  .vanblog-sider,
+  .toc-mobile,
+  [data-testid="mobile-toc-fab"],
+  [data-testid="mobile-toc-drawer"],
+  .vb-comments,
+  [data-testid="series-nav-bar"],
+  [data-testid="open-share-poster-btn"],
+  [data-testid="copy-markdown-btn"],
+  [aria-label="返回顶部"],
+  .code-block-wrapper .header-right,
+  footer,
+  [data-vb-print-hide="true"] {
+    display: none !important;
+  }
+
+  #main-content,
+  .vanblog-main,
+  .post-card {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: 0 !important;
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  .markdown-body .code-content-wrapper.code-collapsed {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .markdown-body .code-content-wrapper.code-collapsed::after {
+    display: none !important;
+  }
+
+  .markdown-body h1,
+  .markdown-body h2,
+  .markdown-body h3,
+  .markdown-body h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .markdown-body pre,
+  .markdown-body blockquote,
+  .markdown-body figure,
+  .markdown-body table,
+  .markdown-body .custom-container {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  a {
+    color: #111827 !important;
+    text-decoration: underline;
+  }
+}

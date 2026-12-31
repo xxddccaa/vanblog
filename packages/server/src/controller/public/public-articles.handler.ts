@@ -40,6 +40,83 @@ export class PublicArticlesHandler {
     };
   }
 
+  async getArticleMarkdown(id: string, res?: Response): Promise<string> {
+    const article: any = await this.deps.articleProvider.getPublicArticleByIdOrPathname(
+      id,
+      'public',
+    );
+    if (
+      !article ||
+      article.private ||
+      article.hidden ||
+      article.publicDiscoverable === false ||
+      article.contentFormat === 'html'
+    ) {
+      throw new HttpException('Markdown source is unavailable for this article', HttpStatus.NOT_FOUND);
+    }
+
+    let masker = INACTIVE_PUBLIC_MASKER;
+    if (this.deps.publicMaskProvider) {
+      try {
+        masker = await this.deps.publicMaskProvider.getMasker();
+      } catch {
+        // Fail closed when public mask configuration cannot be loaded.
+        throw new HttpException('Markdown source is unavailable', HttpStatus.NOT_FOUND);
+      }
+    }
+
+    const maskText = (value: unknown) => {
+      const text = String(value ?? '');
+      return masker.active ? masker.mask(text) : text;
+    };
+    const yamlQuote = (value: string) => JSON.stringify(value.replace(/[\r\n]+/g, ' ').trim());
+
+    const title = maskText(article.title || '');
+    const summary = article.summary ? maskText(article.summary) : '';
+    const rawBody = maskText(String(article.content || '').replace(/<!--\s*more\s*-->/gi, '').trim());
+    const categories = (
+      Array.isArray(article.categories) && article.categories.length
+        ? article.categories
+        : article.category
+          ? [article.category]
+          : []
+    )
+      .map((item: unknown) => maskText(item).trim())
+      .filter(Boolean);
+    const tags = (Array.isArray(article.tags) ? article.tags : [])
+      .map((item: unknown) => maskText(item).trim())
+      .filter(Boolean);
+    const publicPath = this.deps.publicMaskProvider
+      ? this.deps.publicMaskProvider.toPublicArticlePath(article, masker)
+      : article.pathname || String(article.id);
+    const siteInfo = await this.deps.metaProvider.getSiteInfo();
+    const baseUrl = String((siteInfo as any)?.baseUrl || '').replace(/\/+$/, '');
+    const canonicalUrl = baseUrl ? `${baseUrl}/post/${publicPath}` : `/post/${publicPath}`;
+
+    const frontmatterLines = [
+      '---',
+      `title: ${yamlQuote(title)}`,
+      `url: ${yamlQuote(canonicalUrl)}`,
+      ...(article.createdAt ? [`date: ${yamlQuote(new Date(article.createdAt).toISOString())}`] : []),
+      ...(article.updatedAt ? [`updated: ${yamlQuote(new Date(article.updatedAt).toISOString())}`] : []),
+      ...(categories.length ? [`categories: [${categories.map(yamlQuote).join(', ')}]`] : []),
+      ...(tags.length ? [`tags: [${tags.map(yamlQuote).join(', ')}]`] : []),
+      ...(summary ? [`summary: ${yamlQuote(summary)}`] : []),
+      '---',
+    ];
+
+    setLastModified(res, article?.updatedAt, article?.createdAt);
+    res?.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+    res?.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    res?.setHeader('CDN-Cache-Control', 'public, s-maxage=3600, stale-while-revalidate=86400');
+    res?.setHeader(
+      'Cloudflare-CDN-Cache-Control',
+      'public, s-maxage=3600, stale-while-revalidate=86400',
+    );
+
+    return `${frontmatterLines.join('\n')}\n\n# ${title}\n\n${rawBody}\n`;
+  }
+
   async getArticleNavByIdOrPathname(id: string, res?: Response) {
     const data = await this.deps.articleProvider.getArticleNavByIdOrPathname(id, 'public');
     setLastModified(res, data?.pre?.updatedAt, data?.next?.updatedAt);

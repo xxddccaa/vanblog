@@ -123,6 +123,14 @@ export class PublicController {
     return await this.articlesHandler.getArticleByIdOrPathname(id, res);
   }
 
+  @Get('/article/:id/markdown')
+  async getArticleMarkdown(
+    @Param('id') id: string,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    return await this.articlesHandler.getArticleMarkdown(id, res);
+  }
+
   @Get('/article/:id/nav')
   async getArticleNavByIdOrPathname(
     @Param('id') id: string,

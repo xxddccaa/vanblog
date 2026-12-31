@@ -62,6 +62,18 @@ export function remarkMarkSubSup() {
   };
 }
 
+const ABBR_DEF_LINE_REGEX = /^\*\[([^\]]+)\]:\s*(.+)$/;
+const ASCII_WORD_CHAR = /[A-Za-z0-9_]/;
+
+function buildAbbreviationTermPattern(term: string): string {
+  const escaped = escapeRegExp(term);
+  const startsAsciiWord = ASCII_WORD_CHAR.test(term[0] || '');
+  const endsAsciiWord = ASCII_WORD_CHAR.test(term[term.length - 1] || '');
+  const prefix = startsAsciiWord ? '(?<![A-Za-z0-9_])' : '';
+  const suffix = endsAsciiWord ? '(?![A-Za-z0-9_])' : '';
+  return `${prefix}${escaped}${suffix}`;
+}
+
 export function remarkAbbreviation() {
   return (tree: any) => {
     const definitions = new Map<string, string>();
@@ -70,17 +82,44 @@ export function remarkAbbreviation() {
       if (index === undefined || !parent) return;
       if (!node.children || node.children.length !== 1) return;
       const child = node.children[0];
-      if (child.type !== 'text') return;
+      if (child.type !== 'text' || typeof child.value !== 'string') return;
 
-      const match = child.value.match(/^\*\[([^\]]+)\]:\s*(.+)$/);
-      if (match) {
-        definitions.set(match[1], match[2].trim());
+      const lines = child.value.split(/\r?\n/);
+      const remainingLines: string[] = [];
+      let foundDef = false;
+      for (const line of lines) {
+        const match = line.match(ABBR_DEF_LINE_REGEX);
+        if (match) {
+          const key = match[1].trim();
+          const desc = match[2].trim();
+          if (key && desc) {
+            definitions.set(key, desc);
+            foundDef = true;
+            continue;
+          }
+        }
+        remainingLines.push(line);
+      }
+
+      if (!foundDef) {
+        return;
+      }
+
+      if (remainingLines.every((line) => !line.trim())) {
         parent.children.splice(index, 1);
         return index as any;
       }
+      child.value = remainingLines.join('\n');
     });
 
     if (definitions.size === 0) return;
+
+    // Sort longest terms first so compound CJK/ASCII abbreviations match before shorter prefixes.
+    const sortedKeys = Array.from(definitions.keys()).sort((a, b) => b.length - a.length);
+    const pattern = new RegExp(
+      `(${sortedKeys.map(buildAbbreviationTermPattern).join('|')})`,
+      'g',
+    );
 
     visitTree(tree, 'text', (node: any, index: number | undefined, parent: any) => {
       if (index === undefined || !parent) return;
@@ -90,20 +129,17 @@ export function remarkAbbreviation() {
       const parts: any[] = [];
       let lastIndex = 0;
 
-      const pattern = new RegExp(
-        `\\b(${Array.from(definitions.keys()).map(escapeRegExp).join('|')})\\b`,
-        'g',
-      );
-
+      pattern.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = pattern.exec(value)) !== null) {
         if (match.index > lastIndex) {
           parts.push({ type: 'text', value: value.slice(lastIndex, match.index) });
         }
-        const title = definitions.get(match[1]) || '';
+        const matchedTerm = match[1];
+        const title = definitions.get(matchedTerm) || '';
         parts.push({
           type: 'html',
-          value: `<abbr title="${escapeHtml(title)}">${escapeHtml(match[1])}</abbr>`,
+          value: `<abbr title="${escapeHtml(title)}">${escapeHtml(matchedTerm)}</abbr>`,
         });
         lastIndex = match.index + match[0].length;
         changed = true;

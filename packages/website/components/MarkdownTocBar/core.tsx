@@ -16,6 +16,8 @@ export default function (props: {
   items: NavItem[];
   headingOffset: number;
   mobile?: boolean;
+  flat?: boolean;
+  onSelectHeading?: () => void;
 }) {
   const { items } = props;
   const [currIndex, setCurrIndex] = useState(-1);
@@ -135,7 +137,15 @@ export default function (props: {
   // 悬停时，仅当标题被省略号截断（scrollWidth > clientWidth）才浮出完整内容。
   // 移动端已换行显示全文，无需 tooltip。
   const showTooltip = (e: React.SyntheticEvent<HTMLElement>, text: string) => {
-    if (props.mobile) {
+    if (props.mobile && props.flat) {
+    return (
+      <div className="markdown-navigation" style={{ position: "relative" }}>
+        {res}
+      </div>
+    );
+  }
+
+  if (props.mobile) {
       return;
     }
     const el = e.currentTarget;
@@ -181,9 +191,10 @@ export default function (props: {
       }
       scrollTo(window, { top: to, easing: "ease-in-out", duration: 800 });
     }
+    props.onSelectHeading?.();
   };
 
-  const res = [];
+  const res: React.ReactElement[] = [];
   for (const each of items) {
     const isActive = currIndex == each.index;
     const cls = `title-anchor title-level${each.level} ${
@@ -203,6 +214,14 @@ export default function (props: {
       >
         {each.text}
       </button>
+    );
+  }
+
+  if (props.mobile && props.flat) {
+    return (
+      <div className="markdown-navigation" style={{ position: "relative" }}>
+        {res}
+      </div>
     );
   }
 

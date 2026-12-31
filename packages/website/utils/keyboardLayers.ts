@@ -1,6 +1,8 @@
 const activeLayers: string[] = [];
 
 export const KEYBOARD_LAYER_SEARCH = "search";
+export const KEYBOARD_LAYER_MOBILE_TOC = "mobile-toc";
+export const KEYBOARD_LAYER_SERIES_TOC = "series-toc";
 
 export function acquireKeyboardLayer(layer: string): () => void {
   if (typeof window === "undefined") {
