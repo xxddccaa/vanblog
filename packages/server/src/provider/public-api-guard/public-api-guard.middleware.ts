@@ -35,7 +35,7 @@ const INTERACTIVE_GET_EXACT_PATHS = new Set([
 const INTERACTIVE_GET_PATTERNS = [
   /^\/api\/public\/icon\/[^/]+$/,
   /^\/api\/public\/article\/viewer\/[^/]+$/,
-  /^\/api\/public\/article\/[^/]+\/(engagement|fragments|nav|series|reactions|markdown)$/,
+  /^\/api\/public\/article\/[^/]+\/(engagement|fragments|nav|series|reactions)$/,
   /^\/api\/public\/comment\/[^/]+\/replies$/,
   /^\/api\/public\/og\/(post|series)\/[^/]+$/,
   /^\/api\/public\/series\/[^/]+\/items$/,

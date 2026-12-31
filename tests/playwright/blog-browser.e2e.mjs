@@ -38,8 +38,8 @@ async function findFirstArticlePath(page, explicitPath) {
  * Execute an end-to-end Chromium browser verification pass covering:
  * 1. Home page load and theme light/dark toggle persistence.
  * 2. Search modal open, typing, and keyboard navigation.
- * 3. Public crawl/AI endpoints (/robots.txt, /llms.txt, /post/:id.md).
- * 4. Article detail render, Copy-as-Markdown button, and comment toolbar/draft/preview.
+ * 3. Public crawl/AI endpoints (/robots.txt, /llms.txt) and raw .md source blocking.
+ * 4. Article detail render (without public Copy-as-Markdown exposure) and comment toolbar/draft/preview.
  * 5. /admin subpath redirect, login page asset integrity, and optional admin login flow.
  */
 export async function runBlogBrowserE2E(options = {}) {
@@ -101,24 +101,6 @@ export async function runBlogBrowserE2E(options = {}) {
     const page = await context.newPage();
     page.setDefaultTimeout(timeoutMs);
 
-    // Install a deterministic clipboard stub so Copy-as-Markdown works even on plain HTTP origins.
-    await page.addInitScript(() => {
-      window.__vbCopiedText = '';
-      try {
-        Object.defineProperty(navigator, 'clipboard', {
-          configurable: true,
-          value: {
-            writeText: async (text) => {
-              window.__vbCopiedText = String(text ?? '');
-            },
-            readText: async () => window.__vbCopiedText,
-          },
-        });
-      } catch {
-        // Ignore if the runtime already exposes a non-configurable clipboard.
-      }
-    });
-
     page.on('pageerror', (err) => {
       pageErrors.push(err?.message || String(err));
     });
@@ -171,7 +153,7 @@ export async function runBlogBrowserE2E(options = {}) {
       await dialog.waitFor({ state: 'hidden' });
     }
 
-    // 3. Article detail + raw .md endpoint + Copy-as-Markdown + comment toolbar/draft/preview
+    // 3. Article detail + raw .md source blocked + comment toolbar/draft/preview
     const resolvedArticlePath = await findFirstArticlePath(page, options.articlePath);
     assert.ok(
       resolvedArticlePath,
@@ -182,13 +164,11 @@ export async function runBlogBrowserE2E(options = {}) {
       ? resolvedArticlePath
       : `${resolvedArticlePath.replace(/\/+$/, '')}.md`;
     const mdRes = await fetchRaw(`${baseUrl}${mdPath}`);
-    assert.equal(mdRes.status, 200, `GET ${mdPath} should return 200, got ${mdRes.status}`);
-    assert.match(
-      mdRes.headers.get('content-type') || '',
-      /text\/markdown|text\/plain/i,
-      `GET ${mdPath} should return markdown content-type`,
+    assert.equal(
+      mdRes.status,
+      404,
+      `GET ${mdPath} should return 404 so raw Markdown is not publicly exposed, got ${mdRes.status}`,
     );
-    assert.ok(mdRes.text.trim().length > 0, `GET ${mdPath} should return non-empty markdown`);
 
     await page.goto(`${baseUrl}${resolvedArticlePath}`, { waitUntil: 'networkidle' });
     if (options.articleTitle) {
@@ -199,15 +179,11 @@ export async function runBlogBrowserE2E(options = {}) {
       );
     }
 
-    const copyMdButton = page.locator('[data-testid="copy-markdown-btn"]').first();
-    if ((await copyMdButton.count()) > 0) {
-      await copyMdButton.click();
-      await page.waitForFunction(
-        () => Boolean(window.__vbCopiedText && window.__vbCopiedText.trim().length > 0),
-      );
-      const copied = await page.evaluate(() => window.__vbCopiedText);
-      assert.ok(copied.length > 0, 'Copy-as-Markdown should write article markdown to clipboard');
-    }
+    assert.equal(
+      await page.locator('[data-testid="copy-markdown-btn"]').count(),
+      0,
+      'Copy-as-Markdown button should not be exposed on public article pages',
+    );
 
     const commentTextarea = page.locator('textarea[name="content"]').first();
     if ((await commentTextarea.count()) > 0) {

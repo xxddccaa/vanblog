@@ -116,14 +116,7 @@ export async function GET() {
       const articlePath = encodeURIComponent(String(getArticlePath(article)));
       const htmlUrl = toAbsoluteOrRelative(origin, `/post/${articlePath}`);
       const summary = cleanInline(article.summary);
-      if (article.contentFormat === "html") {
-        lines.push(`- [${title}](${htmlUrl})${summary ? `: ${summary}` : ""}`);
-      } else {
-        const mdUrl = toAbsoluteOrRelative(origin, `/post/${articlePath}.md`);
-        lines.push(
-          `- [${title}](${mdUrl})${summary ? `: ${summary}` : ""} ([HTML](${htmlUrl}))`,
-        );
-      }
+      lines.push(`- [${title}](${htmlUrl})${summary ? `: ${summary}` : ""}`);
     }
   }
 

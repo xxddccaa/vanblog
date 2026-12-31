@@ -2,7 +2,6 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -134,7 +133,8 @@ describe('Stage 4B reader UX and AI endpoints', () => {
     expect(publicRes.headers.get('content-type')).toContain('text/plain');
     const text = await publicRes.text();
     expect(text).toContain('# Demo Blog');
-    expect(text).toContain('https://demo.example.com/post/public-md.md');
+    expect(text).toContain('https://demo.example.com/post/public-md');
+    expect(text).not.toContain('https://demo.example.com/post/public-md.md');
     expect(text).toContain('https://demo.example.com/post/html-demo');
     expect(text).not.toContain('Secret Post');
 
@@ -147,31 +147,6 @@ describe('Stage 4B reader UX and AI endpoints', () => {
     const missingMetaRes = await GET();
     expect(missingMetaRes.status).toBe(503);
     expect(missingMetaRes.headers.get('cdn-cache-control')).toBe('no-store');
-  });
-
-  it('proxies /post/[id]/raw with session token forwarding and no internal token bypass', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('---\ntitle: "Hi"\n---\n\n# Hi\n', {
-        status: 200,
-        headers: {
-          'Content-Type': 'text/markdown; charset=utf-8',
-          'Cache-Control': 'public, max-age=0, must-revalidate',
-        },
-      }),
-    );
-    vi.stubGlobal('fetch', fetchMock);
-
-    const { GET } = await import('../app/(rich)/post/[id]/raw/route');
-    const req = new NextRequest('http://localhost:3001/post/hello/raw', {
-      headers: { cookie: 'vanblog_token=session-abc' },
-    });
-    const res = await GET(req, { params: Promise.resolve({ id: 'hello' }) });
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
-    expect(res.headers.get('cache-control')).toBe('private, no-store, max-age=0');
-    const [, fetchInit] = fetchMock.mock.calls[0];
-    expect(fetchInit.headers.token).toBe('session-abc');
-    expect(fetchInit.headers['x-vanblog-internal-token']).toBeUndefined();
   });
 
   it('supports keyboard ArrowDown/ArrowUp/Enter navigation and dialog ARIA in SearchCard', async () => {

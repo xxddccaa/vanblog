@@ -18,23 +18,7 @@ function startFixtureServer() {
       {
         status: 200,
         contentType: 'text/plain; charset=utf-8',
-        body: '# VanBlog Fixture\n\n> Fixture description\n\n## Articles\n\n- [Fixture Article](/post/fixture-post.md)\n',
-      },
-    ],
-    [
-      '/post/fixture-post.md',
-      {
-        status: 200,
-        contentType: 'text/markdown; charset=utf-8',
-        body: '# Fixture Article\n\nHello **Markdown** world.\n',
-      },
-    ],
-    [
-      '/api/public/article/fixture-post/markdown',
-      {
-        status: 200,
-        contentType: 'text/markdown; charset=utf-8',
-        body: '# Fixture Article\n\nHello **Markdown** world.\n',
+        body: '# VanBlog Fixture\n\n> Fixture description\n\n## Articles\n\n- [Fixture Article](/post/fixture-post)\n',
       },
     ],
     [
@@ -90,7 +74,6 @@ function startFixtureServer() {
 <body>
   <article>
     <h1>Fixture Article</h1>
-    <button type="button" data-testid="copy-markdown-btn" aria-label="复制 Markdown" id="copy-md">Copy MD</button>
     <div class="markdown-body"><p>Hello <strong>Markdown</strong> world.</p></div>
   </article>
   <section id="comments">
@@ -105,13 +88,6 @@ function startFixtureServer() {
     <div id="preview-pane" role="tabpanel" hidden></div>
   </section>
   <script>
-    const copyBtn = document.getElementById('copy-md');
-    copyBtn.addEventListener('click', async () => {
-      const res = await fetch('/api/public/article/fixture-post/markdown');
-      const md = await res.text();
-      await navigator.clipboard.writeText(md);
-      copyBtn.setAttribute('aria-label', '已复制 Markdown');
-    });
     const input = document.getElementById('comment-input');
     const writePane = document.getElementById('write-pane');
     const preview = document.getElementById('preview-pane');

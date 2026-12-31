@@ -469,19 +469,15 @@ module.exports = withBundleAnalyzer({
     remotePatterns: getRemotePatterns(),
   },
   async rewrites() {
-    const rules = [
-      {
-        source: "/post/:id.md",
-        destination: "/post/:id/raw",
-      },
-    ];
     if (isDev) {
-      rules.push({
-        source: "/api/:path*",
-        destination: "http://127.0.0.1:3000/api/:path*", // Proxy to Backend
-      });
+      return [
+        {
+          source: "/api/:path*",
+          destination: "http://127.0.0.1:3000/api/:path*", // Proxy to Backend
+        },
+      ];
     }
-    return rules;
+    return [];
   },
   ...getCdnUrl(),
 });
