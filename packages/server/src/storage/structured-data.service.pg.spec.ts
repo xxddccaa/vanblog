@@ -5,13 +5,17 @@ const describeIfDatabase = process.env.VANBLOG_TEST_DATABASE_URL ? describe : de
 
 describeIfDatabase('StructuredDataService PostgreSQL integration', () => {
   let client: Client;
+  let service: StructuredDataService;
   const schemaName = `vanblog_test_${process.pid}_${Date.now()}`;
 
   beforeAll(async () => {
     client = new Client({ connectionString: process.env.VANBLOG_TEST_DATABASE_URL });
     await client.connect();
+    await client.query('CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public');
     await client.query(`CREATE SCHEMA "${schemaName}"`);
-    await client.query(`SET search_path TO "${schemaName}"`);
+    await client.query(`SET search_path TO "${schemaName}", public`);
+    service = new StructuredDataService({ query: client.query.bind(client) } as any);
+    await service.ensureSchema();
   });
 
   afterAll(async () => {
@@ -20,49 +24,9 @@ describeIfDatabase('StructuredDataService PostgreSQL integration', () => {
   });
 
   beforeEach(async () => {
-    await client.query(`
-      CREATE TABLE vanblog_articles (
-        id BIGINT NOT NULL,
-        title TEXT NOT NULL,
-        content TEXT NOT NULL DEFAULT '',
-        category TEXT,
-        categories TEXT[] NOT NULL DEFAULT ARRAY[]::text[],
-        top_value INTEGER NOT NULL DEFAULT 0,
-        hidden BOOLEAN NOT NULL DEFAULT FALSE,
-        private_flag BOOLEAN NOT NULL DEFAULT FALSE,
-        deleted BOOLEAN NOT NULL DEFAULT FALSE,
-        viewer INTEGER NOT NULL DEFAULT 0,
-        visited INTEGER NOT NULL DEFAULT 0,
-        author TEXT,
-        password TEXT,
-        pathname TEXT,
-        copyright TEXT,
-        last_visited_time TIMESTAMPTZ,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        source_record_id TEXT
-      )
-    `);
-    await client.query(`
-      CREATE TABLE vanblog_article_tags (
-        article_id BIGINT NOT NULL,
-        tag_name TEXT NOT NULL,
-        PRIMARY KEY (article_id, tag_name)
-      )
-    `);
-    await client.query(`
-      CREATE TABLE vanblog_categories (
-        id BIGINT PRIMARY KEY,
-        name TEXT NOT NULL,
-        private_flag BOOLEAN NOT NULL DEFAULT FALSE
-      )
-    `);
-  });
-
-  afterEach(async () => {
-    await client.query('DROP TABLE vanblog_article_tags');
-    await client.query('DROP TABLE vanblog_categories');
-    await client.query('DROP TABLE vanblog_articles');
+    await client.query(
+      'TRUNCATE TABLE vanblog_article_tags, vanblog_articles, vanblog_categories RESTART IDENTITY CASCADE',
+    );
   });
 
   it('updates a numeric article id without overflowing bigint conversion', async () => {
@@ -70,7 +34,6 @@ describeIfDatabase('StructuredDataService PostgreSQL integration', () => {
       `INSERT INTO vanblog_articles (id, title, pathname, viewer, visited)
        VALUES (7, 'numeric', NULL, 2, 1), (8, 'large pathname', '9223372036854775808', 4, 2)`,
     );
-    const service = new StructuredDataService({ query: client.query.bind(client) } as any);
 
     await expect(service.incrementArticleViewerByPathname('7', true)).resolves.toBe(true);
     await expect(
@@ -99,7 +62,6 @@ describeIfDatabase('StructuredDataService PostgreSQL integration', () => {
       INSERT INTO vanblog_article_tags (article_id, tag_name)
       VALUES (1, 'typescript'), (2, 'typescript')
     `);
-    const service = new StructuredDataService({ query: client.query.bind(client) } as any);
 
     await expect(service.getRelatedPublicArticles(1, 2)).resolves.toEqual([
       expect.objectContaining({ id: 2, title: 'Related' }),

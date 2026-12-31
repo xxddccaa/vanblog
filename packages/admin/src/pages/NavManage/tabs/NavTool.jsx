@@ -525,7 +525,6 @@ const NavTool = () => {
           preserveSelectedRowKeys: true,
         }}
         pagination={{
-          pageSize: 20,
           showSizeChanger: true,
           showQuickJumper: true,
           showTotal: (total, range) => `第 ${range[0]}-${range[1]} 条/总共 ${total} 条`,

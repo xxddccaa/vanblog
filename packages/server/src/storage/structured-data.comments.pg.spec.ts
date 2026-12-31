@@ -373,7 +373,7 @@ describeWithPostgres('StructuredDataService PostgreSQL comments', () => {
     ]);
   });
 
-  it('rebuilds both tables from the record store and moves the id sequence past them', async () => {
+  it('skips manual record-store replay for retired comment SSoT and backfills only during cold startup migration', async () => {
     records.comments = [
       base({ id: 41 }),
       base({ id: 42, parentId: 41, rootId: 41 }),
@@ -387,6 +387,11 @@ describeWithPostgres('StructuredDataService PostgreSQL comments', () => {
     ];
     try {
       await service.refreshCollectionsFromRecordStore(['comments', 'commentLikes'], 'test');
+      const skippedRows = await client.query('SELECT id FROM vanblog_comments ORDER BY id');
+      expect(skippedRows.rows).toEqual([]);
+
+      await client.query('TRUNCATE TABLE vanblog_schema_migrations');
+      await service.refreshAllFromRecordStore('startup');
       const rows = await client.query('SELECT id FROM vanblog_comments ORDER BY id');
       expect(rows.rows.map((row) => Number(row.id))).toEqual([41, 42]);
       expect(await service.countCommentLikes(41)).toBe(1);

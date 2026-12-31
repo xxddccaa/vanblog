@@ -32,7 +32,7 @@
     "test:layout": "node tests/admin-layout-regression.cjs",
     "test": "pnpm test:unit",
     "test:component": "vitest run src/components",
-    "test:e2e": "node ./tests/run-tests.js",
+    "test:e2e": "playwright test",
     "test:unit": "vitest run",
     "tsc": "tsc --noEmit"
   },
@@ -95,7 +95,6 @@
     "dayjs": "1.11.13",
     "dompurify": "^3.5.2",
     "emoji-mart": "^5.5.2",
-    "eslint": "^7.32.0",
     "front-matter": "^4.0.2",
     "gh-pages": "^3.2.3",
     "highlight.js": "^11.9.0",

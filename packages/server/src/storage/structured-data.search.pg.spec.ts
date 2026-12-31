@@ -2,7 +2,8 @@ import { Client } from 'pg';
 import { randomUUID } from 'node:crypto';
 import { StructuredDataService } from './structured-data.service';
 
-const databaseUrl = process.env.VANBLOG_SEARCH_TEST_DATABASE_URL;
+const databaseUrl =
+  process.env.VANBLOG_SEARCH_TEST_DATABASE_URL || process.env.VANBLOG_TEST_DATABASE_URL;
 const describeWithPostgres = databaseUrl ? describe : describe.skip;
 
 describeWithPostgres('StructuredDataService PostgreSQL article search', () => {

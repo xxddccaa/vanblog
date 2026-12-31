@@ -510,7 +510,6 @@ export class LogProvider {
     const all = page * pageSize;
     const filePath = this.getReadableLogPath(eventType);
     let { data, total } = await this.readLogFile(filePath, eventType, all, filters);
-    total = total;
     data = data.reverse();
     // 看一下 res 的数量够不够
     if (data.length <= skip) {

@@ -164,7 +164,6 @@ export const getColumns = (handleConvertToDocument) => [
             >
               编辑
             </a>,
-            ,
             <PublishDraftModal
               key="publishRecord1213"
               title={record.title}
