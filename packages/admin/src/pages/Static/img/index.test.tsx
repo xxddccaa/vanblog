@@ -16,6 +16,8 @@ const mockStore = {
   getImgs: vi.fn(),
   deleteImgBySign: vi.fn(),
   deleteAllIMG: vi.fn(),
+  getOrphanImgs: vi.fn(),
+  deleteOrphanImgs: vi.fn(),
   searchArtclesByLink: vi.fn(),
   showContextMenu: vi.fn(),
   modalConfirm: vi.fn(),
@@ -23,12 +25,15 @@ const mockStore = {
   messageSuccess: vi.fn(),
   messageWarning: vi.fn(),
   messageError: vi.fn(),
+  lastUploadUrl: '',
 };
 
 vi.mock('@/services/van-blog/api', () => ({
   getImgs: (...args: any[]) => mockStore.getImgs(...args),
   deleteImgBySign: (...args: any[]) => mockStore.deleteImgBySign(...args),
   deleteAllIMG: (...args: any[]) => mockStore.deleteAllIMG(...args),
+  getOrphanImgs: (...args: any[]) => mockStore.getOrphanImgs(...args),
+  deleteOrphanImgs: (...args: any[]) => mockStore.deleteOrphanImgs(...args),
   searchArtclesByLink: (...args: any[]) => mockStore.searchArtclesByLink(...args),
 }));
 
@@ -76,11 +81,22 @@ vi.mock('react-contexify', () => ({
 }));
 
 vi.mock('@/components/CopyUploadBtn', () => ({
-  default: () => <button type="button">copy-upload</button>,
+  default: ({ url }: any) => (
+    <button type="button" data-upload-url={url}>
+      copy-upload
+    </button>
+  ),
 }));
 
 vi.mock('@/components/UploadBtn', () => ({
-  default: () => <button type="button">upload</button>,
+  default: ({ url }: any) => {
+    mockStore.lastUploadUrl = url || '';
+    return (
+      <button type="button" data-testid="upload-btn" data-upload-url={url}>
+        upload
+      </button>
+    );
+  },
 }));
 
 vi.mock('@/components/ObjTable', () => ({
@@ -97,9 +113,25 @@ vi.mock('antd', () => {
   );
   ImageComponent.PreviewGroup = ({ children }: any) => <div>{children}</div>;
 
+  const ModalComponent: any = ({ open, title, children, footer }: any) =>
+    open ? (
+      <div data-testid="mock-modal">
+        <div>{title}</div>
+        <div>{children}</div>
+        <div>{footer}</div>
+      </div>
+    ) : null;
+  ModalComponent.confirm = (...args: any[]) => mockStore.modalConfirm(...args);
+  ModalComponent.info = (...args: any[]) => mockStore.modalInfo(...args);
+
   return {
-    Button: ({ children, onClick, disabled }: any) => (
-      <button type="button" disabled={disabled} onClick={onClick}>
+    Button: ({ children, onClick, disabled, ...rest }: any) => (
+      <button
+        type="button"
+        disabled={disabled}
+        data-testid={rest['data-testid']}
+        onClick={onClick}
+      >
         {children}
       </button>
     ),
@@ -126,10 +158,7 @@ vi.mock('antd', () => {
         onChange={onChange}
       />
     ),
-    Modal: {
-      confirm: (...args: any[]) => mockStore.modalConfirm(...args),
-      info: (...args: any[]) => mockStore.modalInfo(...args),
-    },
+    Modal: ModalComponent,
     Pagination: ({ current, pageSize, onChange }: any) => (
       <div data-testid="pagination">
         <button type="button" onClick={() => onChange?.((current || 1) + 1, pageSize)}>
@@ -152,6 +181,15 @@ vi.mock('antd', () => {
     ),
     Space: ({ children }: any) => <div>{children}</div>,
     Spin: ({ children }: any) => <div>{children}</div>,
+    Switch: ({ checked, onChange, ...rest }: any) => (
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={rest['aria-label']}
+        checked={Boolean(checked)}
+        onChange={(e) => onChange?.(e.target.checked)}
+      />
+    ),
     Table: () => <table />,
     Tag: ({ children }: any) => <span>{children}</span>,
     Typography: {
@@ -285,7 +323,17 @@ describe('Static/img ImgPage', () => {
     });
     mockStore.deleteImgBySign = vi.fn().mockResolvedValue({ statusCode: 200 });
     mockStore.deleteAllIMG = vi.fn().mockResolvedValue({ statusCode: 200, data: {} });
+    mockStore.getOrphanImgs = vi.fn().mockResolvedValue({
+      statusCode: 200,
+      data: { totalImages: 3, orphanCount: 1, totalBytes: 2048, items: [sampleImgs[2]] },
+    });
+    mockStore.deleteOrphanImgs = vi.fn().mockResolvedValue({
+      statusCode: 200,
+      data: { deletedSigns: ['sign-local-3'], skippedSigns: [], failedSigns: [] },
+    });
     mockStore.searchArtclesByLink = vi.fn().mockResolvedValue({ statusCode: 200, data: [] });
+    mockStore.lastUploadUrl = '';
+    window.localStorage.clear();
     mockStore.showContextMenu = vi.fn();
     mockStore.modalConfirm = vi.fn();
     mockStore.modalInfo = vi.fn();
@@ -551,5 +599,34 @@ describe('Static/img ImgPage', () => {
 
     expect(screen.getByTestId('static-img-card-sign-picgo-2')).not.toBeNull();
     expect(screen.queryByTestId('static-img-card-sign-local-1')).toBeNull();
+  });
+
+  it('toggles upload watermark URL, exposes visible card actions, and scans/deletes orphan images', async () => {
+    render(<ImgPage />);
+    await screen.findByTestId('static-img-card-sign-local-1');
+
+    // Visible action bar renders on every card without requiring right-click.
+    expect(screen.getByTestId('static-img-actions-sign-local-1').textContent).toContain('链接');
+    expect(screen.getByTestId('static-img-actions-sign-local-1').textContent).toContain('MD');
+
+    // Toggling watermark updates upload URL query param.
+    expect(screen.getByTestId('upload-btn').getAttribute('data-upload-url')).toBe(
+      '/api/admin/img/upload?withWaterMark=true',
+    );
+    fireEvent.click(screen.getByLabelText('上传水印开关'));
+    expect(screen.getByTestId('upload-btn').getAttribute('data-upload-url')).toBe(
+      '/api/admin/img/upload?withWaterMark=false',
+    );
+
+    // Scanning orphans opens modal and cleans up selected signs.
+    fireEvent.click(screen.getByTestId('scan-orphan-imgs-btn'));
+    await waitFor(() => {
+      expect(mockStore.getOrphanImgs).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByTestId('mock-modal').textContent).toContain('diagram-flow.svg');
+    fireEvent.click(screen.getByRole('button', { name: '清理所选 (1)' }));
+    await waitFor(() => {
+      expect(mockStore.deleteOrphanImgs).toHaveBeenCalledWith(['sign-local-3']);
+    });
   });
 });

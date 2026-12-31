@@ -1,6 +1,9 @@
 import MarkdownEditor from '@/components/MarkdownEditor';
 import HtmlArticleEditor from '@/components/HtmlArticleEditor';
 import ArticleRevisionsDrawer from '@/components/ArticleRevisionsDrawer';
+import { computeLineDiff } from '@/components/ArticleRevisionsDrawer/diff';
+import AiWritingAssistant from '@/components/AiWritingAssistant';
+import PrePublishPreflightDrawer from '@/components/PrePublishPreflightDrawer';
 import EditorProfileModal from '@/components/EditorProfileModal';
 import PublishDraftModal from '@/components/PublishDraftModal';
 import Tags from '@/components/Tags';
@@ -20,6 +23,7 @@ import {
   createMoment,
   getDocumentById,
   getSiteInfo,
+  getTags,
   updateAdminThemeConfig,
   updateDocument,
   deleteDocument,
@@ -76,6 +80,8 @@ interface FetchDataOptions {
 interface ConflictInfo {
   remoteUpdatedAt: string | null;
   message: string;
+  remoteContent?: string;
+  loadingRemote?: boolean;
 }
 
 type EditorPreviewMode = ReturnType<typeof normalizeAdminThemeConfig>['editor']['previewMode'];
@@ -225,6 +231,9 @@ export default function EditorPage() {
     contentFormat: EditorContentFormat;
   }>({ content: '', contentFormat: 'markdown' });
   const [conflictInfo, setConflictInfo] = useState<ConflictInfo | null>(null);
+  const [aiAssistOpen, setAiAssistOpen] = useState(false);
+  const [preflightOpen, setPreflightOpen] = useState(false);
+  const [siteTags, setSiteTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [siteInfo, setSiteInfo] = useState<Record<string, any> | null>(null);
@@ -454,7 +463,56 @@ export default function EditorPage() {
     };
 
     void fetchSiteInfo();
+    void getTags()
+      .then((res) => {
+        if (Array.isArray(res?.data)) {
+          setSiteTags(res.data);
+        }
+      })
+      .catch(() => undefined);
   }, []);
+
+  const openConflictWithDiff = useCallback(
+    (
+      entityType: string,
+      recordId: any,
+      remoteUpdatedAt: string | null,
+      conflictMsg: string,
+    ) => {
+      setConflictInfo({
+        remoteUpdatedAt,
+        message: conflictMsg,
+        loadingRemote: Boolean(recordId),
+      });
+      if (!recordId) {
+        return;
+      }
+      const fetcher =
+        entityType === 'draft'
+          ? getDraftById
+          : entityType === 'document'
+            ? getDocumentById
+            : getArticleById;
+      void fetcher(recordId)
+        .then((latestRes: any) => {
+          const remoteContent =
+            typeof latestRes?.data?.content === 'string' ? latestRes.data.content : undefined;
+          setConflictInfo((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  remoteContent,
+                  loadingRemote: false,
+                }
+              : prev,
+          );
+        })
+        .catch(() => {
+          setConflictInfo((prev) => (prev ? { ...prev, loadingRemote: false } : prev));
+        });
+    },
+    [],
+  );
 
   const saveFn = useCallback(
     async (options?: { forceOverwrite?: boolean }) => {
@@ -521,10 +579,12 @@ export default function EditorPage() {
             return;
           }
           if (res?.statusCode === 409) {
-            setConflictInfo({
-              remoteUpdatedAt: res?.data?.updatedAt ? String(res.data.updatedAt) : null,
-              message: res?.message || '服务端文章已被其他设备或会话更新',
-            });
+            openConflictWithDiff(
+              'article',
+              currObj?.id,
+              res?.data?.updatedAt ? String(res.data.updatedAt) : null,
+              res?.message || '服务端文章已被其他设备或会话更新',
+            );
             return;
           }
           ensureSuccess(res, '保存文章失败');
@@ -546,10 +606,12 @@ export default function EditorPage() {
             return;
           }
           if (res?.statusCode === 409) {
-            setConflictInfo({
-              remoteUpdatedAt: res?.data?.updatedAt ? String(res.data.updatedAt) : null,
-              message: res?.message || '服务端草稿已被其他设备或会话更新',
-            });
+            openConflictWithDiff(
+              'draft',
+              currObj?.id,
+              res?.data?.updatedAt ? String(res.data.updatedAt) : null,
+              res?.message || '服务端草稿已被其他设备或会话更新',
+            );
             return;
           }
           ensureSuccess(res, '保存草稿失败');
@@ -609,8 +671,21 @@ export default function EditorPage() {
             history.replace(`/editor?type=moment&id=${newMoment.id}`);
           }
         } else if (type === 'document') {
-          const res = await updateDocument(currObj?.id, { content: submittedValue });
+          const payload: Record<string, any> = { content: submittedValue };
+          if (!forceOverwrite && currObj?.updatedAt) {
+            payload.expectedUpdatedAt = currObj.updatedAt;
+          }
+          const res = await updateDocument(currObj?.id, payload);
           if (!isSameTarget()) {
+            return;
+          }
+          if (res?.statusCode === 409) {
+            openConflictWithDiff(
+              'document',
+              currObj?.id,
+              res?.data?.updatedAt ? String(res.data.updatedAt) : null,
+              res?.message || '服务端文档已被其他设备或会话更新',
+            );
             return;
           }
           ensureSuccess(res, '保存文档失败');
@@ -646,6 +721,7 @@ export default function EditorPage() {
       ensureSuccess,
       fetchData,
       invalidateDraftCacheKey,
+      openConflictWithDiff,
       persistDraftCacheNow,
       supportsHtmlFormat,
       type,
@@ -1146,23 +1222,53 @@ export default function EditorPage() {
           >
             <SaveTip />
           </Button>,
-          ...(type === 'article' && currObj?.id
+          ...((type === 'article' || type === 'draft' || type === 'document') && currObj?.id
+            ? [
+                <Button
+                  key="aiAssistBtn"
+                  size="middle"
+                  data-testid="editor-ai-assist-btn"
+                  onClick={() => setAiAssistOpen(true)}
+                >
+                  AI 助手
+                </Button>,
+              ]
+            : []),
+          ...((type === 'article' || type === 'draft') && currObj?.id
+            ? [
+                <Button
+                  key="preflightBtn"
+                  size="middle"
+                  data-testid="editor-preflight-btn"
+                  onClick={() => setPreflightOpen(true)}
+                >
+                  发布前检查
+                </Button>,
+              ]
+            : []),
+          ...((type === 'article' || type === 'draft' || type === 'document') && currObj?.id
             ? [
                 <ArticleRevisionsDrawer
                   key="revisionsBtn"
+                  entityType={type as 'article' | 'draft' | 'document'}
+                  entityId={currObj.id}
+                  entityTitle={currObj.title}
                   articleId={currObj.id}
                   articleTitle={currObj.title}
                   currentContent={value}
                   trigger={<Button size="middle">历史版本</Button>}
                   onRestored={async (result: any) => {
                     clearDraftCache();
-                    if (result?.article) {
-                      const restoredFormat = normalizeContentFormat(result.article.contentFormat);
-                      setCurrObj(result.article);
-                      setValue(result.article.content || '');
+                    const restoredRecord = result?.article || result?.draft || result?.document;
+                    if (restoredRecord) {
+                      const restoredFormat = normalizeContentFormat(restoredRecord.contentFormat);
+                      setCurrObj(restoredRecord);
+                      valueRef.current = restoredRecord.content || '';
+                      contentFormatRef.current = restoredFormat;
+                      setValue(restoredRecord.content || '');
                       setContentFormat(restoredFormat);
                       setSavedSnapshot({
-                        content: result.article.content || '',
+                        content: restoredRecord.content || '',
                         contentFormat: restoredFormat,
                       });
                     }
@@ -1231,9 +1337,74 @@ export default function EditorPage() {
           />
         )}
       </div>
+      <AiWritingAssistant
+        open={aiAssistOpen}
+        onClose={() => setAiAssistOpen(false)}
+        entityType={(type === 'draft' || type === 'document' ? type : 'article')}
+        title={String(currObj?.title || '')}
+        content={value}
+        existingTags={siteTags}
+        onApplyContent={(nextContent) => {
+          valueRef.current = nextContent;
+          setValue(nextContent);
+          persistDraftCacheNow(nextContent, contentFormatRef.current);
+        }}
+        onApplyMeta={async (patch) => {
+          if (!currObj?.id) {
+            return;
+          }
+          const payload: Record<string, any> = {};
+          if (patch.title) {
+            payload.title = patch.title;
+          }
+          if (patch.summary !== undefined) {
+            payload.summary = patch.summary;
+          }
+          if (patch.pathname && type === 'article') {
+            payload.pathname = patch.pathname;
+          }
+          if (Array.isArray(patch.tags) && patch.tags.length > 0) {
+            payload.tags = Array.from(new Set([...(currObj?.tags || []), ...patch.tags]));
+          }
+          if (Object.keys(payload).length === 0) {
+            return;
+          }
+          try {
+            const res =
+              type === 'draft'
+                ? await updateDraft(currObj.id, payload)
+                : type === 'document'
+                  ? await updateDocument(currObj.id, payload)
+                  : await updateArticle(currObj.id, payload);
+            ensureSuccess(res, '保存 AI 建议失败');
+            message.success('已应用并保存元数据');
+            await fetchData({
+              noMessage: true,
+              ignoreCache: true,
+              preserveUnsavedContent: isDirty,
+            });
+          } catch (error: any) {
+            message.error(error?.message || '应用 AI 建议失败');
+          }
+        }}
+      />
+      <PrePublishPreflightDrawer
+        open={preflightOpen}
+        onClose={() => setPreflightOpen(false)}
+        title={currObj?.title}
+        content={value}
+        contentFormat={contentFormat}
+        summary={currObj?.summary}
+        coverImage={currObj?.coverImage}
+        tags={currObj?.tags}
+        category={currObj?.category}
+        categories={currObj?.categories}
+        onOpenAiAssist={() => setAiAssistOpen(true)}
+      />
       <Modal
         open={Boolean(conflictInfo)}
         title="检测到版本冲突"
+        width="min(92vw, 760px)"
         onCancel={() => setConflictInfo(null)}
         footer={[
           <Button key="cancel" onClick={() => setConflictInfo(null)}>
@@ -1255,6 +1426,50 @@ export default function EditorPage() {
             服务端最新更新时间：
             {dayjs(conflictInfo.remoteUpdatedAt).format('YYYY-MM-DD HH:mm:ss')}
           </p>
+        ) : null}
+        {conflictInfo?.remoteContent !== undefined ? (
+          <div style={{ margin: '12px 0' }} data-testid="conflict-inline-diff">
+            <div style={{ fontSize: 12, opacity: 0.75, marginBottom: 6 }}>
+              差异预览：红色 (-) 为服务端最新版本，绿色 (+) 为你当前的本地内容
+            </div>
+            <div
+              style={{
+                maxHeight: 280,
+                overflowY: 'auto',
+                borderRadius: 6,
+                border: '1px solid rgba(148, 163, 184, 0.3)',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: 12,
+                lineHeight: 1.55,
+              }}
+            >
+              {computeLineDiff(conflictInfo.remoteContent, value).map((line, index) => {
+                const bg =
+                  line.type === 'add'
+                    ? 'rgba(34, 197, 94, 0.14)'
+                    : line.type === 'remove'
+                      ? 'rgba(239, 68, 68, 0.14)'
+                      : 'transparent';
+                const marker = line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ';
+                return (
+                  <div
+                    key={`${index}-${line.type}`}
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      padding: '1px 8px',
+                      background: bg,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    <span style={{ width: 12, fontWeight: 600, userSelect: 'none' }}>{marker}</span>
+                    <span style={{ flex: 1 }}>{line.text || ' '}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         ) : null}
         <p>请选择“刷新服务端版本”加载最新内容，或选择“强制覆盖”使用当前内容覆盖服务端。</p>
       </Modal>

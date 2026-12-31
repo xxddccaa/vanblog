@@ -424,3 +424,28 @@ export function mapArticleRevisionRow(row: any, includeContent = true) {
   }
   return mapped;
 }
+
+export function mapContentRevisionRow(row: any, includeContent = true) {
+  if (!row) {
+    return null;
+  }
+  const mapped: any = {
+    id: Number(row.id),
+    entityType: row.entity_type,
+    entityId: Number(row.entity_id),
+    title: row.title,
+    category: row.category || undefined,
+    tags: Array.isArray(row.tags) ? row.tags.filter(Boolean) : [],
+    author: row.author || undefined,
+    contentFormat: normalizeContentFormat(row.content_format),
+    coverImage: row.cover_image || null,
+    summary: row.summary || null,
+    source: row.source || 'update',
+    wordCount: Number(row.word_count || 0),
+    createdAt: row.created_at,
+  };
+  if (includeContent) {
+    mapped.content = row.content || '';
+  }
+  return mapped;
+}

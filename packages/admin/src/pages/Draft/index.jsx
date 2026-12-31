@@ -1,4 +1,5 @@
 import AdminMobileCardList from '@/components/AdminMobileCardList';
+import BatchUpdateModal from '@/components/BatchUpdateModal';
 import CategorySearchSelect from '@/components/CategorySearchSelect';
 import ContentSearchModal from '@/components/ContentSearchModal';
 import ConvertToDocumentModal from '@/components/ConvertToDocumentModal';
@@ -73,6 +74,12 @@ const buildDraftListOption = ({ current, pageSize, filters = {}, sort = {}, defa
   if (filters.category?.trim()) {
     option.category = filters.category.trim();
   }
+  if (filters.contentFormat === 'markdown' || filters.contentFormat === 'html') {
+    option.contentFormat = filters.contentFormat;
+  }
+  if (filters.scheduled === 'true' || filters.scheduled === 'false') {
+    option.scheduled = filters.scheduled;
+  }
 
   option.page = current;
   option.pageSize = normalizeDraftPageSize(pageSize, defaultPageSize);
@@ -95,6 +102,11 @@ export default () => {
   const [showConvertToDocumentModal, setShowConvertToDocumentModal] = useState(false);
   const [convertingDraft, setConvertingDraft] = useState(null);
   const [showContentSearch, setShowContentSearch] = useState(false);
+  const [batchModalState, setBatchModalState] = useState({
+    open: false,
+    ids: [],
+    onCleanSelected: null,
+  });
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileRows, setMobileRows] = useState([]);
   const [mobileTotal, setMobileTotal] = useState(0);
@@ -485,6 +497,17 @@ export default () => {
               return (
                 <Space>
                   <a
+                    onClick={() => {
+                      setBatchModalState({
+                        open: true,
+                        ids: selectedRowKeys,
+                        onCleanSelected,
+                      });
+                    }}
+                  >
+                    批量修改属性
+                  </a>
+                  <a
                     onClick={async () => {
                       const deleted = await batchDelete(selectedRowKeys, true);
                       if (!deleted) {
@@ -502,7 +525,7 @@ export default () => {
                       onCleanSelected();
                     }}
                   >
-                    批量导出
+                    批量导出 (ZIP)
                   </a>
                   <a onClick={onCleanSelected}>取消选择</a>
                 </Space>
@@ -599,6 +622,17 @@ export default () => {
         onCancel={() => setShowContentSearch(false)}
         type="draft"
         onSelect={handleSearchSelect}
+      />
+      <BatchUpdateModal
+        open={batchModalState.open}
+        type="draft"
+        selectedIds={batchModalState.ids}
+        onCancel={() => setBatchModalState({ open: false, ids: [], onCleanSelected: null })}
+        onSuccess={() => {
+          actionRef.current?.reload();
+          batchModalState.onCleanSelected?.();
+          setBatchModalState({ open: false, ids: [], onCleanSelected: null });
+        }}
       />
     </PageContainer>
   );

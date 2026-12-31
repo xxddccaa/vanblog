@@ -1,3 +1,4 @@
+import { EditorView } from '@codemirror/view';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { message, Modal } from 'antd';
 import type React from 'react';
@@ -133,6 +134,8 @@ vi.mock('@/components/MarkdownEditor', () => ({
 }));
 
 vi.mock('@/components/ArticleRevisionsDrawer', () => ({ default: () => null }));
+vi.mock('@/components/AiWritingAssistant', () => ({ default: () => null }));
+vi.mock('@/components/PrePublishPreflightDrawer', () => ({ default: () => null }));
 vi.mock('@/components/EditorProfileModal', () => ({
   default: (props: any) => {
     mockState.editorProfileProps = { value: props.value, setValue: props.setValue };
@@ -440,18 +443,22 @@ describe('Editor contentFormat switching (Feature B)', () => {
     expect(screen.getByTestId('mock-markdown-editor')).toBeTruthy();
     expect(screen.getByTestId('editor-preview-mode-switch')).toBeTruthy();
 
-    // Switch to single-file HTML mode: shows HtmlArticleEditor and hides Markdown preview mode switcher.
+    // Switch to single-file HTML mode: shows HtmlArticleEditor (CodeMirror 6) and hides Markdown preview mode switcher.
     fireEvent.click(screen.getByText('单页 HTML'));
 
-    const htmlTextarea = (await screen.findByTestId(
-      'html-article-textarea',
-    )) as HTMLTextAreaElement;
+    const htmlCodeHost = await screen.findByTestId('html-article-code-editor');
     expect(screen.getByTestId('html-article-editor')).toBeTruthy();
     expect(screen.queryByTestId('editor-preview-mode-switch')).toBeNull();
 
     const sampleHtml = '<!doctype html><html><body><p>HTML App</p></body></html>';
-    fireEvent.change(htmlTextarea, { target: { value: sampleHtml } });
-    expect(htmlTextarea.value).toBe(sampleHtml);
+    const cmEditor = htmlCodeHost.querySelector('.cm-editor') as HTMLElement;
+    const cmView = EditorView.findFromDOM(cmEditor)!;
+    act(() => {
+      cmView.dispatch({
+        changes: { from: 0, to: cmView.state.doc.length, insert: sampleHtml },
+      });
+    });
+    expect(cmView.state.doc.toString()).toBe(sampleHtml);
 
     // Clicking Markdown when HTML content is non-empty opens a confirmation modal.
     fireEvent.click(screen.getByText('Markdown'));
@@ -490,11 +497,15 @@ describe('Editor contentFormat switching (Feature B)', () => {
     expect(formatSwitcher).toBeTruthy();
 
     fireEvent.click(screen.getByText('单页 HTML'));
-    const htmlTextarea = (await screen.findByTestId(
-      'html-article-textarea',
-    )) as HTMLTextAreaElement;
+    const htmlCodeHost = await screen.findByTestId('html-article-code-editor');
     const editedHtml = '<!doctype html><html><body><div>Unsaved Scheduled HTML</div></body></html>';
-    fireEvent.change(htmlTextarea, { target: { value: editedHtml } });
+    const cmEditor = htmlCodeHost.querySelector('.cm-editor') as HTMLElement;
+    const cmView = EditorView.findFromDOM(cmEditor)!;
+    act(() => {
+      cmView.dispatch({
+        changes: { from: 0, to: cmView.state.doc.length, insert: editedHtml },
+      });
+    });
 
     expect(window.localStorage.getItem('draft-202')).toBeTruthy();
     const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
@@ -532,8 +543,9 @@ describe('Editor contentFormat switching (Feature B)', () => {
     );
 
     const { unmount } = render(<EditorPage />);
-    const textarea = (await screen.findByTestId('html-article-textarea')) as HTMLTextAreaElement;
-    expect(textarea.value).toBe('<h1>Stale Cached HTML</h1>');
+    const htmlCodeHost = await screen.findByTestId('html-article-code-editor');
+    const cmView = EditorView.findFromDOM(htmlCodeHost.querySelector('.cm-editor') as HTMLElement)!;
+    expect(cmView.state.doc.toString()).toBe('<h1>Stale Cached HTML</h1>');
 
     // Open the action dropdown menu and trigger the reset action.
     const dropdownBtn = document.querySelector('.ant-dropdown-trigger') as HTMLElement;
@@ -550,7 +562,7 @@ describe('Editor contentFormat switching (Feature B)', () => {
     unmount();
     render(<EditorPage />);
     expect(await screen.findByTestId('mock-markdown-editor')).toBeTruthy();
-    expect(screen.queryByTestId('html-article-textarea')).toBeNull();
+    expect(screen.queryByTestId('html-article-code-editor')).toBeNull();
   });
 });
 
@@ -885,7 +897,7 @@ describe('Editor draft cache, unsaved guard, hotkeys, export, and 409 conflict h
 
       // HTML export also revokes ObjectURL.
       fireEvent.click(screen.getByText('单页 HTML'));
-      await screen.findByTestId('html-article-textarea');
+      await screen.findByTestId('html-article-code-editor');
       fireEvent.click(dropdownBtn);
       fireEvent.click(await screen.findByText('导出文章'));
       expect(createObjectURLSpy).toHaveBeenCalledTimes(2);

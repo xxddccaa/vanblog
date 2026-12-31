@@ -3,12 +3,14 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { CreateArticleDto } from 'src/types/article.dto';
 import {
+  BatchUpdateDraftsDto,
   CreateDraftDto,
   PublishDraftDto,
   ScheduleDraftDto,
   SearchDraftOption,
   UpdateDraftDto,
 } from 'src/types/draft.dto';
+import { wordCount } from 'src/utils/wordCount';
 import { assertValidContentFormat, normalizeContentFormat } from 'src/types/content-format';
 import type { Draft } from 'src/types/models';
 import { ArticleProvider } from '../article/article.provider';
@@ -484,14 +486,29 @@ export class DraftProvider {
     });
   }
 
+  private hasSubstantiveDraftChange(before: any, after: any): boolean {
+    const beforeTags = Array.isArray(before?.tags) ? [...before.tags].filter(Boolean).sort() : [];
+    const afterTags = Array.isArray(after?.tags) ? [...after.tags].filter(Boolean).sort() : [];
+    return (
+      String(before?.title || '') !== String(after?.title || '') ||
+      String(before?.content || '') !== String(after?.content || '') ||
+      normalizeContentFormat(before?.contentFormat) !== normalizeContentFormat(after?.contentFormat) ||
+      String(before?.category || '') !== String(after?.category || '') ||
+      String(before?.coverImage || '') !== String(after?.coverImage || '') ||
+      String(before?.summary || '') !== String(after?.summary || '') ||
+      JSON.stringify(beforeTags) !== JSON.stringify(afterTags)
+    );
+  }
+
   private async persistDraftUpdate(
     id: number,
     updateFields: Record<string, any>,
-    options?: { expectedUpdatedAt?: Date | string },
+    options?: { expectedUpdatedAt?: Date | string; source?: string; skipRevision?: boolean },
   ) {
     const hasExpectedUpdatedAt =
       options?.expectedUpdatedAt !== undefined && options?.expectedUpdatedAt !== null;
     const nextUpdatedAt = new Date();
+    let revisionCandidate: any = null;
     const runUpdate = async (txQuery?: QueryExecutor) => {
       const current = await this.findById(id);
       if (!current) {
@@ -523,6 +540,9 @@ export class DraftProvider {
       } else {
         await this.structuredDataService.upsertDraft(merged);
       }
+      if (!options?.skipRevision && this.hasSubstantiveDraftChange(current, merged)) {
+        revisionCandidate = current;
+      }
       return {
         acknowledged: true,
         matchedCount: 1,
@@ -530,16 +550,40 @@ export class DraftProvider {
       };
     };
 
-    if (hasExpectedUpdatedAt && typeof this.structuredDataService.withTransaction === 'function') {
-      return await this.structuredDataService.withTransaction(runUpdate);
+    const result =
+      hasExpectedUpdatedAt && typeof this.structuredDataService.withTransaction === 'function'
+        ? await this.structuredDataService.withTransaction(runUpdate)
+        : await runUpdate();
+
+    // Persist revision only after the update commits so 409 conflicts leave no stray history.
+    if (
+      revisionCandidate &&
+      typeof this.structuredDataService?.createContentRevision === 'function'
+    ) {
+      const contentFormat = normalizeContentFormat(revisionCandidate.contentFormat);
+      await this.structuredDataService.createContentRevision({
+        entityType: 'draft',
+        entityId: id,
+        title: String(revisionCandidate.title || ''),
+        content: String(revisionCandidate.content || ''),
+        contentFormat,
+        category: revisionCandidate.category,
+        tags: Array.isArray(revisionCandidate.tags) ? revisionCandidate.tags.filter(Boolean) : [],
+        author: revisionCandidate.author,
+        coverImage: revisionCandidate.coverImage ?? null,
+        summary: revisionCandidate.summary ?? null,
+        source: options?.source || 'update',
+        wordCount: contentFormat === 'html' ? 0 : wordCount(revisionCandidate.content || ''),
+      });
     }
-    return await runUpdate();
+
+    return result;
   }
 
   async updateById(
     id: number,
     updateDraftDto: UpdateDraftDto,
-    options?: { expectedUpdatedAt?: Date | string },
+    options?: { expectedUpdatedAt?: Date | string; source?: string; skipRevision?: boolean },
   ) {
     const validatedFormat = assertValidContentFormat(updateDraftDto.contentFormat);
     const normalizedCoverImage =
@@ -669,6 +713,121 @@ export class DraftProvider {
         scheduleError: trimmed || 'Scheduled publish failed',
       });
     });
+  }
+
+  async listRevisions(draftId: number, limit = 30) {
+    const draft = await this.getById(draftId);
+    if (!draft) {
+      throw new NotFoundException(`Draft ${draftId} not found`);
+    }
+    if (typeof this.structuredDataService?.listContentRevisions !== 'function') {
+      return [];
+    }
+    return await this.structuredDataService.listContentRevisions('draft', draftId, limit);
+  }
+
+  async getRevision(draftId: number, revisionId: number) {
+    const draft = await this.getById(draftId);
+    if (!draft) {
+      throw new NotFoundException(`Draft ${draftId} not found`);
+    }
+    if (typeof this.structuredDataService?.getContentRevision !== 'function') {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    const revision = await this.structuredDataService.getContentRevision('draft', draftId, revisionId);
+    if (!revision) {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    return revision;
+  }
+
+  async restoreRevision(draftId: number, revisionId: number) {
+    return await this.withDraftLock(draftId, async () => {
+      const currentDraft = await this.getById(draftId);
+      if (!currentDraft) {
+        throw new NotFoundException(`Draft ${draftId} not found`);
+      }
+      const revision = await this.getRevision(draftId, revisionId);
+      const restoredPayload: UpdateDraftDto = {
+        title: revision.title,
+        content: revision.content || '',
+        contentFormat: normalizeContentFormat(revision.contentFormat),
+        category: revision.category || currentDraft.category || '',
+        tags: Array.isArray(revision.tags) ? revision.tags : [],
+        coverImage: revision.coverImage ?? null,
+        summary: revision.summary ?? null,
+        ...(revision.author ? { author: revision.author } : {}),
+      };
+      await this.persistDraftUpdate(draftId, restoredPayload as Record<string, any>, {
+        source: 'restore',
+      });
+      const updatedDraft = await this.getById(draftId);
+      return {
+        draft: updatedDraft,
+        restoredFromRevisionId: revisionId,
+      };
+    });
+  }
+
+  async batchUpdate(dto: BatchUpdateDraftsDto) {
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(dto?.ids) ? dto.ids : [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isSafeInteger(id) && id > 0),
+      ),
+    );
+    if (!ids.length) {
+      throw new BadRequestException('At least one valid draft id is required');
+    }
+
+    const updatedIds: number[] = [];
+    const failed: Array<{ id: number; message: string }> = [];
+    const normalizedCategory =
+      typeof dto?.category === 'string' && dto.category.trim() ? dto.category.trim() : undefined;
+    const hasTagsInput = Array.isArray(dto?.tags);
+    const inputTags = hasTagsInput
+      ? Array.from(new Set(dto.tags.map((t) => String(t || '').trim()).filter(Boolean)))
+      : [];
+    const tagsMode = dto?.tagsMode || 'replace';
+
+    for (const id of ids) {
+      try {
+        const current = await this.getById(id);
+        if (!current) {
+          failed.push({ id, message: 'Draft not found' });
+          continue;
+        }
+        const payload: UpdateDraftDto = {};
+        if (normalizedCategory !== undefined) {
+          payload.category = normalizedCategory;
+        }
+        if (hasTagsInput) {
+          const currentTags = Array.isArray(current.tags) ? current.tags.filter(Boolean) : [];
+          if (tagsMode === 'add') {
+            payload.tags = Array.from(new Set([...currentTags, ...inputTags]));
+          } else if (tagsMode === 'remove') {
+            const removeSet = new Set(inputTags);
+            payload.tags = currentTags.filter((tag) => !removeSet.has(tag));
+          } else {
+            payload.tags = inputTags;
+          }
+        }
+        if (Object.keys(payload).length === 0) {
+          continue;
+        }
+        await this.updateById(id, payload);
+        updatedIds.push(id);
+      } catch (error: any) {
+        failed.push({ id, message: error?.message || 'Batch update failed' });
+      }
+    }
+
+    return {
+      updatedCount: updatedIds.length,
+      updatedIds,
+      failed,
+    };
   }
 
   async getNewId() {

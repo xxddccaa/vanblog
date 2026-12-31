@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import { checkDemo } from './check';
 import { parseObjToMarkdown } from './markdownExport';
 import { getArticleById, deleteArticle, deleteDraft, getDraftById, deleteMoment } from './api';
@@ -105,25 +106,81 @@ export const batchDeleteNavCategories = (ids: string[]) =>
       request(`/api/admin/nav-category/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   );
 
+export function sanitizeExportFilename(rawTitle: string, fallback = 'export'): string {
+  const cleaned = String(rawTitle || fallback || 'export')
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '_')
+    .trim()
+    .slice(0, 120);
+  return cleaned || fallback;
+}
+
+function triggerDownloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const batchExport = async (ids: string[], isDraft = false) => {
-  for (const id of ids) {
-    await exportEachById(id, isDraft);
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return;
   }
+  if (ids.length === 1) {
+    await exportEachById(ids[0], isDraft);
+    return;
+  }
+
+  const fn = isDraft ? getDraftById : getArticleById;
+  const zip = new JSZip();
+  const usedNames = new Map<string, number>();
+  let exportedCount = 0;
+
+  for (const id of ids) {
+    try {
+      const res = await fn(id);
+      const obj = res?.data;
+      if (!obj) {
+        continue;
+      }
+      const isHtml = obj?.contentFormat === 'html';
+      const ext = isHtml ? 'html' : 'md';
+      const baseName = sanitizeExportFilename(obj?.title, String(id));
+      const key = `${baseName.toLowerCase()}.${ext}`;
+      const seen = usedNames.get(key) || 0;
+      usedNames.set(key, seen + 1);
+      const fileName = seen === 0 ? `${baseName}.${ext}` : `${baseName}-${seen}.${ext}`;
+      const body = isHtml ? String(obj?.content || '') : parseObjToMarkdown(obj);
+      zip.file(fileName, body);
+      exportedCount += 1;
+    } catch {
+      // Continue exporting remaining items if one record fails to fetch.
+    }
+  }
+
+  if (exportedCount === 0) {
+    message.error('未能导出任何内容，请重试');
+    return;
+  }
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  const prefix = isDraft ? 'drafts' : 'articles';
+  triggerDownloadBlob(blob, `vanblog-${prefix}-${stamp}.zip`);
+  message.success(`已打包导出 ${exportedCount} 项内容为 ZIP`);
 };
 
 export const downloadContentRecord = (obj: any, fallbackTitle = 'export') => {
-  const safeTitle = String(obj?.title || fallbackTitle || 'export');
+  const safeTitle = sanitizeExportFilename(obj?.title, fallbackTitle);
   const isHtml = obj?.contentFormat === 'html';
   const body = isHtml ? String(obj?.content || '') : parseObjToMarkdown(obj);
   const blob = isHtml
     ? new Blob([body], { type: 'text/html;charset=utf-8' })
     : new Blob([body]);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${safeTitle}.${isHtml ? 'html' : 'md'}`;
-  link.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerDownloadBlob(blob, `${safeTitle}.${isHtml ? 'html' : 'md'}`);
 };
 
 export const exportEachById = async (id: string, isDraft = false) => {

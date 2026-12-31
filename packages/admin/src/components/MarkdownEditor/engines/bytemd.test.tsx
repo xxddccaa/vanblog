@@ -52,6 +52,11 @@ vi.mock('../../Editor/plugins/smartCodeBlock', () => ({ smartCodeBlock: () => ({
 vi.mock('../../Editor/rawHTML', () => ({ default: () => ({}) }));
 vi.mock('../../Editor/sanitize', () => ({ configureMarkdownSanitizeSchema: (s: any) => s }));
 vi.mock('../plugins/sourceHover', () => ({ sourceHoverPlugin: () => ({}) }));
+vi.mock('../plugins/slashCommands', () => ({
+  mediaGalleryPlugin: () => ({}),
+  slashCommandsPlugin: () => ({}),
+}));
+vi.mock('@/components/MediaGalleryModal', () => ({ default: () => null }));
 vi.mock('../../Editor/index.less', () => ({}));
 vi.mock('../../../style/code-dark.css', () => ({}));
 vi.mock('../../../style/code-light.css', () => ({}));

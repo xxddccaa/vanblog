@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 const mockState = {
   deleteArticle: vi.fn(),
+  getArticleById: vi.fn(),
   request: vi.fn(),
 };
 
@@ -14,7 +15,7 @@ vi.mock('./api', () => ({
   deleteArticle: (...args: any[]) => mockState.deleteArticle(...args),
   deleteDraft: vi.fn(),
   deleteMoment: vi.fn(),
-  getArticleById: vi.fn(),
+  getArticleById: (...args: any[]) => mockState.getArticleById(...args),
   getDraftById: vi.fn(),
 }));
 
@@ -26,11 +27,13 @@ vi.mock('../request', () => ({
 
 let batchDelete: (ids: string[], isDraft?: boolean) => Promise<boolean>;
 let batchDeleteNavTools: (ids: string[]) => Promise<boolean>;
+let batchExport: (ids: string[], isDraft?: boolean) => Promise<void>;
 
 beforeAll(async () => {
   const mod = await import('./batch');
   batchDelete = mod.batchDelete;
   batchDeleteNavTools = mod.batchDeleteNavTools;
+  batchExport = mod.batchExport;
 }, 60000);
 
 describe('batch operations', () => {
@@ -110,5 +113,69 @@ describe('batch operations', () => {
     });
     expect(successSpy).toHaveBeenCalledWith('批量删除成功！');
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it('bundles multiple exported articles into a single ZIP archive with deduplicated filenames', async () => {
+    const JSZip = (await import('jszip')).default;
+    let capturedBlob: Blob | null = null;
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((blob: Blob) => {
+        capturedBlob = blob;
+        return 'blob:mock-zip';
+      }),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    try {
+      mockState.getArticleById
+        .mockResolvedValueOnce({
+          data: { id: 1, title: 'Same/Title', content: '# One', contentFormat: 'markdown' },
+        })
+        .mockResolvedValueOnce({
+          data: { id: 2, title: 'Same/Title', content: '# Two', contentFormat: 'markdown' },
+        })
+        .mockResolvedValueOnce({
+          data: { id: 3, title: 'Widget', content: '<h1>App</h1>', contentFormat: 'html' },
+        });
+
+      await batchExport(['1', '2', '3']);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(capturedBlob).toBeTruthy();
+
+      const zipBuf = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsArrayBuffer(capturedBlob!);
+      });
+      const loaded = await JSZip.loadAsync(zipBuf);
+      const filenames = Object.keys(loaded.files).sort();
+      expect(filenames).toEqual(['Same_Title-1.md', 'Same_Title.md', 'Widget.html']);
+      expect(await loaded.file('Widget.html')!.async('string')).toBe('<h1>App</h1>');
+      expect(successSpy).toHaveBeenCalledWith('已打包导出 3 项内容为 ZIP');
+    } finally {
+      anchorClickSpy.mockRestore();
+      Object.defineProperty(URL, 'createObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalCreateObjectURL,
+      });
+      Object.defineProperty(URL, 'revokeObjectURL', {
+        configurable: true,
+        writable: true,
+        value: originalRevokeObjectURL,
+      });
+    }
   });
 });

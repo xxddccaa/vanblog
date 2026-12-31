@@ -62,4 +62,21 @@ export class SearchArticleOption {
   withWordCount?: boolean;
   excludePrivate?: boolean;
   author?: string;
+  hidden?: boolean;
+  private?: boolean;
+  contentFormat?: ContentFormat;
+  hasTop?: boolean;
+  seriesId?: number;
+}
+
+export class BatchUpdateArticlesDto {
+  ids: number[];
+  category?: string;
+  categories?: string[];
+  tags?: string[];
+  tagsMode?: 'replace' | 'add' | 'remove';
+  hidden?: boolean;
+  private?: boolean;
+  password?: string;
+  top?: number;
 }

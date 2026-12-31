@@ -20,6 +20,7 @@ export class UpdateDocumentDto {
   sort_order?: number;
   deleted?: boolean;
   path?: number[];
+  expectedUpdatedAt?: string | Date;
 }
 
 export class SearchDocumentOption {

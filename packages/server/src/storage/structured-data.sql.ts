@@ -300,6 +300,11 @@ export function buildArticleWhere(filters: {
   archiveYear?: number;
   archiveMonth?: number;
   author?: string;
+  hidden?: boolean;
+  private?: boolean;
+  contentFormat?: 'markdown' | 'html';
+  hasTop?: boolean;
+  seriesId?: number;
 }) {
   const params: any[] = [];
   const clauses: string[] = [];
@@ -407,6 +412,32 @@ export function buildArticleWhere(filters: {
     clauses.push(`EXTRACT(YEAR FROM a.created_at)::int = $${params.length}`);
     params.push(filters.archiveMonth);
     clauses.push(`EXTRACT(MONTH FROM a.created_at)::int = $${params.length}`);
+  }
+  if (filters.hidden !== undefined && filters.includeHidden) {
+    params.push(Boolean(filters.hidden));
+    clauses.push(`a.hidden = $${params.length}`);
+  }
+  if (filters.private !== undefined && !filters.excludePrivate) {
+    const isPrivateSql = `(a.private_flag = TRUE OR ${getArticleHasPasswordSql('a')} OR ${getArticlePrivateCategorySql('a')})`;
+    clauses.push(filters.private ? isPrivateSql : `NOT ${isPrivateSql}`);
+  }
+  if (filters.contentFormat === 'markdown' || filters.contentFormat === 'html') {
+    params.push(filters.contentFormat);
+    clauses.push(`a.content_format = $${params.length}`);
+  }
+  if (filters.hasTop !== undefined) {
+    clauses.push(filters.hasTop ? 'COALESCE(a.top_value, 0) > 0' : 'COALESCE(a.top_value, 0) <= 0');
+  }
+  if (typeof filters.seriesId === 'number' && Number.isFinite(filters.seriesId) && filters.seriesId > 0) {
+    params.push(Math.trunc(filters.seriesId));
+    clauses.push(`
+      EXISTS (
+        SELECT 1
+        FROM vanblog_series_items si
+        WHERE si.article_id = a.id
+          AND si.series_id = $${params.length}
+      )
+    `);
   }
 
   return {

@@ -79,6 +79,21 @@ export class AITaggingController {
     };
   }
 
+  @Post('/assist')
+  async assistWriting(@Body() body: any) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止使用 AI 写作助手！',
+      };
+    }
+    const data = await this.aiTaggingProvider.assistWriting(body);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
   @Put('/article/:id/tags')
   async updateArticleTags(@Param('id') id: string, @Body() body: any) {
     if (config?.demo == true || config?.demo == 'true') {

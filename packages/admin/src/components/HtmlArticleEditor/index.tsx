@@ -1,3 +1,4 @@
+import CodeEditor, { type CodeEditorHandle } from '@/components/CodeEditor';
 import { useModel } from '@umijs/max';
 import { createHandshakeToken } from '@vanblog/markdown-plugins/html-preview';
 import { HTML_SANDBOX_HOST_URL } from '@vanblog/markdown-plugins/html-sandbox';
@@ -62,6 +63,7 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
   const debounceTimerRef = useRef<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const codeEditorRef = useRef<CodeEditorHandle | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const livePortRef = useRef<MessagePort | null>(null);
   const fullscreenBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -288,65 +290,6 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
     return { lines: lineCount, chars: text.length };
   }, [value]);
 
-  const handleTextareaKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-      if (event.key !== 'Tab') {
-        return;
-      }
-      event.preventDefault();
-      const target = event.currentTarget;
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-      const current = latestValueRef.current || '';
-
-      if (start === end && !event.shiftKey) {
-        const next = `${current.slice(0, start)}  ${current.slice(end)}`;
-        onChange(next);
-        window.requestAnimationFrame(() => {
-          target.selectionStart = start + 2;
-          target.selectionEnd = start + 2;
-        });
-        return;
-      }
-
-      const lineStart = start === 0 ? 0 : current.lastIndexOf('\n', start - 1) + 1;
-      const endAnchor = start !== end && end > 0 && current[end - 1] === '\n' ? end - 1 : end;
-      const nextNewline = current.indexOf('\n', endAnchor);
-      const blockEnd = Math.max(lineStart, nextNewline === -1 ? current.length : nextNewline);
-      const selectedBlock = current.slice(lineStart, blockEnd);
-      const lines = selectedBlock.split('\n');
-
-      let firstDelta = 0;
-      let totalDelta = 0;
-      const nextLines = lines.map((line, index) => {
-        if (event.shiftKey) {
-          let removed = 0;
-          if (line.startsWith('  ')) {
-            removed = 2;
-          } else if (line.startsWith('\t') || line.startsWith(' ')) {
-            removed = 1;
-          }
-          if (index === 0) firstDelta = -removed;
-          totalDelta -= removed;
-          return line.slice(removed);
-        }
-        if (index === 0) firstDelta = 2;
-        totalDelta += 2;
-        return `  ${line}`;
-      });
-
-      const next = `${current.slice(0, lineStart)}${nextLines.join('\n')}${current.slice(blockEnd)}`;
-      const nextStart = Math.max(lineStart, start + firstDelta);
-      const nextEnd = Math.max(nextStart, end + totalDelta);
-      onChange(next);
-      window.requestAnimationFrame(() => {
-        target.selectionStart = nextStart;
-        target.selectionEnd = nextEnd;
-      });
-    },
-    [onChange],
-  );
-
   const applyStarterTemplate = useCallback(
     (template: HtmlStarterTemplate) => {
       if (!String(latestValueRef.current || '').trim()) {
@@ -464,15 +407,18 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                 </Dropdown>
               </Space>
             </div>
-            <textarea
-              className="vb-html-editor-textarea"
-              data-testid="html-article-textarea"
-              spellCheck={false}
-              placeholder="在此编写或粘贴单页 HTML（可内联 <style> 与 <script>，沙箱默认禁止外联脚本和网络请求）..."
-              value={value}
-              onChange={(event) => onChange(event.target.value)}
-              onKeyDown={handleTextareaKeyDown}
-            />
+            <div className="vb-html-editor-code-host">
+              <CodeEditor
+                ref={codeEditorRef}
+                language="html"
+                height="100%"
+                style={{ width: '100%', height: '100%' }}
+                dataTestId="html-article-code-editor"
+                placeholder="在此编写或粘贴单页 HTML（可内联 <style> 与 <script>，沙箱默认禁止外联脚本和网络请求）..."
+                value={value}
+                onChange={onChange}
+              />
+            </div>
           </div>
 
           <div
@@ -591,10 +537,18 @@ export default function HtmlArticleEditor(props: HtmlArticleEditorProps) {
                         </span>
                         <span className="vb-html-console-msg">{entry.message}</span>
                         {entry.line !== null ? (
-                          <span className="vb-html-console-loc">
+                          <button
+                            type="button"
+                            className="vb-html-console-loc vb-html-console-loc--clickable"
+                            data-testid="html-console-loc-btn"
+                            title="点击跳转到源码对应行"
+                            onClick={() =>
+                              codeEditorRef.current?.jumpToLine(entry.line!, entry.column ?? 1)
+                            }
+                          >
                             L{entry.line}
                             {entry.column !== null ? `:${entry.column}` : ''}
-                          </span>
+                          </button>
                         ) : null}
                         {entry.count > 1 ? (
                           <span className="vb-html-console-dup">×{entry.count}</span>

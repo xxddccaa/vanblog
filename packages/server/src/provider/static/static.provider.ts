@@ -551,4 +551,180 @@ export class StaticProvider {
       message: `成功删除 ${deletedCount} 张图片，跳过 ${skippedCount} 张必要图片（网站图标、用户头像、站点Logo、后台品牌图）`,
     };
   }
+
+  private safeDecodeText(raw: string): string {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+
+  private isProtectedSiteImage(item: any, siteInfo: any): boolean {
+    if (item?.name && String(item.name).startsWith('favicon.')) {
+      return true;
+    }
+    const protectedFields = [
+      siteInfo?.authorLogo,
+      siteInfo?.authorLogoDark,
+      siteInfo?.siteLogo,
+      siteInfo?.siteLogoDark,
+      siteInfo?.adminLogo,
+      siteInfo?.adminFavicon,
+      siteInfo?.favicon,
+    ]
+      .map((val) => String(val || '').trim())
+      .filter(Boolean);
+    const currentRealPath = String(item?.realPath || '').trim();
+    const currentFileName = currentRealPath.split('/').pop() || '';
+    for (const url of protectedFields) {
+      if (url === currentRealPath) {
+        return true;
+      }
+      const fieldFileName = url.split('?')[0].split('#')[0].split('/').pop() || '';
+      if (fieldFileName && (fieldFileName === currentFileName || fieldFileName === item?.name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private async estimateImageBytes(item: any): Promise<number> {
+    if (item?.storageType === 'local' && item?.staticType && item?.name) {
+      const storagePath = StoragePath[item.staticType] || StoragePath['img'];
+      const filePath = path.join(config.staticPath, storagePath, item.name);
+      try {
+        const stat = await fs.promises.stat(filePath);
+        if (Number.isFinite(stat.size) && stat.size >= 0) {
+          return stat.size;
+        }
+      } catch {
+        return 0;
+      }
+    }
+    const sizeText = String(item?.meta?.size || '').trim();
+    const match = sizeText.match(/^([\d.]+)\s*(B|KB|MB|GB)$/i);
+    if (!match) {
+      return 0;
+    }
+    const num = Number(match[1]);
+    const unit = match[2].toUpperCase();
+    if (!Number.isFinite(num) || num <= 0) {
+      return 0;
+    }
+    const scale =
+      unit === 'GB' ? 1024 ** 3 : unit === 'MB' ? 1024 ** 2 : unit === 'KB' ? 1024 : 1;
+    return Math.round(num * scale);
+  }
+
+  async findOrphanImages() {
+    const [allImages, siteInfo, refTexts] = await Promise.all([
+      this.getAll('img', 'admin'),
+      this.metaProvider.getSiteInfo(),
+      this.structuredDataService.collectImageReferenceTexts(),
+    ]);
+
+    const rawCorpus = (refTexts || []).join('\n');
+    const decodedCorpus = this.safeDecodeText(rawCorpus);
+
+    const orphanCandidates = (allImages || []).filter((item: any) => {
+      if (this.isProtectedSiteImage(item, siteInfo)) {
+        return false;
+      }
+      const candidates = new Set<string>();
+      const realPath = String(item?.realPath || '').trim();
+      const name = String(item?.name || '').trim();
+      if (realPath) {
+        candidates.add(realPath);
+        candidates.add(this.safeDecodeText(realPath));
+        try {
+          candidates.add(encodeURI(realPath));
+        } catch {
+          // Ignore malformed URI paths.
+        }
+      }
+      if (name) {
+        candidates.add(name);
+        candidates.add(this.safeDecodeText(name));
+      }
+      for (const token of candidates) {
+        if (token && (rawCorpus.includes(token) || decodedCorpus.includes(token))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const decorated = await mapWithConcurrency(
+      orphanCandidates,
+      STATIC_LIST_STAT_CONCURRENCY,
+      async (item: any) => {
+        const [decoratedItem, bytes] = await Promise.all([
+          this.decorateStaticItem(item),
+          this.estimateImageBytes(item),
+        ]);
+        return {
+          ...decoratedItem,
+          sizeBytes: bytes,
+        };
+      },
+    );
+
+    const totalBytes = decorated.reduce(
+      (sum: number, item: any) => sum + Number(item?.sizeBytes || 0),
+      0,
+    );
+
+    return {
+      totalImages: Array.isArray(allImages) ? allImages.length : 0,
+      orphanCount: decorated.length,
+      totalBytes,
+      items: decorated,
+    };
+  }
+
+  async deleteOrphanImages(signs: string[]) {
+    const requestedSigns = Array.from(
+      new Set((Array.isArray(signs) ? signs : []).map((s) => String(s || '').trim()).filter(Boolean)),
+    );
+    if (requestedSigns.length === 0) {
+      return {
+        deletedSigns: [] as string[],
+        skippedSigns: [] as string[],
+        failedSigns: [] as string[],
+      };
+    }
+
+    // Re-verify orphan status on the server so referenced or protected images cannot be deleted via forged signs.
+    const scanResult = await this.findOrphanImages();
+    const validOrphanSigns = new Set(
+      (scanResult.items || []).map((item: any) => String(item?.sign || '')).filter(Boolean),
+    );
+
+    const deletedSigns: string[] = [];
+    const skippedSigns: string[] = [];
+    const failedSigns: string[] = [];
+
+    for (const sign of requestedSigns) {
+      if (!validOrphanSigns.has(sign)) {
+        skippedSigns.push(sign);
+        continue;
+      }
+      try {
+        await this.deleteOneBySign(sign);
+        deletedSigns.push(sign);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to delete orphan image ${sign}: ${(error as any)?.message || error}`,
+        );
+        failedSigns.push(sign);
+      }
+    }
+
+    return {
+      deletedSigns,
+      skippedSigns,
+      failedSigns,
+    };
+  }
 }

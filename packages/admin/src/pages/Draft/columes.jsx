@@ -1,3 +1,4 @@
+import ArticleRevisionsDrawer from '@/components/ArticleRevisionsDrawer';
 import CategorySearchSelect from '@/components/CategorySearchSelect';
 import ColumnsToolBar from '@/components/ColumnsToolBar';
 import PublishDraftModal from '@/components/PublishDraftModal';
@@ -121,6 +122,26 @@ export const getColumns = (handleConvertToDocument) => [
     },
   },
   {
+    title: '格式',
+    dataIndex: 'contentFormat',
+    valueType: 'select',
+    hideInTable: true,
+    valueEnum: {
+      markdown: { text: 'Markdown' },
+      html: { text: '单页 HTML' },
+    },
+  },
+  {
+    title: '定时状态',
+    dataIndex: 'scheduled',
+    valueType: 'select',
+    hideInTable: true,
+    valueEnum: {
+      true: { text: '已设定时' },
+      false: { text: '未定时' },
+    },
+  },
+  {
     title: '定时发布',
     dataIndex: 'scheduledAt',
     key: 'scheduledAt',
@@ -180,6 +201,16 @@ export const getColumns = (handleConvertToDocument) => [
               setLoading={() => {}}
               type="draft"
               onFinish={() => {
+                action?.reload();
+              }}
+            />,
+            <ArticleRevisionsDrawer
+              key={'draftRevisions' + record.id}
+              entityType="draft"
+              entityId={record.id}
+              entityTitle={record.title}
+              trigger={<a>历史版本</a>}
+              onRestored={() => {
                 action?.reload();
               }}
             />,

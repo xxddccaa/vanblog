@@ -11,6 +11,7 @@ import {
 import {
   getCustomPageSelectSql,
   getCustomPageSummarySelectSql,
+  toLiteralLikePattern,
 } from './structured-data.sql';
 import type { RecordDeduper } from './structured-data.comments';
 import {
@@ -819,12 +820,27 @@ export class StructuredDataSiteRepository {
   }
 
 
-  async queryStatics(option: { staticType?: string; page?: number; pageSize?: number }) {
+  async queryStatics(option: {
+    staticType?: string;
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    storageType?: string;
+  }) {
     const params: any[] = [];
     const clauses: string[] = [];
     if (option.staticType) {
       params.push(option.staticType);
       clauses.push(`static_type = $${params.length}`);
+    }
+    if (option.storageType === 'local' || option.storageType === 'picgo') {
+      params.push(option.storageType);
+      clauses.push(`storage_type = $${params.length}`);
+    }
+    const normalizedSearch = typeof option.search === 'string' ? option.search.trim() : '';
+    if (normalizedSearch) {
+      params.push(toLiteralLikePattern(normalizedSearch));
+      clauses.push(`(name ILIKE $${params.length} ESCAPE '\\' OR real_path ILIKE $${params.length} ESCAPE '\\')`);
     }
     const whereSql = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const countResult = await this.store.query<{ total: string }>(
@@ -853,6 +869,35 @@ export class StructuredDataSiteRepository {
       total: Number(countResult.rows[0]?.total || 0),
       items: result.rows.map((row) => mapStaticRow(row)).filter(Boolean),
     };
+  }
+
+  async collectImageReferenceTexts(): Promise<string[]> {
+    const queries = [
+      `SELECT content AS ref_text, cover_image AS ref_extra FROM vanblog_articles WHERE deleted = FALSE`,
+      `SELECT content AS ref_text, cover_image AS ref_extra FROM vanblog_drafts WHERE deleted = FALSE`,
+      `SELECT content AS ref_text, NULL::text AS ref_extra FROM vanblog_documents WHERE deleted = FALSE`,
+      `SELECT content AS ref_text, NULL::text AS ref_extra FROM vanblog_moments WHERE deleted = FALSE`,
+      `SELECT html AS ref_text, NULL::text AS ref_extra FROM vanblog_custom_pages`,
+      `SELECT logo AS ref_text, custom_icon AS ref_extra FROM vanblog_nav_tools`,
+      `SELECT icon_url AS ref_text, icon_url_dark AS ref_extra FROM vanblog_icons`,
+      `SELECT cover_image AS ref_text, NULL::text AS ref_extra FROM vanblog_series`,
+      `SELECT content AS ref_text, array_to_string(images, ' ') AS ref_extra FROM vanblog_comments`,
+      `SELECT (site_info::text || ' ' || about::text || ' ' || links::text || ' ' || socials::text || ' ' || rewards::text) AS ref_text, NULL::text AS ref_extra FROM vanblog_meta`,
+      `SELECT setting_value::text AS ref_text, NULL::text AS ref_extra FROM vanblog_settings`,
+    ];
+    const texts: string[] = [];
+    for (const sql of queries) {
+      const res = await this.store.query<{ ref_text: string | null; ref_extra: string | null }>(sql);
+      for (const row of res.rows || []) {
+        if (row.ref_text) {
+          texts.push(row.ref_text);
+        }
+        if (row.ref_extra) {
+          texts.push(row.ref_extra);
+        }
+      }
+    }
+    return texts;
   }
 
 

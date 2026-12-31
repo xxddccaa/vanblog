@@ -1,9 +1,10 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import type { Document } from 'src/types/models';
 import { CreateDocumentDto, UpdateDocumentDto, SearchDocumentOption, MoveDocumentDto } from 'src/types/document.dto';
 import { DraftProvider } from '../draft/draft.provider';
 import { StructuredDataService } from 'src/storage/structured-data.service';
+import { wordCount } from 'src/utils/wordCount';
 
 export type DocumentView = 'admin' | 'public' | 'list';
 
@@ -102,7 +103,11 @@ export class DocumentProvider {
     return this.getById(id);
   }
 
-  async updateById(id: number, updateDocumentDto: UpdateDocumentDto) {
+  async updateById(
+    id: number,
+    updateDocumentDto: UpdateDocumentDto,
+    options?: { expectedUpdatedAt?: Date | string; source?: string; skipRevision?: boolean },
+  ) {
     if (
       updateDocumentDto.parent_id !== undefined ||
       updateDocumentDto.library_id !== undefined ||
@@ -111,24 +116,119 @@ export class DocumentProvider {
       throw new BadRequestException('文档位置调整请使用移动接口，避免子文档路径不一致');
     }
 
+    const { expectedUpdatedAt: dtoExpectedUpdatedAt, ...updateFields } = updateDocumentDto || {};
+    const resolvedExpectedUpdatedAt = options?.expectedUpdatedAt ?? dtoExpectedUpdatedAt;
+    const hasExpectedUpdatedAt =
+      resolvedExpectedUpdatedAt !== undefined &&
+      resolvedExpectedUpdatedAt !== null &&
+      resolvedExpectedUpdatedAt !== '';
+
     const current = await this.structuredDataService.getDocumentById(id);
     if (!current) {
+      if (hasExpectedUpdatedAt) {
+        throw new ConflictException({
+          statusCode: 409,
+          message: 'Document was modified by another session',
+          data: { updatedAt: null },
+        });
+      }
       return {
         acknowledged: true,
         matchedCount: 0,
         modifiedCount: 0,
       };
     }
-    await this.structuredDataService.upsertDocument({
+
+    const nextDoc = {
       ...current,
-      ...updateDocumentDto,
+      ...updateFields,
       id,
       updatedAt: new Date(),
-    });
+    };
+
+    if (hasExpectedUpdatedAt) {
+      await this.structuredDataService.upsertDocument(nextDoc, {
+        expectedUpdatedAt: resolvedExpectedUpdatedAt,
+      });
+    } else {
+      await this.structuredDataService.upsertDocument(nextDoc);
+    }
+
+    const hasSubstantiveChange =
+      String(current.title || '') !== String(nextDoc.title || '') ||
+      String(current.content || '') !== String(nextDoc.content || '');
+    if (
+      !options?.skipRevision &&
+      hasSubstantiveChange &&
+      typeof this.structuredDataService?.createContentRevision === 'function'
+    ) {
+      await this.structuredDataService.createContentRevision({
+        entityType: 'document',
+        entityId: id,
+        title: String(current.title || ''),
+        content: String(current.content || ''),
+        contentFormat: 'markdown',
+        author: current.author,
+        source: options?.source || 'update',
+        wordCount: wordCount(current.content || ''),
+      });
+    }
+
     return {
       acknowledged: true,
       matchedCount: 1,
       modifiedCount: 1,
+    };
+  }
+
+  async listRevisions(documentId: number, limit = 30) {
+    const doc = await this.getById(documentId);
+    if (!doc) {
+      throw new NotFoundException(`Document ${documentId} not found`);
+    }
+    if (typeof this.structuredDataService?.listContentRevisions !== 'function') {
+      return [];
+    }
+    return await this.structuredDataService.listContentRevisions('document', documentId, limit);
+  }
+
+  async getRevision(documentId: number, revisionId: number) {
+    const doc = await this.getById(documentId);
+    if (!doc) {
+      throw new NotFoundException(`Document ${documentId} not found`);
+    }
+    if (typeof this.structuredDataService?.getContentRevision !== 'function') {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    const revision = await this.structuredDataService.getContentRevision(
+      'document',
+      documentId,
+      revisionId,
+    );
+    if (!revision) {
+      throw new NotFoundException(`Revision ${revisionId} not found`);
+    }
+    return revision;
+  }
+
+  async restoreRevision(documentId: number, revisionId: number) {
+    const currentDoc = await this.getById(documentId);
+    if (!currentDoc) {
+      throw new NotFoundException(`Document ${documentId} not found`);
+    }
+    const revision = await this.getRevision(documentId, revisionId);
+    await this.updateById(
+      documentId,
+      {
+        title: revision.title,
+        content: revision.content || '',
+      },
+      { source: 'restore' },
+    );
+    const updatedDocument = await this.getById(documentId);
+    return {
+      document: updatedDocument,
+      restoredFromRevisionId: revisionId,
     };
   }
 

@@ -75,6 +75,27 @@ export async function restoreArticleRevision(
   });
 }
 
+export async function batchUpdateArticles(body: RequestPayload): Promise<ApiResponse> {
+  return request('/api/admin/article/batch-update', {
+    method: 'POST',
+    data: body,
+  });
+}
+
+export async function aiWritingAssist(body: {
+  action: 'summary' | 'title_slug' | 'tags' | 'rewrite' | 'proofread';
+  title?: string;
+  content?: string;
+  selection?: string;
+  existingTags?: string[];
+  instruction?: string;
+}): Promise<ApiResponse> {
+  return request('/api/admin/ai-tagging/assist', {
+    method: 'POST',
+    data: body,
+  });
+}
+
 export async function cleanupDuplicatePathnames(): Promise<ApiResponse> {
   return request('/api/admin/article/cleanup-duplicate-pathnames', {
     method: 'POST',
@@ -131,6 +152,37 @@ export async function publishDraft(id: IdParam, body?: RequestPayload): Promise<
 
 export async function scheduleDraft(id: IdParam, body?: RequestPayload): Promise<ApiResponse> {
   return request(`/api/admin/draft/${id}/schedule`, {
+    method: 'POST',
+    data: body,
+  });
+}
+
+export async function getDraftRevisions(id: IdParam, limit = 30): Promise<ApiResponse> {
+  return request(`/api/admin/draft/${id}/revisions?limit=${limit}`, {
+    method: 'GET',
+  });
+}
+
+export async function getDraftRevisionById(
+  id: IdParam,
+  revisionId: IdParam,
+): Promise<ApiResponse> {
+  return request(`/api/admin/draft/${id}/revisions/${revisionId}`, {
+    method: 'GET',
+  });
+}
+
+export async function restoreDraftRevision(
+  id: IdParam,
+  revisionId: IdParam,
+): Promise<ApiResponse> {
+  return request(`/api/admin/draft/${id}/revisions/${revisionId}/restore`, {
+    method: 'POST',
+  });
+}
+
+export async function batchUpdateDrafts(body: RequestPayload): Promise<ApiResponse> {
+  return request('/api/admin/draft/batch-update', {
     method: 'POST',
     data: body,
   });

@@ -17,4 +17,5 @@ export class SearchMomentOption {
   sortCreatedAt?: SortOrder;
   startTime?: string;
   endTime?: string;
+  search?: string;
 } 

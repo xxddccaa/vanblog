@@ -115,7 +115,12 @@ export class StructuredDataService implements OnModuleInit {
       (pathname) => this.safeDecodePathnameSegment(pathname),
     );
     this.commentsRepo = new StructuredDataCommentsRepository(this.store, dedupe, ensureSeq);
-    this.contentRepo = new StructuredDataContentRepository(this.store, dedupe, ensureSeq);
+    this.contentRepo = new StructuredDataContentRepository(
+      this.store,
+      dedupe,
+      ensureSeq,
+      () => this.nextContentRevisionId(),
+    );
     this.searchChunksRepo = new StructuredDataSearchChunksRepository(this.store);
     this.siteRepo = new StructuredDataSiteRepository(this.store, dedupe);
     this.systemRepo = new StructuredDataSystemRepository(this.store, dedupe, ensureSeq);
@@ -605,6 +610,10 @@ export class StructuredDataService implements OnModuleInit {
     return await this.reserveNextId('vanblog_article_revisions_id_seq');
   }
 
+  async nextContentRevisionId() {
+    return await this.reserveNextId('vanblog_content_revisions_id_seq');
+  }
+
   async nextSeriesId() {
     return await this.reserveNextId('vanblog_series_id_seq');
   }
@@ -619,6 +628,7 @@ export class StructuredDataService implements OnModuleInit {
       'TRUNCATE TABLE vanblog_tags CASCADE',
       'TRUNCATE TABLE vanblog_articles CASCADE',
       'TRUNCATE TABLE vanblog_article_revisions CASCADE',
+      'TRUNCATE TABLE vanblog_content_revisions CASCADE',
       'TRUNCATE TABLE vanblog_drafts CASCADE',
       'TRUNCATE TABLE vanblog_custom_pages CASCADE',
       'TRUNCATE TABLE vanblog_nav_categories CASCADE',
@@ -1247,6 +1257,8 @@ export class StructuredDataService implements OnModuleInit {
     sortCreatedAt?: 'asc' | 'desc';
     startTime?: string;
     endTime?: string;
+    contentFormat?: 'markdown' | 'html';
+    scheduled?: boolean;
   }) {
     return await this.contentRepo.queryDrafts(option);
   }
@@ -1259,8 +1271,30 @@ export class StructuredDataService implements OnModuleInit {
     return await this.contentRepo.replaceDocuments(documents);
   }
 
-  async upsertDocument(document: any) {
-    return await this.contentRepo.upsertDocument(document);
+  async upsertDocument(
+    document: any,
+    options?: { expectedUpdatedAt?: Date | string; query?: QueryExecutor },
+  ) {
+    return await this.contentRepo.upsertDocument(document, options);
+  }
+
+  async createContentRevision(
+    revision: Parameters<StructuredDataContentRepository['createContentRevision']>[0],
+    maxPerEntity = 30,
+  ) {
+    return await this.contentRepo.createContentRevision(revision, maxPerEntity);
+  }
+
+  async listContentRevisions(entityType: 'draft' | 'document', entityId: number, limit = 30) {
+    return await this.contentRepo.listContentRevisions(entityType, entityId, limit);
+  }
+
+  async getContentRevision(
+    entityType: 'draft' | 'document',
+    entityId: number,
+    revisionId: number,
+  ) {
+    return await this.contentRepo.getContentRevision(entityType, entityId, revisionId);
   }
 
   async getDocumentById(id: number) {
@@ -1332,6 +1366,7 @@ export class StructuredDataService implements OnModuleInit {
     sortCreatedAt?: 'asc' | 'desc';
     startTime?: string;
     endTime?: string;
+    search?: string;
   }) {
     return await this.contentRepo.queryMoments(option);
   }
@@ -1519,8 +1554,18 @@ export class StructuredDataService implements OnModuleInit {
     return await this.siteRepo.exportStatics();
   }
 
-  async queryStatics(option: { staticType?: string; page?: number; pageSize?: number }) {
+  async queryStatics(option: {
+    staticType?: string;
+    page?: number;
+    pageSize?: number;
+    search?: string;
+    storageType?: string;
+  }) {
     return await this.siteRepo.queryStatics(option);
+  }
+
+  async collectImageReferenceTexts() {
+    return await this.siteRepo.collectImageReferenceTexts();
   }
 
   async deleteStaticBySign(sign: string) {

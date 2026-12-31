@@ -140,6 +140,8 @@ export interface SearchStaticOption {
   page: number;
   pageSize: number;
   view: 'admin' | 'public';
+  search?: string;
+  storageType?: StorageType;
 }
 export const StoragePath: Record<StaticType, string> = {
   img: `img`,

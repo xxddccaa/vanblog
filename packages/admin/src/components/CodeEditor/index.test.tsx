@@ -1,8 +1,8 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
-import type React from 'react';
+import React from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CodeEditorProps } from './index';
+import type { CodeEditorHandle, CodeEditorProps } from './index';
 
 const mockThemeState = {
   navTheme: 'light' as string | undefined,
@@ -19,7 +19,9 @@ vi.mock('@umijs/max', () => ({
   }),
 }));
 
-let CodeEditor: React.ComponentType<CodeEditorProps>;
+let CodeEditor: React.ForwardRefExoticComponent<
+  CodeEditorProps & React.RefAttributes<CodeEditorHandle>
+>;
 let getLanguageExtension: typeof import('./index').getLanguageExtension;
 let normalizeCodeLanguage: typeof import('./index').normalizeCodeLanguage;
 
@@ -221,5 +223,42 @@ describe('CodeEditor (CodeMirror 6)', () => {
     expect(view.state.doc.toString()).toBe('ab😀');
     expect(view.state.selection.main.anchor).toBe(2);
     expect(view.state.selection.main.head).toBe(4);
+  });
+
+  it('exposes jumpToLine ref handle and renders placeholder text when empty', () => {
+    const ref = React.createRef<CodeEditorHandle>();
+    const { container, rerender } = render(
+      <CodeEditor
+        ref={ref}
+        value=""
+        onChange={vi.fn()}
+        language="html"
+        height={240}
+        placeholder="Write HTML here"
+      />,
+    );
+
+    expect(container.querySelector('.cm-placeholder')?.textContent).toContain('Write HTML here');
+
+    rerender(
+      <CodeEditor
+        ref={ref}
+        value={'line 1\nline 2\n<div>err</div>\nline 4'}
+        onChange={vi.fn()}
+        language="html"
+        height={240}
+      />,
+    );
+
+    const cmEditor = container.querySelector('.cm-editor') as HTMLElement;
+    const view = EditorView.findFromDOM(cmEditor)!;
+    ref.current?.jumpToLine(3, 6);
+    const expectedLine = view.state.doc.line(3);
+    expect(view.state.selection.main.anchor).toBe(expectedLine.from + 5);
+    expect(view.state.selection.main.head).toBe(expectedLine.from + 5);
+
+    // Out-of-range lines clamp safely to document bounds.
+    ref.current?.jumpToLine(999, 50);
+    expect(view.state.selection.main.anchor).toBe(view.state.doc.length);
   });
 });

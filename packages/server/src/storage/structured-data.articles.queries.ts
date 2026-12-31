@@ -832,6 +832,11 @@ export class StructuredDataArticlesQueriesRepository {
       archiveYear: normalizedOption.archiveYear,
       archiveMonth: normalizedOption.archiveMonth,
       author: normalizedOption.author,
+      hidden: !isPublic ? normalizedOption.hidden : undefined,
+      private: !isPublic ? normalizedOption.private : undefined,
+      contentFormat: normalizedOption.contentFormat,
+      hasTop: normalizedOption.hasTop,
+      seriesId: normalizedOption.seriesId,
     });
     const countResult = await this.store.query<{ total: string }>(
       `

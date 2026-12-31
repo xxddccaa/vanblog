@@ -4,7 +4,8 @@ import math from '@bytemd/plugin-math-ssr';
 import { Editor } from '@bytemd/react';
 import { useModel } from '@umijs/max';
 import { Spin } from 'antd';
-import { useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import MediaGalleryModal from '@/components/MediaGalleryModal';
 
 import { getMarkdownThemeId, useAdminMarkdownTheme } from '@/utils/markdownTheme';
 import { customMermaidPlugin, normalizeMermaidThemeMode } from '../../Editor/mermaidTheme';
@@ -36,6 +37,7 @@ import 'katex/dist/katex.css';
 
 import type { MarkdownEditorProps } from '../types';
 import { sourceHoverPlugin } from '../plugins/sourceHover';
+import { mediaGalleryPlugin, slashCommandsPlugin } from '../plugins/slashCommands';
 import { configureMarkdownSanitizeSchema } from '../../Editor/sanitize';
 
 export default function BytemdEngine(props: MarkdownEditorProps) {
@@ -52,6 +54,13 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
   const lightThemeId = getMarkdownThemeId(resolvedThemeConfig.markdownLightThemeUrl);
   const darkThemeId = getMarkdownThemeId(resolvedThemeConfig.markdownDarkThemeUrl);
   const editorCodeMaxLines = Math.max(codeMaxLines || 15, 5);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const insertSnippetRef = useRef<((markdown: string) => void) | null>(null);
+
+  const handleOpenMediaGallery = useCallback((insertSnippet: (markdown: string) => void) => {
+    insertSnippetRef.current = insertSnippet;
+    setGalleryOpen(true);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -93,6 +102,8 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
       diagramPlugin(mermaidThemeMode, { withActions: true }),
       extendedSyntaxPlugin({ withActions: true }),
       imgUploadPlugin(setLoading),
+      mediaGalleryPlugin(handleOpenMediaGallery),
+      slashCommandsPlugin(handleOpenMediaGallery),
       textColor(),
       emoji(),
       insertMore(),
@@ -115,10 +126,22 @@ export default function BytemdEngine(props: MarkdownEditorProps) {
     }
 
     return list;
-  }, [editorCodeMaxLines, mermaidThemeMode, setLoading, sourceHover]);
+  }, [editorCodeMaxLines, handleOpenMediaGallery, mermaidThemeMode, setLoading, sourceHover]);
 
   return (
     <div style={{ height: '100%' }} className={themeClass}>
+      <MediaGalleryModal
+        open={galleryOpen}
+        onCancel={() => {
+          setGalleryOpen(false);
+          insertSnippetRef.current = null;
+        }}
+        onSelect={(selection) => {
+          insertSnippetRef.current?.(selection.markdown);
+          setGalleryOpen(false);
+          insertSnippetRef.current = null;
+        }}
+      />
       <div
         className="editor-wrapper"
         data-admin-preview-mode={resolvedThemeConfig.previewMode}

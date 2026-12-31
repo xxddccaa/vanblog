@@ -53,4 +53,13 @@ export class SearchDraftOption {
   startTime?: string;
   endTime?: string;
   toListView?: boolean;
+  contentFormat?: ContentFormat;
+  scheduled?: boolean;
+}
+
+export class BatchUpdateDraftsDto {
+  ids: number[];
+  category?: string;
+  tags?: string[];
+  tagsMode?: 'replace' | 'add' | 'remove';
 }

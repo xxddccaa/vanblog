@@ -1,4 +1,5 @@
 import AdminMobileCardList from '@/components/AdminMobileCardList';
+import BatchUpdateModal from '@/components/BatchUpdateModal';
 import CategorySearchSelect from '@/components/CategorySearchSelect';
 import ContentSearchModal from '@/components/ContentSearchModal';
 import ImportArticleModal from '@/components/ImportArticleModal';
@@ -91,6 +92,21 @@ const buildArticleListOption = ({
   if (filters.category?.trim()) {
     option.category = filters.category.trim();
   }
+  if (filters.hidden === 'true' || filters.hidden === 'false') {
+    option.hidden = filters.hidden;
+  }
+  if (filters.private === 'true' || filters.private === 'false') {
+    option.private = filters.private;
+  }
+  if (filters.contentFormat === 'markdown' || filters.contentFormat === 'html') {
+    option.contentFormat = filters.contentFormat;
+  }
+  if (filters.hasTop === 'true' || filters.hasTop === 'false') {
+    option.hasTop = filters.hasTop;
+  }
+  if (filters.seriesId) {
+    option.seriesId = filters.seriesId;
+  }
 
   option.page = current;
   option.pageSize = normalizeArticlePageSize(pageSize, defaultPageSize);
@@ -111,6 +127,11 @@ export default () => {
   const [defaultPageSize, setDefaultPageSize] = useState(DEFAULT_ARTICLE_PAGE_SIZE);
   const [pageSize, setPageSize] = useNum(defaultPageSize, 'article-page-size');
   const [showContentSearch, setShowContentSearch] = useState(false);
+  const [batchModalState, setBatchModalState] = useState({
+    open: false,
+    ids: [],
+    onCleanSelected: null,
+  });
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const [mobileRows, setMobileRows] = useState([]);
   const [mobileTotal, setMobileTotal] = useState(0);
@@ -519,6 +540,17 @@ export default () => {
               return (
                 <Space>
                   <a
+                    onClick={() => {
+                      setBatchModalState({
+                        open: true,
+                        ids: selectedRowKeys,
+                        onCleanSelected,
+                      });
+                    }}
+                  >
+                    批量修改属性
+                  </a>
+                  <a
                     onClick={async () => {
                       const deleted = await batchDelete(selectedRowKeys);
                       if (!deleted) {
@@ -536,7 +568,7 @@ export default () => {
                       onCleanSelected();
                     }}
                   >
-                    批量导出
+                    批量导出 (ZIP)
                   </a>
                   <a onClick={onCleanSelected}>取消选择</a>
                 </Space>
@@ -625,6 +657,17 @@ export default () => {
         onCancel={() => setShowContentSearch(false)}
         type="article"
         onSelect={handleSearchSelect}
+      />
+      <BatchUpdateModal
+        open={batchModalState.open}
+        type="article"
+        selectedIds={batchModalState.ids}
+        onCancel={() => setBatchModalState({ open: false, ids: [], onCleanSelected: null })}
+        onSuccess={() => {
+          actionRef.current?.reload();
+          batchModalState.onCleanSelected?.();
+          setBatchModalState({ open: false, ids: [], onCleanSelected: null });
+        }}
       />
     </PageContainer>
   );

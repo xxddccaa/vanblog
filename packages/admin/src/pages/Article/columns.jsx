@@ -2,7 +2,7 @@ import CategorySearchSelect from '@/components/CategorySearchSelect';
 import ArticleRevisionsDrawer from '@/components/ArticleRevisionsDrawer';
 import ColumnsToolBar from '@/components/ColumnsToolBar';
 import UpdateModal from '@/components/UpdateModal';
-import { deleteArticle, getArticleById, getTags } from '@/services/van-blog/api';
+import { deleteArticle, getAdminSeries, getArticleById, getTags } from '@/services/van-blog/api';
 import { downloadContentRecord } from '@/services/van-blog/batch';
 import { getPathname } from '@/services/van-blog/getPathname';
 import { message, Modal, Space, Tag } from 'antd';
@@ -159,6 +159,64 @@ export const columns = [
           endTime: value[1],
         };
       },
+    },
+  },
+  {
+    title: '格式',
+    dataIndex: 'contentFormat',
+    valueType: 'select',
+    hideInTable: true,
+    valueEnum: {
+      markdown: { text: 'Markdown' },
+      html: { text: '单页 HTML' },
+    },
+  },
+  {
+    title: '隐藏状态',
+    dataIndex: 'hidden',
+    valueType: 'select',
+    hideInTable: true,
+    valueEnum: {
+      false: { text: '仅公开' },
+      true: { text: '仅隐藏' },
+    },
+  },
+  {
+    title: '加密状态',
+    dataIndex: 'private',
+    valueType: 'select',
+    hideInTable: true,
+    valueEnum: {
+      false: { text: '未加密' },
+      true: { text: '已加密' },
+    },
+  },
+  {
+    title: '置顶状态',
+    dataIndex: 'hasTop',
+    valueType: 'select',
+    hideInTable: true,
+    valueEnum: {
+      true: { text: '已置顶' },
+      false: { text: '未置顶' },
+    },
+  },
+  {
+    title: '所属系列',
+    dataIndex: 'seriesId',
+    valueType: 'select',
+    hideInTable: true,
+    fieldProps: { showSearch: true, placeholder: '按系列筛选' },
+    request: async () => {
+      try {
+        const res = await getAdminSeries({ page: 1, pageSize: 100 });
+        const list = res?.data?.items || res?.data?.series || res?.data || [];
+        return Array.isArray(list)
+          ? list.map((item) => ({ label: item.title || item.slug, value: String(item.id) }))
+          : [];
+      } catch {
+        return [];
+      }
     },
   },
   {

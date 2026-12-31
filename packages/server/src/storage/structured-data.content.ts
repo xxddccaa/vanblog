@@ -10,6 +10,7 @@ import {
   mapDocumentRow,
   mapMomentRow,
   mapMindMapRow,
+  mapContentRevisionRow,
 } from './structured-data.mappers';
 import {
   getDraftSelectSql,
@@ -40,6 +41,7 @@ export class StructuredDataContentRepository {
       id: any,
       query?: QueryExecutor,
     ) => Promise<void>,
+    private readonly nextContentRevisionId?: () => Promise<number>,
   ) {}
 
   async replaceDrafts(drafts: any[]) {
@@ -356,6 +358,8 @@ export class StructuredDataContentRepository {
     sortCreatedAt?: 'asc' | 'desc';
     startTime?: string;
     endTime?: string;
+    contentFormat?: 'markdown' | 'html';
+    scheduled?: boolean;
   }) {
     const params: any[] = [];
     const clauses: string[] = ['deleted = FALSE'];
@@ -398,6 +402,15 @@ export class StructuredDataContentRepository {
     if (option.endTime) {
       params.push(new Date(option.endTime));
       clauses.push(`created_at <= $${params.length}`);
+    }
+
+    if (option.contentFormat === 'markdown' || option.contentFormat === 'html') {
+      params.push(option.contentFormat);
+      clauses.push(`content_format = $${params.length}`);
+    }
+
+    if (option.scheduled !== undefined) {
+      clauses.push(option.scheduled ? 'scheduled_at IS NOT NULL' : 'scheduled_at IS NULL');
     }
 
     const whereSql = `WHERE ${clauses.join(' AND ')}`;
@@ -553,12 +566,81 @@ export class StructuredDataContentRepository {
   }
 
 
-  async upsertDocument(document: any) {
+  async upsertDocument(
+    document: any,
+    options: { expectedUpdatedAt?: Date | string; query?: QueryExecutor } = {},
+  ) {
     if (document?.id === undefined || !document?.title) {
       return;
     }
-    await this.ensureSequenceAtLeast('vanblog_documents_id_seq', document.id);
-    await this.store.query(
+    const baseParams = [
+      document.id,
+      document.title,
+      document.content || '',
+      document.author || null,
+      document.parent_id ?? null,
+      document.library_id ?? null,
+      document.type || 'document',
+      JSON.stringify(document.path || []),
+      document.sort_order || 0,
+      Boolean(document.deleted),
+      asDate(document.createdAt),
+      asDate(document.updatedAt),
+      document._id || null,
+    ];
+    if (options.expectedUpdatedAt !== undefined && options.expectedUpdatedAt !== null) {
+      const expectedIso = asDate(options.expectedUpdatedAt);
+      const executeConditionalUpdate = async (query: QueryExecutor) => {
+        await this.ensureSequenceAtLeast('vanblog_documents_id_seq', document.id, query);
+        // Compare at millisecond precision because JS Date truncates PostgreSQL microseconds.
+        const updated = await query(
+          `
+            UPDATE vanblog_documents SET
+              title = $2,
+              content = $3,
+              author = $4,
+              parent_id = $5,
+              library_id = $6,
+              document_type = $7,
+              path = $8::jsonb,
+              sort_order = $9,
+              deleted = $10,
+              created_at = $11,
+              updated_at = $12,
+              source_record_id = $13
+            WHERE id = $1
+              AND deleted = FALSE
+              AND date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $14::timestamptz)
+            RETURNING id
+          `,
+          [...baseParams, expectedIso],
+        );
+        if (!updated?.rowCount && !updated?.rows?.length) {
+          const current = await query<{ updated_at: Date | string }>(
+            'SELECT updated_at FROM vanblog_documents WHERE id = $1 AND deleted = FALSE LIMIT 1',
+            [document.id],
+          );
+          throw new ConflictException({
+            statusCode: 409,
+            message: 'Document was modified by another session',
+            data: {
+              updatedAt: current?.rows?.[0]?.updated_at ?? null,
+            },
+          });
+        }
+      };
+      if (options.query) {
+        await executeConditionalUpdate(options.query);
+      } else {
+        await runInStoreTransaction(this.store, executeConditionalUpdate);
+      }
+      return;
+    }
+    await this.ensureSequenceAtLeast('vanblog_documents_id_seq', document.id, options.query);
+    const runQuery: QueryExecutor = options.query
+      ? options.query
+      : (sql, params = []) => this.store.query(sql, params);
+    await runQuery(
       `
         INSERT INTO vanblog_documents (
           id, title, content, author, parent_id, library_id, document_type,
@@ -578,22 +660,118 @@ export class StructuredDataContentRepository {
           updated_at = EXCLUDED.updated_at,
           source_record_id = EXCLUDED.source_record_id
       `,
+      baseParams,
+    );
+  }
+
+  async createContentRevision(
+    revision: {
+      entityType: 'draft' | 'document';
+      entityId: number;
+      title: string;
+      content?: string;
+      contentFormat?: 'markdown' | 'html';
+      category?: string;
+      tags?: string[];
+      author?: string;
+      coverImage?: string | null;
+      summary?: string | null;
+      source?: string;
+      wordCount?: number;
+    },
+    maxPerEntity = 30,
+  ) {
+    const id = this.nextContentRevisionId
+      ? await this.nextContentRevisionId()
+      : Number(
+          (
+            await this.store.query<{ next_id: string }>(
+              `SELECT nextval('vanblog_content_revisions_id_seq'::regclass)::text AS next_id`,
+            )
+          ).rows[0]?.next_id || 1,
+        );
+    const contentFormat = normalizeContentFormat(revision.contentFormat);
+    const coverImage = sanitizePublicImageUrl(revision.coverImage);
+    const summary = sanitizeArticleSummary(revision.summary);
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(maxPerEntity || 30)));
+    const inserted = await this.store.query(
+      `
+        INSERT INTO vanblog_content_revisions (
+          id, entity_type, entity_id, title, content, content_format, category, tags,
+          author, cover_image, summary, source, word_count, created_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::text[],$9,$10,$11,$12,$13,$14)
+        RETURNING *
+      `,
       [
-        document.id,
-        document.title,
-        document.content || '',
-        document.author || null,
-        document.parent_id ?? null,
-        document.library_id ?? null,
-        document.type || 'document',
-        JSON.stringify(document.path || []),
-        document.sort_order || 0,
-        Boolean(document.deleted),
-        asDate(document.createdAt),
-        asDate(document.updatedAt),
-        document._id || null,
+        id,
+        revision.entityType,
+        revision.entityId,
+        revision.title || '',
+        revision.content || '',
+        contentFormat,
+        revision.category || null,
+        Array.isArray(revision.tags) ? revision.tags.filter(Boolean) : [],
+        revision.author || null,
+        coverImage,
+        summary,
+        revision.source || 'update',
+        Number(revision.wordCount || 0),
+        new Date().toISOString(),
       ],
     );
+
+    await this.store.query(
+      `
+        DELETE FROM vanblog_content_revisions
+        WHERE entity_type = $1
+          AND entity_id = $2
+          AND id NOT IN (
+            SELECT id
+            FROM vanblog_content_revisions
+            WHERE entity_type = $1
+              AND entity_id = $2
+            ORDER BY created_at DESC, id DESC
+            LIMIT $3
+          )
+      `,
+      [revision.entityType, revision.entityId, safeLimit],
+    );
+
+    return mapContentRevisionRow(inserted.rows[0], true);
+  }
+
+  async listContentRevisions(entityType: 'draft' | 'document', entityId: number, limit = 30) {
+    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 30)));
+    const result = await this.store.query(
+      `
+        SELECT
+          id, entity_type, entity_id, title, content_format, category, tags,
+          author, cover_image, summary, source, word_count, created_at
+        FROM vanblog_content_revisions
+        WHERE entity_type = $1 AND entity_id = $2
+        ORDER BY created_at DESC, id DESC
+        LIMIT $3
+      `,
+      [entityType, entityId, safeLimit],
+    );
+    return result.rows.map((row) => mapContentRevisionRow(row, false)).filter(Boolean);
+  }
+
+  async getContentRevision(
+    entityType: 'draft' | 'document',
+    entityId: number,
+    revisionId: number,
+  ) {
+    const result = await this.store.query(
+      `
+        SELECT *
+        FROM vanblog_content_revisions
+        WHERE entity_type = $1 AND entity_id = $2 AND id = $3
+        LIMIT 1
+      `,
+      [entityType, entityId, revisionId],
+    );
+    return mapContentRevisionRow(result.rows[0], true);
   }
 
 
@@ -914,6 +1092,7 @@ export class StructuredDataContentRepository {
     sortCreatedAt?: 'asc' | 'desc';
     startTime?: string;
     endTime?: string;
+    search?: string;
   }) {
     const params: any[] = [];
     const clauses: string[] = ['deleted = FALSE'];
@@ -924,6 +1103,11 @@ export class StructuredDataContentRepository {
     if (option.endTime) {
       params.push(new Date(option.endTime));
       clauses.push(`created_at <= $${params.length}`);
+    }
+    const normalizedSearch = typeof option.search === 'string' ? option.search.trim() : '';
+    if (normalizedSearch) {
+      params.push(toLiteralLikePattern(normalizedSearch));
+      clauses.push(`content ILIKE $${params.length} ESCAPE '\\'`);
     }
     const whereSql = `WHERE ${clauses.join(' AND ')}`;
     const countResult = await this.store.query<{ total: string }>(

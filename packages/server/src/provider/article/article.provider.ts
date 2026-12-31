@@ -10,7 +10,12 @@ import {
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Article } from 'src/types/models';
 import { StructuredDataService } from 'src/storage/structured-data.service';
-import { CreateArticleDto, SearchArticleOption, UpdateArticleDto } from 'src/types/article.dto';
+import {
+  BatchUpdateArticlesDto,
+  CreateArticleDto,
+  SearchArticleOption,
+  UpdateArticleDto,
+} from 'src/types/article.dto';
 import { assertValidContentFormat, normalizeContentFormat } from 'src/types/content-format';
 import {
   hashPasswordCredential,
@@ -1185,5 +1190,119 @@ export class ArticleProvider {
         restoredFromRevisionId: revisionId,
       };
     });
+  }
+
+  async batchUpdate(dto: BatchUpdateArticlesDto) {
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(dto?.ids) ? dto.ids : [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isSafeInteger(id) && id > 0),
+      ),
+    );
+    if (!ids.length) {
+      throw new BadRequestException('At least one valid article id is required');
+    }
+
+    const updatedIds: number[] = [];
+    const failed: Array<{ id: number; message: string }> = [];
+    const hasCategoriesInput = dto?.categories !== undefined || dto?.category !== undefined;
+    const normalizedCategories = hasCategoriesInput
+      ? Array.from(
+          new Set(
+            (Array.isArray(dto?.categories) && dto.categories.length
+              ? dto.categories
+              : dto?.category
+                ? [dto.category]
+                : []
+            )
+              .map((c) => String(c || '').trim())
+              .filter(Boolean),
+          ),
+        )
+      : undefined;
+    const hasTagsInput = Array.isArray(dto?.tags);
+    const inputTags = hasTagsInput
+      ? Array.from(new Set(dto.tags.map((t) => String(t || '').trim()).filter(Boolean)))
+      : [];
+    const tagsMode = dto?.tagsMode || 'replace';
+    const explicitPassword = typeof dto?.password === 'string' ? dto.password.trim() : '';
+
+    for (const id of ids) {
+      try {
+        const current = await this.getById(id, 'admin');
+        if (!current) {
+          failed.push({ id, message: 'Article not found' });
+          continue;
+        }
+        const payload: UpdateArticleDto = {};
+        if (normalizedCategories && normalizedCategories.length > 0) {
+          payload.categories = normalizedCategories;
+          payload.category = normalizedCategories[0];
+        }
+        if (hasTagsInput) {
+          const currentTags = Array.isArray(current.tags) ? current.tags.filter(Boolean) : [];
+          if (tagsMode === 'add') {
+            payload.tags = Array.from(new Set([...currentTags, ...inputTags]));
+          } else if (tagsMode === 'remove') {
+            const removeSet = new Set(inputTags);
+            payload.tags = currentTags.filter((tag) => !removeSet.has(tag));
+          } else {
+            payload.tags = inputTags;
+          }
+        }
+        if (typeof dto?.hidden === 'boolean') {
+          payload.hidden = dto.hidden;
+        }
+        if (typeof dto?.top === 'number' && Number.isFinite(dto.top) && dto.top >= 0) {
+          payload.top = Math.trunc(dto.top);
+        }
+        if (typeof dto?.private === 'boolean') {
+          payload.private = dto.private;
+          if (dto.private) {
+            if (explicitPassword) {
+              payload.password = explicitPassword;
+            } else if (!String(current.password || '').trim()) {
+              const targetCategories =
+                payload.categories && payload.categories.length
+                  ? payload.categories
+                  : this.getArticleCategories(current);
+              const categoryDocs =
+                (await this.structuredDataService?.getCategoriesByNames?.(targetCategories)) || [];
+              const hasCategoryPassword = categoryDocs.some(
+                (cat: any) => Boolean(cat?.private) && Boolean(String(cat?.password || '').trim()),
+              );
+              if (!hasCategoryPassword) {
+                failed.push({
+                  id,
+                  message:
+                    'Private articles require a password or a password-protected category',
+                });
+                continue;
+              }
+            }
+          }
+        }
+
+        if (Object.keys(payload).length === 0) {
+          continue;
+        }
+
+        await this.updateById(id, payload, true);
+        updatedIds.push(id);
+      } catch (error: any) {
+        failed.push({ id, message: error?.message || 'Batch update failed' });
+      }
+    }
+
+    if (updatedIds.length > 0) {
+      this.metaProvider.updateTotalWords('Batch update articles');
+    }
+
+    return {
+      updatedCount: updatedIds.length,
+      updatedIds,
+      failed,
+    };
   }
 }

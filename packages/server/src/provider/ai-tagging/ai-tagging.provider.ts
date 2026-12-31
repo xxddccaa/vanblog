@@ -30,6 +30,58 @@ function normalizeComparableBaseUrl(rawUrl: unknown): string {
   }
 }
 
+export type AiAssistAction = 'summary' | 'title_slug' | 'tags' | 'rewrite' | 'proofread';
+
+const VALID_AI_ASSIST_ACTIONS = new Set<AiAssistAction>([
+  'summary',
+  'title_slug',
+  'tags',
+  'rewrite',
+  'proofread',
+]);
+
+const MAX_AI_ASSIST_CONTENT_CHARS = 16000;
+const MAX_AI_ASSIST_SELECTION_CHARS = 6000;
+
+function extractJsonObject(raw: string): Record<string, any> | null {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) {
+    return null;
+  }
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  try {
+    const parsed = JSON.parse(candidate);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    const firstBrace = candidate.indexOf('{');
+    const lastBrace = candidate.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        const parsed = JSON.parse(candidate.slice(firstBrace, lastBrace + 1));
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+function sanitizeSlugCandidate(raw: unknown): string {
+  const base = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  if (!base || /^\d+$/.test(base)) {
+    return '';
+  }
+  return base;
+}
+
 @Injectable()
 export class AITaggingProvider {
   constructor(
@@ -176,6 +228,138 @@ export class AITaggingProvider {
     } catch (error) {
       throw new Error(`AI标签生成失败: ${this.getAiErrorMessage(error)}`);
     }
+  }
+
+  async assistWriting(params: {
+    action: AiAssistAction;
+    title?: string;
+    content?: string;
+    selection?: string;
+    existingTags?: string[];
+    instruction?: string;
+  }) {
+    const action = params?.action;
+    if (!action || !VALID_AI_ASSIST_ACTIONS.has(action)) {
+      throw new BadRequestException('Unsupported AI writing assist action');
+    }
+
+    const stored = await this.getConfig();
+    const storedBaseUrl = normalizeComparableBaseUrl(stored?.baseUrl);
+    const storedApiKey = typeof stored?.apiKey === 'string' ? stored.apiKey.trim() : '';
+    if (!storedBaseUrl || !storedApiKey) {
+      throw new BadRequestException(
+        'AI writing assistant requires baseUrl and apiKey configured in AI Tagging settings',
+      );
+    }
+
+    const title = typeof params?.title === 'string' ? params.title.trim().slice(0, 300) : '';
+    const content =
+      typeof params?.content === 'string'
+        ? params.content.trim().slice(0, MAX_AI_ASSIST_CONTENT_CHARS)
+        : '';
+    const selection =
+      typeof params?.selection === 'string'
+        ? params.selection.trim().slice(0, MAX_AI_ASSIST_SELECTION_CHARS)
+        : '';
+    const instruction =
+      typeof params?.instruction === 'string' ? params.instruction.trim().slice(0, 500) : '';
+    const existingTags = Array.isArray(params?.existingTags)
+      ? params.existingTags
+          .map((tag) => String(tag || '').trim())
+          .filter(Boolean)
+          .slice(0, 80)
+      : [];
+
+    const sourceText =
+      (action === 'rewrite' || action === 'proofread') && selection ? selection : content;
+    if (!sourceText && !title) {
+      throw new BadRequestException('Content or title is required for AI writing assist');
+    }
+
+    let systemPrompt = '';
+    let userPrompt = '';
+    let maxTokens = 500;
+
+    if (action === 'summary') {
+      systemPrompt =
+        'You are a concise technical blog editor. Return strict JSON: {"summary":"..."} in the same language as the article. The summary must be plain text, faithful to the content, and at most 220 characters.';
+      userPrompt = `Title: ${title || '(untitled)'}\n\nContent:\n${sourceText}`;
+      maxTokens = 350;
+    } else if (action === 'title_slug') {
+      systemPrompt =
+        'You are a technical blog editor. Return strict JSON: {"titles":["...","...","..."],"slug":"kebab-case-english-slug"}. Provide 3 strong, accurate titles in the article language and 1 concise lowercase ASCII kebab-case URL slug (never digits-only).';
+      userPrompt = `Current title: ${title || '(untitled)'}\n\nContent:\n${sourceText}`;
+      maxTokens = 400;
+    } else if (action === 'tags') {
+      systemPrompt =
+        'You are a technical blog taxonomy editor. Return strict JSON: {"tags":["tag1","tag2"]}. Suggest 2 to 6 concise, relevant tags. Prefer reusing matching tags from the existing tag list when appropriate.';
+      userPrompt = `Existing site tags: ${existingTags.join(', ') || '(none)'}\nTitle: ${title || '(untitled)'}\n\nContent:\n${sourceText}`;
+      maxTokens = 300;
+    } else if (action === 'rewrite') {
+      systemPrompt =
+        'You are a careful writing editor. Improve clarity, flow, and structure while preserving technical accuracy, Markdown formatting, code blocks, links, and the original language. Return strict JSON: {"text":"...","notes":["short change note"]}.';
+      userPrompt = `${instruction ? `Author instruction: ${instruction}\n\n` : ''}Title: ${title || '(untitled)'}\n\nText to rewrite:\n${sourceText}`;
+      maxTokens = 1600;
+    } else {
+      systemPrompt =
+        'You are a meticulous proofreader. Fix typos, grammar, punctuation, and awkward phrasing while preserving meaning, Markdown syntax, code blocks, and links in the original language. Return strict JSON: {"text":"...","notes":["short issue fixed"]}.';
+      userPrompt = `${instruction ? `Author instruction: ${instruction}\n\n` : ''}Title: ${title || '(untitled)'}\n\nText to proofread:\n${sourceText}`;
+      maxTokens = 1600;
+    }
+
+    const raw = await this.generateTags({
+      baseUrl: storedBaseUrl,
+      apiKey: storedApiKey,
+      model: typeof stored?.model === 'string' && stored.model.trim() ? stored.model.trim() : 'gpt-4o',
+      temperature: action === 'proofread' ? 0.2 : Number(stored?.temperature ?? 0.6),
+      topP: Number(stored?.topP ?? 0.8),
+      maxTokens,
+      conversations: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ],
+    });
+
+    const parsed = extractJsonObject(raw);
+    if (action === 'summary') {
+      const summary = String(parsed?.summary ?? raw ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 500);
+      return { action, summary };
+    }
+    if (action === 'title_slug') {
+      const titles = Array.isArray(parsed?.titles)
+        ? Array.from(
+            new Set(
+              parsed.titles
+                .map((item: unknown) => String(item || '').trim())
+                .filter(Boolean),
+            ),
+          ).slice(0, 5)
+        : [];
+      const slug = sanitizeSlugCandidate(parsed?.slug);
+      return { action, titles, slug };
+    }
+    if (action === 'tags') {
+      const rawTags: unknown[] = Array.isArray(parsed?.tags)
+        ? parsed.tags
+        : String(raw || '')
+            .split(/[,，\n]/)
+            .map((item) => item.replace(/^[-*\d.\s]+/, '').trim());
+      const tags = Array.from(
+        new Set(rawTags.map((item) => String(item || '').trim()).filter(Boolean)),
+      ).slice(0, 8);
+      return { action, tags };
+    }
+    const text =
+      typeof parsed?.text === 'string' && parsed.text.trim()
+        ? parsed.text.trim()
+        : String(raw || '').trim();
+    const notes = Array.isArray(parsed?.notes)
+      ? parsed.notes.map((item: unknown) => String(item || '').trim()).filter(Boolean).slice(0, 10)
+      : [];
+    return { action, text, notes };
   }
 
   async updateArticleTags(articleId: number, tags: string[]) {

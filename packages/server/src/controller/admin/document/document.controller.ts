@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, Get, Optional, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import { Response } from 'express';
 import { CreateDocumentDto, UpdateDocumentDto, MoveDocumentDto } from 'src/types/document.dto';
 import { SortOrder } from 'src/types/sort';
 import { AdminGuard } from 'src/provider/auth/auth.guard';
@@ -122,6 +123,68 @@ export class DocumentController {
     };
   }
 
+  @Get('/:id/revisions')
+  async getRevisions(@Param('id') id: number, @Query('limit') limit = 30) {
+    const documentId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    if (!documentId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid document id',
+      };
+    }
+    const safeLimit = this.normalizePositiveInt(limit, 30, 100);
+    const data = await this.documentProvider.listRevisions(documentId, safeLimit);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Get('/:id/revisions/:revisionId')
+  async getRevision(@Param('id') id: number, @Param('revisionId') revisionId: number) {
+    const documentId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    const targetRevisionId = this.normalizePositiveInt(revisionId, 0, Number.MAX_SAFE_INTEGER);
+    if (!documentId || !targetRevisionId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid document or revision id',
+      };
+    }
+    const data = await this.documentProvider.getRevision(documentId, targetRevisionId);
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
+  @Post('/:id/revisions/:revisionId/restore')
+  async restoreRevision(@Param('id') id: number, @Param('revisionId') revisionId: number) {
+    if (config?.demo == true || config?.demo == 'true') {
+      return {
+        statusCode: 401,
+        message: '演示站禁止恢复文档版本！',
+      };
+    }
+    const documentId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
+    const targetRevisionId = this.normalizePositiveInt(revisionId, 0, Number.MAX_SAFE_INTEGER);
+    if (!documentId || !targetRevisionId) {
+      return {
+        statusCode: 400,
+        message: 'Invalid document or revision id',
+      };
+    }
+    const data = await this.documentProvider.restoreRevision(documentId, targetRevisionId);
+    if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
+      void this.searchIndexProvider
+        .syncSource('document', documentId, 'document revision restore')
+        .catch(() => undefined);
+    }
+    return {
+      statusCode: 200,
+      data,
+    };
+  }
+
   @Get('/:id')
   async getOne(@Param('id') id: number) {
     const documentId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
@@ -139,7 +202,11 @@ export class DocumentController {
   }
 
   @Put('/:id')
-  async update(@Param('id') id: number, @Body() updateDto: UpdateDocumentDto) {
+  async update(
+    @Param('id') id: number,
+    @Body() updateDto: UpdateDocumentDto,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
     const documentId = this.normalizePositiveInt(id, 0, Number.MAX_SAFE_INTEGER);
     if (!documentId) {
       return {
@@ -147,7 +214,58 @@ export class DocumentController {
         message: '文档 ID 无效',
       };
     }
-    const data = await this.documentProvider.updateById(documentId, updateDto);
+    const { expectedUpdatedAt, ...updatePayload } = updateDto || ({} as UpdateDocumentDto);
+    const hasExpectedUpdatedAt =
+      expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== '';
+    let expectedUpdatedAtIso: string | null = null;
+    if (hasExpectedUpdatedAt) {
+      const expectedUpdatedAtTime = new Date(expectedUpdatedAt).getTime();
+      if (Number.isNaN(expectedUpdatedAtTime)) {
+        res?.status(400);
+        return {
+          statusCode: 400,
+          message: 'Invalid expectedUpdatedAt timestamp',
+        };
+      }
+      expectedUpdatedAtIso = new Date(expectedUpdatedAtTime).toISOString();
+      const existingDoc = await this.documentProvider.findById(documentId);
+      const currentUpdatedAt = existingDoc?.updatedAt ?? null;
+      const currentUpdatedAtTime = currentUpdatedAt ? new Date(currentUpdatedAt).getTime() : NaN;
+      if (
+        !existingDoc ||
+        Number.isNaN(currentUpdatedAtTime) ||
+        currentUpdatedAtTime !== expectedUpdatedAtTime
+      ) {
+        res?.status(409);
+        return {
+          statusCode: 409,
+          message: 'Document was modified by another session',
+          data: {
+            updatedAt: currentUpdatedAt,
+          },
+        };
+      }
+    }
+
+    let data: any;
+    try {
+      data =
+        expectedUpdatedAtIso !== null
+          ? await this.documentProvider.updateById(documentId, updatePayload, {
+              expectedUpdatedAt: expectedUpdatedAtIso,
+            })
+          : await this.documentProvider.updateById(documentId, updatePayload);
+    } catch (error) {
+      if (error instanceof ConflictException) {
+        res?.status(409);
+        const body = error.getResponse();
+        return typeof body === 'object' && body !== null
+          ? body
+          : { statusCode: 409, message: 'Document was modified by another session' };
+      }
+      throw error;
+    }
+
     if (this.searchIndexProvider && typeof this.searchIndexProvider.syncSource === 'function') {
       void this.searchIndexProvider
         .syncSource('document', documentId, 'document update')

@@ -1,13 +1,13 @@
 import AdminMobileCardList from '@/components/AdminMobileCardList';
 import useAdminResponsive from '@/services/van-blog/useAdminResponsive';
-import { deleteMoment, getMoments, getSiteInfo } from '@/services/van-blog/api';
+import { createMoment, deleteMoment, getMoments, getSiteInfo } from '@/services/van-blog/api';
 import { batchDeleteMoments } from '@/services/van-blog/batch';
 import { checkDemo } from '@/services/van-blog/check';
-import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, SendOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-layout';
 import { history } from '@umijs/max';
 import { ProTable } from '@ant-design/pro-table';
-import { Button, Card, Popconfirm, Space, Tag, message } from 'antd';
+import { Button, Card, Input, Popconfirm, Space, Tag, Typography, message } from 'antd';
 import dayjs from '@/utils/dayjs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -33,6 +33,10 @@ export default function MomentManage() {
   const [mobilePage, setMobilePage] = useState(1);
   const [mobilePageSize, setMobilePageSize] = useState(20);
   const [mobileLoading, setMobileLoading] = useState(false);
+  const [quickContent, setQuickContent] = useState('');
+  const [quickPublishing, setQuickPublishing] = useState(false);
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
 
   useEffect(() => {
     const fetchSiteInfo = async () => {
@@ -67,6 +71,7 @@ export default function MomentManage() {
         page: mobilePage,
         pageSize: mobilePageSize,
         sortCreatedAt: 'desc',
+        search: appliedSearch || undefined,
       });
 
       setMobileRows(response?.data?.moments || []);
@@ -80,7 +85,37 @@ export default function MomentManage() {
 
   useEffect(() => {
     fetchMobileMoments();
-  }, [mobile, mobilePage, mobilePageSize]);
+  }, [mobile, mobilePage, mobilePageSize, appliedSearch]);
+
+  const handleQuickPublish = async () => {
+    const trimmed = quickContent.trim();
+    if (!trimmed) {
+      message.warning('请输入动态内容');
+      return;
+    }
+    if (!checkDemo()) {
+      return;
+    }
+    setQuickPublishing(true);
+    try {
+      const res = await createMoment({ content: trimmed });
+      if (res?.statusCode && res.statusCode !== 200) {
+        throw new Error(res?.message || '发布动态失败');
+      }
+      setQuickContent('');
+      message.success('发布成功');
+      if (mobile) {
+        setMobilePage(1);
+        void fetchMobileMoments();
+      } else {
+        actionRef.current?.reloadAndRest?.();
+      }
+    } catch (error) {
+      message.error(error?.message || '发布失败');
+    } finally {
+      setQuickPublishing(false);
+    }
+  };
 
   const handleCreate = () => {
     history.push('/editor?type=moment');
@@ -200,8 +235,56 @@ export default function MomentManage() {
         header: { title: null, extra: null, ghost: true },
       };
 
+  const renderQuickComposer = () => (
+    <Card size="small" style={{ marginBottom: 16 }}>
+      <Space direction="vertical" style={{ width: '100%' }} size={8}>
+        <Input.TextArea
+          rows={3}
+          value={quickContent}
+          onChange={(e) => setQuickContent(e.target.value)}
+          placeholder="快速发布一条 Markdown 动态（按 Cmd/Ctrl + Enter 立即发布）..."
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              e.preventDefault();
+              void handleQuickPublish();
+            }
+          }}
+        />
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            支持 Markdown 语法，快捷键 Cmd/Ctrl + Enter 直接发布
+          </Typography.Text>
+          <Space>
+            <Button size="small" onClick={handleCreate}>
+              完整编辑器
+            </Button>
+            <Button
+              type="primary"
+              size="small"
+              icon={<SendOutlined />}
+              loading={quickPublishing}
+              disabled={!quickContent.trim()}
+              onClick={() => void handleQuickPublish()}
+            >
+              快速发布
+            </Button>
+          </Space>
+        </div>
+      </Space>
+    </Card>
+  );
+
   return (
     <PageContainer {...pageProps}>
+      {renderQuickComposer()}
       {mobile ? (
         <div className="admin-mobile-section-shell">
           <Card className="admin-mobile-toolbar-card admin-mobile-hero-card">
@@ -215,6 +298,22 @@ export default function MomentManage() {
                 </div>
                 <div className="admin-mobile-toolbar-badge">轻量内容流</div>
               </div>
+              <Input.Search
+                allowClear
+                placeholder="按关键词搜索动态"
+                value={searchKeyword}
+                onChange={(e) => {
+                  setSearchKeyword(e.target.value);
+                  if (!e.target.value) {
+                    setAppliedSearch('');
+                    setMobilePage(1);
+                  }
+                }}
+                onSearch={(val) => {
+                  setAppliedSearch(val.trim());
+                  setMobilePage(1);
+                }}
+              />
               <div className="admin-mobile-toolbar-stats">
                 {mobileHeroStats.map((item) => (
                   <div key={item.label} className="admin-mobile-toolbar-stat">
@@ -307,17 +406,37 @@ export default function MomentManage() {
             );
           }}
           toolBarRender={() => [
+            <Input.Search
+              key="momentSearch"
+              allowClear
+              placeholder="搜索动态内容"
+              style={{ width: 220 }}
+              value={searchKeyword}
+              onChange={(e) => {
+                setSearchKeyword(e.target.value);
+                if (!e.target.value) {
+                  setAppliedSearch('');
+                  actionRef.current?.reloadAndRest?.();
+                }
+              }}
+              onSearch={(val) => {
+                setAppliedSearch(val.trim());
+                actionRef.current?.reloadAndRest?.();
+              }}
+            />,
             <Button type="primary" key="primary" icon={<PlusOutlined />} onClick={handleCreate}>
-              发布动态
+              完整编辑器发布
             </Button>,
           ]}
+          params={{ search: appliedSearch }}
           request={async (params, sort) => {
             try {
-              const { current = 1, pageSize = defaultPageSize } = params;
+              const { current = 1, pageSize = defaultPageSize, search } = params;
               const response = await getMoments({
                 page: current,
                 pageSize,
                 sortCreatedAt: sort?.createdAt === 'ascend' ? 'asc' : 'desc',
+                search: search || undefined,
               });
 
               return {
