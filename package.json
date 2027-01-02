@@ -47,7 +47,8 @@
       "ws@5.2.3": "5.2.7"
     },
     "patchedDependencies": {
-      "headroom.js@0.12.0": "patches/headroom.js@0.12.0.patch"
+      "headroom.js@0.12.0": "patches/headroom.js@0.12.0.patch",
+      "mermaid@11.16.1": "patches/mermaid@11.16.1.patch"
     }
   },
   "scripts": {

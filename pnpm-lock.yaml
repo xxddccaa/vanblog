@@ -47,6 +47,9 @@ patchedDependencies:
   headroom.js@0.12.0:
     hash: 096ff0b1aa15988c145c9681feaab1228fb5512250327383463048e5f9ca0490
     path: patches/headroom.js@0.12.0.patch
+  mermaid@11.16.1:
+    hash: a47352b39978016548f4a65c7713ca841c180ade17b0ea408d07b0c22ab9d6b9
+    path: patches/mermaid@11.16.1.patch
 
 importers:
 
@@ -270,7 +273,7 @@ importers:
         version: 4.18.1
       mermaid:
         specifier: ^11.16.1
-        version: 11.16.1
+        version: 11.16.1(patch_hash=a47352b39978016548f4a65c7713ca841c180ade17b0ea408d07b0c22ab9d6b9)
       mind-elixir:
         specifier: ^6.0.3
         version: 6.0.3
@@ -616,7 +619,7 @@ importers:
         version: 1.1.0
       mermaid:
         specifier: ^11.16.1
-        version: 11.16.1
+        version: 11.16.1(patch_hash=a47352b39978016548f4a65c7713ca841c180ade17b0ea408d07b0c22ab9d6b9)
       next:
         specifier: ^16.5.3
         version: 16.5.3(@babel/core@7.29.6)(@opentelemetry/api@1.9.1)(@types/node@22.20.1)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)(sass@1.69.5)
@@ -24200,7 +24203,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  mermaid@11.16.1:
+  mermaid@11.16.1(patch_hash=a47352b39978016548f4a65c7713ca841c180ade17b0ea408d07b0c22ab9d6b9):
     dependencies:
       '@braintree/sanitize-url': 7.1.2
       '@iconify/utils': 3.1.4

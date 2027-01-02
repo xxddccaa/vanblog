@@ -1365,7 +1365,10 @@ test('legacy single-image Dockerfiles, Caddy templates, and upstream scripts are
 });
 
 test('remaining runtime configs do not reference Waline', () => {
-  assert.deepEqual(Object.keys(packageJson.pnpm.patchedDependencies), ['headroom.js@0.12.0']);
+  assert.deepEqual(Object.keys(packageJson.pnpm.patchedDependencies), [
+    'headroom.js@0.12.0',
+    'mermaid@11.16.1',
+  ]);
   for (const [label, content] of [
     ['docker/all-in-one.Dockerfile', allInOneDockerfile],
     ['docker/all-in-one/entrypoint.sh', allInOneEntrypoint],

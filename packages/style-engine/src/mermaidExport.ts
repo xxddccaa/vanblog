@@ -56,7 +56,16 @@ function isTransparentColor(color?: string | null) {
   );
 }
 
-function resolveExportBackground(container: HTMLElement, themeMode: MermaidExportThemeMode) {
+function resolveExportBackground(
+  svg: SVGSVGElement,
+  container: HTMLElement,
+  themeMode: MermaidExportThemeMode,
+) {
+  const diagramBackground = window.getComputedStyle(svg).backgroundColor;
+  if (!isTransparentColor(diagramBackground)) {
+    return diagramBackground;
+  }
+
   let current: HTMLElement | null = container.parentElement;
 
   while (current) {
@@ -182,7 +191,7 @@ export function downloadMermaidSvg(container: HTMLElement, themeMode: MermaidExp
     throw new Error('svg not found');
   }
 
-  const backgroundColor = resolveExportBackground(container, themeMode);
+  const backgroundColor = resolveExportBackground(svg, container, themeMode);
   const { markup } = serializeSvg(svg, backgroundColor);
   const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
 
@@ -203,7 +212,7 @@ export async function downloadMermaidPng(
     throw new Error('svg not found');
   }
 
-  const backgroundColor = resolveExportBackground(container, themeMode);
+  const backgroundColor = resolveExportBackground(svg, container, themeMode);
   const { width, height, markup } = serializeSvg(svg, backgroundColor);
   const svgUrl = await blobToDataUrl(new Blob([markup], { type: 'image/svg+xml;charset=utf-8' }));
   const scale = 2;

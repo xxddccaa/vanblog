@@ -126,13 +126,16 @@ describe('mermaid export toolbar', () => {
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('downloads PNG by rasterizing the rendered Mermaid svg onto a canvas', async () => {
+  it('rasterizes the rendered SVG with its chart background color', async () => {
     const { container } = createMermaidFixture(true);
+    const svg = container.querySelector('svg')!;
+    svg.style.backgroundColor = 'rgb(51, 51, 51)';
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
     await downloadMermaidPng(container, 'dark');
 
-    expect(HTMLCanvasElement.prototype.getContext).toHaveBeenCalled();
+    const canvasContext = vi.mocked(HTMLCanvasElement.prototype.getContext).mock.results[0].value;
+    expect(canvasContext).toMatchObject({ fillStyle: 'rgb(51, 51, 51)' });
     expect(HTMLCanvasElement.prototype.toDataURL).toHaveBeenCalledWith('image/png');
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });

@@ -31,7 +31,6 @@ describe('mermaid theme config', () => {
       primaryTextColor: '#e2e8f0',
       textColor: '#f1f5f9',
       titleColor: '#f1f5f9',
-      nodeTextColor: '#f1f5f9',
       clusterBkg: '#1e293b',
       clusterBorder: '#60a5fa',
       edgeLabelBackground: '#0f172a',
@@ -40,6 +39,7 @@ describe('mermaid theme config', () => {
       actorBkg: '#1e293b',
       actorBorder: '#60a5fa',
     });
+    expect(darkConfig.themeVariables.nodeTextColor).toBeUndefined();
 
     const lightConfig = getMermaidConfig('light') as {
       themeVariables: Record<string, unknown>;

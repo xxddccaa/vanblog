@@ -1092,9 +1092,7 @@
 .markdown-body .mermaid,
 .markdown-body .bytemd-mermaid {
   position: relative;
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  display: block;
   text-align: center;
   background-color: rgba(148, 163, 184, 0.08);
   border-radius: 12px;
@@ -1113,13 +1111,13 @@ body[data-theme='dark'] .markdown-body .bytemd-mermaid {
   border-color: var(--admin-editor-border, rgba(111, 186, 255, 0.28));
 }
 
-.markdown-body .mermaid svg,
-.markdown-body .bytemd-mermaid svg {
+.markdown-body .mermaid > svg,
+.markdown-body .bytemd-mermaid > svg {
   display: block;
   margin: 0 auto;
   max-width: 100%;
+  min-width: calc(var(--vb-mermaid-intrinsic-width, 0px) * 0.75);
   height: auto;
-  background-color: transparent !important;
 }
 
 .markdown-body .vb-mermaid-toolbar {

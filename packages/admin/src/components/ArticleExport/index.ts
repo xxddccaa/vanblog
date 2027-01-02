@@ -1,4 +1,5 @@
 import { getArticleById } from '@/services/van-blog/api';
+import { setMermaidSvg } from '@vanblog/markdown-plugins/mermaid-theme';
 import { message } from 'antd';
 import DOMPurify from 'dompurify';
 import 'katex/dist/katex.css';
@@ -10,7 +11,6 @@ import {
   getMermaidConfig,
   type MermaidThemeMode,
 } from '../Editor/mermaidTheme';
-import { sanitizeDiagramSvg } from '../Editor/sanitize';
 
 const PRINT_STYLES = `
 html, body { height: auto !important; overflow: visible !important; }
@@ -18,7 +18,8 @@ html, body { height: auto !important; overflow: visible !important; }
   html, body { height: auto !important; overflow: visible !important; }
   body { margin: 0; padding: 20mm; }
   .markdown-body { max-width: 100%; padding: 0; }
-  .vb-diagram-container { break-inside: avoid; }
+  .vb-diagram-container, .bytemd-mermaid { break-inside: avoid; }
+  .markdown-body .bytemd-mermaid > svg { min-width: 0; }
   .code-block-wrapper { break-inside: avoid; }
   pre { white-space: pre-wrap; word-break: break-all; }
   .vb-mermaid-toolbar, .vb-diagram-toolbar { display: none !important; }
@@ -110,7 +111,8 @@ export async function renderExportMermaidBlocks(
   // Render Mermaid in the opener context using the locally bundled package so the popup needs no scripts.
   await enqueueMermaidRender(async () => {
     const { default: mermaid } = await import('mermaid');
-    mermaid.initialize(getMermaidConfig(themeMode));
+    const config = getMermaidConfig(themeMode);
+    mermaid.initialize(config);
 
     for (const block of blocks) {
       const pre = block.parentElement;
@@ -126,7 +128,7 @@ export async function renderExportMermaidBlocks(
         );
         const wrapper = document.createElement('div');
         wrapper.className = 'bytemd-mermaid';
-        wrapper.innerHTML = sanitizeDiagramSvg(svg);
+        setMermaidSvg(wrapper, svg, themeMode, config);
         pre.replaceWith(wrapper);
       } catch (error) {
         console.warn('Mermaid render failed during export:', error);

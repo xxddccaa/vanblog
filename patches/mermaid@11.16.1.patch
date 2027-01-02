@@ -1,0 +1,14 @@
+diff --git a/dist/chunks/mermaid.core/blockDiagram-VBNYF7ZC.mjs b/dist/chunks/mermaid.core/blockDiagram-VBNYF7ZC.mjs
+index 8960ddddd61b7bb1a1793b240afa08a13c29e0d6..cf6c416fb4b5b155d9cf969b2f935378da32e382 100644
+--- a/dist/chunks/mermaid.core/blockDiagram-VBNYF7ZC.mjs
++++ b/dist/chunks/mermaid.core/blockDiagram-VBNYF7ZC.mjs
+@@ -3693,7 +3693,8 @@ async function calculateBlockSize(elem, block, db2) {
+   const nodeEl = await insertNode(elem, node, { config });
+   const boundingBox = nodeEl.node().getBBox();
+   const obj = db2.getBlock(node.id);
+-  obj.size = { width: boundingBox.width, height: boundingBox.height, x: 0, y: 0, node: nodeEl };
++  // D3 selections can retain the document root, so store only the geometry.
++  obj.size = { width: boundingBox.width, height: boundingBox.height, x: 0, y: 0 };
+   db2.setBlock(obj);
+   nodeEl.remove();
+ }

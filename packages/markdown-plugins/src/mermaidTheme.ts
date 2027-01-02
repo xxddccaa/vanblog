@@ -1,3 +1,4 @@
+import { sanitizeMermaidPresentation } from './mermaidSvg.js';
 import type { MarkdownBytemdPlugin } from './types.js';
 import { sanitizeDiagramSvg } from './sanitize.js';
 import { normalizeMermaidThemeMode, type MermaidThemeMode } from './themeMode.js';
@@ -23,6 +24,15 @@ export const MERMAID_DARK_THEME_VARIABLES = {
   signalColor: '#e2e8f0',
   labelBoxBkgColor: '#1e293b',
   labelTextColor: '#e2e8f0',
+  gitBranchLabel0: '#f8fafc',
+  cScale1: '#284b70',
+  cScale2: '#4d315c',
+  cScale3: '#215249',
+  pie1: '#284b70',
+  pie2: '#215249',
+  pie3: '#754421',
+  pieStrokeColor: '#8497ad',
+  pieOuterStrokeColor: '#8497ad',
 } as const;
 
 export const MERMAID_LIGHT_THEME_VARIABLES = {
@@ -35,6 +45,15 @@ export const MERMAID_LIGHT_THEME_VARIABLES = {
   noteBkgColor: '#fef3c7',
   noteTextColor: '#1e293b',
   noteBorderColor: '#f59e0b',
+  cScale1: '#dbeafe',
+  cScale2: '#dcfce7',
+  cScale3: '#ede9fe',
+  cScaleLabel1: '#1e3a8a',
+  cScaleLabel2: '#14532d',
+  cScaleLabel3: '#4c1d95',
+  cScaleInv1: '#93c5fd',
+  cScaleInv2: '#86efac',
+  cScaleInv3: '#c4b5fd',
 } as const;
 
 export type MermaidRenderer = {
@@ -103,10 +122,13 @@ export function getMermaidConfig(
   // Always lock strict mode and disable HTML labels so Mermaid emits native SVG text instead of <foreignObject>, which sanitizeDiagramSvg strips.
   const securityConfig = {
     securityLevel: 'strict' as const,
+    suppressErrorRendering: true,
     htmlLabels: false,
     flowchart: {
       htmlLabels: false,
     },
+    journey: { textPlacement: 'tspan', titleFontSize: '20px' },
+    gantt: { useWidth: 800 },
   };
 
   if (resolvedThemeMode === 'dark') {
@@ -128,6 +150,68 @@ export function getMermaidConfig(
     themeVariables: { ...MERMAID_LIGHT_THEME_VARIABLES },
     fontFamily,
   };
+}
+
+export function setMermaidSvg(
+  container: HTMLElement,
+  markup: string,
+  themeMode: MermaidThemeMode,
+  config: Record<string, unknown>,
+  sanitizeSvg = sanitizeDiagramSvg,
+): void {
+  if (sanitizeMermaidPresentation(container, markup, sanitizeSvg)) {
+    // Circle labels are placed at their center even when the HTML label layout is disabled.
+    for (const label of container.querySelectorAll<SVGTextElement>(
+      '.mindmap-node > circle.label-container ~ .label text',
+    )) {
+      label.style.textAnchor = 'middle';
+    }
+    const timelineTitle = container.querySelector(
+      'svg[aria-roledescription="timeline"] > text[font-size="4ex"]',
+    );
+    timelineTitle?.setAttribute('font-size', '20');
+    return;
+  }
+  const svg = container.querySelector<SVGSVGElement>('svg.flowchart');
+  if (!svg) return;
+
+  const colors =
+    themeMode === 'dark' ? MERMAID_DARK_THEME_VARIABLES : MERMAID_LIGHT_THEME_VARIABLES;
+  const apply = (selector: string, attributes: Record<string, string>) => {
+    for (const element of svg.querySelectorAll(selector)) {
+      for (const [name, value] of Object.entries(attributes)) {
+        if (!element.hasAttribute(name)) element.setAttribute(name, value);
+      }
+    }
+  };
+
+  // Keep flowchart paint and text geometry in SVG attributes because sanitization removes CSS.
+  svg.setAttribute('fill', colors.primaryTextColor);
+  svg.setAttribute(
+    'font-family',
+    typeof config.fontFamily === 'string' ? config.fontFamily : WEBSITE_MERMAID_FONT_FAMILY,
+  );
+  svg.setAttribute('font-size', '16px');
+  apply(':is(.node, .rough-node) .label text', { 'text-anchor': 'middle' });
+  apply(
+    '.node > :is(rect, polygon, circle, ellipse, path), .node .label-container > :is(rect, polygon, circle, ellipse, path)',
+    { fill: colors.primaryColor, stroke: colors.primaryBorderColor },
+  );
+  apply('.cluster > :is(rect, polygon, path)', {
+    fill: colors.secondaryColor,
+    stroke: colors.primaryBorderColor,
+  });
+  apply('.cluster-label rect.background', { fill: colors.secondaryColor });
+  apply('.edgeLabel rect.background', { fill: colors.secondaryColor, stroke: 'none' });
+
+  apply('.edge-thickness-invisible', { fill: 'none', stroke: 'none' });
+  apply('.flowchart-link', { fill: 'none', stroke: colors.lineColor });
+  apply('.edge-thickness-thick', { 'stroke-width': '3.5' });
+  apply('.edge-pattern-dashed', { 'stroke-dasharray': '6 4' });
+  apply('.edge-pattern-dotted', { 'stroke-dasharray': '2 4' });
+  apply('marker.cross path', { fill: 'none', stroke: colors.lineColor });
+  apply('marker circle', { fill: colors.secondaryColor, stroke: colors.lineColor });
+  apply('marker :is(path, polygon)', { fill: colors.lineColor, stroke: colors.lineColor });
 }
 
 export async function renderMermaidBlocks(
@@ -170,7 +254,8 @@ export async function renderMermaidBlocks(
         try {
           const mermaid = await options.loadMermaid();
           if (!canCommit()) return;
-          mermaid.initialize(getConfig(themeMode));
+          const config = getConfig(themeMode);
+          mermaid.initialize(config);
           const { svg } = await mermaid.render(`${idPrefix}-${Date.now()}-${mermaidId++}`, source);
           if (!canCommit()) return;
           const container = document.createElement('div');
@@ -178,7 +263,7 @@ export async function renderMermaidBlocks(
           container.dataset.vbMermaidSource = source;
           container.dataset.vbMermaidRendered = themeMode;
           container.style.lineHeight = 'initial';
-          container.innerHTML = sanitizeSvg(svg);
+          setMermaidSvg(container, svg, themeMode, config, sanitizeSvg);
           target.replaceWith(container);
         } catch (error) {
           if (canCommit()) console.error(logLabel, error);

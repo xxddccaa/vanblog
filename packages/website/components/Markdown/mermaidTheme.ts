@@ -22,9 +22,9 @@ function loadMermaid() {
 
 const DARK_THEME_VARIABLE_OVERRIDES = {
   background: 'transparent',
+  // The dark theme uses textColor, while a local base theme derives nodeTextColor from primaryTextColor.
   textColor: '#f1f5f9',
   titleColor: '#f1f5f9',
-  nodeTextColor: '#f1f5f9',
   clusterBkg: '#1e293b',
   clusterBorder: '#60a5fa',
   edgeLabelBackground: '#0f172a',

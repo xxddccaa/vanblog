@@ -2,6 +2,11 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  ADMIN_MERMAID_FONT_FAMILY,
+  getMermaidConfig as getSharedMermaidConfig,
+  renderMermaidBlocks,
+} from "@vanblog/markdown-plugins/mermaid-theme";
+import {
   DARK_PALETTES,
   getPaletteCssVars,
   getRawContrastRatio,
@@ -327,6 +332,42 @@ afterAll(() => {
   document.body.replaceChildren();
   document.documentElement.className = "";
   delete document.documentElement.dataset.theme;
+});
+
+describe("rendered Mermaid block diagrams", () => {
+  it("renders a block diagram when the document root has a circular reference", async () => {
+    const root = document.documentElement;
+    const fiberKey = "__reactFiber$test";
+    Object.defineProperty(root, fiberKey, {
+      configurable: true,
+      enumerable: true,
+      value: { stateNode: root },
+    });
+
+    try {
+      mermaid.initialize({ ...getMermaidConfig("light"), startOnLoad: false });
+      const { svg } = await mermaid.render(
+        "mermaid-block-circular-root",
+        [
+          "block-beta",
+          "  columns 3",
+          '  input["Input"] validate["Validate"] output["Output"]',
+          "  input --> validate",
+          "  validate --> output",
+        ].join("\n"),
+      );
+      const diagram = mountSanitizedSvg(sanitizeDiagramSvg(svg));
+      const labels = Array.from(
+        diagram.querySelectorAll(".block .node text"),
+        (text) => text.textContent,
+      );
+      expect(labels).toEqual(["Input", "Validate", "Output"]);
+      expect(diagram.querySelectorAll("path.flowchart-link")).toHaveLength(2);
+    } finally {
+      Reflect.deleteProperty(root, fiberKey);
+      document.body.replaceChildren();
+    }
+  });
 });
 
 describe("rendered Mermaid dark contrast", () => {
@@ -676,4 +717,81 @@ describe("rendered Mermaid dark contrast", () => {
       }
     }
   });
+});
+
+describe("sanitized Mermaid flowchart presentation", () => {
+  it("keeps the diagram's amber node colors isolated from the following dark diagram", async () => {
+    const markdown = document.createElement("div");
+    markdown.innerHTML = '<pre><code class="language-mermaid"></code></pre>'.repeat(2);
+    const [amber, plain] = markdown.querySelectorAll("code");
+    const source = "flowchart LR\n  A[Warm colors] -->|Next| B[Amber palette]";
+    amber.textContent = [
+      '%%{init: {"theme":"base","themeVariables":{"primaryColor":"#fef3c7","primaryTextColor":"#78350f"}}}%%',
+      source,
+    ].join("\n");
+    plain.textContent = source;
+
+    await renderMermaidBlocks(markdown, "dark", {
+      loadMermaid: async () => mermaid,
+      getConfig: getMermaidConfig,
+    });
+
+    const [amberSvg, plainSvg] = markdown.querySelectorAll("svg.flowchart");
+    const nodeColors = (svg: Element) => [
+      computedColor(queryElement(svg, ".node > rect"), "fill").hex,
+      computedColor(queryElement(svg, ".node .label text"), "fill").hex,
+    ];
+    expect(nodeColors(amberSvg)).toEqual(["#fef3c7", "#78350f"]);
+    expect(nodeColors(plainSvg)).toEqual(["#1f2020", "#f1f5f9"]);
+  });
+
+  it.each(["light", "dark"] as const)(
+    "keeps node and subgraph labels readable without page CSS in %s mode",
+    async (mode) => {
+      const markdown = document.createElement("div");
+      markdown.innerHTML = '<pre><code class="language-mermaid"></code></pre>';
+      queryElement(markdown, "code").textContent = [
+        "flowchart LR",
+        '  subgraph Browser["Browser control panel"]',
+        '    A["Signed-in browser"] <--> B["Developer tools"]',
+        "  end",
+        '  B -.->|command| C["Local client<br/>and output"]',
+      ].join("\n");
+
+      await renderMermaidBlocks(markdown, mode, {
+        loadMermaid: async () => mermaid,
+        getConfig: (theme) =>
+          getSharedMermaidConfig(theme, {
+            startOnLoad: false,
+            fontFamily: ADMIN_MERMAID_FONT_FAMILY,
+          }),
+      });
+
+      const svg = queryElement<SVGSVGElement>(markdown, ".bytemd-mermaid svg.flowchart");
+      expect(svg.querySelector("style")).toBeNull();
+      expect(svg.hasAttribute("data-vb-mermaid-styled")).toBe(true);
+      const nodeLabels = svg.querySelectorAll<SVGTextElement>(".node .label text");
+      expect(nodeLabels).toHaveLength(3);
+      expect(Array.from(nodeLabels, (label) => label.style.textAnchor))
+        .toEqual(["middle", "middle", "middle"]);
+      const normalizeFont = (family: string) => family.replace(/["'\s]/g, "");
+      expect(normalizeFont(svg.style.fontFamily)).toBe(normalizeFont(ADMIN_MERMAID_FONT_FAMILY));
+      expect(svg.style.fontSize).toBe("16px");
+
+      for (const [label, shape] of [
+        [".node .label text", ".node > rect"],
+        [".cluster-label text", ".cluster > rect"],
+      ]) {
+        const ink = computedColor(queryElement(svg, label), "fill");
+        const background = computedColor(queryElement(svg, shape), "fill");
+        expect(getRawContrastRatio(ink.hex, background.hex), shape)
+          .toBeGreaterThanOrEqual(MIN_DIAGRAM_CONTRAST);
+      }
+      const edge = queryElement<SVGPathElement>(svg, ".flowchart-link.edge-pattern-dotted");
+      expect(computedColor(edge, "fill").alpha).toBe(0);
+      expect(computedStrokeDashArray(edge)).not.toHaveLength(0);
+      expect(computedColor(queryElement(svg, 'marker[id$="-pointEnd"] path'), "fill"))
+        .toEqual(computedColor(edge, "stroke"));
+    },
+  );
 });

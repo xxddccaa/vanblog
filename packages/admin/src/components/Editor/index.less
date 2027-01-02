@@ -312,9 +312,7 @@ body .bytemd-preview .markdown-body {
 .editor-wrapper .bytemd-preview {
   .mermaid,
   .bytemd-mermaid {
-    display: flex;
-    justify-content: center;
-    align-items: center;
+    display: block;
     text-align: center;
     background: rgba(148, 163, 184, 0.08);
     border: 1px solid rgba(148, 163, 184, 0.28);
@@ -324,13 +322,13 @@ body .bytemd-preview .markdown-body {
     overflow: auto;
   }
 
-  .mermaid svg,
-  .bytemd-mermaid svg {
+  .mermaid > svg,
+  .bytemd-mermaid > svg {
     display: block;
     margin: 0 auto;
     max-width: 100%;
+    min-width: calc(var(--vb-mermaid-intrinsic-width, 0px) * 0.75);
     height: auto;
-    background: transparent !important;
   }
 }
 

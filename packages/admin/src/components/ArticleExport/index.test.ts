@@ -81,10 +81,11 @@ describe('ArticleExport sanitization and offline assets', () => {
 
     mermaidRenderMock.mockResolvedValueOnce({
       svg: [
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">',
+        '<svg xmlns="http://www.w3.org/2000/svg" class="flowchart" viewBox="0 0 100 50">',
         '<script>alert(4)</script>',
         '<foreignObject><body><img src="x" onerror="alert(5)"/></body></foreignObject>',
-        '<rect width="10" height="10" onload="alert(6)" />',
+        '<g class="node"><rect width="10" height="10" onload="alert(6)" />',
+        '<g class="label"><text>Node label</text></g></g>',
         '</svg>',
       ].join(''),
     });
@@ -131,7 +132,10 @@ describe('ArticleExport sanitization and offline assets', () => {
     expect(target?.innerHTML).not.toMatch(/javascript:/i);
     expect(target?.querySelector('strong')?.textContent).toBe('world');
     expect(target?.querySelector('.katex')).not.toBeNull();
-    expect(target?.querySelector('.bytemd-mermaid svg rect')).not.toBeNull();
+    const flowchart = target?.querySelector('.bytemd-mermaid svg');
+    expect(flowchart?.getAttribute('fill')).toBe('#1e293b');
+    expect(flowchart?.querySelector('.node > rect')?.getAttribute('fill')).toBe('#dbeafe');
+    expect(flowchart?.querySelector('.node text')?.getAttribute('text-anchor')).toBe('middle');
     expect(parsed.querySelector('h1')?.textContent).toBe('Export <script>alert(0)</script> Title');
 
     vi.advanceTimersByTime(500);
